@@ -96,6 +96,33 @@ frame was already present in editor mode; the packaged run of the earlier build 
 17.44 ms. A packaged run of this build was not repeated. These are settled 10-second
 samples on high-end hardware.
 
+## Residents on sidewalks (D-045)
+
+Residents used to route over street-node centres and snap to 20 cm above the terrain, so
+they walked down the middle of every carriageway. They now walk a separate sidewalk graph:
+
+- Four corner pads per street node, linked along each sidewalk and across each street at
+  the corner.
+- A sidewalk node opposite every door, so a resident walks the pavement and turns in.
+- Walking height from `AVoyagerSettlement::WalkingClearance`: the raised sidewalk top, or
+  20 cm on a carriageway and bare ground. They step up at the kerb instead of sinking into it.
+- A 38 cm passing offset instead of 80, so passing residents stay within the narrowest
+  1.4 m sidewalk.
+
+Police vehicles and officers still use the unchanged street graph.
+
+**Verified on one build, 2026-09-14:** native automation 8/8, including the new
+`Riftbound.Voyager.CityPlan.SidewalkGraph`. On three sites, including the 13% hillside, it
+checks every pad, every run sampled at five points, every crossing midpoint, the sidewalk
+point before every door, symmetric links and reachability of all 324 pads. All 13 editor
+gates passed again, with normal saves unchanged: police 30.3 s, crime 92.7 s, city network
+44.1 s, seeds 1 and 9001 122.4 s and 122.7 s, destruction 57.1 s, buildings 335.9 s,
+rendered seeds 42 and 700001 125.4 s and 121.9 s, city life 135.5 s and 136.1 s, home 48.8 s,
+landing safety 67.4 s. The walkthrough's new check counted
+**29 of 35** outdoor residents on raised sidewalks at the remote seed-42 site and **30 of 35**
+on the home world. The rest were crossing at corners or walking up to a door
+([capture](../benchmarks/city-facades-20260914/Resident-WalkingOnSidewalk.png)).
+
 ## Not verified or not done
 
 - The host harness compiles, but Windows application control blocked the rebuilt
@@ -107,4 +134,5 @@ samples on high-end hardware.
   finishes opening (D-043).
 - Window rhythm follows the wall span, not the rooms behind it. Upper floors have no
   balconies, and interiors are unchanged.
-- Pedestrians still walk the carriageway centreline; there is no traffic.
+- There is no traffic, and nothing yields at crossings. Residents step onto the kerb rather
+  than easing up it.

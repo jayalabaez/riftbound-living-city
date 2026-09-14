@@ -1155,3 +1155,34 @@ awning, the civic colonnade roof, or a small hood.
 admit less daylight. Interiors keep their existing lights, and the exposure adaptation
 covers the difference. Window rhythm follows the wall span, not the interior room layout
 behind it.
+
+## D-045 — Residents walk a sidewalk graph; vehicles keep the street graph — 2026-09-14
+
+**Problem.** Residents routed over the 81 street nodes, the centres of intersections, and
+snapped to 20 cm above the terrain between them. So every embodied resident walked down the
+middle of the carriageway, even after D-037 built raised sidewalks on every street. D-037
+deferred this, noting that sidewalk-accurate walking needs edge-based paths.
+
+**Choice.** A pedestrian graph beside the street graph, rather than edges bolted onto it.
+Each street node has four corner-pad nodes. A pad links along its sidewalk to the facing pad
+of the next intersection, and across each of its two streets to the neighbouring pad of the
+same corner. Residents therefore walk the sidewalks and cross only at corners, perpendicular
+to the carriageway, where the avenue's crosswalks are painted. Each building gains a
+sidewalk node opposite its door, so residents walk along the pavement and turn in rather
+than cutting diagonally across the plot. While walking, a resident's height comes from
+`AVoyagerSettlement::WalkingClearance`: the raised sidewalk top on a sidewalk, 20 cm on a
+carriageway or bare ground. They step up at the kerb instead of sinking 20–26 cm into it.
+The lateral passing offset drops from 80 to 38 cm to stay inside the narrowest 1.4 m sidewalk.
+Police vehicles and officers keep the unchanged street graph, and the `StreetGraph` lattice
+test still holds.
+
+**Evidence.** `Riftbound.Voyager.CityPlan.SidewalkGraph` checks node identity, symmetric
+links and full reachability. On three sites, including the steep one, it checks that every
+pad and run is on a raised sidewalk and every crossing midpoint on the carriageway. It also
+checks that every door is reached from its own sidewalk on the building side. The city
+walkthrough now fails if fewer than half of the outdoor residents at the remote site stand
+on sidewalks; the first rendered run measured 29 of 35.
+
+**Tradeoffs.** Nothing yields at crossings, and there are still no vehicles to yield to.
+Height steps at the kerb rather than easing up it. Residents on the outer ring can walk the
+outside sidewalk of the city's edge streets, which exist but face open ground.

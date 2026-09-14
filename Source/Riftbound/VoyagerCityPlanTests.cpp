@@ -298,6 +298,93 @@ bool FVoyagerCityWindowRhythm::RunTest(const FString& Parameters)
     return true;
 }
 
+/** Residents walk sidewalks. Every pad and every sidewalk run between pads stands on a
+ * raised sidewalk, every crossing spans exactly one carriageway, every door is reached from
+ * the sidewalk in front of it, and no resident is stranded on an island of pads. */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVoyagerCitySidewalkGraph,
+    "Riftbound.Voyager.CityPlan.SidewalkGraph",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FVoyagerCitySidewalkGraph::RunTest(const FString& Parameters)
+{
+    const int32 Nodes = AVoyagerSettlement::SidewalkNodes;
+    TestEqual(TEXT("Four corner pads per street node"),Nodes,AVoyagerSettlement::StreetNodes * 4);
+    TestEqual(TEXT("Out of range corners are rejected"),AVoyagerSettlement::SidewalkNodeAt(0,4),int32(INDEX_NONE));
+    int32 Runs = 0, Crossings = 0;
+    for (const FTestSite& Site : {FTestSite{42,0,0,0},FTestSite{1,1,1,0},FTestSite{Voyager::HomeSystem,0,0,0}})
+    {
+        const FString Where = FString::Printf(TEXT("system=%d planet=%d site=%d"),Site.System,Site.Planet,Site.Site);
+        auto Clearance = [&](const FVector& At) { return AVoyagerSettlement::WalkingClearance(Site.System,Site.Planet,Site.Site,At); };
+        for (int32 Node = 0; Node < Nodes; ++Node)
+        {
+            FVector At;
+            if (!TestTrue(TEXT("Every pad resolves"),AVoyagerSettlement::GetSidewalkNode(Site.System,Site.Planet,Site.Site,Node,At))) return false;
+            TestTrue(*FString::Printf(TEXT("A pad stands on a raised sidewalk: %s node=%d"),*Where,Node),Clearance(At) > 25.0);
+            TArray<int32,TInlineAllocator<4>> Links;
+            AVoyagerSettlement::GetSidewalkLinks(Node,Links);
+            // Only the four outermost pads of the city, facing away from it, have no run.
+            int32 AxisX = 0, AxisY = 0;
+            AVoyagerSettlement::StreetNodeAxes(Node / 4,AxisX,AxisY);
+            const bool bOuterCorner = (AxisX == 0 ? (Node % 4 & 1) == 0 : AxisX == StreetAxes - 1 && (Node % 4 & 1) != 0) &&
+                (AxisY == 0 ? (Node % 4 & 2) == 0 : AxisY == StreetAxes - 1 && (Node % 4 & 2) != 0);
+            if (bOuterCorner)
+                TestEqual(*FString::Printf(TEXT("An outer city corner has only its two crossings: %s node=%d"),*Where,Node),Links.Num(),2);
+            else
+                TestTrue(*FString::Printf(TEXT("Every other pad has two crossings and at least one run: %s node=%d"),*Where,Node),Links.Num() >= 3);
+            for (int32 Link : Links)
+            {
+                TArray<int32,TInlineAllocator<4>> Back;
+                AVoyagerSettlement::GetSidewalkLinks(Link,Back);
+                TestTrue(TEXT("Sidewalk links are symmetric"),Back.Contains(Node));
+                if (Link < Node) continue;
+                FVector Other;
+                AVoyagerSettlement::GetSidewalkNode(Site.System,Site.Planet,Site.Site,Link,Other);
+                const FVector Middle = (At + Other) * .5;
+                if (Link / 4 == Node / 4)
+                {
+                    ++Crossings;
+                    TestEqual(*FString::Printf(TEXT("A crossing's midpoint is on the carriageway: %s %d-%d"),*Where,Node,Link),Clearance(Middle),20.0);
+                }
+                else
+                {
+                    ++Runs;
+                    // Sample the whole run, not only its middle: it must never leave the sidewalk.
+                    for (double T : {.2,.4,.5,.6,.8})
+                        TestTrue(*FString::Printf(TEXT("A sidewalk run stays on the sidewalk: %s %d-%d t=%.1f"),*Where,Node,Link,T),
+                            Clearance(FMath::Lerp(At,Other,T)) > 25.0);
+                }
+            }
+        }
+        for (int32 Building = 0; Building < AVoyagerSettlement::BuildingCount(); ++Building)
+        {
+            int32 A = INDEX_NONE, B = INDEX_NONE;
+            FVector Front;
+            TestTrue(TEXT("Every door has a sidewalk"),AVoyagerSettlement::BuildingSidewalkNodes(Building,A,B));
+            TArray<int32,TInlineAllocator<4>> Links;
+            AVoyagerSettlement::GetSidewalkLinks(A,Links);
+            TestTrue(TEXT("A door's two pads bound one sidewalk run"),Links.Contains(B));
+            TestTrue(TEXT("The point before a door resolves"),AVoyagerSettlement::GetBuildingSidewalkPoint(Site.System,Site.Planet,Site.Site,Building,Front));
+            TestTrue(*FString::Printf(TEXT("The point before a door is on its sidewalk: %s building=%d"),*Where,Building),Clearance(Front) > 25.0);
+            FVoyagerBuildingInfo Info;
+            AVoyagerSettlement::GetBuildingInfo(Site.System,Site.Planet,Site.Site,Building,Info);
+            TestTrue(*FString::Printf(TEXT("The door is on the sidewalk's building side: %s building=%d"),*Where,Building),
+                FVector::DotProduct(Info.DoorThreshold - Front,Info.Right) > 0);
+        }
+    }
+    TBitArray<> Seen(false,Nodes);
+    TArray<int32> Queue;
+    Queue.Add(0); Seen[0] = true;
+    for (int32 Cursor = 0; Cursor < Queue.Num(); ++Cursor)
+    {
+        TArray<int32,TInlineAllocator<4>> Links;
+        AVoyagerSettlement::GetSidewalkLinks(Queue[Cursor],Links);
+        for (int32 Link : Links) if (!Seen[Link]) { Seen[Link] = true; Queue.Add(Link); }
+    }
+    TestEqual(TEXT("Every pad is reachable on foot"),Queue.Num(),Nodes);
+    AddInfo(FString::Printf(TEXT("%d sidewalk runs and %d crossings checked per three sites"),Runs,Crossings));
+    return true;
+}
+
 /** The street graph API must reproduce the lattice the citizen and security routers used
  * to hardcode, so moving them onto it changes no behaviour today — and a later street
  * network only has to change the generator and these functions. */

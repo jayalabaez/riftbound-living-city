@@ -221,7 +221,8 @@ namespace
     /** Top of a raised sidewalk strip above the sampled ground: the strip is centred at
      * 10 cm plus the curb and is 16 cm plus twice the curb thick. An approach extended onto
      * the sidewalk lands on its surface. */
-    double SidewalkTop(const VoyagerCityPlan::FRoadForm& Road) { return 18.0 + Road.CurbHeightCm * 2.0; }
+    double SidewalkTop(double CurbHeightCm) { return 18.0 + CurbHeightCm * 2.0; }
+    double SidewalkTop(const VoyagerCityPlan::FRoadForm& Road) { return SidewalkTop(Road.CurbHeightCm); }
     double StairMinX(const FBuilding& B) { return B.Width * .5 - 600; }
     double StairMaxX(const FBuilding& B) { return B.Width * .5 - 60; }
     // Leave a full capsule-width cross aisle behind the 182 cm open door leaves.
@@ -700,6 +701,99 @@ bool AVoyagerSettlement::BuildingFrontageNodes(int32 Building, int32& NodeA, int
     NodeA = StreetNodeAt(Column,Row);
     NodeB = StreetNodeAt(Column + 1,Row);
     return NodeA != INDEX_NONE && NodeB != INDEX_NONE;
+}
+namespace
+{
+    /** Walking surfaces sit two centimetres above what they stand on, as street nodes always
+     * did: the 18 cm carriageway top gives 20 cm, the same as bare ground was given. */
+    constexpr double RoadWalkingClearance = 20.0;
+    bool SidewalkCorner(int32 Node, int32& AxisX, int32& AxisY, int32& SideX, int32& SideY)
+    {
+        if (Node < 0 || Node >= AVoyagerSettlement::SidewalkNodes) return false;
+        if (!AVoyagerSettlement::StreetNodeAxes(Node / 4,AxisX,AxisY)) return false;
+        SideX = Node % 4 & 1 ? 1 : -1;
+        SideY = Node % 4 & 2 ? 1 : -1;
+        return true;
+    }
+    /** Corner pad centre in the city tangent frame, as the road builder lays the pads. */
+    void CornerPad(int32 AxisX, int32 AxisY, int32 SideX, int32 SideY, double& X, double& Y, double& Curb)
+    {
+        const VoyagerCityPlan::FRoadForm& Across = VoyagerCityPlan::RoadFormFor(AxisX,CityForm());
+        const VoyagerCityPlan::FRoadForm& Along = VoyagerCityPlan::RoadFormFor(AxisY,CityForm());
+        X = (AxisX - 4) * PlotSpacing + SideX * (Across.CarriagewayCm + Across.SidewalkCm) * .5;
+        Y = (AxisY - 4) * PlotSpacing + SideY * (Along.CarriagewayCm + Along.SidewalkCm) * .5;
+        Curb = FMath::Max(Across.CurbHeightCm,Along.CurbHeightCm);
+    }
+}
+int32 AVoyagerSettlement::SidewalkNodeAt(int32 StreetNode, int32 Corner)
+{
+    return StreetNode >= 0 && StreetNode < StreetNodes && Corner >= 0 && Corner < 4 ? StreetNode * 4 + Corner : INDEX_NONE;
+}
+bool AVoyagerSettlement::GetSidewalkNode(int32 System, int32 Planet, int32 Site, int32 Node, FVector& Out)
+{
+    int32 AxisX = 0, AxisY = 0, SideX = 1, SideY = 1;
+    if (!SidewalkCorner(Node,AxisX,AxisY,SideX,SideY)) return false;
+    double X = 0, Y = 0, Curb = 0;
+    CornerPad(AxisX,AxisY,SideX,SideY,X,Y,Curb);
+    Out = CityFrame(System,Planet,Site).Ground(X,Y,SidewalkTop(Curb) + 2.0);
+    return true;
+}
+int32 AVoyagerSettlement::GetSidewalkLinks(int32 Node, TArray<int32, TInlineAllocator<4>>& Out)
+{
+    Out.Reset();
+    int32 AxisX = 0, AxisY = 0, SideX = 1, SideY = 1;
+    if (!SidewalkCorner(Node,AxisX,AxisY,SideX,SideY)) return 0;
+    auto Corner = [](int32 X, int32 Y) { return (X > 0 ? 1 : 0) | (Y > 0 ? 2 : 0); };
+    // Along the sidewalk to the facing pad of the neighbouring street node on this side.
+    const int32 East = StreetNodeAt(AxisX + SideX,AxisY), North = StreetNodeAt(AxisX,AxisY + SideY);
+    if (East != INDEX_NONE) Out.Add(SidewalkNodeAt(East,Corner(-SideX,SideY)));
+    if (North != INDEX_NONE) Out.Add(SidewalkNodeAt(North,Corner(SideX,-SideY)));
+    // Across one street to the next pad of the same corner.
+    const int32 Here = Node / 4;
+    Out.Add(SidewalkNodeAt(Here,Corner(-SideX,SideY)));
+    Out.Add(SidewalkNodeAt(Here,Corner(SideX,-SideY)));
+    return Out.Num();
+}
+bool AVoyagerSettlement::BuildingSidewalkNodes(int32 Building, int32& NodeA, int32& NodeB)
+{
+    int32 Column = 0, Row = 0;
+    if (!VoyagerCityPlan::PlotCellOf(Building,Column,Row)) return false;
+    // The door faces the street on the cell's low row axis, so its sidewalk is that
+    // street's +Y side, between this column's pad and the next column's.
+    NodeA = SidewalkNodeAt(StreetNodeAt(Column,Row),3);
+    NodeB = SidewalkNodeAt(StreetNodeAt(Column + 1,Row),2);
+    return NodeA != INDEX_NONE && NodeB != INDEX_NONE;
+}
+bool AVoyagerSettlement::GetBuildingSidewalkPoint(int32 System, int32 Planet, int32 Site, int32 Building, FVector& Out)
+{
+    FVoyagerBuildingInfo Info;
+    int32 Column = 0, Row = 0;
+    if (!VoyagerCityPlan::PlotCellOf(Building,Column,Row) || !GetBuildingInfo(System,Planet,Site,Building,Info)) return false;
+    const FCityFrame Frame = CityFrame(System,Planet,Site);
+    double LowX = 0, LowY = 0, HighX = 0, HighY = 0, Curb = 0;
+    CornerPad(Column,Row,1,1,LowX,LowY,Curb);
+    CornerPad(Column + 1,Row,-1,1,HighX,HighY,Curb);
+    const VoyagerCityPlan::FRoadForm& Street = VoyagerCityPlan::RoadFormFor(Row,CityForm());
+    const double DoorX = FVector::DotProduct(Info.DoorOutside - Frame.Origin,Frame.Forward);
+    Out = Frame.Ground(FMath::Clamp(DoorX,LowX,HighX),LowY,SidewalkTop(Street) + 2.0);
+    return true;
+}
+double AVoyagerSettlement::WalkingClearance(int32 System, int32 Planet, int32 Site, const FVector& Position)
+{
+    const FCityFrame Frame = CityFrame(System,Planet,Site);
+    const FVector Delta = Position - Frame.Origin;
+    const double X = FVector::DotProduct(Delta,Frame.Forward), Y = FVector::DotProduct(Delta,Frame.Right);
+    const int32 AxisX = FMath::Clamp(FMath::RoundToInt(X / PlotSpacing) + 4,0,StreetSpan - 1);
+    const int32 AxisY = FMath::Clamp(FMath::RoundToInt(Y / PlotSpacing) + 4,0,StreetSpan - 1);
+    const VoyagerCityPlan::FRoadForm& Across = VoyagerCityPlan::RoadFormFor(AxisX,CityForm());
+    const VoyagerCityPlan::FRoadForm& Along = VoyagerCityPlan::RoadFormFor(AxisY,CityForm());
+    const double FromX = FMath::Abs(X - (AxisX - 4) * PlotSpacing), FromY = FMath::Abs(Y - (AxisY - 4) * PlotSpacing);
+    if (FromX <= Across.CarriagewayCm * .5 || FromY <= Along.CarriagewayCm * .5) return RoadWalkingClearance;
+    const bool bAcross = FromX <= Across.HalfFootprintCm(), bAlong = FromY <= Along.HalfFootprintCm();
+    if (!bAcross && !bAlong) return RoadWalkingClearance;
+    // A corner pad is laid at the taller of its two streets' curbs.
+    return SidewalkTop(bAcross && bAlong ? FMath::Max(Across.CurbHeightCm,Along.CurbHeightCm)
+        : bAcross ? Across.CurbHeightCm : Along.CurbHeightCm) + 2.0;
 }
 int32 AVoyagerSettlement::FindBuildingAt(int32 System, int32 Planet, int32 Site, FVector Position)
 {

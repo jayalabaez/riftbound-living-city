@@ -343,8 +343,8 @@ streaming-transition and mid-range hardware qualification remain open.
 
 ## 8. Still not done after this phase
 
-Traffic and vehicles. Crosswalk behaviour — the bars are paint, nothing yields. Pedestrians
-on sidewalks rather than the carriageway centreline. District-specific interiors: furnishings
+Traffic and vehicles. Crosswalk behaviour — the bars are paint, nothing yields. (Residents
+now walk the sidewalks and cross at corners: D-045.) District-specific interiors: furnishings
 follow the role, but a clinic in the mixed-use ring is laid out like any other clinic.
 Infrastructure networks. Facade colour now varies per building through six component tints,
 but there is no per-instance weathering or material variety. Automatic doors, punched windows,

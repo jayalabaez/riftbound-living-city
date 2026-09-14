@@ -190,14 +190,27 @@ void AVoyagerController::RunCityAudit(float DeltaSeconds)
     }
     if(TestStage==29&&Elapsed>7)
     {
-        int32 Moving=0,Indoors=0;TSet<FString> Roles;
+        int32 Moving=0,Indoors=0,Outdoors=0,OnSidewalk=0;TSet<FString> Roles;
         for(const auto& Pair:LifeAuditPositions)
             if(auto* Citizen=Cast<AVoyagerCitizen>(Pair.Key.Get()))
             {
                 if(FVector::Dist(Pair.Value,Citizen->GetActorLocation())>70)++Moving;
                 if(Citizen->IsIndoors())++Indoors;
+                else if(Citizen->PlanetIndex()==1&&Citizen->SiteIndex()==1)
+                {
+                    // Raised sidewalks stand above the 20 cm carriageway and ground clearance.
+                    ++Outdoors;
+                    OnSidewalk+=AVoyagerSettlement::WalkingClearance(State->SystemSeed,1,1,Citizen->GetActorLocation())>25.0;
+                }
                 Roles.Add(Citizen->RoleName());
             }
+        // Residents cross at corners and walk up to doors, but mostly they walk the sidewalks.
+        if(Outdoors>=4&&OnSidewalk*2<Outdoors)
+        {
+            UE_LOG(LogTemp,Error,TEXT("VOYAGER CITY AUDIT SIDEWALK outdoors=%d on_sidewalk=%d"),Outdoors,OnSidewalk);
+            Fail(TEXT("RESIDENTS_OFF_SIDEWALKS"));return;
+        }
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER CITY AUDIT PASS RESIDENTS_ON_SIDEWALKS outdoors=%d on_sidewalk=%d"),Outdoors,OnSidewalk);
         // Observe indoor occupancy throughout the remote visit. A single snapshot
         // can catch all residents commuting across the expanded streets.
         if(Moving<4||Roles.Num()<4||!bCityAuditSawIndoor)

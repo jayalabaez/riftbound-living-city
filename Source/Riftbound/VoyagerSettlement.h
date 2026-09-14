@@ -111,6 +111,21 @@ public:
     static int32 GetStreetLinks(int32 Node, TArray<int32, TInlineAllocator<4>>& Out);
     /** The two street nodes at the ends of the block edge a building's door faces. */
     static bool BuildingFrontageNodes(int32 Building, int32& NodeA, int32& NodeB);
+    /** Pedestrian graph. Every street node has four corner pads; residents walk the raised
+     * sidewalks between pads and cross a street only from pad to pad at a corner. Corner
+     * bit 0 is the +X side of the street node, bit 1 the +Y side. Vehicles and officers
+     * keep the street graph above. */
+    static constexpr int32 SidewalkNodes = StreetNodes * 4;
+    static int32 SidewalkNodeAt(int32 StreetNode, int32 Corner);
+    static bool GetSidewalkNode(int32 System, int32 Planet, int32 Site, int32 Node, FVector& Out);
+    static int32 GetSidewalkLinks(int32 Node, TArray<int32, TInlineAllocator<4>>& Out);
+    /** The corner pads at the ends of the sidewalk a building's door faces. */
+    static bool BuildingSidewalkNodes(int32 Building, int32& NodeA, int32& NodeB);
+    /** The point on that sidewalk's centre line opposite the door. */
+    static bool GetBuildingSidewalkPoint(int32 System, int32 Planet, int32 Site, int32 Building, FVector& Out);
+    /** Height a walker's feet sit above the terrain at a position: the carriageway, a raised
+     * sidewalk or bare ground. */
+    static double WalkingClearance(int32 System, int32 Planet, int32 Site, const FVector& Position);
     static int32 FindBuildingAt(int32 System, int32 Planet, int32 Site, FVector Position);
     int32 ActiveCityCount() const { return Cities.Num(); }
     int32 ActiveBuildingCount() const;
