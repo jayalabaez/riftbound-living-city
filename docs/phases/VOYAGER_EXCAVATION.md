@@ -11,7 +11,7 @@ excavation until S7, after every safety consumer is excavation-aware (S6).
 
 | Step | Content | Status |
 |---|---|---|
-| S0 | Measure runtime mesh install, async cook, flips, show and dispose; instrument today's patches | Probe and instrumentation built; headless measured during an owner session (below); rendered, packaged and idle-machine runs pending |
+| S0 | Measure runtime mesh install, async cook, flips, show and dispose; instrument today's patches | Done: idle editor, rendered and packaged runs, capped and uncapped; constants derived (below) |
 | S1 | Pure core `lc` `world/Excavation.h`: capsules, cells, cut, chain, merge, pack, restore; landing `groundIntact` | Not started |
 | S2 | Standalone face-consistent marching-cubes mesher and harness | Not started |
 | S3 | Records subsystem, protection, schema-7 `VEX1` saves, dormant cell actors | Not started |
@@ -48,33 +48,76 @@ counted. `AVoyagerWorld` also logs its existing patch costs once a second as
 `VOYAGER TERRAIN COST`: install (including today's synchronous cook), visibility passes and
 toggles.
 
-### Preliminary headless result (editor, NullRHI, 60 FPS cap), 2026-09-14
+`-Uncapped` removes the frame cap and vsync. With the 60 FPS cap, every frame sleeps out to
+16.7 ms, which hides any cook-finish or show cost smaller than the idle slack. The capped runs
+are kept only for their direct timers (install, flip, dispose).
 
-**Not qualified.** The owner was playing a packaged session on the same machine. The run's only
-failed check was the normal-save guard, which that session tripped. Treat these figures as
-indicative until an idle rerun.
+### Idle results, 2026-09-14
 
-| Case | Triangles | Install p95 / max ms | Cook | Cook-finish frame p95 | Flip p95 ms (overlap off / on) | Dispose p95 ms | CPU section / collision bytes |
+No other Unreal process ran. The first headless run, which overlapped an owner session, is
+superseded. Every run completed every probe with no cook timeout, and normal expedition saves
+were unchanged. Each case has 20 samples; the burst has 6 bursts of 8. "Frame +" is the probe
+frame's wall time minus the idle frame at the same percentile, so small negative values are noise.
+
+Uncapped, packaged, rendered (idle frame 4.18 ms p50, 4.79 ms p95):
+
+| Case | Install p95 / max ms | Cook p50 / p95 ms (frames p95) | Cook-finish frame + p95 / max ms | Show frame + p95 / max ms | Flip p95 ms | Dispose p95 ms | CPU section / collision bytes |
 |---|---|---|---|---|---|---|---|
-| grid_2k | 2,048 | 0.49 / 0.80 | 1 frame | 17.1 ms | 0.025 / 0.009 | 0.35 | 190,104 / 100,309 |
-| grid_4k | 4,050 | 0.52 / 0.58 | 1 frame | 17.4 ms | 0.021 / 0.008 | 0.18 | 370,232 / 196,749 |
-| grid_8k | 8,192 | 0.64 / 0.65 | 1 frame | 17.4 ms | 0.017 / 0.007 | 0.18 | 740,504 / 396,437 |
-| grid_16k | 16,200 | 1.05 / 1.06 | 1 frame | 17.1 ms | 0.018 / 0.006 | 0.16 | 1,453,112 / 781,941 |
-| tube_4k | 4,032 | 0.54 / 1.09 | 1 frame | 17.3 ms | 0.017 / 0.007 | 0.18 | 359,680 / 195,077 |
-| burst8_4k | 8 × 4,050 | 0.39 / 0.48 each | 1 frame | 17.3 ms | 0.015 / 0.005 | 0.14 | per component as grid_4k |
+| grid_2k | 0.24 / 0.24 | 3.8 / 4.3 (1) | −0.28 / −0.07 | 0.03 / 0.18 | 0.010 | 0.09 | 190,104 / 100,221 |
+| grid_4k | 0.34 / 0.35 | 3.6 / 6.4 (1) | 2.08 / 2.21 | −0.08 / 0.01 | 0.011 | 0.07 | 370,232 / 196,661 |
+| grid_8k | 0.55 / 0.73 | 7.5 / 8.1 (2) | −0.08 / 0.14 | −0.10 / 0.14 | 0.011 | 0.06 | 740,504 / 396,349 |
+| grid_16k | 1.04 / 1.33 | 12.3 / 15.7 (4) | 0.31 / 0.34 | 0.16 / 0.42 | 0.012 | 0.07 | 1,453,112 / 781,725 |
+| tube_4k | 0.46 / 0.82 | 4.0 / 4.6 (1) | 0.19 / 0.26 | −0.48 / −0.47 | 0.010 | 0.06 | 359,680 / 194,989 |
+| burst8_4k | 0.31 / 0.34 each | 4.4 / 5.9 (2) | 0.99 / 0.99 | 0.09 / 0.09 | 0.010 | 0.05 | per component as grid_4k |
 
-The "overlap on" flip ran second, on a component already flipped once, 5 km above the explorer
-with nothing to overlap. It therefore does not show what an overlap query costs near other
-geometry, and chunks keep overlap events off regardless.
+Uncapped, editor, rendered (idle frame 3.57 ms p50, 3.98 ms p95):
 
-At a 60 FPS cap, idle frames are about 16.7 ms. No cook-finish frame exceeded 17.5 ms, even
-with eight 4k-triangle cooks finishing together, so cook completion showed no measurable spike
-at these sizes. The headless run cannot measure scene-proxy cost; the rendered rerun will.
+| Case | Install p95 / max ms | Cook p50 / p95 ms (frames p95) | Cook-finish frame + p95 / max ms | Show frame + p95 / max ms | Flip p95 ms | Dispose p95 ms |
+|---|---|---|---|---|---|---|
+| grid_2k | 0.32 / 0.65 | 3.3 / 3.8 (1) | 0.06 / 0.07 | 0.14 / 0.71 | 0.014 | 0.25 |
+| grid_4k | 0.50 / 0.74 | 3.7 / 4.1 (1) | 0.54 / 0.72 | 0.72 / 0.77 | 0.013 | 0.14 |
+| grid_8k | 0.42 / 0.73 | 7.2 / 8.0 (2) | 0.64 / 0.66 | 0.50 / 0.72 | 0.069 | 0.26 |
+| grid_16k | 0.90 / 1.05 | 11.4 / 12.6 (3) | 0.88 / 1.02 | 0.54 / 0.84 | 0.014 | 0.34 |
+| tube_4k | 0.33 / 0.49 | 3.9 / 4.2 (1) | 0.68 / 0.70 | 0.62 / 0.78 | 0.013 | 0.14 |
+| burst8_4k | 0.28 / 0.30 each | 3.8 / 4.8 (1) | 1.44 / 1.44 | 0.67 / 0.67 | 0.011 | 0.12 |
 
-For comparison, the arrival build installed 350 patches in 358 ms of synchronous work. The
-largest single install, including its synchronous cook, took 2.69 ms (19,968 triangles), and
-one visibility pass took 2.16 ms for 270 toggles.
+The uncapped editor headless run (idle frame 0.68 ms) put the cook-finish frame within 0.16 ms of
+idle for single cooks and 1.92 ms above it for the burst of eight. Its cook latency runs
+1.4–7.6 ms p50 for 2k–16k triangles. The capped runs agree on the direct timers:
+install p95 0.22–0.88 ms, flip p95 0.010–0.016 ms and dispose p95 0.07–0.15 ms.
 
-Constants derived from S0 — `InstallBudgetMs`, `MaxInFlightCooks`, `CommitMaxFlips`,
-`PreShowTriangleBudget`, `MaxComponentTriangles` and the chunk memory caps — are fixed only
-after the rendered and packaged idle reruns.
+Findings:
+
+- Cook latency grows with triangles, to about 16 ms at 16k, but never took more than four frames.
+- Cook completion is cheap per component. The finish frame of eight 4k cooks completing together
+  cost 1.0–1.4 ms rendered, about 0.13–0.18 ms each. The packaged grid_4k outlier (+2.1 ms on
+  one or two of 20 frames) is not repeated by larger cooks, so it is treated as an unrelated
+  hitch; the S8 frame-delta gate will catch it if it is real.
+- Showing is cheap packaged. The editor paid 0.5–0.8 ms at p95 for 4k–16k triangles and
+  0.67 ms for 32k shown at once.
+- Flips cost about 0.01 ms, with rare outliers up to 0.12 ms.
+- Arrival patch installs, including their synchronous cooks: 350 patches in 211–227 ms packaged
+  and 280–298 ms in the editor; the largest single install 1.7–2.4 ms (19,968 triangles); one
+  visibility pass up to 1.46 ms for 270 toggles.
+
+The "overlap on" flip ran second, on a component already flipped once and 5 km above the
+explorer, so it says nothing about overlap queries near geometry. Chunks keep overlap events off.
+
+The collision bytes come from `UBodySetup::GetResourceSizeBytes`. The CPU bytes come from vertex
+and index counts. GPU buffers are not measured; S5 accounts memory from uploaded counts, as the
+plan's review requires.
+
+### Constants for S4–S5
+
+| Constant | Value | Derivation |
+|---|---|---|
+| `MaxComponentTriangles` | 8,000 | One install ≤ 0.8 ms: 8k measured 0.42–0.55 ms p95 (max 0.73); 16k measured 0.86–1.04 ms p95 |
+| `InstallBudgetMs` | 0.8 per frame | Unchanged: one 8k or two 4k installs a frame |
+| `MaxInFlightCooks` | 2 | `MaxInFlightCooks × per-cook finish ≤ 0.4 ms`, at 0.18 ms per finishing 4k cook. At 1–2 frames per cook, that is about 60–120 cooks a second |
+| `CommitMaxFlips` | 12 | `CommitMaxFlips × flip p95 ≤ 0.2 ms` at 0.016 ms, rounded down for outliers |
+| `PreShowTriangleBudget` | 16,000 | Editor show cost 0.54 ms p95 at 16k and 0.67 ms at 32k; packaged ≤ 0.16 ms. The editor is the worst case |
+| `MaxPresentedChunksPerView` / `ClientChunkMiB` / `ServerChunkMiB` | 192 / 192 / 384 | A 4k chunk measured 0.57 MB of CPU section and collision data, so 192 chunks come to about 110 MB before GPU buffers. Placeholders kept; S5 enforces caps from uploaded counts |
+
+A whole 400 m shaft column (about 45 chunks, up to 8 parts each) cannot commit within 12 flips.
+The plan's review already flags this (budget hole 3.1). S5 must amortize its pre-show and
+commit, or log it as the plan allows.

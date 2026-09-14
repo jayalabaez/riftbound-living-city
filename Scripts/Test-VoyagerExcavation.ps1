@@ -3,10 +3,12 @@
    before any excavation budget is fixed. Uses Voyager-Automation-Excavation; normal expedition
    saves are never touched. #>
 [CmdletBinding()]
-param([switch]$Render,[switch]$Packaged,[ValidateRange(150,400)][int]$TimeoutSeconds=300)
+param([switch]$Render,[switch]$Packaged,[switch]$Uncapped,[ValidateRange(150,400)][int]$TimeoutSeconds=300)
 $ErrorActionPreference='Stop'
 $projectRoot=[IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
-$variant=$(if($Packaged){'Packaged'}else{'Editor'})+'Solo'+$(if($Render){'Rendered'}else{'Headless'})
+# The 60 FPS cap sleeps each frame out to 16.7 ms, which hides any cook-finish or show spike
+# shorter than the idle slack. -Uncapped removes the cap and vsync so frame deltas are work.
+$variant=$(if($Packaged){'Packaged'}else{'Editor'})+'Solo'+$(if($Render){'Rendered'}else{'Headless'})+$(if($Uncapped){'Uncapped'}else{''})
 $runId=[DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss')+'-'+[Guid]::NewGuid().ToString('N').Substring(0,8)
 $directory=Join-Path $projectRoot ('Saved\VoyagerExcavationAudit\'+$variant+'-'+$runId)
 [IO.Directory]::CreateDirectory($directory)|Out-Null
@@ -27,7 +29,7 @@ function Save-Hashes {
 }
 $map='/Game/Maps/Forest?game=/Script/Riftbound.VoyagerGameMode'
 $arguments=@(('"'+(Join-Path $projectRoot 'Riftbound.uproject')+'"'),$map,'-game','-nosound','-unattended','-NoSplash','-NoScreenMessages','-NoVoyagerLocalAI',
-    '-VoyagerExcavationAudit','-ExecCmds="t.MaxFPS 60"',('-abslog="'+$logPath+'"'),('-VoyagerExcavationOutput="'+$directory+'"'))
+    '-VoyagerExcavationAudit',$(if($Uncapped){'-ExecCmds="t.MaxFPS 0, r.VSync 0"'}else{'-ExecCmds="t.MaxFPS 60"'}),('-abslog="'+$logPath+'"'),('-VoyagerExcavationOutput="'+$directory+'"'))
 if($Packaged){$arguments=$arguments[1..($arguments.Length-1)]}
 if($Render){$arguments+=@('-windowed','-ResX=1280','-ResY=720')}else{$arguments+='-NullRHI'}
 $before=@(Save-Hashes);$after=@();$process=$null;$failure=$null;$log=''
