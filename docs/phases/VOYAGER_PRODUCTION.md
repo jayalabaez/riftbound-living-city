@@ -332,8 +332,37 @@ Defects found and fixed during qualification and an adversarial review (11 confi
 - **Audits.** The budget check skipped the city's first hit and emission, and the remote-jetpack
   check lost its evidence when the peer left. Both are fixed.
 
-**Open:** all damage records replicate in one actor update. About fifteen buildings at 256
-openings exceed Unreal's 64 KB update cap, and a joining client would receive no destruction
-state (D-047). Remaining limits: queued rebuilds show a piece's previous remainder for a few
+The review also found that all damage records replicated in one actor update, which Unreal
+refuses above 64 KB. `Test-VoyagerDamageReplication.ps1` reproduced it with 40 fully shot
+buildings before a peer joined. Records now replicate in bounded city slices with a compact
+wire format (D-047); see the replication entry below. Remaining limits: queued rebuilds show a piece's previous remainder for a few
 frames under sustained fire; bolts are swept traces, not rigid bodies; the fuel checks measure
 an uncapped headless peer's thrust in world time, because the engine clamps its frames to 0.5 ms.
+
+## Damage replication in bounded slices — 2026-09-14
+
+Found by the D-047 review. Every building-damage record of the active system replicated in one
+actor update, which Unreal 5.8.2 refuses above 64 KB (`net.MaxConstructedPartialBunchSizeBytes`).
+Roughly fifteen buildings shot to their 256-opening limit left a joining client with no
+destruction state at all.
+
+- **The fix.** Records replicate through `AVoyagerDamageShard` actors: five per city, at most
+  twelve buildings each. A commit republishes only its slice. `FVoyagerBuildingDamage`
+  serializes packed counts and raw values (about 2.2 KB for a full record, so about 27 KB for a
+  full slice) and refuses malformed counts. The authority still owns and saves the records.
+- **The audit.** `Scripts/Test-VoyagerDamageReplication.ps1` restores 40 buildings with full
+  records on a listen server before the peer launches. The peer regenerates the records and
+  compares every field, then waits for an opening committed after it joined. An oversized-update
+  ensure fails the run.
+
+Evidence, 2026-09-14, Windows security settings unchanged:
+
+- Before the fix the audit reproduced the failure: `Ensure condition failed:
+  !IsBunchTooLarge(Connection, Bunch)` on the host as the peer joined.
+- After the fix it passed in the editor (9 checks, 55.7 s) and packaged (9 checks, 53.8 s).
+- The destruction audit passed networked in the editor and packaged (64 checks each) and solo
+  (50). The gear audit passed networked in the editor and packaged (31 each). Cooking finished
+  with zero errors and warnings.
+
+Not covered: a star-system change while clients are connected republishes every slice, but no
+audit exercises it.

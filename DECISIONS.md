@@ -1354,12 +1354,23 @@ redundant scene-proxy rebuilds; fuel never corrected, replays discarding fuel, a
 overwriting live jetpack input; the openings-based schema heuristic, which could remove storeys
 from an unmarked D-046/D-047 save; and a budget check that skipped the first hit and emission.
 
-**Still open: replication size.** `AVoyagerDestruction` replicates every damage record of the
-active system in one actor update. About fifteen buildings shot to 256 openings exceed the
-64 KB update cap, and a joining client would then receive no destruction state at all. The
-network audits damage only a few buildings. Fix next: shard records across separately
-replicated actors with a bounded payload each, and add an audit that saturates enough buildings
-before a peer joins.
+**Replication size (found by that review, fixed in the next commit).** `AVoyagerDestruction`
+replicated every damage record of the active system in one actor update. A new
+`Test-VoyagerDamageReplication.ps1` restores 40 buildings with full 256-opening records before
+a peer joins. On that code the host hit `Ensure condition failed: !IsBunchTooLarge` and never
+sent the update.
+
+- *Shards.* The authority now keeps its records and publishes them to `AVoyagerDamageShard`
+  actors: five per city, each holding at most twelve buildings. A commit republishes only its
+  own slice, and a system change republishes every slice.
+- *Wire format.* `FVoyagerBuildingDamage` has a `NetSerialize` that sends packed counts and raw
+  values and refuses malformed counts. A full record is about 2.2 KB, so a full slice is about
+  27 KB, under half the cap.
+- *Clients.* They find damage through registered slices and present when a slice arrives.
+- *Result.* The peer received all 40 records field for field, then an opening committed after
+  it joined.
+
+A system change while clients are connected republishes every slice, but no audit exercises it.
 
 ## D-048 — Volumetric destructible planets — **OPEN, owner decision required** — 2026-09-14
 

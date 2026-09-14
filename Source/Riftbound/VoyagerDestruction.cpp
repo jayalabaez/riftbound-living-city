@@ -285,13 +285,96 @@ void AVoyagerDemolitionCharge::BeginPlay()
 void AVoyagerDemolitionCharge::Arm(AController* Controller){InstigatorController=Controller;}
 void AVoyagerDemolitionCharge::Tick(float D){Super::Tick(D);if(HasAuthority()&&(Fuse-=D)<=0){if(auto System=AVoyagerDestruction::Find(GetWorld()))System->Explode(GetActorLocation(),InstigatorController.Get());Destroy();}}
 
+bool FVoyagerBuildingDamage::NetSerialize(FArchive& Ar,UPackageMap* Map,bool& bOutSuccess)
+{
+    uint32 Values[5]={uint32(System),uint32(Planet),uint32(Site),uint32(Building),uint32(CollapsedFromFloor)};
+    for(uint32& Value:Values)Ar.SerializeIntPacked(Value);
+    Ar<<Integrity;Ar<<BrokenGlassFloors;
+    uint32 Supports=uint32(SupportDamage.Num()),Openings=uint32(Breaches.Num());
+    Ar.SerializeIntPacked(Supports);Ar.SerializeIntPacked(Openings);
+    if(Ar.IsLoading())
+    {
+        if(Ar.IsError()||Supports>uint32(lc::StructureSupportCount)||Openings>uint32(lc::StructureBreachFieldCount)){Ar.SetError();bOutSuccess=false;return false;}
+        System=int32(Values[0]);Planet=int32(Values[1]);Site=int32(Values[2]);Building=int32(Values[3]);CollapsedFromFloor=int32(Values[4]);
+        SupportDamage.SetNumUninitialized(int32(Supports));Breaches.SetNumUninitialized(int32(Openings));
+    }
+    if(Supports>0)Ar.Serialize(SupportDamage.GetData(),int64(Supports)*sizeof(uint16));
+    if(Openings>0)Ar.Serialize(Breaches.GetData(),int64(Openings)*sizeof(uint16));
+    bOutSuccess=!Ar.IsError();
+    return bOutSuccess;
+}
+
+AVoyagerDamageShard::AVoyagerDamageShard()
+{
+    bReplicates=true;bAlwaysRelevant=true;SetReplicateMovement(false);SetNetUpdateFrequency(2);
+    PrimaryActorTick.bCanEverTick=false;
+}
+void AVoyagerDamageShard::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+    Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+    DOREPLIFETIME_CONDITION(AVoyagerDamageShard,Shard,COND_InitialOnly);DOREPLIFETIME(AVoyagerDamageShard,Records);
+}
+void AVoyagerDamageShard::BeginPlay()
+{
+    Super::BeginPlay();
+    if(HasAuthority())return;
+    if(auto* Destruction=AVoyagerDestruction::Find(GetWorld())){Destruction->RegisterShard(this);Destruction->NotifyReplicatedDamage();}
+}
+void AVoyagerDamageShard::OnRep_Records()
+{
+    if(auto* Destruction=AVoyagerDestruction::Find(GetWorld()))Destruction->NotifyReplicatedDamage();
+}
+
 AVoyagerDestruction::AVoyagerDestruction(){bReplicates=true;bAlwaysRelevant=true;SetNetUpdateFrequency(6);PrimaryActorTick.bCanEverTick=true;PrimaryActorTick.TickInterval=.2f;}
 AVoyagerDestruction* AVoyagerDestruction::Find(const UWorld* World){if(World)for(TActorIterator<AVoyagerDestruction> It(World);It;++It)return *It;return nullptr;}
-void AVoyagerDestruction::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const{Super::GetLifetimeReplicatedProps(OutLifetimeProps);DOREPLIFETIME(AVoyagerDestruction,Current);DOREPLIFETIME(AVoyagerDestruction,DamageRevision);}
-void AVoyagerDestruction::OnRep_DamageRevision()
+int32 AVoyagerDestruction::ShardCount(){return Voyager::PlanetCount*AVoyagerSettlement::SitesPerPlanet*ShardsPerCity;}
+int32 AVoyagerDestruction::ShardIndex(int32 Planet,int32 Site,int32 Building)
+{
+    const int32 Buildings=AVoyagerSettlement::BuildingCount();
+    if(Planet<0||Planet>=Voyager::PlanetCount||Site<0||Site>=AVoyagerSettlement::SitesPerPlanet||Building<0||Building>=Buildings)return INDEX_NONE;
+    return (Planet*AVoyagerSettlement::SitesPerPlanet+Site)*ShardsPerCity+Building*ShardsPerCity/Buildings;
+}
+void AVoyagerDestruction::BeginPlay()
+{
+    Super::BeginPlay();
+    // Slices that arrived before this actor register now.
+    if(!HasAuthority())for(TActorIterator<AVoyagerDamageShard> It(GetWorld());It;++It)RegisterShard(*It);
+}
+void AVoyagerDestruction::RegisterShard(AVoyagerDamageShard* Shard)
+{
+    if(!Shard||Shard->Shard<0||Shard->Shard>=ShardCount())return;
+    if(ClientShards.Num()<ShardCount())ClientShards.SetNum(ShardCount());
+    ClientShards[Shard->Shard]=Shard;
+}
+void AVoyagerDestruction::NotifyReplicatedDamage()
 {
     // Present replicated openings in the frame they arrive rather than a quarter second later.
+    ++ClientRevision;
     for(TActorIterator<AVoyagerSettlement> It(GetWorld());It;++It)It->ApplyDestruction();
+}
+void AVoyagerDestruction::PublishShard(int32 Index)
+{
+    if(!HasAuthority()||Index<0||Index>=ShardCount())return;
+    TArray<FVoyagerBuildingDamage> Slice;
+    for(const auto& Entry:Current)if(ShardIndex(Entry.Planet,Entry.Site,Entry.Building)==Index)Slice.Add(Entry);
+    // Building order keeps unchanged records in place, so only a changed record is resent.
+    Slice.StableSort([](const FVoyagerBuildingDamage& A,const FVoyagerBuildingDamage& B){return A.Building<B.Building;});
+    if(Shards.Num()<ShardCount())Shards.SetNum(ShardCount());
+    AVoyagerDamageShard* Shard=Shards[Index];
+    if(!IsValid(Shard))
+    {
+        if(Slice.IsEmpty())return;
+        FActorSpawnParameters Parameters;Parameters.Owner=this;Parameters.bDeferConstruction=true;
+        Shard=GetWorld()->SpawnActor<AVoyagerDamageShard>(AVoyagerDamageShard::StaticClass(),FTransform::Identity,Parameters);
+        if(!Shard)return;
+        Shard->Shard=Index;Shard->FinishSpawning(FTransform::Identity);Shards[Index]=Shard;
+    }
+    Shard->Records=MoveTemp(Slice);Shard->ForceNetUpdate();
+}
+void AVoyagerDestruction::PublishAllShards()
+{
+    if(!HasAuthority())return;
+    for(int32 Index=0;Index<ShardCount();++Index)PublishShard(Index);
 }
 void AVoyagerDestruction::Tick(float D)
 {
@@ -301,12 +384,18 @@ void AVoyagerDestruction::Tick(float D)
         Archived.RemoveAll([this](const auto& Entry){return Entry.System==ActiveSystem;});Archived.Append(Current);Current.Reset();ActiveSystem=State->SystemSeed;
         for(const auto& Entry:Archived)if(Entry.System==ActiveSystem)Current.Add(Entry);
         Archived.RemoveAll([this](const auto& Entry){return Entry.System==ActiveSystem;});
-        ++DamageRevision;ForceNetUpdate();
+        ++DamageRevision;PublishAllShards();
     }
     Debris.RemoveAll([](const auto& Piece){return !IsValid(Piece);});
 }
 const FVoyagerBuildingDamage* AVoyagerDestruction::FindDamage(int32 S,int32 P,int32 C,int32 B) const
-{for(const auto& Entry:Current)if(Entry.Matches(S,P,C,B))return &Entry;return nullptr;}
+{
+    if(HasAuthority()){for(const auto& Entry:Current)if(Entry.Matches(S,P,C,B))return &Entry;return nullptr;}
+    const int32 Index=ShardIndex(P,C,B);
+    if(const AVoyagerDamageShard* Shard=ClientShards.IsValidIndex(Index)?ClientShards[Index].Get():nullptr)
+        for(const auto& Entry:Shard->Records)if(Entry.Matches(S,P,C,B))return &Entry;
+    return nullptr;
+}
 int32 AVoyagerDestruction::SurvivingFloors(const FVoyagerBuildingDamage* Damage,int32 Floors)
 {return Damage?lc::StandingFloors(Damage->CollapsedFromFloor,Floors):Floors;}
 int32 AVoyagerDestruction::DebrisCount() const {int32 Count=0;for(const auto& Piece:Debris)if(IsValid(Piece))++Count;return Count;}
@@ -374,7 +463,7 @@ bool AVoyagerDestruction::CommitDamage(int32 S,int32 P,int32 C,int32 B,const FVo
         FVoyagerBuildingDamage New;New.System=S;New.Planet=P;New.Site=C;New.Building=B;Entry=&Current.Add_GetRef(New);
     }
     WriteStructure(Structure,*Entry);
-    const int32 After=lc::StandingFloors(Structure,Info.FloorCount);++DamageRevision;ForceNetUpdate();
+    const int32 After=lc::StandingFloors(Structure,Info.FloorCount);++DamageRevision;PublishShard(ShardIndex(P,C,B));
     // Present first: fallen storeys and opened cells lose their collision before any body
     // spawns where they stood.
     FVoyagerChunkRequest Request;Request.CityKey=P*AVoyagerSettlement::SitesPerPlanet+C;Request.Building=B;Request.Budget=ChunkBudget;
