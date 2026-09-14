@@ -39,6 +39,14 @@ namespace
     constexpr int32 MaxResources = 80;
     constexpr uint64 CoordinateMask = (1ull << 18) - 1;
 
+    /** Measured patch install and visibility costs (D-048 A1, S0), reported once a second. */
+    struct FTerrainCostWindow
+    {
+        int32 Installs = 0, MaxTriangles = 0, Toggles = 0, VisibilityPasses = 0;
+        double InstallMs = 0, MaxInstallMs = 0, VisibilityMs = 0, MaxVisibilityMs = 0, Started = 0;
+    };
+    FTerrainCostWindow TerrainCosts;
+
     uint64 PatchKey(int32 Planet, int32 Face, int32 Level, int32 X, int32 Y)
     {
         return uint64(Y) | (uint64(X) << 18) | (uint64(Level) << 36) |
@@ -299,6 +307,16 @@ void AVoyagerWorld::Tick(float DeltaSeconds)
     StreamPatches();
     DetailCountdown -= DeltaSeconds;
     if (DetailCountdown <= 0.f) { StreamDetails(); DetailCountdown = .16f; }
+    const double Now = FPlatformTime::Seconds();
+    if (Now - TerrainCosts.Started >= 1.0)
+    {
+        if (TerrainCosts.Installs > 0 || TerrainCosts.Toggles > 0)
+            UE_LOG(LogTemp, Display, TEXT("VOYAGER TERRAIN COST installs=%d install_ms_total=%.3f install_ms_max=%.3f max_tris=%d visibility_passes=%d visibility_ms_total=%.3f visibility_ms_max=%.3f toggles=%d resident=%d"),
+                TerrainCosts.Installs, TerrainCosts.InstallMs, TerrainCosts.MaxInstallMs, TerrainCosts.MaxTriangles, TerrainCosts.VisibilityPasses,
+                TerrainCosts.VisibilityMs, TerrainCosts.MaxVisibilityMs, TerrainCosts.Toggles, Chunks.Num());
+        TerrainCosts = FTerrainCostWindow();
+        TerrainCosts.Started = Now;
+    }
 }
 void AVoyagerWorld::GatherViews()
 {
@@ -457,7 +475,12 @@ void AVoyagerWorld::InstallPatch(FVoyagerPatchMesh&& Mesh)
     Terrain->RegisterComponent();
     TArray<FLinearColor> Colors;
     TArray<FProcMeshTangent> Tangents;
+    // Includes today's synchronous collision cook for level 12 and finer.
+    const double Started = FPlatformTime::Seconds();
     Terrain->CreateMeshSection_LinearColor(0, Mesh.Vertices, Mesh.Indices, Mesh.Normals, Mesh.UVs, Colors, Tangents, Mesh.bCollision);
+    const double Ms = (FPlatformTime::Seconds() - Started) * 1000.0;
+    ++TerrainCosts.Installs; TerrainCosts.InstallMs += Ms; TerrainCosts.MaxInstallMs = FMath::Max(TerrainCosts.MaxInstallMs, Ms);
+    TerrainCosts.MaxTriangles = FMath::Max(TerrainCosts.MaxTriangles, Mesh.Indices.Num() / 3);
 }
 void AVoyagerWorld::RemovePatch(uint64 K)
 {
@@ -500,6 +523,7 @@ void AVoyagerWorld::ShowBranch(uint64 K, bool bParentVisible)
     const bool bShow = bParentVisible && !bChildrenReady;
     if (bShow != Chunk->bVisible)
     {
+        ++TerrainCosts.Toggles;
         Chunk->bVisible = bShow;
         Chunk->Terrain->SetVisibility(bShow);
         Chunk->Terrain->SetCollisionEnabled(bShow && Chunk->bCollision ? ECollisionEnabled::QueryAndPhysics : ECollisionEnabled::NoCollision);
@@ -509,8 +533,12 @@ void AVoyagerWorld::ShowBranch(uint64 K, bool bParentVisible)
 }
 void AVoyagerWorld::UpdatePatchVisibility()
 {
+    // Showing a collision patch creates its trimesh body here, synchronously.
+    const double Started = FPlatformTime::Seconds();
     for (int32 P = 0; P < Voyager::PlanetCount; ++P)
         for (int32 F = 0; F < 6; ++F) ShowBranch(PatchKey(P, F, 0, 0, 0), true);
+    const double Ms = (FPlatformTime::Seconds() - Started) * 1000.0;
+    ++TerrainCosts.VisibilityPasses; TerrainCosts.VisibilityMs += Ms; TerrainCosts.MaxVisibilityMs = FMath::Max(TerrainCosts.MaxVisibilityMs, Ms);
 }
 
 void AVoyagerWorld::BuildLighting()

@@ -1372,7 +1372,7 @@ sent the update.
 
 A system change while clients are connected republishes every slice, but no audit exercises it.
 
-## D-048 — Volumetric destructible planets — **OPEN, owner decision required** — 2026-09-14
+## D-048 — Volumetric destructible planets — **A chosen by the owner; A1 in progress** — 2026-09-14
 
 The owner asked for planets that can be tunnelled to the core and destroyed. Voyager terrain
 is an analytic, single-valued radial heightfield (`VoyagerData.h`). It is meshed as a
@@ -1391,4 +1391,42 @@ detail. Nothing has been built.
 | **C** | **Planet-destruction event.** A late-game weapon triggers an authoritative staged state: crust fracture, a bounded shell of large Chaos chunks, atmosphere loss, then a saved debris field. No digging. | 1 milestone, independent of A and B. A spectacle and a persistent state change, not voxel physics. |
 
 **Recommendation: A, then C;** extend A toward B only once A holds its budget with four
-players. Awaiting the owner's choice.
+players.
+
+**Owner decision (2026-09-14): A.** The implementation plan is
+[VOYAGER_EXCAVATION_A1_PLAN.md](docs/design/VOYAGER_EXCAVATION_A1_PLAN.md). It came from a
+mapped codebase, three competing designs, three judges and a completeness review; the review's
+defects are appended and are fixed in the step each names.
+
+Two corrections to option A as written above:
+
+- *The core cannot hold "a pure, integer density function".* `TerrainHeight` is double
+  `FMath::PerlinNoise3D`, and the core bans floats and `FMath`. The core therefore owns the
+  excavation records, their rules and integer point queries on subtractive capsules. It never
+  evaluates the surface; the host passes quantized surface radii in.
+- *Meshing is face-consistent marching cubes, not surface nets.* It samples the heightfield's
+  own lattice, so voxel walls meet the terrain patches exactly.
+
+A1 ("first crater, first tunnel") has nine steps, S0–S8:
+
+- S0 measures component costs before any budget is fixed.
+- S1 is the pure core.
+- S2 is a standalone mesher.
+- S3 covers records, saves and replication.
+- S4 adds forced patches with asynchronous cooking.
+- S5 is the voxel presenter with wall seals.
+- S6 makes safety and ground consumers excavation-aware.
+- S7 adds the triggers.
+- S8 qualifies the milestone.
+
+Its recommended defaults ship unless the owner overrides them:
+
+- Settlement ground, the north-pole clearing and Asterion Prime are protected; tunnels may run
+  beneath settlement slabs.
+- The depth limit is 400 m below local ground.
+- Tunnels are an escape from pursuit.
+- Ships do not land over excavations.
+- There is no mining yield yet.
+
+Progress is tracked in [VOYAGER_EXCAVATION.md](docs/phases/VOYAGER_EXCAVATION.md).
+D-049 records the qualified result.
