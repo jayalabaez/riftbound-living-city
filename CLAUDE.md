@@ -296,8 +296,10 @@ Living City mode remains available; it does not run behind Voyager.
   and replaces the police car with an original hover sedan. Legacy sentences are ignored and
   cleared on save. This overrides every earlier Voyager custody requirement.
 - Existing authoritative Voyager actors own police pursuit and animal combat. Building
-  damage now calls the pure bounded `LivingCitySim` regional support rule; actors present
-  and archive its results. Chaos animates temporary debris and never decides saved damage.
+  damage now calls the pure bounded `LivingCitySim` breach and regional support rule: shots
+  open local openings, and storeys fail from lost wall area or blast load (D-046). Actors
+  present and archive its results. Chaos animates chunks and falling storey sections and
+  never decides saved damage.
   This is a coarse storey/support abstraction, not a beam-load engineering solver. Geometry
   Collection fracture, civilian traffic, voxel terrain damage and economic disasters remain open.
 - Anomaly and distant orbital cloud materials are original procedural implementations.

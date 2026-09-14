@@ -218,3 +218,54 @@ Structural loss does not yet relocate businesses, rehouse citizens or simulate r
 hazards; debris remains presentation-only. Those consequences need a separate core slice.
 This is still a prototype: four-player stress qualification, mid-range hardware validation,
 long-session streaming budgets and the reference planet's broader art/simulation work remain.
+
+## Local openings and falling storeys — 2026-09-14
+
+The owner reported that shooting a building removes a whole floor. The cause was integrity
+and per-storey support damage from sidearm shots, plus one glass flag per storey (D-046).
+
+- **Shots break where they land.** Each hit opens or widens a breach, a sphere saved in the
+  building frame. The sidearm opens 46 cm; repeated hits add 14 cm, up to 260 cm. Glass hits
+  clear one pane, and a second hit in the same pane is rejected. Shots never lower integrity
+  or load supports.
+- **Only touched pieces split.** Walls, glass, frames, trim and slabs split into 18–60 cm
+  cells. Cells inside the breach, with a ragged rim, and remnants cut off from the piece's
+  edges are removed. The remainder merges into reused instances with the source's material,
+  collision and tags, so hits on the rim still resolve to the building.
+- **Chunks fall.** Newly removed cells become Chaos bodies with the piece's size, room material
+  and tint: up to 8 per shot, 6 per pane, 18 per blast. Concrete chunks are at least 8 kg and
+  glass shards are single panes.
+- **Storeys fail physically.** A support region fails from blast load or from 45% open wall.
+  Two failed regions bring down that storey and those above. Blast load falls off with the
+  square of distance over half the damage radius. Fallen storeys spawn wall panels and slab
+  sections at their real positions (at most 72 bodies) after their collision is removed.
+- **Saves.** Schema 6 adds breach fields. Older records keep exactly the storeys their
+  integrity had removed, and malformed breach arrays are rejected.
+
+Evidence, all on 2026-09-14 with Windows security settings unchanged:
+
+- Pure quick CI gate green in 39.9 s: purity clean, 224/224 tests (8 new structure tests,
+  including allocation-free breaches and blasts), cross-process determinism and 40-checkpoint
+  replay with no divergence.
+- Rewritten `Test-VoyagerDestruction.ps1`: 45 host checks passed headless (48.6 s), rendered
+  (53 checks, 49.7 s) and on the final package (48 checks, 50.0 s). Network: 45 host plus
+  12 peer checks (62 checks, 58.9 s) with 326 recycled poses observed. Normal expedition
+  saves were unchanged in every run.
+- The first shot opened a local hole, cleared that collision, kept the rim resolvable and left
+  all six storeys standing. Sixteen further hits widened the same hole to its limit. Opening
+  one face of storey 5 of 6 in 16 breaches brought down exactly storeys 5–6 as 42 sections,
+  and a ground-level blast then brought down the rest as 48.
+- Packaged costs on the RX 7900 XT: presenting a hit 1.2–1.9 ms and emitting its chunks
+  0.1–1.0 ms; a collapse 3.1–4.3 ms plus 1.4–1.5 ms. The collapse frame uses the spike
+  headroom in CLAUDE.md §4. The four-scene benchmark was not rerun; undamaged cities build
+  no fragment components.
+- Headless city walkthrough on seed 42 passed in 123.4 s. Editor and game targets compiled
+  without warnings, and cooking finished with zero errors and warnings (190.8 s including
+  the game build).
+- Inspected captures show a ragged opening with falling chunks, sections pancaked on the
+  surviving roof and a rubble pile. A pane broken at 52 m is not distinguishable in a capture.
+
+Smart App Control twice refused unchanged or rebuilt editor DLLs during this work
+(`GetLastError=4551`, D-014); relinking produced permitted binaries. Remaining limits:
+openings are measured on the perimeter rectangle, with no interior load path; fallen
+sections are bounded boxes that expire; residents' routes do not avoid holes.

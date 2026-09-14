@@ -1186,3 +1186,56 @@ on sidewalks; the first rendered run measured 29 of 35.
 **Tradeoffs.** Nothing yields at crossings, and there are still no vehicles to yield to.
 Height steps at the kerb rather than easing up it. Residents on the outer ring can walk the
 outside sidewalk of the city's edge streets, which exist but face open ground.
+
+## D-046 — Shots open local breaches; fallen storeys come down as physical sections — 2026-09-14
+
+**Problem.** The owner reported that shooting a building makes a whole floor disappear.
+Two rules did it. Every structural hit, an 80-point sidearm shot included, lowered aggregate
+integrity, and at 650 of 1,200 the top third of the building vanished: eight shots. Each
+shot also loaded one of a storey's four support regions by 80, so three shots failed a
+region and six across two regions deleted that storey and everything above. A window hit
+set a per-storey flag that removed every pane on that level. Nothing broke where the shot
+landed, because each facade band is one instance up to 34 m long. Fallen storeys vanished
+rather than falling. D-034 had named whole-storey removal as the price of that model.
+
+**Choice.**
+
+- *Pure rule* (`BuildingStructure.h`). Up to 96 breaches per building, each a sphere in
+  integer centimetres in the building frame, stored as four u16 save fields. A hit inside
+  an opening widens it by 14 cm, up to 260 cm. Glass breaches clear glazing only. A support
+  region now fails from support load *or* when 45% of its two wall halves is open, sampled
+  every 50 cm on the wall centre planes. Opening one whole face of a storey takes both of
+  its regions there to about half. Collapse stays monotonic, and openings wholly inside
+  fallen storeys release their slots. A blast opens the nearest surviving surface and loads
+  every region of that storey with quadratic falloff over half its 22 m damage radius.
+  A charge attached to a wall demolishes; one set off across the street scars. Both
+  operations are allocation-free.
+- *Integrity* is now a load record. It no longer removes storeys. Save schema 6 stores
+  breaches; loading an older record folds its integrity ceiling into `CollapsedFromFloor`
+  once, so existing ruins neither repair nor fall further.
+- *Presentation.* The settlement subdivides only pieces a breach touches. Walls, glass,
+  frames, trim and slabs can break; stairs, foundations, railings and doors cannot. Cells of
+  18–60 cm cover the two long axes. Cells inside the sphere go, with a deterministic ragged
+  rim, and so do remnants no longer connected to the piece's edges. The rest merges into
+  boxes in a per-building fragment component that copies the source's material, collision
+  and tags. Slots are reused so instance indices stay stable. Newly removed cells become
+  Chaos chunks with the source piece's size, room material and tint. Concrete chunks are at
+  least 8 kg; glass shards are single panes. Fallen storeys spawn non-overlapping wall panels
+  and slab sections at their real positions within a 72-body budget. They spawn after their
+  collision is removed, so they pancake onto what stands and spill. Clients present on the
+  replicated revision in the same frame and never simulate. Tuning lives in `destruction.json`.
+
+**Tradeoffs.** Wall loss is measured on the perimeter rectangle. Windows and doorways count
+as wall, and there are no interior walls or columns. This is not a load-path solver.
+Island detection is per piece, so a remnant touching a neighbouring piece counts as held.
+Fallen sections are bounded boxes, not the storey's real trim or furniture, and like chunks
+they expire after at most 45 s. Rubble is not a lasting hazard, and only the server
+collides with it. Slabs break, so a hole can drop a player one storey; residents' scripted
+routes do not avoid holes. One contact charge can now bring down a whole building where it
+previously removed a third. Presenting a hit costs 1.2–1.9 ms of game thread and emitting its
+chunks 0.1–1.4 ms. A collapse costs 3.0–4.3 ms plus 1.4–2.3 ms, which uses the frame's
+spike headroom (packaged and editor, RX 7900 XT).
+
+**Fallback.** `LocalOpeningSaveVersion` gates the fold, so reverting the presenter leaves
+saves loadable. Empty breach arrays reproduce support-only behaviour, and the cuboid
+emitter remains for impacts on geometry that is not built on this machine.

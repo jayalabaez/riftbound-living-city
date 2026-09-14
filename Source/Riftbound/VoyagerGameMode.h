@@ -59,7 +59,8 @@ class RIFTBOUND_API UVoyagerSave : public USaveGame
 {
     GENERATED_BODY()
 public:
-    UPROPERTY() int32 Version=5;
+    // 6: building damage stores local breaches; integrity no longer removes whole storeys.
+    UPROPERTY() int32 Version=6;
     UPROPERTY() TArray<int32> Items=VoyagerItems::StartingInventory();
     UPROPERTY() TArray<FVoyagerBuildingDamage> BuildingDamage;
     UPROPERTY() float JailSeconds=0;

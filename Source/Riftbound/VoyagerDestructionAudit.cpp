@@ -35,8 +35,8 @@ struct FRun
     FVoyagerBuildingInfo Building,Other,SupportBuilding;
     FHitResult GlassHit,WallHit;
     double Started=0,StageStarted=0,NextPoll=0;
-    int32 Stage=0,Checks=0,Before=0,OtherBefore=0,AfterGlass=0,AfterPartial=0,AfterFull=0,System=1;
-    int32 SupportBefore=0,SupportPartial=0,RecycledPoseChecks=0;
+    int32 Stage=0,Checks=0,Before=0,OtherBefore=0,AfterGlass=0,AfterOpening=0,AfterPartial=0,AfterFull=0,System=1;
+    int32 SupportBefore=0,SupportPartial=0,RecycledPoseChecks=0,CollapseFloor=0;
     bool Finished=false;
 };
 TUniquePtr<FRun> Run;
@@ -49,27 +49,41 @@ void Capture(const TCHAR* Name)
     FString Folder;if(!FParse::Value(FCommandLine::Get(),TEXT("VoyagerDestructionOutput="),Folder))Folder=FPaths::ProjectSavedDir()/TEXT("VoyagerDestructionAudit");
     IFileManager::Get().MakeDirectory(*Folder,true);FScreenshotRequest::RequestScreenshot(Folder/(FString(Name)+TEXT(".png")),true,false);
 }
-bool TraceWall(UWorld* World,const FVoyagerBuildingInfo& B,double Height,FHitResult& Hit)
+/** Where on the -X facade a trace lands: a fraction of the depth, snapped to the nearest real
+ * window inside the glazed band, plus an unsnapped offset. The -X facade faces the capture
+ * camera, so every opening the audit makes is in its screenshots. */
+double FacadeAlong(const FVoyagerBuildingInfo& B,double Height,double Fraction=.17,double OffsetCm=0)
 {
     // Inside the glazed band, aim at the nearest real window: facades have solid piers
     // between openings, and a pier is not the window this trace is meant to find.
-    double Along=B.Depth*.17;
+    double Along=B.Depth*Fraction;
     const double InStorey=FMath::Fmod(Height,B.FloorHeight);
     if(InStorey>122&&InStorey<308)
     {
         const bool bShopFloor=Height<B.FloorHeight&&B.Facade==int32(VoyagerCityPlan::EFacade::Shopfront);
         Along=VoyagerCityPlan::NearestWindowCentreCm(VoyagerCityPlan::EFacade(B.Facade),B.Depth,Along,bShopFloor);
     }
-    const FVector At=B.Floor+B.Right*Along+B.Up*Height;
+    return Along+OffsetCm;
+}
+bool TraceWall(UWorld* World,const FVoyagerBuildingInfo& B,double Height,FHitResult& Hit,double Fraction=.17,double OffsetCm=0)
+{
+    const FVector At=B.Floor+B.Right*FacadeAlong(B,Height,Fraction,OffsetCm)+B.Up*Height;
     FCollisionQueryParams Query(SCENE_QUERY_STAT(VoyagerDestructionTrace),false);
     // Query actual building collision. Dynamic fragments and pedestrians must
     // not conceal whether the original wall still exists.
     for(TActorIterator<AActor> It(World);It;++It)if(!Cast<AVoyagerSettlement>(*It))Query.AddIgnoredActor(*It);
-    return World->LineTraceSingleByChannel(Hit,At+B.Forward*(B.Width*.5+500),At+B.Forward*(B.Width*.5-110),ECC_Visibility,Query);
+    return World->LineTraceSingleByChannel(Hit,At-B.Forward*(B.Width*.5+500),At-B.Forward*(B.Width*.5-110),ECC_Visibility,Query);
 }
 bool Resolved(const FHitResult& Hit,int32 Building)
 {
     int32 S=0,P=0,C=0,B=0;return Run->City.IsValid()&&Run->City->ResolveBuildingHit(Hit,S,P,C,B)&&S==Run->System&&P==0&&C==0&&B==Building;
+}
+int32 BreachCount(const FVoyagerBuildingDamage* Entry){return Entry?Entry->Breaches.Num()/4:0;}
+void LogCost(const TCHAR* Event,const AVoyagerDestruction* Damage,const AVoyagerSettlement* City,double MaxPresentMs=-1)
+{
+    UE_LOG(LogTemp,Display,TEXT("VOYAGER DESTRUCTION AUDIT COST event=%s present_ms=%.3f max_present_ms=%.3f emit_ms=%.3f chunks=%d collapse_bodies=%d fragments=%d visible_pieces=%d"),
+        Event,Damage->LastPresentMilliseconds(),MaxPresentMs<0?Damage->LastPresentMilliseconds():MaxPresentMs,Damage->LastEmitMilliseconds(),
+        Damage->LastFragmentChunks(),Damage->LastCollapseBodies(),City->FragmentCount(0,0,0),City->VisiblePieceCount(0,0,0));
 }
 bool CheckDebrisMaterials(UWorld* World,bool NeedConcrete)
 {
@@ -134,6 +148,11 @@ void PlaceCamera(AVoyagerCharacter* Pawn)
     Pawn->GetCharacterMovement()->SetMovementMode(MOVE_Falling);
     Pawn->GetController()->SetControlRotation((B.Floor+B.Up*(B.Height*.43)-Pawn->GetPawnViewLocation()).Rotation());
 }
+/** A charge just outside one front corner of a storey of the support building. */
+FVector CornerCharge(const FVoyagerBuildingInfo& B,int32 Side,double Height)
+{
+    return B.Floor+B.Forward*(Side*(B.Width*.5+50))-B.Right*(B.Depth*.5+50)+B.Up*Height;
+}
 void Tick(UWorld* World,ELevelTick Type,float Delta)
 {
     if(!FParse::Param(FCommandLine::Get(),TEXT("VoyagerDestructionAudit"))||!World||!World->IsGameWorld())return;
@@ -143,28 +162,33 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
     if(!Run){Run=MakeUnique<FRun>();Run->World=World;Run->Started=Run->StageStarted=FPlatformTime::Seconds();Run->System=State->SystemSeed;}
     if(Run->Finished||Run->World.Get()!=World)return;
     const double Now=FPlatformTime::Seconds(),Elapsed=Now-Run->StageStarted;
-    if(Now-Run->Started>120){Fail(TEXT("TIMEOUT"));return;}
+    if(Now-Run->Started>150){Fail(TEXT("TIMEOUT"));return;}
     if(World->GetNetMode()==NM_Client&&!ObserveReplicatedRecycling(World))
     {Fail(TEXT("REMOTE_RECYCLED_FRAGMENT_DID_NOT_SNAP"));return;}
     if(Now<Run->NextPoll)return;Run->NextPoll=Now+.4;
     if(!Run->City.IsValid())for(TActorIterator<AVoyagerSettlement> It(World);It;++It)if(It->VisiblePieceCount(0,0,0)>0){Run->City=*It;break;}
     auto City=Run->City.Get();if(!City)return;
     const FVoyagerBuildingDamage* Entry=Damage->FindDamage(Run->System,0,0,0);
+    const auto& B=Run->Building;
     if(World->GetNetMode()==NM_Client)
     {
         if(Run->Stage==0)
         {
             if(Entry)return;
+            if(!AVoyagerSettlement::GetBuildingInfo(Run->System,0,0,0,Run->Building)||!AVoyagerSettlement::GetBuildingInfo(Run->System,0,0,10,Run->SupportBuilding))
+            {Fail(TEXT("REMOTE_BUILDING_INFO"));return;}
             Run->Before=City->VisiblePieceCount(0,0,0);Run->OtherBefore=City->VisiblePieceCount(0,0,1);
             Run->SupportBefore=City->VisiblePieceCount(0,0,10);
             if(Run->Before<=0||Run->OtherBefore<=0)return;
             Pass(TEXT("REMOTE_INTACT_BUILDING"));Next(Now,1);
         }
-        else if(Run->Stage==1&&Entry&&(Entry->BrokenGlassFloors&1u)&&City->VisiblePieceCount(0,0,0)<Run->Before)
-        {Pass(TEXT("REMOTE_BROKEN_GLASS"));Next(Now,2);}
-        else if(Run->Stage==2&&Entry&&Entry->Integrity<=650&&Entry->Integrity>0)
-        {Run->AfterPartial=City->VisiblePieceCount(0,0,0);Pass(TEXT("REMOTE_PARTIAL_COLLAPSE"));Next(Now,3);}
-        else if(Run->Stage==3&&Entry&&Entry->Integrity==0&&City->VisiblePieceCount(0,0,0)<Run->AfterPartial)
+        else if(Run->Stage==1&&BreachCount(Entry)>=1&&Entry->BrokenGlassFloors==0&&City->FragmentCount(0,0,0)>0&&City->VisiblePieceCount(0,0,0)<Run->Before)
+        {Pass(TEXT("REMOTE_LOCAL_GLASS_BREAK"));Next(Now,2);}
+        else if(Run->Stage==2&&BreachCount(Entry)>=2&&AVoyagerDestruction::SurvivingFloors(Entry,B.FloorCount)==B.FloorCount&&City->FragmentCount(0,0,0)>0)
+        {Run->AfterOpening=City->VisiblePieceCount(0,0,0);Pass(TEXT("REMOTE_SHOT_OPENING_KEEPS_FLOORS"));Next(Now,3);}
+        else if(Run->Stage==3&&Entry&&AVoyagerDestruction::SurvivingFloors(Entry,B.FloorCount)<B.FloorCount&&City->VisiblePieceCount(0,0,0)<Run->AfterOpening)
+        {Run->AfterPartial=City->VisiblePieceCount(0,0,0);Pass(TEXT("REMOTE_WALL_LOSS_COLLAPSE"));Next(Now,4);}
+        else if(Run->Stage==4&&Entry&&Entry->Integrity==450&&AVoyagerDestruction::SurvivingFloors(Entry,B.FloorCount)==0&&City->VisiblePieceCount(0,0,0)<=Run->AfterPartial)
         {
             if(City->VisiblePieceCount(0,0,1)!=Run->OtherBefore){Fail(TEXT("REMOTE_UNRELATED_BUILDING"));return;}
             if(Damage->DamageBuilding(Run->System,0,0,1,200,Pawn->GetActorLocation(),PC)||Damage->FindDamage(Run->System,0,0,1))
@@ -178,35 +202,34 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
             if(Fragments<1){Fail(TEXT("REMOTE_DEBRIS_MISSING"));return;}
             Pass(TEXT("REMOTE_FULL_COLLAPSE"));Pass(TEXT("REMOTE_DESTRUCTION_AUTHORITY_GUARD"));Pass(TEXT("REMOTE_DEBRIS_PRESENT"));
             Pass(TEXT("REMOTE_DEBRIS_IS_PRESENTATION_ONLY"));
-            Next(Now,4);
-        }
-        else if(Run->Stage==4)
-        {
-            const auto* Local=Damage->FindDamage(Run->System,0,0,10);
-            if(!Local||Local->Integrity!=840||Local->CollapsedFromFloor!=1||Run->RecycledPoseChecks<12)return;
-            if(!AVoyagerSettlement::GetBuildingInfo(Run->System,0,0,10,Run->SupportBuilding))
-            {Fail(TEXT("REMOTE_SUPPORT_BUILDING_INFO"));return;}
-            if(Local->SupportDamage.Num()!=72||Local->SupportDamage[4]!=18000||Local->SupportDamage[5]!=18000||Local->BrokenGlassFloors!=1u)
-            {Fail(TEXT("REMOTE_SUPPORT_DELTA_CONTENTS"));return;}
-            Run->SupportPartial=City->VisiblePieceCount(0,0,10);FHitResult Hit;
-            if(Run->SupportPartial>=Run->SupportBefore||TraceWall(World,Run->SupportBuilding,Run->SupportBuilding.FloorHeight+60,Hit))return;
-            Pass(TEXT("REMOTE_RECYCLED_FRAGMENTS_SNAP_TO_REPLICATED_POSES"));
-            Pass(TEXT("REMOTE_SUPPORT_DELTAS_AND_PARTIAL_COLLAPSE"));Next(Now,5);
+            Next(Now,5);
         }
         else if(Run->Stage==5)
         {
-            const auto* Local=Damage->FindDamage(Run->System,0,0,10);
-            if(!Local||Local->Integrity!=480||Local->CollapsedFromFloor!=0)return;
-            if(Local->SupportDamage.Num()!=72||Local->SupportDamage[0]!=18000||Local->SupportDamage[1]!=18000)
+            const auto* Local=Damage->FindDamage(Run->System,0,0,10);const auto& S=Run->SupportBuilding;
+            if(!Local||Local->Integrity!=600||Local->CollapsedFromFloor!=1||Run->RecycledPoseChecks<12)return;
+            if(Local->SupportDamage.Num()!=72||Local->SupportDamage[4]<18000||Local->SupportDamage[5]<18000||BreachCount(Local)!=3)
+            {Fail(TEXT("REMOTE_SUPPORT_DELTA_CONTENTS"));return;}
+            Run->SupportPartial=City->VisiblePieceCount(0,0,10);FHitResult Hit;
+            if(Run->SupportPartial>=Run->SupportBefore||TraceWall(World,S,S.FloorHeight+60,Hit))return;
+            Pass(TEXT("REMOTE_RECYCLED_FRAGMENTS_SNAP_TO_REPLICATED_POSES"));
+            Pass(TEXT("REMOTE_SUPPORT_DELTAS_AND_PARTIAL_COLLAPSE"));Next(Now,6);
+        }
+        else if(Run->Stage==6)
+        {
+            const auto* Local=Damage->FindDamage(Run->System,0,0,10);const auto& S=Run->SupportBuilding;
+            if(!Local||Local->Integrity!=100||Local->CollapsedFromFloor!=0)return;
+            if(Local->SupportDamage.Num()!=72||Local->SupportDamage[0]<18000||Local->SupportDamage[1]<18000)
             {Fail(TEXT("REMOTE_GROUND_SUPPORT_DELTAS"));return;}
-            FHitResult Hit;if(City->VisiblePieceCount(0,0,10)>=Run->SupportPartial||TraceWall(World,Run->SupportBuilding,60,Hit))return;
-            if(Damage->DamageBuilding(Run->System,0,0,10,100,Run->SupportBuilding.Floor,PC)||Local->Integrity!=480)
+            FHitResult Hit;if(City->VisiblePieceCount(0,0,10)>=Run->SupportPartial||TraceWall(World,S,60,Hit))return;
+            if(Damage->BlastBuilding(Run->System,0,0,10,100,S.Floor,2000,PC)||Local->Integrity!=100)
             {Fail(TEXT("REMOTE_LOCAL_SUPPORT_MUTATION"));return;}
             Pass(TEXT("REMOTE_SUPPORT_LOSS_REMOVES_GROUND_STOREY"));Pass(TEXT("REMOTE_LOCAL_SUPPORT_AUTHORITY_GUARD"));
             Run->Finished=true;UE_LOG(LogTemp,Display,TEXT("VOYAGER DESTRUCTION AUDIT CLIENT COMPLETE PASS recycled_poses=%d"),Run->RecycledPoseChecks);FPlatformMisc::RequestExit(false);
         }
         return;
     }
+    const double TopWall=(B.FloorCount-1)*B.FloorHeight+60;
     switch(Run->Stage)
     {
     case 0:
@@ -221,13 +244,16 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
     case 2:
     {
         if(Elapsed<(World->GetNetMode()==NM_ListenServer?12.0:1.2))return;
-        if(Damage->DamageBuilding(Run->System,0,0,0,-1,Run->Building.Floor,nullptr)||Damage->DamageBuilding(Run->System,0,0,60,100,Run->Building.Floor,nullptr)||Damage->FindDamage(Run->System,0,0,0))
+        if(Damage->DamageBuilding(Run->System,0,0,0,-1,B.Floor,nullptr)||Damage->DamageBuilding(Run->System,0,0,60,100,B.Floor,nullptr)||
+            Damage->DamageBuilding(Run->System,0,0,0,80,B.Floor+B.Forward*(B.Width*.5+900),nullptr)||Damage->FindDamage(Run->System,0,0,0))
         {Fail(TEXT("INVALID_DAMAGE"));return;}Pass(TEXT("INVALID_BUILDING_DAMAGE_REJECTED"));
-        if(!TraceWall(World,Run->Building,215,Run->GlassHit)||!Resolved(Run->GlassHit,0)||!Run->GlassHit.GetComponent()->ComponentHasTag(TEXT("VoyagerGlass")))
+        if(!TraceWall(World,B,215,Run->GlassHit)||!Resolved(Run->GlassHit,0)||!Run->GlassHit.GetComponent()->ComponentHasTag(TEXT("VoyagerGlass")))
         {Fail(TEXT("REAL_GLASS_TRACE"));return;}Pass(TEXT("REAL_TRACE_RESOLVES_WINDOW"));
-        if(!TraceWall(World,Run->Building,(Run->Building.FloorCount-1)*Run->Building.FloorHeight+60,Run->WallHit)||!Resolved(Run->WallHit,0)||Run->WallHit.GetComponent()->ComponentHasTag(TEXT("VoyagerGlass")))
+        if(!TraceWall(World,B,TopWall,Run->WallHit)||!Resolved(Run->WallHit,0)||Run->WallHit.GetComponent()->ComponentHasTag(TEXT("VoyagerGlass")))
         {Fail(TEXT("REAL_UPPER_WALL_TRACE"));return;}Pass(TEXT("REAL_TRACE_RESOLVES_UPPER_WALL"));
         if(!Damage->DamageHit(Run->GlassHit,34,nullptr)){Fail(TEXT("GLASS_DAMAGE_PATH"));return;}
+        LogCost(TEXT("glass_hit"),Damage,City);
+        if(Damage->LastFragmentChunks()<1){Fail(TEXT("GLASS_SHARDS_FROM_PANE"));return;}Pass(TEXT("GLASS_SHARDS_COME_FROM_THE_BROKEN_PANE"));
         for(TActorIterator<AVoyagerDebris> It(World);It;++It)if(It->Body&&It->Body->IsSimulatingPhysics())Run->DebrisPositions.Add(*It,It->GetActorLocation());
         if(Run->DebrisPositions.IsEmpty()){Fail(TEXT("NATIVE_CHAOS_BODY"));return;}Pass(TEXT("NATIVE_CHAOS_BODIES_SIMULATE"));
         if(!CheckDebrisMaterials(World,false)){Fail(TEXT("GLASS_MASS_AND_CONTACT"));return;}
@@ -237,62 +263,133 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
     {
         if(Elapsed<1.2)return;
         Run->AfterGlass=City->VisiblePieceCount(0,0,0);
-        if(!Entry||Entry->Integrity!=1200||Entry->BrokenGlassFloors!=1u||Run->AfterGlass>=Run->Before){Fail(TEXT("GLASS_PRESENTATION"));return;}
-        FHitResult Hit;if(TraceWall(World,Run->Building,215,Hit)){Fail(TEXT("GLASS_COLLISION_REMAINS"));return;}
+        if(!Entry||Entry->Integrity!=1200||Entry->BrokenGlassFloors!=0||BreachCount(Entry)!=1||!Entry->SupportDamage.IsEmpty()||
+            AVoyagerDestruction::SurvivingFloors(Entry,B.FloorCount)!=B.FloorCount||Run->AfterGlass>=Run->Before||City->FragmentCount(0,0,0)<1)
+        {Fail(TEXT("GLASS_PRESENTATION"));return;}
+        FHitResult Hit;if(TraceWall(World,B,215,Hit)){Fail(TEXT("GLASS_COLLISION_REMAINS"));return;}
+        // A different pane of the same storey, and the same wall, still stands.
+        double OtherFraction=-.30;
+        if(FMath::Abs(FacadeAlong(B,215,OtherFraction)-FacadeAlong(B,215))<400)OtherFraction=.45;
+        if(!TraceWall(World,B,215,Hit,OtherFraction)||!Hit.GetComponent()->ComponentHasTag(TEXT("VoyagerGlass"))||!Resolved(Hit,0))
+        {Fail(TEXT("GLASS_BREAK_NOT_LOCAL"));return;}
         if(Damage->DamageHit(Run->GlassHit,34,nullptr)){Fail(TEXT("REPEATED_WINDOW_DAMAGE"));return;}
-        Pass(TEXT("GLASS_BREAK_REMOVES_PIECES_AND_COLLISION"));Pass(TEXT("REPEATED_GLASS_BREAK_REJECTED"));
+        Pass(TEXT("LOCAL_GLASS_BREAK_REMOVES_PANE_COLLISION"));Pass(TEXT("LOCAL_GLASS_BREAK_KEEPS_OTHER_PANES"));Pass(TEXT("REPEATED_GLASS_BREAK_REJECTED"));
         bool Moved=false;for(const auto& Pair:Run->DebrisPositions)if(Pair.Key.IsValid()&&FVector::DistSquared(Pair.Key->GetActorLocation(),Pair.Value)>25.f){Moved=true;break;}
         if(!Moved){Fail(TEXT("CHAOS_DEBRIS_STATIC"));return;}Pass(TEXT("CHAOS_DEBRIS_ACTUALLY_MOVES"));
         Capture(TEXT("GlassBroken"));Next(Now,4);return;
     }
     case 4:
         if(Elapsed<1.2)return;
-        if(!Damage->DamageHit(Run->WallHit,600,nullptr)){Fail(TEXT("STRUCTURE_DAMAGE_PATH"));return;}
+        // One real weapon shot at the top storey's wall.
+        if(!Damage->DamageHit(Run->WallHit,80,nullptr)){Fail(TEXT("STRUCTURE_DAMAGE_PATH"));return;}
+        LogCost(TEXT("wall_shot"),Damage,City);
+        if(Damage->LastFragmentChunks()<1||Damage->LastCollapseBodies()!=0){Fail(TEXT("WALL_CHUNKS_FROM_OPENING"));return;}
+        Pass(TEXT("WALL_CHUNKS_BREAK_FROM_THE_OPENING"));
         if(!CheckDebrisMaterials(World,true)){Fail(TEXT("CONCRETE_MASS_AND_CONTACT"));return;}
         Pass(TEXT("MATERIAL_AWARE_CHAOS_RESPONSE_AND_MASS"));
         Next(Now,5);return;
     case 5:
     {
         if(Elapsed<1.2)return;
-        Run->AfterPartial=City->VisiblePieceCount(0,0,0);
-        if(!Entry||Entry->Integrity!=600||AVoyagerDestruction::SurvivingFloors(Entry,Run->Building.FloorCount)!=FMath::Max(1,Run->Building.FloorCount*2/3)||Run->AfterPartial>=Run->AfterGlass)
-        {Fail(TEXT("PARTIAL_COLLAPSE"));return;}
-        FHitResult Hit;if(TraceWall(World,Run->Building,(Run->Building.FloorCount-1)*Run->Building.FloorHeight+60,Hit)){Fail(TEXT("REMOVED_UPPER_WALL_COLLISION"));return;}
-        Pass(TEXT("STRUCTURAL_THRESHOLD_REMOVES_UPPER_FLOORS"));Pass(TEXT("COLLAPSED_UPPER_STOREY_HAS_NO_COLLISION"));
+        Run->AfterOpening=City->VisiblePieceCount(0,0,0);FHitResult Hit;
+        if(!Entry||Entry->Integrity!=1200||BreachCount(Entry)!=2||!Entry->SupportDamage.IsEmpty()||
+            AVoyagerDestruction::SurvivingFloors(Entry,B.FloorCount)!=B.FloorCount||Run->AfterOpening>=Run->AfterGlass)
+        {Fail(TEXT("SHOT_OPENING"));return;}
+        Pass(TEXT("SHOT_OPENS_A_LOCAL_HOLE_WITHOUT_REMOVING_FLOORS"));
+        if(TraceWall(World,B,TopWall,Hit)){Fail(TEXT("SHOT_OPENING_COLLISION_REMAINS"));return;}
+        Pass(TEXT("SHOT_OPENING_REMOVES_LOCAL_COLLISION"));
+        if(!TraceWall(World,B,TopWall,Hit,.17,90)||!Resolved(Hit,0)){Fail(TEXT("OPENING_RIM_FRAGMENTS"));return;}
+        Pass(TEXT("OPENING_RIM_KEEPS_COLLISION_AND_RESOLVES_TO_BUILDING"));
         if(City->VisiblePieceCount(0,0,1)!=Run->OtherBefore||!TraceWall(World,Run->Other,60,Hit)||!Resolved(Hit,1))
         {Fail(TEXT("UNRELATED_BUILDING_CHANGED"));return;}Pass(TEXT("OTHER_BUILDING_REMAINS_INTACT"));
-        Capture(TEXT("PartialCollapse"));Next(Now,6);return;
+        Next(Now,6);return;
     }
     case 6:
+    {
         if(Elapsed<1.2)return;
-        if(!Damage->DamageBuilding(Run->System,0,0,0,300,Run->Building.Floor+Run->Building.Up*350,nullptr)){Fail(TEXT("SECOND_THRESHOLD_DAMAGE"));return;}
-        Entry=Damage->FindDamage(Run->System,0,0,0);
-        if(!Entry||Entry->Integrity!=300||AVoyagerDestruction::SurvivingFloors(Entry,Run->Building.FloorCount)!=FMath::Max(1,Run->Building.FloorCount/3))
-        {Fail(TEXT("SECOND_THRESHOLD"));return;}Pass(TEXT("SECOND_STRUCTURAL_THRESHOLD"));Next(Now,7);return;
+        // Repeated fire at one spot widens that opening up to its reviewed limit.
+        const FVector Point=Run->WallHit.ImpactPoint;int32 Widened=0;double MaxPresent=0;
+        for(int32 Shot=0;Shot<24;++Shot)if(Damage->DamageBuilding(Run->System,0,0,0,80,Point,nullptr)){++Widened;MaxPresent=FMath::Max(MaxPresent,Damage->LastPresentMilliseconds());}
+        LogCost(TEXT("widening_shots"),Damage,City,MaxPresent);
+        Entry=Damage->FindDamage(Run->System,0,0,0);FHitResult Hit;
+        if(!Entry||BreachCount(Entry)!=2||Widened!=16||(Entry->Breaches[7]&0x7fff)!=260||
+            AVoyagerDestruction::SurvivingFloors(Entry,B.FloorCount)!=B.FloorCount)
+        {UE_LOG(LogTemp,Error,TEXT("VOYAGER DESTRUCTION AUDIT widened=%d breaches=%d"),Widened,BreachCount(Entry));Fail(TEXT("WIDENING_OPENING"));return;}
+        Pass(TEXT("REPEATED_FIRE_WIDENS_ONE_OPENING_TO_ITS_LIMIT"));
+        Next(Now,60);return;
+    }
+    case 60:
+    {
+        if(Elapsed<1.2)return;FHitResult Hit;
+        if(TraceWall(World,B,TopWall,Hit,.17,180)){Fail(TEXT("WIDENED_OPENING_COLLISION"));return;}
+        Pass(TEXT("WIDENED_OPENING_CLEARS_COLLISION"));
+        // The capture resolves at the end of this frame; open the next storey on a later one.
+        Capture(TEXT("WallOpening"));Next(Now,7);return;
+    }
     case 7:
-        if(Elapsed<1.2)return;
-        if(!Damage->DamageBuilding(Run->System,0,0,0,300,Run->Building.Floor+Run->Building.Up*350,nullptr)){Fail(TEXT("FINAL_COLLAPSE_DAMAGE"));return;}
+    {
+        if(Elapsed<.4)return;
+        // Open the storey below the top one face by face. It must fail from lost wall area
+        // alone, and only that storey and those above it may fall.
+        Run->CollapseFloor=B.FloorCount-2;
+        const double Low=Run->CollapseFloor*B.FloorHeight+120,High=Run->CollapseFloor*B.FloorHeight+360;
+        TArray<FVector> Points;
+        for(double Y=-B.Depth*.5+150;Y<=B.Depth*.5-100;Y+=300)for(double Z:{Low,High})Points.Add(B.Floor-B.Forward*(B.Width*.5+20)+B.Right*Y+B.Up*Z);
+        for(double X=-B.Width*.5+150;X<=B.Width*.5-100;X+=300)for(double Z:{Low,High})Points.Add(B.Floor+B.Right*(B.Depth*.5+20)+B.Forward*X+B.Up*Z);
+        int32 Opened=0,CollapseBodies=0;double MaxPresent=0;
+        for(const FVector& Point:Points)
+        {
+            if(!Damage->DamageBuilding(Run->System,0,0,0,1200,Point,nullptr))continue;
+            ++Opened;MaxPresent=FMath::Max(MaxPresent,Damage->LastPresentMilliseconds());
+            Entry=Damage->FindDamage(Run->System,0,0,0);
+            if(AVoyagerDestruction::SurvivingFloors(Entry,B.FloorCount)<B.FloorCount){CollapseBodies=Damage->LastCollapseBodies();break;}
+        }
+        Entry=Damage->FindDamage(Run->System,0,0,0);LogCost(TEXT("wall_loss_collapse"),Damage,City,MaxPresent);
+        const int32 Standing=AVoyagerDestruction::SurvivingFloors(Entry,B.FloorCount);
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER DESTRUCTION AUDIT WALL LOSS opened=%d standing=%d expected=%d collapse_bodies=%d debris=%d"),
+            Opened,Standing,Run->CollapseFloor,CollapseBodies,Damage->DebrisCount());
+        if(!Entry||Standing!=Run->CollapseFloor||!Entry->SupportDamage.IsEmpty()||Entry->Integrity!=1200)
+        {Fail(TEXT("WALL_LOSS_COLLAPSE"));return;}
+        Pass(TEXT("WALL_LOSS_COLLAPSES_ONLY_THE_OPENED_STOREY_AND_ABOVE"));
+        if(CollapseBodies<8||Damage->DebrisCount()>96){Fail(TEXT("COLLAPSE_SECTIONS"));return;}
+        Pass(TEXT("FALLEN_STOREYS_BECOME_BOUNDED_CHAOS_SECTIONS"));
         Next(Now,8);return;
+    }
     case 8:
+    {
+        if(Elapsed<1.0)return;
+        if(Elapsed<2.4){if(Elapsed<1.4)Capture(TEXT("Collapse"));return;}
+        Run->AfterPartial=City->VisiblePieceCount(0,0,0);FHitResult Hit;
+        if(Run->AfterPartial>=Run->AfterOpening){Fail(TEXT("PARTIAL_COLLAPSE_PIECES"));return;}
+        if(TraceWall(World,B,TopWall,Hit)){Fail(TEXT("REMOVED_UPPER_WALL_COLLISION"));return;}
+        if(!TraceWall(World,B,60,Hit)||!Resolved(Hit,0)){Fail(TEXT("LOWER_STOREY_COLLISION"));return;}
+        Pass(TEXT("COLLAPSED_UPPER_STOREY_HAS_NO_COLLISION"));Pass(TEXT("STANDING_STOREYS_KEEP_COLLISION"));
+        // A charge against the front wall at ground level brings the rest down.
+        if(!Damage->BlastBuilding(Run->System,0,0,0,750,B.Floor-B.Right*(B.Depth*.5+100)+B.Up*120,2200,nullptr))
+        {Fail(TEXT("GROUND_BLAST"));return;}
+        LogCost(TEXT("ground_blast_collapse"),Damage,City);
+        Next(Now,9);return;
+    }
+    case 9:
     {
         if(Elapsed<1.5)return;
         Run->AfterFull=City->VisiblePieceCount(0,0,0);
-        if(!Entry||Entry->Integrity!=0||AVoyagerDestruction::SurvivingFloors(Entry,Run->Building.FloorCount)!=0||Run->AfterFull<=0||Run->AfterFull>=Run->AfterPartial)
+        if(!Entry||Entry->Integrity!=450||AVoyagerDestruction::SurvivingFloors(Entry,B.FloorCount)!=0||Run->AfterFull<=0||Run->AfterFull>=Run->AfterPartial)
         {Fail(TEXT("FINAL_COLLAPSE"));return;}
-        Pass(TEXT("FULL_COLLAPSE_PERSISTS_FOUNDATION"));Capture(TEXT("Rubble"));
-        Next(Now,81);return;
+        Pass(TEXT("GROUND_BLAST_BRINGS_DOWN_THE_REST"));Pass(TEXT("FULL_COLLAPSE_PERSISTS_FOUNDATION"));Capture(TEXT("Rubble"));
+        Next(Now,10);return;
     }
-    case 81:
+    case 10:
     {
         // Screenshot requests resolve at end of frame. Keep the visual record of
         // real collapse separate from the synthetic airborne pool stress fixture.
         if(Elapsed<.4)return;
-        Damage->EmitDebris(Run->Building.Floor+Run->Building.Up*(Run->Building.Height+1200),Run->Building.Up,Run->System,0,200);
+        Damage->EmitDebris(B.Floor+B.Up*(B.Height+1200),B.Up,Run->System,0,200);
         if(Damage->DebrisCount()!=96){Fail(TEXT("DEBRIS_BOUND"));return;}
         Run->PoolPositions.Reset();for(TActorIterator<AVoyagerDebris> It(World);It;++It)Run->PoolPositions.Add(*It,It->GetActorLocation());
-        Next(Now,80);return;
+        Next(Now,11);return;
     }
-    case 80:
+    case 11:
     {
         // Hold the full pool across several server updates so a peer can observe
         // its original serials and then the actual replicated reuse event.
@@ -302,7 +399,7 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
             auto* Old=Run->PoolPositions.Find(*It);if(!Old){Fail(TEXT("DEBRIS_POOL_CHANGED_DURING_HOLD"));return;}
             *Old=It->GetActorLocation();
         }
-        Damage->EmitDebris(Run->Building.Floor,Run->Building.Up,Run->System,0,12);
+        Damage->EmitDebris(B.Floor,B.Up,Run->System,0,12);
         if(Damage->DebrisCount()!=96){Fail(TEXT("DEBRIS_BOUND_EXCEEDED"));return;}Pass(TEXT("DEBRIS_HARD_LIMIT_96"));
         int32 Reused=0,Existing=0;
         for(TActorIterator<AVoyagerDebris> It(World);It;++It)
@@ -312,104 +409,111 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
         }
         if(Existing!=96||Reused!=12){Fail(TEXT("DEBRIS_POOL_DOES_NOT_RECYCLE"));return;}
         Pass(TEXT("CHAOS_POOL_REUSES_BODIES_WITHOUT_ACTOR_GROWTH"));
-        PC->ServerSave();Next(Now,9);return;
+        PC->ServerSave();Next(Now,12);return;
     }
-    case 9:
+    case 12:
     {
         if(Elapsed<1.2)return;
         Run->Saved.Reset(Cast<UVoyagerSave>(UGameplayStatics::LoadGameFromSlot(TEXT("Voyager-Automation-Destruction"),0)));
         if(!Run->Saved.IsValid()){Fail(TEXT("DAMAGE_SAVE_MISSING"));return;}
-        int32 Matching=0;for(const auto& D:Run->Saved->BuildingDamage)if(D.Matches(Run->System,0,0,0)&&D.Integrity==0&&D.BrokenGlassFloors==1u)++Matching;
-        if(Matching!=1){Fail(TEXT("DAMAGE_SAVE_CONTENTS"));return;}Pass(TEXT("BUILDING_DAMAGE_WRITTEN_TO_DISK"));
-        auto Empty=NewObject<UVoyagerSave>();Damage->RestoreFrom(Empty);Next(Now,10);return;
+        int32 Matching=0;
+        for(const auto& D:Run->Saved->BuildingDamage)
+            if(D.Matches(Run->System,0,0,0)&&D.Integrity==450&&D.CollapsedFromFloor==0&&Entry&&D.Breaches==Entry->Breaches&&!D.Breaches.IsEmpty())++Matching;
+        if(Matching!=1||Run->Saved->Version!=AVoyagerDestruction::LocalOpeningSaveVersion){Fail(TEXT("DAMAGE_SAVE_CONTENTS"));return;}
+        Pass(TEXT("BUILDING_DAMAGE_AND_OPENINGS_WRITTEN_TO_DISK"));
+        auto Empty=NewObject<UVoyagerSave>();Damage->RestoreFrom(Empty);Next(Now,13);return;
     }
-    case 10:
+    case 13:
     {
         if(Elapsed<1.2)return;FHitResult Hit;
-        if(Damage->FindDamage(Run->System,0,0,0)||City->VisiblePieceCount(0,0,0)!=Run->Before||!TraceWall(World,Run->Building,(Run->Building.FloorCount-1)*Run->Building.FloorHeight+60,Hit)||!Resolved(Hit,0))
+        if(Damage->FindDamage(Run->System,0,0,0)||City->VisiblePieceCount(0,0,0)!=Run->Before||City->FragmentCount(0,0,0)!=0||
+            !TraceWall(World,B,TopWall,Hit)||!Resolved(Hit,0)||!TraceWall(World,B,215,Hit)||!Hit.GetComponent()->ComponentHasTag(TEXT("VoyagerGlass")))
         {Fail(TEXT("RESTORE_CLEARS_OLD_STATE"));return;}Pass(TEXT("CLEAN_RESTORE_REBUILDS_INTACT_COLLISION"));
-        Damage->RestoreFrom(Run->Saved.Get());Next(Now,11);return;
+        Damage->RestoreFrom(Run->Saved.Get());Next(Now,14);return;
     }
-    case 11:
+    case 14:
     {
         if(Elapsed<1.2)return;FHitResult Hit;
         Entry=Damage->FindDamage(Run->System,0,0,0);
         auto RoundTrip=NewObject<UVoyagerSave>();Damage->SaveTo(RoundTrip);
-        if(!Entry||Entry->Integrity!=0||Entry->BrokenGlassFloors!=1u||RoundTrip->BuildingDamage.Num()!=Run->Saved->BuildingDamage.Num()||City->VisiblePieceCount(0,0,0)!=Run->AfterFull||TraceWall(World,Run->Building,(Run->Building.FloorCount-1)*Run->Building.FloorHeight+60,Hit))
+        if(!Entry||Entry->Integrity!=450||BreachCount(Entry)<1||RoundTrip->BuildingDamage.Num()!=Run->Saved->BuildingDamage.Num()||
+            City->VisiblePieceCount(0,0,0)!=Run->AfterFull||TraceWall(World,B,TopWall,Hit))
         {Fail(TEXT("DISK_DAMAGE_RESTORE"));return;}Pass(TEXT("DISK_RESTORE_REAPPLIES_DAMAGE_AND_COLLISION"));
         auto PS=PC->GetPlayerState<AVoyagerPlayerState>();
         if(!PS){Fail(TEXT("CHARGE_PLAYER_STATE"));return;}
         const int32 BeforeCharges=PS->ItemCount(EVoyagerItem::DemolitionCharge);
         if(!PS->AddItem(EVoyagerItem::DemolitionCharge,1)){Fail(TEXT("CHARGE_FIXTURE_INVENTORY"));return;}
-        const auto& B=Run->Other;
-        const FVector Candidate=B.Floor+B.Forward*(B.Width*.5+850)+B.Right*(B.Depth*.17);
+        const auto& O=Run->Other;
+        const FVector Candidate=O.Floor+O.Forward*(O.Width*.5+850)+O.Right*(O.Depth*.17);
         const FVector Up=Voyager::SurfaceNormal(Run->System,0,Candidate);
         const FVector At=Voyager::SurfacePoint(Run->System,0,Up,115);
         Pawn->GetCharacterMovement()->StopMovementImmediately();Pawn->GetCharacterMovement()->SetGravityDirection(-Up);
-        Pawn->SetActorLocationAndRotation(At,Voyager::TangentRotation(Up,-B.Forward),false,nullptr,ETeleportType::TeleportPhysics);
+        Pawn->SetActorLocationAndRotation(At,Voyager::TangentRotation(Up,-O.Forward),false,nullptr,ETeleportType::TeleportPhysics);
         Pawn->GetCharacterMovement()->SetMovementMode(MOVE_Falling);
-        PC->SetControlRotation((B.Floor+B.Forward*(B.Width*.5)+B.Right*(B.Depth*.17)+B.Up*395-Pawn->GetPawnViewLocation()).Rotation());
+        PC->SetControlRotation((O.Floor+O.Forward*(O.Width*.5)+O.Right*(O.Depth*.17)+O.Up*395-Pawn->GetPawnViewLocation()).Rotation());
         PC->ServerSurvivalAction(7);
         for(TActorIterator<AVoyagerDemolitionCharge> It(World);It;++It)if(It->GetOwner()==PC){Run->Charge=*It;break;}
         if(!Run->Charge.IsValid()||PS->ItemCount(EVoyagerItem::DemolitionCharge)!=BeforeCharges||Damage->FindDamage(Run->System,0,0,1))
         {Fail(TEXT("NORMAL_CHARGE_PLACEMENT"));return;}
         Pass(TEXT("BACKPACK_ACTION_PLACES_AND_CONSUMES_CHARGE"));
-        PlaceCamera(Pawn);Next(Now,12);return;
+        PlaceCamera(Pawn);Next(Now,15);return;
     }
-    case 12:
+    case 15:
         if(Elapsed<1.0)return;
         if(!Run->Charge.IsValid()||Damage->FindDamage(Run->System,0,0,1)){Fail(TEXT("CHARGE_FUSE_TOO_SHORT"));return;}
-        Pass(TEXT("ARMED_CHARGE_OBSERVES_FUSE"));Next(Now,13);return;
-    case 13:
+        Pass(TEXT("ARMED_CHARGE_OBSERVES_FUSE"));Next(Now,16);return;
+    case 16:
     {
         if(Elapsed<2.8)return;
         const auto Blasted=Damage->FindDamage(Run->System,0,0,1);
-        if(Run->Charge.IsValid()||!Blasted||Blasted->Integrity!=450.f||Damage->DebrisCount()>96)
+        // A contact charge may bring the whole building down, which releases every opening.
+        const bool bStillStanding=Blasted&&AVoyagerDestruction::SurvivingFloors(Blasted,Run->Other.FloorCount)>0;
+        if(Run->Charge.IsValid()||!Blasted||Blasted->Integrity!=450.f||(bStillStanding&&BreachCount(Blasted)<1)||Blasted->SupportDamage.IsEmpty()||Damage->DebrisCount()>96)
         {Fail(TEXT("TIMED_CHARGE_STRUCTURAL_DAMAGE"));return;}
         Pass(TEXT("TIMED_CHARGE_EXPLODES_AND_DAMAGES_REAL_BUILDING"));
-        Next(Now,14);return;
+        Next(Now,17);return;
     }
-    case 14:
+    case 17:
     {
         if(!AVoyagerSettlement::GetBuildingInfo(Run->System,0,0,10,Run->SupportBuilding)||
             Run->SupportBuilding.FloorCount<3||Damage->FindDamage(Run->System,0,0,10))
         {Fail(TEXT("LOCAL_SUPPORT_FIXTURE"));return;}
         Run->SupportBefore=City->VisiblePieceCount(0,0,10);
         if(Run->SupportBefore<20){Fail(TEXT("LOCAL_SUPPORT_GEOMETRY"));return;}
-        const auto& B=Run->SupportBuilding;
-        const FVector Base=B.Floor+B.Up*(B.FloorHeight+60)-B.Right*(B.Depth*.3);
-        if(!Damage->DamageBuilding(Run->System,0,0,10,34,B.Floor+B.Up*215,nullptr,true)||
-            !Damage->DamageBuilding(Run->System,0,0,10,180,Base-B.Forward*(B.Width*.3),nullptr))
+        const auto& S=Run->SupportBuilding;
+        if(!Damage->DamageBuilding(Run->System,0,0,10,34,S.Floor+S.Up*215,nullptr,true)||
+            !Damage->BlastBuilding(Run->System,0,0,10,300,CornerCharge(S,-1,S.FloorHeight+60),1800,nullptr))
         {Fail(TEXT("FIRST_LOCAL_SUPPORT"));return;}
         const auto* First=Damage->FindDamage(Run->System,0,0,10);
-        if(!First||First->Integrity!=1020||AVoyagerDestruction::SurvivingFloors(First,B.FloorCount)!=B.FloorCount)
+        if(!First||First->Integrity!=900||First->SupportDamage.Num()!=72||First->SupportDamage[4]<18000||First->SupportDamage[5]>=18000||
+            AVoyagerDestruction::SurvivingFloors(First,S.FloorCount)!=S.FloorCount)
         {Fail(TEXT("SINGLE_SUPPORT_REDUNDANCY"));return;}
         Pass(TEXT("ONE_FAILED_SUPPORT_RETAINS_STOREYS"));
-        if(!Damage->DamageBuilding(Run->System,0,0,10,180,Base+B.Forward*(B.Width*.3),nullptr))
+        if(!Damage->BlastBuilding(Run->System,0,0,10,300,CornerCharge(S,1,S.FloorHeight+60),1800,nullptr))
         {Fail(TEXT("SECOND_LOCAL_SUPPORT"));return;}
-        Next(Now,15);return;
+        Next(Now,18);return;
     }
-    case 15:
+    case 18:
     {
         if(Elapsed<1.2)return;
-        const auto& B=Run->SupportBuilding;const auto* Local=Damage->FindDamage(Run->System,0,0,10);
-        if(!Local||Local->Integrity!=840||Local->SupportDamage.Num()!=72||Local->CollapsedFromFloor!=1||
-            Local->SupportDamage[4]!=18000||Local->SupportDamage[5]!=18000||
-            AVoyagerDestruction::SurvivingFloors(Local,B.FloorCount)!=1||City->VisiblePieceCount(0,0,10)>=Run->SupportBefore)
+        const auto& S=Run->SupportBuilding;const auto* Local=Damage->FindDamage(Run->System,0,0,10);
+        if(!Local||Local->Integrity!=600||Local->SupportDamage.Num()!=72||Local->CollapsedFromFloor!=1||BreachCount(Local)!=3||
+            Local->SupportDamage[4]<18000||Local->SupportDamage[5]<18000||
+            AVoyagerDestruction::SurvivingFloors(Local,S.FloorCount)!=1||City->VisiblePieceCount(0,0,10)>=Run->SupportBefore)
         {Fail(TEXT("REGIONAL_SUPPORT_COLLAPSE"));return;}
         FHitResult Hit;
-        if(TraceWall(World,B,B.FloorHeight+60,Hit)||!TraceWall(World,B,60,Hit))
+        if(TraceWall(World,S,S.FloorHeight+60,Hit)||!TraceWall(World,S,60,Hit))
         {Fail(TEXT("SUPPORT_COLLAPSE_COLLISION"));return;}
         Pass(TEXT("LOCAL_SUPPORT_LOSS_COLLAPSES_ONLY_UPPER_STOREYS"));
         Pass(TEXT("SUPPORT_COLLAPSE_UPDATES_REAL_COLLISION"));
-        PC->ServerSave();Next(Now,16);return;
+        PC->ServerSave();Next(Now,19);return;
     }
-    case 16:
+    case 19:
     {
         if(Elapsed<1.2)return;
         Run->SupportSaved.Reset(Cast<UVoyagerSave>(UGameplayStatics::LoadGameFromSlot(TEXT("Voyager-Automation-Destruction"),0)));
         const auto* Saved=Run->SupportSaved.IsValid()?Run->SupportSaved->BuildingDamage.FindByPredicate([&](const auto& D){return D.Matches(Run->System,0,0,10);}):nullptr;
-        if(!Saved||Saved->Integrity!=840||Saved->BrokenGlassFloors!=1u||Saved->SupportDamage.Num()!=72||Saved->CollapsedFromFloor!=1)
+        if(!Saved||Saved->Integrity!=600||Saved->BrokenGlassFloors!=0||Saved->SupportDamage.Num()!=72||Saved->CollapsedFromFloor!=1||BreachCount(Saved)!=3)
         {Fail(TEXT("SUPPORT_DISK_SAVE"));return;}
         Pass(TEXT("SUPPORT_DELTAS_SAVED_TO_DISK"));
         auto Invalid=NewObject<UVoyagerSave>();Invalid->BuildingDamage=Run->SupportSaved->BuildingDamage;
@@ -418,40 +522,52 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
         if(Damage->FindDamage(Run->System,0,0,10)||!Damage->FindDamage(Run->System,0,0,0))
         {Fail(TEXT("INVALID_SUPPORT_SAVE_ACCEPTED"));return;}
         Pass(TEXT("MALFORMED_SUPPORT_DELTA_REJECTED"));
-        auto Legacy=NewObject<UVoyagerSave>();FVoyagerBuildingDamage Old;
-        Old.System=Run->System;Old.Building=10;Old.Integrity=600;Old.BrokenGlassFloors=4u;Legacy->BuildingDamage.Add(Old);
+        auto BadOpening=NewObject<UVoyagerSave>();BadOpening->BuildingDamage=Run->SupportSaved->BuildingDamage;
+        for(auto& D:BadOpening->BuildingDamage)if(D.Matches(Run->System,0,0,10))D.Breaches.SetNum(D.Breaches.Num()-1);
+        Damage->RestoreFrom(BadOpening);
+        if(Damage->FindDamage(Run->System,0,0,10)||!Damage->FindDamage(Run->System,0,0,0))
+        {Fail(TEXT("INVALID_OPENING_SAVE_ACCEPTED"));return;}
+        Pass(TEXT("MALFORMED_OPENING_DELTA_REJECTED"));
+        // A schema 5 record: aggregate integrity then removed a third of the building.
+        FVoyagerBuildingDamage Old;Old.System=Run->System;Old.Building=10;Old.Integrity=600;Old.BrokenGlassFloors=4u;
+        auto Legacy=NewObject<UVoyagerSave>();Legacy->Version=5;Legacy->BuildingDamage.Add(Old);
         Damage->RestoreFrom(Legacy);const auto* OldRestored=Damage->FindDamage(Run->System,0,0,10);
-        if(!OldRestored||!OldRestored->SupportDamage.IsEmpty()||OldRestored->Integrity!=600||OldRestored->BrokenGlassFloors!=4u||
-            AVoyagerDestruction::SurvivingFloors(OldRestored,Run->SupportBuilding.FloorCount)!=FMath::Max(1,Run->SupportBuilding.FloorCount*2/3))
+        const int32 LegacyFloors=FMath::Max(1,Run->SupportBuilding.FloorCount*2/3);
+        if(!OldRestored||!OldRestored->SupportDamage.IsEmpty()||!OldRestored->Breaches.IsEmpty()||OldRestored->Integrity!=600||OldRestored->BrokenGlassFloors!=4u||
+            OldRestored->CollapsedFromFloor!=LegacyFloors||AVoyagerDestruction::SurvivingFloors(OldRestored,Run->SupportBuilding.FloorCount)!=LegacyFloors)
         {Fail(TEXT("LEGACY_SUPPORT_MIGRATION"));return;}
         Pass(TEXT("LEGACY_INTEGRITY_AND_GLASS_SAVE_PRESERVED"));
-        Damage->RestoreFrom(Run->SupportSaved.Get());Next(Now,17);return;
+        auto CurrentSchema=NewObject<UVoyagerSave>();CurrentSchema->BuildingDamage.Add(Old);
+        Damage->RestoreFrom(CurrentSchema);const auto* Unfolded=Damage->FindDamage(Run->System,0,0,10);
+        if(!Unfolded||AVoyagerDestruction::SurvivingFloors(Unfolded,Run->SupportBuilding.FloorCount)!=Run->SupportBuilding.FloorCount)
+        {Fail(TEXT("CURRENT_SCHEMA_INTEGRITY_COLLAPSE"));return;}
+        Pass(TEXT("CURRENT_SCHEMA_INTEGRITY_DOES_NOT_REMOVE_STOREYS"));
+        Damage->RestoreFrom(Run->SupportSaved.Get());Next(Now,20);return;
     }
-    case 17:
+    case 20:
     {
         if(Elapsed<1.2)return;
         const auto* Restored=Damage->FindDamage(Run->System,0,0,10);FHitResult Hit;
-        if(!Restored||Restored->Integrity!=840||Restored->BrokenGlassFloors!=1u||Restored->SupportDamage.Num()!=72||
-            Restored->SupportDamage[4]!=18000||Restored->SupportDamage[5]!=18000||Restored->CollapsedFromFloor!=1||
+        if(!Restored||Restored->Integrity!=600||Restored->SupportDamage.Num()!=72||BreachCount(Restored)!=3||
+            Restored->SupportDamage[4]<18000||Restored->SupportDamage[5]<18000||Restored->CollapsedFromFloor!=1||
             AVoyagerDestruction::SurvivingFloors(Restored,Run->SupportBuilding.FloorCount)!=1||
             TraceWall(World,Run->SupportBuilding,Run->SupportBuilding.FloorHeight+60,Hit))
         {Fail(TEXT("SUPPORT_DISK_RESTORE"));return;}
-        Pass(TEXT("SUPPORT_DISK_RESTORE_RETAINS_COLLAPSE_AND_GLASS"));
-        const auto& B=Run->SupportBuilding;
-        const FVector Base=B.Floor+B.Up*60-B.Right*(B.Depth*.3);
-        if(!Damage->DamageBuilding(Run->System,0,0,10,180,Base-B.Forward*(B.Width*.3),nullptr)||
-            !Damage->DamageBuilding(Run->System,0,0,10,180,Base+B.Forward*(B.Width*.3),nullptr))
+        Pass(TEXT("SUPPORT_DISK_RESTORE_RETAINS_COLLAPSE_AND_OPENINGS"));
+        const auto& S=Run->SupportBuilding;
+        if(!Damage->BlastBuilding(Run->System,0,0,10,250,CornerCharge(S,-1,60),1800,nullptr)||
+            !Damage->BlastBuilding(Run->System,0,0,10,250,CornerCharge(S,1,60),1800,nullptr))
         {Fail(TEXT("GROUND_SUPPORT_IMPACTS"));return;}
         const auto* Ground=Damage->FindDamage(Run->System,0,0,10);
-        if(!Ground||Ground->Integrity!=480||AVoyagerDestruction::SurvivingFloors(Ground,B.FloorCount)!=0)
+        if(!Ground||Ground->Integrity!=100||AVoyagerDestruction::SurvivingFloors(Ground,S.FloorCount)!=0)
         {Fail(TEXT("POSITIVE_INTEGRITY_TOTAL_COLLAPSE"));return;}
         Pass(TEXT("GROUND_SUPPORT_LOSS_COLLAPSES_WITH_POSITIVE_INTEGRITY"));
-        Pawn->GetCharacterMovement()->StopMovementImmediately();Pawn->GetCharacterMovement()->SetGravityDirection(-B.Up);
-        Pawn->SetActorLocationAndRotation(B.InteriorPoint+B.Up*110,Voyager::TangentRotation(B.Up,B.Forward),false,nullptr,ETeleportType::TeleportPhysics);
+        Pawn->GetCharacterMovement()->StopMovementImmediately();Pawn->GetCharacterMovement()->SetGravityDirection(-S.Up);
+        Pawn->SetActorLocationAndRotation(S.InteriorPoint+S.Up*110,Voyager::TangentRotation(S.Up,S.Forward),false,nullptr,ETeleportType::TeleportPhysics);
         Pawn->GetCharacterMovement()->SetMovementMode(MOVE_Falling);
-        Next(Now,18);return;
+        Next(Now,21);return;
     }
-    case 18:
+    case 21:
     {
         if(Elapsed<1.2)return;
         auto* Life=AVoyagerCityLife::Find(World);if(!Life){Fail(TEXT("COLLAPSED_SERVICE_HOST"));return;}
@@ -465,18 +581,21 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
         if(!PC->Notice.Contains(TEXT("This building has collapsed"))||PS->Minerals!=Minerals||After.CreditsMinor!=Before.CreditsMinor)
         {Fail(TEXT("COLLAPSED_BUILDING_SERVICE_ACCEPTED"));return;}
         Pass(TEXT("POSITIVE_INTEGRITY_RUINS_REFUSE_CITY_SERVICES"));
-        PlaceCamera(Pawn);Damage->RestoreFrom(Run->SupportSaved.Get());Next(Now,19);return;
+        PlaceCamera(Pawn);Damage->RestoreFrom(Run->SupportSaved.Get());Next(Now,22);return;
     }
-    case 19:
+    case 22:
     {
         if(Elapsed<1.2)return;
-        const auto& B=Run->SupportBuilding;
+        const auto& S=Run->SupportBuilding;
         const auto* Before=Damage->FindDamage(Run->System,0,0,10);
-        if(!Before||Before->Integrity!=840||AVoyagerDestruction::SurvivingFloors(Before,B.FloorCount)!=1)
+        if(!Before||Before->Integrity!=600||AVoyagerDestruction::SurvivingFloors(Before,S.FloorCount)!=1)
         {Fail(TEXT("ABOVE_RUIN_BLAST_FIXTURE"));return;}
-        Damage->Explode(B.Floor+B.Up*(B.FloorHeight+500),nullptr);
+        const uint16 GroundLoad=Before->SupportDamage.IsValidIndex(2)?Before->SupportDamage[2]:0;
+        Damage->Explode(S.Floor+S.Up*(S.FloorHeight+500),nullptr);
+        // Every storey falls, so every opening is released along with it.
         const auto* Blasted=Damage->FindDamage(Run->System,0,0,10);
-        if(!Blasted||Blasted->Integrity!=90||Damage->DebrisCount()>96)
+        if(!Blasted||Blasted->Integrity!=0||!Blasted->SupportDamage.IsValidIndex(2)||Blasted->SupportDamage[2]<=GroundLoad||BreachCount(Blasted)!=0||
+            AVoyagerDestruction::SurvivingFloors(Blasted,S.FloorCount)!=0||Damage->DebrisCount()>96)
         {Fail(TEXT("ABOVE_RUIN_BLAST_MISSES_REMAINING_STRUCTURE"));return;}
         Pass(TEXT("BLAST_ABOVE_RUIN_DAMAGES_REMAINING_SUPPORT"));
         Run->Finished=true;UE_LOG(LogTemp,Display,TEXT("VOYAGER DESTRUCTION AUDIT COMPLETE PASS checks=%d seconds=%.2f"),Run->Checks,Now-Run->Started);FPlatformMisc::RequestExit(false);return;

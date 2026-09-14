@@ -311,3 +311,13 @@ Current evidence for the `City generation` and `Buildings` rows, which stay hist
 Evidence and budgets are in [VOYAGER_CITY_FORM §7a](phases/VOYAGER_CITY_FORM.md). Pedestrians
 still use carriageway centrelines, and there is no traffic. Unflattened settlement sites
 are handled by geometry that follows the ground, not by terraced grading.
+
+## Local destruction follow-up — 2026-09-14
+
+Experience finding 19 is addressed for shots and charges. A shot now opens a local hole
+and knocks out chunks that fall, and a storey falls only when two of its support regions
+have lost half their walls or taken a blast. Fallen storeys come down as bounded Chaos
+sections instead of vanishing. The pure breach rule, save schema 6, measured costs and
+tradeoffs are in [D-046](../DECISIONS.md) and the
+[production report](phases/VOYAGER_PRODUCTION.md). There is still no load-path solver,
+Geometry Collection fracture or persistent rubble.

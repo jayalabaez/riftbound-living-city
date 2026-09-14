@@ -6,6 +6,7 @@
 
 class UActorComponent;
 class UPrimitiveComponent;
+struct FVoyagerBuildingDamage;
 class UPointLightComponent;
 class UInstancedStaticMeshComponent;
 
@@ -16,6 +17,60 @@ struct FVoyagerBuildingPiece
     float Height=0;
     FTransform Original;
     bool bHidden=false;
+    /** Walls, glass, trim and slabs can be opened by breaches. */
+    bool bBreakable=false;
+    /** Above the collapse ceiling, or legacy broken glass. */
+    bool bCollapsed=false;
+    /** Replaced by the solid remainder of its cells around one or more breaches. */
+    bool bFragmented=false;
+};
+
+/** The instances standing in for one breached piece. Slots are reused so instance indices,
+ * and the collision bodies behind them, stay stable while the opening widens. */
+struct FVoyagerPieceFragments
+{
+    TWeakObjectPtr<UInstancedStaticMeshComponent> Mesh;
+    TArray<int32> Slots;
+    int32 Visible=0;
+    uint32 Signature=0;
+    int32 CellsA=0,CellsC=0;
+    TBitArray<> Removed;
+};
+
+/** One component per source component per damaged building holds that building's fragments. */
+struct FVoyagerFragmentMesh
+{
+    int32 Building=INDEX_NONE;
+    TWeakObjectPtr<UInstancedStaticMeshComponent> Source;
+    TWeakObjectPtr<UInstancedStaticMeshComponent> Mesh;
+};
+
+/** A piece of wall, glass or slab a new opening knocked loose, for the Chaos debris pool. */
+struct FVoyagerFragmentChunk
+{
+    FTransform World;
+    FLinearColor Tint=FLinearColor::White;
+    /** Unit direction; the debris pool scales it by the material's configured impulse. */
+    FVector Direction=FVector::ZeroVector;
+    double Weight=0;
+    bool bGlass=false;
+    uint8 SurfaceType=255;
+};
+
+/** A saved breach in world space, as the presenter tests it against pieces. */
+struct FVoyagerBreachView
+{
+    FVector Centre=FVector::ZeroVector;
+    double Radius=0;
+    bool bGlass=false;
+    uint32 Hash=0;
+};
+
+/** Asks the presenter for the chunks one building's newest damage removed. */
+struct FVoyagerChunkRequest
+{
+    int32 CityKey=INDEX_NONE,Building=INDEX_NONE,Budget=0;
+    TArray<FVoyagerFragmentChunk> Chunks;
 };
 
 /** One instanced piece of a door leaf, stored closed and relative to its hinge. */
@@ -75,6 +130,13 @@ struct FVoyagerSettlementRecord
     TArray<FVoyagerDoor> Doors;
     TArray<int32> ActiveDoors;
     int32 DamageRevision=0;
+    /** Breakable piece indices per building, rebuilt when the piece list changes length. */
+    TArray<TArray<int32>> BreakablePieces;
+    int32 BreakableFor=INDEX_NONE;
+    /** Per building: the damage key last presented, so unchanged buildings are skipped. */
+    TArray<uint32> PresentedDamage;
+    TMap<int32,FVoyagerPieceFragments> Fragments;
+    TArray<FVoyagerFragmentMesh> FragmentMeshes;
     bool bCollisionActive = false;
     int32 Buildings = 0;
 };
@@ -132,6 +194,13 @@ public:
     int32 ActiveDetailCount() const;
     bool ResolveBuildingHit(const FHitResult& Hit,int32& System,int32& Planet,int32& Site,int32& Building) const;
     int32 VisiblePieceCount(int32 Planet,int32 Site,int32 Building) const;
+    /** Visible fragment instances standing in for breached pieces of one building. */
+    int32 FragmentCount(int32 Planet,int32 Site,int32 Building) const;
+    /** Presents replicated damage now instead of on the next quarter-second update. With a
+     * request, the authority also collects chunks the newest damage knocked loose. */
+    void ApplyDestruction(FVoyagerChunkRequest* Request=nullptr);
+    /** Wall finish and slab colours of a planned building, for collapse presentation. */
+    static bool GetBuildingSurfaces(int32 System, int32 Planet, int32 Site, int32 Index, FLinearColor& Wall, FLinearColor& Slab);
     /** 0 closed to 1 fully open; negative when the settlement or its door is not built here. */
     float DoorOpenness(int32 Planet,int32 Site,int32 Building) const;
     static constexpr int32 SitesPerPlanet = 3;
@@ -142,7 +211,11 @@ private:
     void BuildDetails(int32 Key);
     void RemoveDetails(FVoyagerSettlementRecord& City);
     void UpdateInteriorLights();
-    void ApplyDestruction();
+    void PresentBreaches(FVoyagerSettlementRecord& City, int32 CityKey, int32 Building, const FVoyagerBuildingDamage* Record,
+        FVoyagerChunkRequest* Request, TSet<UInstancedStaticMeshComponent*>& Dirty);
+    void RebuildFragments(FVoyagerSettlementRecord& City, int32 PieceIndex, TConstArrayView<FVoyagerBreachView> Breaches,
+        uint32 Signature, FVoyagerChunkRequest* Request, TSet<UInstancedStaticMeshComponent*>& Dirty);
+    UInstancedStaticMeshComponent* FragmentMesh(FVoyagerSettlementRecord& City, int32 Building, UInstancedStaticMeshComponent* Source);
     void SelectActiveDoors();
     void AnimateDoors(float DeltaSeconds);
     float SlowUpdateIn = 0;

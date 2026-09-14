@@ -53,21 +53,26 @@ try{
     }
     $clock.Stop();$log=Read-Shared $logPath;$peerText=Read-Shared $peerLog
     $required=@('INTACT_BUILDINGS_READY','INVALID_BUILDING_DAMAGE_REJECTED','REAL_TRACE_RESOLVES_WINDOW','REAL_TRACE_RESOLVES_UPPER_WALL',
-        'NATIVE_CHAOS_BODIES_SIMULATE','GLASS_BREAK_REMOVES_PIECES_AND_COLLISION','REPEATED_GLASS_BREAK_REJECTED',
-        'CHAOS_DEBRIS_ACTUALLY_MOVES','STRUCTURAL_THRESHOLD_REMOVES_UPPER_FLOORS','COLLAPSED_UPPER_STOREY_HAS_NO_COLLISION',
-        'OTHER_BUILDING_REMAINS_INTACT','SECOND_STRUCTURAL_THRESHOLD','FULL_COLLAPSE_PERSISTS_FOUNDATION','DEBRIS_HARD_LIMIT_96',
-        'BUILDING_DAMAGE_WRITTEN_TO_DISK','CLEAN_RESTORE_REBUILDS_INTACT_COLLISION','DISK_RESTORE_REAPPLIES_DAMAGE_AND_COLLISION',
+        'GLASS_SHARDS_COME_FROM_THE_BROKEN_PANE','NATIVE_CHAOS_BODIES_SIMULATE','GLASS_NATIVE_MASS_FRICTION_AND_DAMPING',
+        'LOCAL_GLASS_BREAK_REMOVES_PANE_COLLISION','LOCAL_GLASS_BREAK_KEEPS_OTHER_PANES','REPEATED_GLASS_BREAK_REJECTED',
+        'CHAOS_DEBRIS_ACTUALLY_MOVES','WALL_CHUNKS_BREAK_FROM_THE_OPENING','MATERIAL_AWARE_CHAOS_RESPONSE_AND_MASS',
+        'SHOT_OPENS_A_LOCAL_HOLE_WITHOUT_REMOVING_FLOORS','SHOT_OPENING_REMOVES_LOCAL_COLLISION',
+        'OPENING_RIM_KEEPS_COLLISION_AND_RESOLVES_TO_BUILDING','OTHER_BUILDING_REMAINS_INTACT',
+        'REPEATED_FIRE_WIDENS_ONE_OPENING_TO_ITS_LIMIT','WIDENED_OPENING_CLEARS_COLLISION',
+        'WALL_LOSS_COLLAPSES_ONLY_THE_OPENED_STOREY_AND_ABOVE','FALLEN_STOREYS_BECOME_BOUNDED_CHAOS_SECTIONS',
+        'COLLAPSED_UPPER_STOREY_HAS_NO_COLLISION','STANDING_STOREYS_KEEP_COLLISION','GROUND_BLAST_BRINGS_DOWN_THE_REST',
+        'FULL_COLLAPSE_PERSISTS_FOUNDATION','DEBRIS_HARD_LIMIT_96','CHAOS_POOL_REUSES_BODIES_WITHOUT_ACTOR_GROWTH',
+        'BUILDING_DAMAGE_AND_OPENINGS_WRITTEN_TO_DISK','CLEAN_RESTORE_REBUILDS_INTACT_COLLISION','DISK_RESTORE_REAPPLIES_DAMAGE_AND_COLLISION',
         'BACKPACK_ACTION_PLACES_AND_CONSUMES_CHARGE','ARMED_CHARGE_OBSERVES_FUSE','TIMED_CHARGE_EXPLODES_AND_DAMAGES_REAL_BUILDING',
-        'GLASS_NATIVE_MASS_FRICTION_AND_DAMPING','MATERIAL_AWARE_CHAOS_RESPONSE_AND_MASS',
-        'CHAOS_POOL_REUSES_BODIES_WITHOUT_ACTOR_GROWTH','ONE_FAILED_SUPPORT_RETAINS_STOREYS',
-        'LOCAL_SUPPORT_LOSS_COLLAPSES_ONLY_UPPER_STOREYS','SUPPORT_COLLAPSE_UPDATES_REAL_COLLISION',
-        'SUPPORT_DELTAS_SAVED_TO_DISK','MALFORMED_SUPPORT_DELTA_REJECTED','LEGACY_INTEGRITY_AND_GLASS_SAVE_PRESERVED',
-        'SUPPORT_DISK_RESTORE_RETAINS_COLLAPSE_AND_GLASS','GROUND_SUPPORT_LOSS_COLLAPSES_WITH_POSITIVE_INTEGRITY',
+        'ONE_FAILED_SUPPORT_RETAINS_STOREYS','LOCAL_SUPPORT_LOSS_COLLAPSES_ONLY_UPPER_STOREYS','SUPPORT_COLLAPSE_UPDATES_REAL_COLLISION',
+        'SUPPORT_DELTAS_SAVED_TO_DISK','MALFORMED_SUPPORT_DELTA_REJECTED','MALFORMED_OPENING_DELTA_REJECTED',
+        'LEGACY_INTEGRITY_AND_GLASS_SAVE_PRESERVED','CURRENT_SCHEMA_INTEGRITY_DOES_NOT_REMOVE_STOREYS',
+        'SUPPORT_DISK_RESTORE_RETAINS_COLLAPSE_AND_OPENINGS','GROUND_SUPPORT_LOSS_COLLAPSES_WITH_POSITIVE_INTEGRITY',
         'POSITIVE_INTEGRITY_RUINS_REFUSE_CITY_SERVICES','BLAST_ABOVE_RUIN_DAMAGES_REMAINING_SUPPORT')
     foreach($name in $required){$checks[$name]=$log -match ("VOYAGER DESTRUCTION AUDIT PASS $name\b")}
     $checks['COMPLETE']=$log -match 'VOYAGER DESTRUCTION AUDIT COMPLETE PASS';$checks['NO_ENGINE_ERRORS']=$log -notmatch $errorsPattern
     if($Network){
-        foreach($name in @('REMOTE_INTACT_BUILDING','REMOTE_BROKEN_GLASS','REMOTE_PARTIAL_COLLAPSE','REMOTE_FULL_COLLAPSE','REMOTE_DESTRUCTION_AUTHORITY_GUARD','REMOTE_DEBRIS_PRESENT','REMOTE_DEBRIS_IS_PRESENTATION_ONLY',
+        foreach($name in @('REMOTE_INTACT_BUILDING','REMOTE_LOCAL_GLASS_BREAK','REMOTE_SHOT_OPENING_KEEPS_FLOORS','REMOTE_WALL_LOSS_COLLAPSE','REMOTE_FULL_COLLAPSE','REMOTE_DESTRUCTION_AUTHORITY_GUARD','REMOTE_DEBRIS_PRESENT','REMOTE_DEBRIS_IS_PRESENTATION_ONLY',
             'REMOTE_RECYCLED_FRAGMENTS_SNAP_TO_REPLICATED_POSES','REMOTE_SUPPORT_DELTAS_AND_PARTIAL_COLLAPSE',
             'REMOTE_SUPPORT_LOSS_REMOVES_GROUND_STOREY','REMOTE_LOCAL_SUPPORT_AUTHORITY_GUARD')){
             $checks[$name]=$peerText -match ("VOYAGER DESTRUCTION AUDIT PASS $name\b")
@@ -79,7 +84,7 @@ try{
     $checks['NORMAL_SAVES_UNCHANGED']=$preserved
     if($Render){
         Add-Type -AssemblyName System.Drawing
-        foreach($name in @('Intact','GlassBroken','PartialCollapse','Rubble')){
+        foreach($name in @('Intact','GlassBroken','WallOpening','Collapse','Rubble')){
             $path=Join-Path $directory ($name+'.png');$valid=Test-Path -LiteralPath $path -PathType Leaf
             $width=0;$height=0;$hash=$null
             if($valid){
@@ -95,7 +100,7 @@ try{
     $report=[ordered]@{status=$(if($failure){'failed'}else{'passed'});variant=$variant;elapsed_seconds=[Math]::Round($clock.Elapsed.TotalSeconds,3);
         failure=$failure;checks=$checks;log=$logPath;peer_log=$peerLog;normal_saves_before=$before;normal_saves_after=$after;screenshots=$captures;
         evidence=@([regex]::Matches($log,'VOYAGER DESTRUCTION AUDIT PASS[^\r\n]*')|ForEach-Object{$_.Value});
-        coverage='Real instanced wall/window traces, aggregate and regional support collapse, changed collision, native glass/concrete mass and contact settings, moving Chaos bodies, recycling within 96 actors, intact/legacy/malformed/support disk saves, charge placement/fuse/explosion and service refusal at positive-integrity ruins. Network mode also observes actual replicated support deltas, partial/ground-storey removal, authority rejection and recycled fragment poses on the first client frame receiving a new serial; it never invokes OnRep manually. Resource-cleanup overwrite warnings fail the run. Screenshots require visual inspection.'}
+        coverage='Real instanced wall/window traces; a local glass break that clears one pane and keeps the others; a real shot that opens a local hole, removes only that collision, keeps rim fragments resolvable and every storey standing; widening to the reviewed limit; wall-loss collapse of exactly the opened storey and above, presented as bounded falling Chaos sections; ground blast total collapse; native glass/concrete mass and contact settings; moving Chaos bodies; recycling within 96 actors; intact, schema-5 legacy, schema-6, malformed support and malformed opening disk saves; charge placement/fuse/explosion; and service refusal at positive-integrity ruins. Network mode also observes replicated openings, wall-loss and ground-storey collapse, authority rejection and recycled fragment poses on the first client frame receiving a new serial; it never invokes OnRep manually. Resource-cleanup overwrite warnings fail the run. Screenshots require visual inspection.'}
     $json=$report|ConvertTo-Json -Depth 8;[IO.File]::WriteAllText((Join-Path $directory 'Report.json'),$json)
     [IO.File]::WriteAllText((Join-Path $projectRoot ('Saved\VoyagerDestruction'+$variant+'Report.json')),$json)
 }

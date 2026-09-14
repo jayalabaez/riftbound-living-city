@@ -17,16 +17,21 @@
 #include "EngineUtils.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/CommandLine.h"
+#include "Misc/Crc.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectGlobals.h"
+#include "livingcity/destruct/BuildingStructure.h"
 
 namespace
 {
+    /** Cube components whose pieces breaches may open: walls, glass, frames, trim and slabs. */
+    const FName BreakableTag(TEXT("VoyagerBreakable"));
     FVoyagerSettlementRecord* CapturedCity=nullptr;
     int32 CapturedBuilding=INDEX_NONE;
     struct FPieceCapture
@@ -339,6 +344,7 @@ namespace
             const auto& Building=CapturedCity->BuildingInfo[CapturedBuilding];
             FVoyagerBuildingPiece Piece;Piece.Mesh=Mesh;Piece.Instance=Instance;Piece.Building=CapturedBuilding;
             Piece.Original=Transform;Piece.Height=float(FVector::DotProduct(WorldPosition-Building.Floor,Building.Up));
+            Piece.bBreakable=Mesh->ComponentHasTag(BreakableTag);
             CapturedCity->Pieces.Add(Piece);
         }
         return Instance;
@@ -419,6 +425,9 @@ bool AVoyagerSettlement::ResolveBuildingHit(const FHitResult& Hit,int32& System,
 {
     const auto* Mesh=Cast<UInstancedStaticMeshComponent>(Hit.GetComponent());
     if(!Mesh||Hit.Item==INDEX_NONE)return false;
+    for(const auto& Pair:Cities)for(const auto& Fragments:Pair.Value.FragmentMeshes)
+        if(Fragments.Mesh.Get()==Mesh&&Pair.Value.BuildingInfo.IsValidIndex(Fragments.Building))
+        {System=BuiltSystem;Planet=Pair.Key/SitesPerPlanet;Site=Pair.Key%SitesPerPlanet;Building=Fragments.Building;return true;}
     for(const auto& Pair:Cities)for(const auto& Piece:Pair.Value.Pieces)
         if(Piece.Mesh.Get()==Mesh&&Piece.Instance==Hit.Item&&!Piece.bHidden)
         {System=BuiltSystem;Planet=Pair.Key/SitesPerPlanet;Site=Pair.Key%SitesPerPlanet;Building=Piece.Building;return true;}
@@ -431,40 +440,321 @@ int32 AVoyagerSettlement::VisiblePieceCount(int32 Planet,int32 Site,int32 Buildi
         for(const auto& Piece:City->Pieces)if(Piece.Building==Building&&Piece.Mesh.IsValid()&&!Piece.bHidden)++Count;
     return Count;
 }
-void AVoyagerSettlement::ApplyDestruction()
+int32 AVoyagerSettlement::FragmentCount(int32 Planet,int32 Site,int32 Building) const
+{
+    int32 Count=0;
+    if(const auto* City=Cities.Find(Planet*SitesPerPlanet+Site))
+        for(const auto& Pair:City->Fragments)
+            if(City->Pieces.IsValidIndex(Pair.Key)&&City->Pieces[Pair.Key].Building==Building&&Pair.Value.Mesh.IsValid())Count+=Pair.Value.Visible;
+    return Count;
+}
+bool AVoyagerSettlement::GetBuildingSurfaces(int32 System,int32 Planet,int32 Site,int32 Index,FLinearColor& Wall,FLinearColor& Slab)
+{
+    if(Planet<0||Planet>=Voyager::PlanetCount||Site<0||Site>=SitesPerPlanet||Index<0||Index>=BuildingCount())return false;
+    FBuilding B;if(!SinglePlot(System,Planet,Site,Index,B))return false;
+    // A fallen slab shows its concrete body, not the dark tiled finish of the room above it.
+    Wall=WallFinishColour(B.WallFinish);Slab=FLinearColor(.52f,.52f,.49f);
+    return true;
+}
+namespace
+{
+    /** Hides an instance with its collision body without changing any instance index. */
+    FTransform HiddenInstance(const FTransform& Relative,const FVector& Up)
+    {
+        FTransform Transform=Relative;Transform.AddToTranslation(-Up*1000000);Transform.SetScale3D(FVector(.001));
+        return Transform;
+    }
+    void HideFragments(FVoyagerPieceFragments& Fragments,const FVector& Up,TSet<UInstancedStaticMeshComponent*>& Dirty)
+    {
+        auto* Mesh=Fragments.Mesh.Get();if(!Mesh)return;
+        for(int32 Slot=0;Slot<Fragments.Visible;++Slot)
+            Mesh->UpdateInstanceTransform(Fragments.Slots[Slot],HiddenInstance(FTransform::Identity,Up),false,false,true);
+        if(Fragments.Visible>0)Dirty.Add(Mesh);
+        Fragments.Visible=0;
+    }
+    uint32 DamageKey(const FVoyagerBuildingDamage* Record,int32 Standing)
+    {
+        if(!Record)return 0;
+        uint32 Key=FCrc::MemCrc32(Record->Breaches.GetData(),int32(Record->Breaches.Num()*sizeof(uint16)),uint32(Standing)*2654435761u^Record->BrokenGlassFloors);
+        return Key|1u;
+    }
+    /** Two-sided cell jitter keeps an opening's rim ragged, identically on every machine. */
+    double RimJitter(uint32 Seed,int32 A,int32 C)
+    {
+        return .80+.32*double(Voyager::Hash(Seed^uint32(A)*73856093u^uint32(C)*19349663u))/double(MAX_uint32);
+    }
+}
+void AVoyagerSettlement::ApplyDestruction(FVoyagerChunkRequest* Request)
 {
     const auto* Damage=AVoyagerDestruction::Find(GetWorld());if(!Damage)return;
     for(auto& Pair:Cities)
     {
         auto& City=Pair.Value;if(City.DamageRevision==Damage->Revision())continue;
+        const int32 Planet=Pair.Key/SitesPerPlanet,Site=Pair.Key%SitesPerPlanet,Count=City.BuildingInfo.Num();
+        // One record lookup per building; pieces then read the cached result.
+        TArray<const FVoyagerBuildingDamage*,TInlineAllocator<64>> Records;TArray<int32,TInlineAllocator<64>> Standing;
+        Records.SetNum(Count);Standing.SetNum(Count);
+        for(int32 Building=0;Building<Count;++Building)
+        {
+            Records[Building]=Damage->FindDamage(BuiltSystem,Planet,Site,Building);
+            Standing[Building]=AVoyagerDestruction::SurvivingFloors(Records[Building],City.BuildingInfo[Building].FloorCount);
+        }
         TSet<UInstancedStaticMeshComponent*> Dirty;
         for(auto& Piece:City.Pieces)
         {
-            auto* Mesh=Piece.Mesh.Get();if(!Mesh||!City.BuildingInfo.IsValidIndex(Piece.Building))continue;
+            const auto* Mesh=Piece.Mesh.Get();if(!Mesh||!City.BuildingInfo.IsValidIndex(Piece.Building))continue;
             const auto& Info=City.BuildingInfo[Piece.Building];
-            const auto* State=Damage->FindDamage(BuiltSystem,Pair.Key/SitesPerPlanet,Pair.Key%SitesPerPlanet,Piece.Building);
-            const int32 Floors=AVoyagerDestruction::SurvivingFloors(State,Info.FloorCount);
+            const auto* State=Records[Piece.Building];const int32 Floors=Standing[Piece.Building];
             const int32 Level=FMath::Clamp(FMath::FloorToInt(Piece.Height/Info.FloorHeight),0,31);
-            const bool Hidden=(Floors<Info.FloorCount&&Piece.Height>20&&Piece.Height>=Floors*Info.FloorHeight-20)||
+            Piece.bCollapsed=(Floors<Info.FloorCount&&Piece.Height>20&&Piece.Height>=Floors*Info.FloorHeight-20)||
                 (State&&Mesh->ComponentHasTag(TEXT("VoyagerGlass"))&&(State->BrokenGlassFloors&(1u<<Level)));
+        }
+        City.PresentedDamage.SetNumZeroed(Count);
+        for(int32 Building=0;Building<Count;++Building)
+        {
+            const uint32 Key=DamageKey(Records[Building],Standing[Building]);
+            if(Key==City.PresentedDamage[Building])continue;
+            PresentBreaches(City,Pair.Key,Building,Records[Building],Request,Dirty);
+            City.PresentedDamage[Building]=Key;
+        }
+        for(auto& Piece:City.Pieces)
+        {
+            auto* Mesh=Piece.Mesh.Get();if(!Mesh||!City.BuildingInfo.IsValidIndex(Piece.Building))continue;
+            const bool Hidden=Piece.bCollapsed||Piece.bFragmented;
             if(Hidden==Piece.bHidden)continue;
-            FTransform Transform=Piece.Original;
             // Keep instance IDs stable for replicated damage and hit resolution.
             // Removed sections and their collision bodies move below the terrain.
-            if(Hidden){Transform.AddToTranslation(-Info.Up*1000000);Transform.SetScale3D(FVector(.001));}
+            const FTransform Transform=Hidden?HiddenInstance(Piece.Original,City.BuildingInfo[Piece.Building].Up):Piece.Original;
             Mesh->UpdateInstanceTransform(Piece.Instance,Transform,false,false,true);Dirty.Add(Mesh);Piece.bHidden=Hidden;
         }
         for(auto* Mesh:Dirty)Mesh->MarkRenderStateDirty();
         for(UActorComponent* Component:City.Details)if(auto* Label=Cast<UTextRenderComponent>(Component))
-            for(int32 Building=0;Building<City.BuildingInfo.Num();++Building)
-                if(Label->ComponentHasTag(FName(*FString::Printf(TEXT("Building_%d"),Building))))
-                {
-                    const auto& Info=City.BuildingInfo[Building];
-                    const int32 Floors=AVoyagerDestruction::SurvivingFloors(Damage->FindDamage(BuiltSystem,Pair.Key/SitesPerPlanet,Pair.Key%SitesPerPlanet,Building),Info.FloorCount);
-                    Label->SetVisibility(Floors>0&&FVector::DotProduct(Label->GetComponentLocation()-Info.Floor,Info.Up)<Floors*Info.FloorHeight);break;
-                }
+            for(const FName& Tag:Label->ComponentTags)
+            {
+                int32 Building=INDEX_NONE;const FString Text=Tag.ToString();
+                if(!Text.StartsWith(TEXT("Building_"))||!LexTryParseString(Building,*Text.RightChop(9))||!City.BuildingInfo.IsValidIndex(Building))continue;
+                const auto& Info=City.BuildingInfo[Building];
+                Label->SetVisibility(Standing[Building]>0&&FVector::DotProduct(Label->GetComponentLocation()-Info.Floor,Info.Up)<Standing[Building]*Info.FloorHeight);
+                break;
+            }
         City.DamageRevision=Damage->Revision();
     }
+    if(Request&&Request->Chunks.Num()>Request->Budget)
+    {
+        // The largest loose pieces carry the impact; the rest leave only dust.
+        Request->Chunks.StableSort([](const FVoyagerFragmentChunk& A,const FVoyagerFragmentChunk& B){return A.Weight>B.Weight;});
+        Request->Chunks.SetNum(FMath::Max(0,Request->Budget));
+    }
+}
+void AVoyagerSettlement::PresentBreaches(FVoyagerSettlementRecord& City,int32 CityKey,int32 Building,const FVoyagerBuildingDamage* Record,
+    FVoyagerChunkRequest* Request,TSet<UInstancedStaticMeshComponent*>& Dirty)
+{
+    if(City.BreakableFor!=City.Pieces.Num())
+    {
+        City.BreakablePieces.SetNum(City.BuildingInfo.Num());
+        for(auto& List:City.BreakablePieces)List.Reset();
+        for(int32 Index=0;Index<City.Pieces.Num();++Index)
+            if(City.Pieces[Index].bBreakable&&City.BreakablePieces.IsValidIndex(City.Pieces[Index].Building))City.BreakablePieces[City.Pieces[Index].Building].Add(Index);
+        City.BreakableFor=City.Pieces.Num();
+    }
+    if(!City.BuildingInfo.IsValidIndex(Building))return;
+    const FVoyagerBuildingInfo& Info=City.BuildingInfo[Building];
+    TArray<FVoyagerBreachView,TInlineAllocator<32>> Breaches;
+    if(Record)for(int32 Field=0;Field+lc::StructureBreachFields<=Record->Breaches.Num();Field+=lc::StructureBreachFields)
+    {
+        const lc::StructureBreach Breach=lc::UnpackBreach(&Record->Breaches[Field]);
+        FVoyagerBreachView& View=Breaches.AddDefaulted_GetRef();
+        View.Centre=Info.Floor+Info.Rotation.RotateVector(FVector(Breach.x,Breach.y,Breach.z));
+        View.Radius=Breach.radius;View.bGlass=Breach.kind==lc::BreachKind::Glass;
+        View.Hash=FCrc::MemCrc32(&Record->Breaches[Field],int32(lc::StructureBreachFields*sizeof(uint16)),uint32(Field)+1);
+    }
+    const bool bRequested=Request&&Request->CityKey==CityKey&&Request->Building==Building;
+    for(int32 PieceIndex:City.BreakablePieces[Building])
+    {
+        auto& Piece=City.Pieces[PieceIndex];
+        const auto* Source=Piece.Mesh.Get();if(!Source)continue;
+        uint32 Signature=0;
+        if(!Piece.bCollapsed&&!Breaches.IsEmpty())
+        {
+            const FTransform World=Piece.Original*Source->GetComponentTransform();
+            const FVector Centre=World.GetLocation(),Half=World.GetScale3D().GetAbs()*50.0;
+            const FQuat Rotation=World.GetRotation();const double Bound=Half.Size();
+            const bool bGlassPiece=Source->ComponentHasTag(TEXT("VoyagerGlass"));
+            for(const FVoyagerBreachView& Breach:Breaches)
+            {
+                if((Breach.bGlass&&!bGlassPiece)||FVector::DistSquared(Breach.Centre,Centre)>FMath::Square(Breach.Radius+Bound))continue;
+                const FVector Local=Rotation.UnrotateVector(Breach.Centre-Centre);
+                const FVector Outside(FMath::Max(0.,FMath::Abs(Local.X)-Half.X),FMath::Max(0.,FMath::Abs(Local.Y)-Half.Y),FMath::Max(0.,FMath::Abs(Local.Z)-Half.Z));
+                if(Outside.SizeSquared()<FMath::Square(Breach.Radius))Signature=HashCombineFast(Signature,Breach.Hash)|1u;
+            }
+        }
+        auto* Existing=City.Fragments.Find(PieceIndex);
+        if(Signature==0)
+        {
+            if(Existing){HideFragments(*Existing,Info.Up,Dirty);City.Fragments.Remove(PieceIndex);}
+            Piece.bFragmented=false;continue;
+        }
+        Piece.bFragmented=true;
+        if(Existing&&Existing->Signature==Signature&&Existing->Mesh.IsValid())continue;
+        RebuildFragments(City,PieceIndex,Breaches,Signature,bRequested?Request:nullptr,Dirty);
+    }
+}
+UInstancedStaticMeshComponent* AVoyagerSettlement::FragmentMesh(FVoyagerSettlementRecord& City,int32 Building,UInstancedStaticMeshComponent* Source)
+{
+    for(const auto& Entry:City.FragmentMeshes)if(Entry.Building==Building&&Entry.Source.Get()==Source&&Entry.Mesh.IsValid())return Entry.Mesh.Get();
+    // Named from the source, so every machine creates the same components for the same damage.
+    auto* Mesh=NewObject<UInstancedStaticMeshComponent>(this,FName(*FString::Printf(TEXT("%s_Fragments%d"),*Source->GetName(),Building)));
+    Mesh->SetNetAddressable();
+    AddInstanceComponent(Mesh);
+    Mesh->SetupAttachment(GetRootComponent());
+    Mesh->SetRelativeTransform(Source->GetRelativeTransform());
+    Mesh->SetStaticMesh(Source->GetStaticMesh());
+    for(int32 Slot=0;Slot<Source->GetNumMaterials();++Slot)Mesh->SetMaterial(Slot,Source->GetMaterial(Slot));
+    Mesh->SetCollisionProfileName(Source->GetCollisionProfileName());
+    Mesh->SetCollisionObjectType(Source->GetCollisionObjectType());
+    Mesh->SetCollisionResponseToChannels(Source->GetCollisionResponseToChannels());
+    Mesh->SetCollisionEnabled(Source->GetCollisionEnabled());
+    Mesh->SetGenerateOverlapEvents(false);
+    Mesh->SetCanEverAffectNavigation(false);
+    Mesh->SetCastShadow(Source->CastShadow);
+    Mesh->SetCullDistances(Source->InstanceStartCullDistance,Source->InstanceEndCullDistance);
+    Mesh->SetVisibility(Source->GetVisibleFlag());
+    Mesh->SetMobility(Source->Mobility);
+    for(const FName& Tag:Source->ComponentTags)if(Tag!=BreakableTag)Mesh->ComponentTags.Add(Tag);
+    Mesh->RegisterComponent();
+    City.Core.Add(Mesh);
+    if(City.Colliders.Contains(Source))City.Colliders.Add(Mesh);
+    City.FragmentMeshes.Add({Building,Source,Mesh});
+    return Mesh;
+}
+void AVoyagerSettlement::RebuildFragments(FVoyagerSettlementRecord& City,int32 PieceIndex,TConstArrayView<FVoyagerBreachView> Breaches,
+    uint32 Signature,FVoyagerChunkRequest* Request,TSet<UInstancedStaticMeshComponent*>& Dirty)
+{
+    const auto& Piece=City.Pieces[PieceIndex];
+    auto* Source=Piece.Mesh.Get();if(!Source)return;
+    const FVoyagerBuildingInfo& Info=City.BuildingInfo[Piece.Building];
+    const FTransform World=Piece.Original*Source->GetComponentTransform();
+    const FVector Centre=World.GetLocation(),Half=World.GetScale3D().GetAbs()*50.0;
+    const FQuat Rotation=World.GetRotation();
+    // The thinnest axis stays whole; the face is cut into a grid of cells across the other two.
+    const int32 T=Half.X<=Half.Y&&Half.X<=Half.Z?0:Half.Y<=Half.Z?1:2;
+    const int32 A=T==0?1:0,C=T==2?1:2;
+    const double Cell=FMath::Clamp(FMath::Max(Half[A],Half[C])*2.0/140.0,18.0,60.0);
+    const int32 CellsA=FMath::Clamp(FMath::RoundToInt(Half[A]*2.0/Cell),1,160),CellsC=FMath::Clamp(FMath::RoundToInt(Half[C]*2.0/Cell),1,160);
+    const double SizeA=Half[A]*2.0/CellsA,SizeC=Half[C]*2.0/CellsC;
+    const bool bGlassPiece=Source->ComponentHasTag(TEXT("VoyagerGlass"));
+    const uint32 Seed=Voyager::Hash(uint32(PieceIndex)*2654435761u^uint32(Piece.Building));
+    TBitArray<> Removed(false,CellsA*CellsC);
+    TArray<FVector,TInlineAllocator<8>> Local;TArray<double,TInlineAllocator<8>> Reach;
+    for(const FVoyagerBreachView& Breach:Breaches)
+    {
+        if(Breach.bGlass&&!bGlassPiece)continue;
+        const FVector Q=Rotation.UnrotateVector(Breach.Centre-Centre);
+        // A sphere touching the surface cuts straight through the piece's thickness.
+        const double Beyond=FMath::Max(0.,FMath::Abs(Q[T])-Half[T]);if(Beyond>=Breach.Radius)continue;
+        const double Radius2=FMath::Square(Breach.Radius)-FMath::Square(Beyond),Outer=FMath::Sqrt(Radius2)*1.12;
+        Local.Add(Q);Reach.Add(Radius2);
+        const int32 A0=FMath::Max(0,FMath::FloorToInt((Q[A]-Outer+Half[A])/SizeA)),A1=FMath::Min(CellsA-1,FMath::FloorToInt((Q[A]+Outer+Half[A])/SizeA));
+        const int32 C0=FMath::Max(0,FMath::FloorToInt((Q[C]-Outer+Half[C])/SizeC)),C1=FMath::Min(CellsC-1,FMath::FloorToInt((Q[C]+Outer+Half[C])/SizeC));
+        for(int32 J=C0;J<=C1;++J)for(int32 I=A0;I<=A1;++I)
+        {
+            const double U=-Half[A]+(I+.5)*SizeA-Q[A],V=-Half[C]+(J+.5)*SizeC-Q[C];
+            if(U*U+V*V<=Radius2*FMath::Square(RimJitter(Seed,I,J)))Removed[I+J*CellsA]=true;
+        }
+    }
+    // Remnants no longer joined to the piece's edges have nothing holding them up.
+    {
+        TBitArray<> Held(false,CellsA*CellsC);TArray<int32> Open;
+        auto Hold=[&](int32 I,int32 J){const int32 N=I+J*CellsA;if(!Removed[N]&&!Held[N]){Held[N]=true;Open.Add(N);}};
+        for(int32 I=0;I<CellsA;++I){Hold(I,0);Hold(I,CellsC-1);}
+        for(int32 J=0;J<CellsC;++J){Hold(0,J);Hold(CellsA-1,J);}
+        while(!Open.IsEmpty())
+        {
+            const int32 N=Open.Pop(EAllowShrinking::No),I=N%CellsA,J=N/CellsA;
+            if(I>0)Hold(I-1,J);if(I+1<CellsA)Hold(I+1,J);if(J>0)Hold(I,J-1);if(J+1<CellsC)Hold(I,J+1);
+        }
+        for(int32 N=0;N<CellsA*CellsC;++N)if(!Held[N])Removed[N]=true;
+    }
+    auto* Target=FragmentMesh(City,Piece.Building,Source);
+    FVoyagerPieceFragments& Fragments=City.Fragments.FindOrAdd(PieceIndex);
+    if(Fragments.Mesh.Get()!=Target){HideFragments(Fragments,Info.Up,Dirty);Fragments.Slots.Reset();Fragments.Mesh=Target;}
+    // The solid remainder, merged into as few boxes as the cell grid allows.
+    const FTransform ComponentTransform=Target->GetComponentTransform();
+    auto CellBox=[&](double A0,double A1,double C0,double C1,double Thickness)
+    {
+        FVector Offset=FVector::ZeroVector,Size=FVector::ZeroVector;
+        Offset[A]=-Half[A]+(A0+A1)*.5*SizeA;Offset[C]=-Half[C]+(C0+C1)*.5*SizeC;
+        Size[A]=(A1-A0)*SizeA;Size[C]=(C1-C0)*SizeC;Size[T]=Thickness;
+        return FTransform(Rotation,Centre+Rotation.RotateVector(Offset),Size/100.0);
+    };
+    TBitArray<> Used(false,CellsA*CellsC);int32 Boxes=0;
+    for(int32 J=0;J<CellsC;++J)for(int32 I=0;I<CellsA;++I)
+    {
+        if(Removed[I+J*CellsA]||Used[I+J*CellsA])continue;
+        int32 Width=1;while(I+Width<CellsA&&!Removed[I+Width+J*CellsA]&&!Used[I+Width+J*CellsA])++Width;
+        int32 Height=1;
+        for(bool bGrow=true;bGrow&&J+Height<CellsC;)
+        {
+            for(int32 K=I;K<I+Width;++K)if(Removed[K+(J+Height)*CellsA]||Used[K+(J+Height)*CellsA]){bGrow=false;break;}
+            if(bGrow)++Height;
+        }
+        for(int32 Row=J;Row<J+Height;++Row)for(int32 K=I;K<I+Width;++K)Used[K+Row*CellsA]=true;
+        const FTransform Relative=CellBox(I,I+Width,J,J+Height,Half[T]*2.0).GetRelativeTransform(ComponentTransform);
+        if(Boxes<Fragments.Slots.Num())Target->UpdateInstanceTransform(Fragments.Slots[Boxes],Relative,false,false,true);
+        else Fragments.Slots.Add(Target->AddInstance(Relative));
+        ++Boxes;
+    }
+    for(int32 Slot=Boxes;Slot<Fragments.Visible;++Slot)
+        Target->UpdateInstanceTransform(Fragments.Slots[Slot],HiddenInstance(FTransform::Identity,Info.Up),false,false,true);
+    Fragments.Visible=Boxes;Dirty.Add(Target);
+    if(Request)
+    {
+        // Newly removed cells break away in fist-sized blocks: masonry chunks, glass shards.
+        const bool bSameGrid=Fragments.CellsA==CellsA&&Fragments.CellsC==CellsC&&Fragments.Removed.Num()==Removed.Num();
+        const double Block=bGlassPiece?24.0:46.0;
+        const int32 BlockA=FMath::Max(1,FMath::RoundToInt(Block/SizeA)),BlockC=FMath::Max(1,FMath::RoundToInt(Block/SizeC));
+        FLinearColor Tint(.35f,.34f,.31f);uint8 Surface=255;
+        if(const auto* Material=Cast<UMaterialInstanceDynamic>(Source->GetMaterial(0)))
+        {
+            FLinearColor Value;float Type=0;
+            if(Material->GetVectorParameterValue(FHashedMaterialParameterInfo(TEXT("Tint")),Value))Tint=Value;
+            if(Material->GetScalarParameterValue(FHashedMaterialParameterInfo(TEXT("SurfaceType")),Type))Surface=uint8(FMath::Clamp(FMath::RoundToInt(Type),0,254));
+        }
+        FVector Normal=T==0?Rotation.GetAxisX():T==1?Rotation.GetAxisY():Rotation.GetAxisZ();
+        if(FMath::Abs(FVector::DotProduct(Normal,Info.Up))>.7)Normal=-Info.Up*.25;
+        else if(FVector::DotProduct(Normal,Centre-(Info.Floor+Info.Up*FVector::DotProduct(Centre-Info.Floor,Info.Up)))<0)Normal=-Normal;
+        const double Density=bGlassPiece?2500.0:2300.0,MinimumKg=bGlassPiece?.05:8.0;
+        // Glazing is drawn as an 8 cm unit; its shards are single panes.
+        const double Thickness=bGlassPiece?1.2:FMath::Min(Half[T]*2.0,60.0)*.9;
+        for(int32 BJ=0;BJ<CellsC;BJ+=BlockC)for(int32 BI=0;BI<CellsA;BI+=BlockA)
+        {
+            int32 Loose=0,MinI=CellsA,MaxI=-1,MinJ=CellsC,MaxJ=-1;
+            for(int32 J=BJ;J<FMath::Min(BJ+BlockC,CellsC);++J)for(int32 I=BI;I<FMath::Min(BI+BlockA,CellsA);++I)
+            {
+                const int32 N=I+J*CellsA;
+                if(!Removed[N]||(bSameGrid&&Fragments.Removed[N]))continue;
+                ++Loose;MinI=FMath::Min(MinI,I);MaxI=FMath::Max(MaxI,I);MinJ=FMath::Min(MinJ,J);MaxJ=FMath::Max(MaxJ,J);
+            }
+            if(Loose==0)continue;
+            // Shrunk inside the opening so a new body never starts interpenetrating the remainder.
+            FTransform Chunk=CellBox(MinI,MaxI+1,MinJ,MaxJ+1,Thickness);
+            FVector Scale=Chunk.GetScale3D();Scale[A]*=.8;Scale[C]*=.8;
+            if(bGlassPiece){Scale[A]=FMath::Min(Scale[A],.3);Scale[C]=FMath::Min(Scale[C],.3);}
+            Chunk.SetScale3D(Scale);
+            const double Kg=Scale.X*Scale.Y*Scale.Z*Density;if(Kg<MinimumKg)continue;
+            FVector Away=FVector::ZeroVector;double Nearest=TNumericLimits<double>::Max();
+            for(const FVoyagerBreachView& Breach:Breaches)
+            {
+                if(Breach.bGlass&&!bGlassPiece)continue;
+                const double Distance=FVector::DistSquared(Breach.Centre,Chunk.GetLocation());
+                if(Distance<Nearest){Nearest=Distance;Away=(Chunk.GetLocation()-Breach.Centre).GetSafeNormal();}
+            }
+            FVoyagerFragmentChunk& Out=Request->Chunks.AddDefaulted_GetRef();
+            Out.World=Chunk;Out.Tint=Tint;Out.bGlass=bGlassPiece;Out.SurfaceType=bGlassPiece?255:Surface;
+            Out.Direction=(Away*.55+Normal).GetSafeNormal();Out.Weight=Kg;
+        }
+    }
+    Fragments.Removed=MoveTemp(Removed);Fragments.CellsA=CellsA;Fragments.CellsC=CellsC;Fragments.Signature=Signature;
 }
 
 namespace
@@ -1006,8 +1296,11 @@ void AVoyagerSettlement::BuildCity(int32 Key)
     {
         Finish = FMath::Clamp(Finish,0,VoyagerCityPlan::WallFinishCount - 1);
         if (!WallFinishes[Finish])
+        {
             WallFinishes[Finish] = Instances(this,City,false,Name + FString::Printf(TEXT("RoomWalls%d"),Finish),TEXT("Cube"),
                 Frame.Origin,WallFinishColour(Finish),false,false,true,0);
+            WallFinishes[Finish]->ComponentTags.Add(BreakableTag);
+        }
         return WallFinishes[Finish];
     };
     auto* Floors = Instances(this,City,false,Name + TEXT("RoomFloors"),TEXT("Cube"),Frame.Origin,FLinearColor(.31f,.32f,.30f),false,false,true,4);
@@ -1015,6 +1308,8 @@ void AVoyagerSettlement::BuildCity(int32 Key)
     auto* Rails = Instances(this,City,false,Name + TEXT("StairRailings"),TEXT("Cube"),Frame.Origin,FLinearColor(.085f,.11f,.12f),false,false,true,2);
     auto* Glass = Instances(this,City,false,Name + TEXT("WindowGlass"),TEXT("Cube"),Frame.Origin,FLinearColor(.13f,.22f,.24f),false,false,true);
     Glass->ComponentTags.Add(TEXT("VoyagerGlass"));
+    // Stairs, foundations, railings and doors stay whole: routes and entrances never break.
+    for (UInstancedStaticMeshComponent* Mesh : {Hull,Upper,Roofs,Floors,WindowFrames,Glass}) Mesh->ComponentTags.Add(BreakableTag);
     if(auto* GlassMaterial=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Materials/M_VoyagerGlass.M_VoyagerGlass")))Glass->SetMaterial(0,GlassMaterial);
     else Glass->SetVisibility(false); // Keep the aperture clear if appearance assets are unavailable.
     Glass->SetCastShadow(false);Glass->SetCullDistances(18000,26000);
