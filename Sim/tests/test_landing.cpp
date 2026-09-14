@@ -27,6 +27,18 @@ LC_TEST(landing_quantized_extremes_and_invalid_observations_fail_closed) {
     o={};LandingLimits limits;limits.minimumUpDotMilli=1001;
     LC_CHECK(EvaluateLanding(o,limits) == LandingDecision::Invalid);
 }
+LC_TEST(landing_excavated_ground_is_refused) {
+    LandingObservation o;
+    LC_CHECK(o.groundIntact);
+    o.groundIntact=false;
+    LC_CHECK(EvaluateLanding(o) == LandingDecision::Excavated);
+    o.footprintClear=false;
+    LC_CHECK(EvaluateLanding(o) == LandingDecision::Excavated); // reported before obstruction
+    o.supportHeightsCm[4]=91;
+    LC_CHECK(EvaluateLanding(o) == LandingDecision::Uneven);    // measured geometry is reported first
+    o.supportHeightsCm[4]=0;o.speedCmPerSecond=501;
+    LC_CHECK(EvaluateLanding(o) == LandingDecision::TooFast);
+}
 LC_TEST(landing_support_order_does_not_change_result) {
     LandingObservation o;for (i32 i=0;i<9;++i)o.supportHeightsCm[i]=i*13;
     const auto first=EvaluateLanding(o);

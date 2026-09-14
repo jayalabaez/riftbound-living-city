@@ -1430,3 +1430,11 @@ Its recommended defaults ship unless the owner overrides them:
 
 Progress is tracked in [VOYAGER_EXCAVATION.md](docs/phases/VOYAGER_EXCAVATION.md).
 D-049 records the qualified result.
+
+**S1 amendment (2026-09-14): the merge rule.** As planned, merges ranked pairs by box gap and took
+the first acceptable cover. That refused 2,882 of 10,000 stress cuts and grew covers to 60 m. The
+core now ranks by the volume a pair's union box adds and takes the least-growing acceptable cover
+of the best 64. No history tested refused a cut. A cell still over-carves once it is very busy:
+×1.4 at 600 craters, ×2 at 3 km of tunnel. The record rule is frozen by a digest anchor, because
+saves restore and continue through it. Smaller record cells or more slots per cell remain the
+lever, and D-049 decides.

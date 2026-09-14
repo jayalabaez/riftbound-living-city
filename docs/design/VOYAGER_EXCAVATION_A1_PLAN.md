@@ -230,16 +230,16 @@ A1 has one decision record (D-049), one qualification pass, and one closing comm
    - Because candidacy reads only stored fields, pack â†’ restore â†’ continue matches uninterrupted play.
 5. **Append.** If `count == 256`, run `MergeCheapestExcavationPair` first. If it fails, return `Saturated` with no mutation. Otherwise append at `count`: `Applied`, at most 3 slot writes including the merge.
 
-**`MergeCheapestExcavationPair(cell, R, isProtected, writes)`.**
-1. **Rank.** Rank all pairs `i<j` by integer AABB gapÂ², then by volume proxy `4rÂ³+3rÂ²L` (at most 1.8e12, i64), then by lowest `(i,j)`. Keep the best 64 in a fixed-size max-heap: about 32,640 Ã— log 64 operations *(est.)*.
-2. **Try covers, pass 1 then pass 2.** Pass 1 uses the preferred limits (2,000 / 8,000); pass 2 uses the escalated limits (6,000 / 16,000). For each candidate in order, try these covers in turn:
-   - **(a) Containment.** If one primitive contains the other (both inner endpoints within `outer.r âˆ’ inner.r` of the outer segment), keep the outer.
-   - **(b) Farthest-pair capsule.** Take the farthest pair among the four endpoints, with radius `max_e(âŒˆdist(e, seg)âŒ‰ + r_e) + 1`. Try both orientations so the anchor lies in the cell.
+**`MergeCheapestExcavationPair(cell, R, isProtected, writes)`.** *S1 amendment: steps 1 and 3 changed. The rule as first written refused 2,882 of 10,000 stress cuts and grew covers to 60 m; see `docs/phases/VOYAGER_EXCAVATION.md`, S1.*
+1. **Rank.** Rank all pairs `i<j` by the volume their union AABB adds to the larger AABB (containment ranks at 0), then by union volume, then by lowest `(i,j)`. Keep the best 64 in a fixed-size max-heap.
+2. **Covers, pass 1 then pass 2.** Pass 1 uses the preferred limits (2,000 / 8,000); pass 2 uses the escalated limits (6,000 / 16,000). Each candidate offers these covers:
+   - **(a) Containment.** If one primitive contains the other (both inner endpoints within `outer.r − inner.r` of the outer segment), keep the outer unchanged, including its kind.
+   - **(b) Farthest-pair capsule.** Take the farthest pair among the four endpoints, with radius `max_e(⌈dist(e, seg)⌉ + r_e) + 1`. Try both orientations so the anchor lies in the cell.
    - **(c) Enclosing sphere.** Use the integer enclosing sphere of the two bounding spheres, with 2 cm slack, if its centre lies in the cell.
-3. **Accept.** Take the first cover that is a valid primitive within the pass limits, has `CellOf(anchor) == key`, and `!isProtected(cover)`.
-4. **Write.** Put the cover (kind `Merged`) in slot `i`, swap-remove the last primitive into slot `j`, and set `countâˆ’1`. That is at most 2 slot writes. The cover contains both originals, so nothing is restored.
+3. **Accept.** A cover is acceptable when it is a valid primitive within the pass limits, has `CellOf(anchor) == key`, and `!isProtected(cover)`. Of all acceptable covers of all 64 candidates, take the one whose volume proxy `4r³+3r²L` exceeds the larger of its pair's by the least; ties keep the earlier candidate and cover.
+4. **Write.** Put the cover in slot `i` (kind `Merged` unless containment kept the outer), swap-remove the last primitive into slot `j`, and set `count−1`. That is at most 2 slot writes. The cover contains both originals, so nothing is restored.
 5. **Failure.** If no candidate passes, return false, which surfaces as `Saturated` with no mutation.
-   - This is practically unreachable. A cell is at most 220 m wide, and 256 primitives in it always include a pair whose enclosing sphere is under 60 m unless protection or the floor blocks every one.
+   - S1 measured no refusal in any history tested, including 10,000 cuts up to 20 m wide in one cell. Protection or the floor can still block every candidate.
    - Audits `FULL_CELL_NEVER_REFUSES` and `FULL_CELL_REFUSALS_ZERO` assert it.
 
 **`RestoreExcavationCell(ExcavationCell& out, i32 R, u32 key, std::span<const i32> fields)`.**
@@ -313,7 +313,7 @@ inline bool RestoreExcavationCell(ExcavationCell& out, i32 planetRadiusCm, u32 k
 
 **Chaining**
 7. `excavation_colinear_tool_line_chains`: 31 colinear r=110 cuts at 55 cm pitch give **exactly 2** primitives, because the 31st exceeds 1,600 cm. Every centre is carved.
-8. `excavation_jittered_tool_line_stays_small`: 36 cuts with Â±5 cm jitter give â‰¤ 8 primitives, and every centre is carved.
+8. `excavation_jittered_tool_line_stays_small`: 36 cuts with ±5 cm jitter give ≤ 13 primitives (S1 measured 7–13 over 4,000 seeds; the first estimate of ≤ 8 was wrong), no chained capsule wider than r + 12, and every centre is carved.
 9. `excavation_chain_never_restores`: a random walk checked against a probe lattice; the carved set only grows.
 
 **Merging**
@@ -331,10 +331,13 @@ inline bool RestoreExcavationCell(ExcavationCell& out, i32 planetRadiusCm, u32 k
 19. `excavation_operations_allocation_free`: `NoAllocScope` (`Core.h:200`) around cut, merge, pack, restore and carved, with no `LC_CHECK` inside the scope.
 20. `excavation_seeded_sequence_digest_anchor`: 500 cuts reach a frozen digest.
 
+**Merge quality** (added in S1)
+- `excavation_busy_cell_merges_stay_compact`: 600 surface craters, no refusal, over-carve ≤ 1.5×.
+
 **Landing**
 21. `landing_excavated_ground_is_refused`
 
-Quick CI goes from 225 to 246 tests.
+Quick CI goes from 225 to 247 tests.
 
 ---
 
@@ -994,7 +997,7 @@ Each step builds, passes Quick CI and the audits it names, and is committed with
 1. **Rules.** New `Sim/include/livingcity/world/Excavation.h` (Â§2.2-2.5).
 2. **Tests.** New `Sim/tests/test_excavation.cpp` (tests 1-20).
 3. **Landing.** `Sim/include/livingcity/world/Landing.h`: append `groundIntact` (`:14-21`), `Excavated` at the end of the enum (`:22`), and the check in `EvaluateLanding` (`:23-37`) after `Uneven`. `Sim/tests/test_landing.cpp` gains test 21.
-4. **Done when:** `Build-Sim.ps1` reports 246/246, `Check-SimPurity.ps1` is clean, and no `UnrealEditor-LivingCitySim.dll` relink occurs because the change is header-only.
+4. **Done when:** `Build-Sim.ps1` reports 247/247, `Check-SimPurity.ps1` is clean, and no `UnrealEditor-LivingCitySim.dll` relink occurs because the change is header-only.
 
 #### S2 â€” Standalone mesher
 

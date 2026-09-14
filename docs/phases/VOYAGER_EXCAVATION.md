@@ -12,7 +12,7 @@ excavation until S7, after every safety consumer is excavation-aware (S6).
 | Step | Content | Status |
 |---|---|---|
 | S0 | Measure runtime mesh install, async cook, flips, show and dispose; instrument today's patches | Done: idle editor, rendered and packaged runs, capped and uncapped; constants derived (below) |
-| S1 | Pure core `lc` `world/Excavation.h`: capsules, cells, cut, chain, merge, pack, restore; landing `groundIntact` | Not started |
+| S1 | Pure core `lc` `world/Excavation.h`: capsules, cells, cut, chain, merge, pack, restore; landing `groundIntact` | Done, with a changed merge rule (below) |
 | S2 | Standalone face-consistent marching-cubes mesher and harness | Not started |
 | S3 | Records subsystem, protection, schema-7 `VEX1` saves, dormant cell actors | Not started |
 | S4 | Forced patch chains with async cooking and readiness | Not started |
@@ -121,3 +121,87 @@ plan's review requires.
 A whole 400 m shaft column (about 45 chunks, up to 8 parts each) cannot commit within 12 flips.
 The plan's review already flags this (budget hole 3.1). S5 must amortize its pre-show and
 commit, or log it as the plan allows.
+
+## S1 — pure core, 2026-09-14
+
+`Sim/include/livingcity/world/Excavation.h` is header-only, integer-only and allocation-free.
+It implements plan §2.2–§2.5:
+
+- level-13 cell addressing matching the host's `DominantFace`/`FaceUV`;
+- closed capsule point queries;
+- validation, clamps and removed-solid sampling;
+- tool chaining from stored fields only;
+- merging, packing, all-or-nothing restore and digests.
+
+`LandingObservation.groundIntact` and `LandingDecision::Excavated` were appended. Excavated
+ground is reported after `Uneven` and before `Obstructed`. Nothing sets the flag until S6.
+
+### Changes from the plan
+
+1. **The merge rule is different.** The plan ranked pairs by box gap and took the first
+   acceptable cover. A 10,000-cut stress test showed three problems:
+   - that rule refused 2,882 cuts as `Saturated`;
+   - the first refusal came at cut 542;
+   - by then 12 covers had grown to 40–60 m radius.
+
+   Every overlapping pair ranks first under that rule. In a busy cell those pairs are large covers
+   touching small craters, and every one of their covers exceeds the limits. Meanwhile a pair of
+   craters 13 m apart went untried. The plan's argument that refusal is "practically unreachable"
+   does not hold.
+
+   The rule now works like this:
+   - rank pairs by the volume their union box adds to the larger box, so containment ranks at 0;
+   - evaluate every cover of the best 64;
+   - choose the acceptable cover with the smallest volume increase over the larger of its pair;
+   - only if none fits, try the escalated limits.
+
+   Measured over 10,000 cuts, this refused no cut in any history, including cuts up to 20 m wide.
+2. **Containment keeps the outer primitive's kind** instead of relabelling it `Merged`, so a
+   tunnel that absorbs a crater still chains.
+3. **A tunnel cut tries later chain candidates** when the first stored candidate's proposal is
+   rejected, still reading stored fields only.
+4. **Jittered tunnels chain less than the plan estimated.** With ±5 cm jitter, 36 cuts made 7–13
+   primitives across 4,000 seeds (mode 10), not ≤ 8. At the tool's 102 cm pitch the range was
+   8–15. Each extension grows the radius by its rounded-up deviation, within the 12 cm budget.
+   The test bound is 13, and no chained capsule exceeds cut radius + 12 cm.
+5. **A 22nd test** holds the merge quality: 600 surface craters over-carve at most 1.5 times.
+   Quick CI therefore goes from 225 to 247 tests, not 246.
+
+### Merge behaviour in busy cells
+
+These histories ran against the final rule in one ~142 m face-centre cell. Over-carve is the
+sampled rock the cell carves divided by the rock its accepted cuts carved.
+
+| History | Merged primitives | Widest cover | Over-carve | Refused |
+|---|---|---|---|---|
+| 300 surface craters (sidearm, ship, charge sizes 6:3:1) | 25 | 4.5 m | ×1.00 | 0 |
+| 600 surface craters | 187 | 5.9 m | ×1.39 | 0 |
+| 1,000 / 2,000 / 5,000 surface craters | 237 / 248 / 252 | 7.6 / 9.2 / 10.0 m | ×1.86 / ×1.93 / ×1.76 | 0 |
+| 1 km of wandering tool tunnel (242 primitives) | 0 | 1.22 m | ×1.32 | 0 |
+| 3 km / 12 km / 30 km of tool tunnel | 205 / 253 / 254 | 2.4 / 8.1 / 11.0 m | ×2.07 / ×5.66 / ×11.4 | 0 |
+| 10,000 cuts ≤ 4.4 m scattered through a 380 m deep block | 255 | 42 m | ×50 | 0 |
+| 10,000 cuts 2–20 m through the same block | 251 | 58 m | ×1.23 | 0 |
+
+A cell holds about a kilometre of tool tunnel, or about 300 craters, before merges begin to carve
+rock nobody dug. Beyond that, walls between parallel tunnels and between neighbouring craters go
+first. Craters scattered through a deep volume, which A1's surface blasts do not produce, carve
+most of the block. This is the cost of a fixed 256 capsules per level-13 cell. If play shows it,
+the levers are smaller record cells or more slots per cell, both D-049 decisions.
+
+### Evidence
+
+- Quick CI green in 40.5 s: purity clean, 247/247 tests, cross-process determinism, and replay over
+  40 checkpoints with no divergence.
+- The excavation tests take 1.5 s in Release. The 10,000-cut restore-and-continue test takes
+  0.37 s; under the plan's rule it took 3.9 s, almost all of it merging.
+- A Debug build (no optimization, runtime checks) reproduces the frozen digest `0x86D940EE99D3ED66`
+  and the restore test. The Debug configuration only builds without warnings-as-errors: a C4702
+  in `Sim/src/core/Events.cpp:174` predates this work.
+- Cut cost over the busy histories: 0.005–0.08 ms mean. The worst cut, including its merge, took
+  0.34 ms, within the plan's 1.0 ms per-frame cut budget.
+- The editor and game targets compiled without warnings in 14.9 s and 25.2 s. Only
+  `VoyagerLanding.cpp` recompiled; `UnrealEditor-LivingCitySim.dll` was not relinked.
+- The editor landing safety audit passed on seed 42 in 27 s.
+- Windows Smart App Control twice refused a scratch profiling executable. The scratch
+  experiments ran as temporary tests inside the permitted test binary and were removed. No
+  security setting was changed.
