@@ -1,6 +1,9 @@
 #include "VoyagerSettlement.h"
 #include "VoyagerData.h"
 #include "VoyagerCityPlan.h"
+#include "VoyagerCharacter.h"
+#include "VoyagerCitizen.h"
+#include "VoyagerPolice.h"
 #include "VoyagerGameMode.h"
 #include "VoyagerDestruction.h"
 #include "VoyagerFurnitureLayout.h"
@@ -11,6 +14,7 @@
 #include "Components/SceneComponent.h"
 #include "Components/TextRenderComponent.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "Misc/CommandLine.h"
@@ -285,7 +289,7 @@ namespace
     UInstancedStaticMeshComponent* Instances(AActor* Owner, FVoyagerSettlementRecord& Record,
         bool bDetail, const FString& Name, const TCHAR* Shape, FVector Origin,
         FLinearColor Tint, bool bGlow = false, bool bArchitecture = false, bool bCollision = false,
-        int32 SurfaceType = INDEX_NONE)
+        int32 SurfaceType = INDEX_NONE, bool bMovable = false)
     {
         auto* Mesh = NewObject<UInstancedStaticMeshComponent>(Owner,FName(Name));
         Mesh->SetNetAddressable();
@@ -318,13 +322,13 @@ namespace
         Mesh->SetGenerateOverlapEvents(false);
         Mesh->SetCanEverAffectNavigation(false);
         Mesh->SetCastShadow(!bGlow);
-        Mesh->SetMobility(EComponentMobility::Static);
+        Mesh->SetMobility(bMovable ? EComponentMobility::Movable : EComponentMobility::Static);
         Mesh->RegisterComponent();
         (bDetail ? Record.Details : Record.Core).Add(Mesh);
         if (bCollision) Record.Colliders.Add(Mesh);
         return Mesh;
     }
-    void Add(UInstancedStaticMeshComponent* Mesh, FVector WorldPosition, FVector DimensionsCm,
+    int32 Add(UInstancedStaticMeshComponent* Mesh, FVector WorldPosition, FVector DimensionsCm,
         FQuat Rotation = FQuat::Identity)
     {
         const FTransform Transform(Rotation,WorldPosition-Mesh->GetComponentLocation(),DimensionsCm/100.0);
@@ -336,6 +340,7 @@ namespace
             Piece.Original=Transform;Piece.Height=float(FVector::DotProduct(WorldPosition-Building.Floor,Building.Up));
             CapturedCity->Pieces.Add(Piece);
         }
+        return Instance;
     }
     /** A flat box laid on sampled ground. Its plane passes through the ground at the
      * midpoints of all four edges instead of sitting tangent to the sphere at its centre,
@@ -385,12 +390,28 @@ AVoyagerSettlement::AVoyagerSettlement()
     bAlwaysRelevant = true;
     SetReplicateMovement(false);
     PrimaryActorTick.bCanEverTick = true;
-    PrimaryActorTick.TickInterval = .25f;
     SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("SettlementRoot")));
     GetRootComponent()->SetMobility(EComponentMobility::Static);
 }
-void AVoyagerSettlement::BeginPlay() { Super::BeginPlay(); Refresh(); }
-void AVoyagerSettlement::Tick(float DeltaSeconds) { Super::Tick(DeltaSeconds); Refresh(); ApplyDestruction(); UpdateInteriorLights(); }
+void AVoyagerSettlement::BeginPlay()
+{
+    Super::BeginPlay();
+    // Doors animate every rendered frame; a dedicated server draws nothing and keeps the
+    // original quarter-second streaming cadence.
+    if (GetNetMode() == NM_DedicatedServer) SetActorTickInterval(.25f);
+    Refresh();
+}
+void AVoyagerSettlement::Tick(float DeltaSeconds)
+{
+    Super::Tick(DeltaSeconds);
+    SlowUpdateIn -= DeltaSeconds;
+    if (SlowUpdateIn <= 0)
+    {
+        SlowUpdateIn = .25f;
+        Refresh(); ApplyDestruction(); UpdateInteriorLights(); SelectActiveDoors();
+    }
+    AnimateDoors(DeltaSeconds);
+}
 void AVoyagerSettlement::EndPlay(const EEndPlayReason::Type Reason) { ClearAll(); Super::EndPlay(Reason); }
 
 bool AVoyagerSettlement::ResolveBuildingHit(const FHitResult& Hit,int32& System,int32& Planet,int32& Site,int32& Building) const
@@ -445,6 +466,105 @@ void AVoyagerSettlement::ApplyDestruction()
     }
 }
 
+namespace
+{
+    constexpr double DoorTriggerCm = 420.0, DoorActiveRangeCm = 6000.0, DoorSlideCm = 216.0;
+    constexpr float DoorHoldSeconds = 1.2f, DoorSlideSeconds = .7f, DoorSwingSeconds = .85f;
+}
+float AVoyagerSettlement::DoorOpenness(int32 Planet,int32 Site,int32 Building) const
+{
+    if (const FVoyagerSettlementRecord* City = Cities.Find(Planet * SitesPerPlanet + Site))
+        for (const FVoyagerDoor& Door : City->Doors)
+            if (Door.Building == Building) return Door.Openness;
+    return -1.f;
+}
+void AVoyagerSettlement::SelectActiveDoors()
+{
+    if (GetNetMode() == NM_DedicatedServer) return;
+    TArray<FVector,TInlineAllocator<4>> Views;
+    for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+        if (const APlayerController* PC = It->Get(); PC && PC->IsLocalController())
+            if (const APawn* Pawn = PC->GetPawn()) Views.Add(Pawn->GetActorLocation());
+    for (auto& Pair : Cities)
+    {
+        FVoyagerSettlementRecord& City = Pair.Value;
+        City.ActiveDoors.Reset();
+        for (int32 Index = 0; Index < City.Doors.Num(); ++Index)
+        {
+            const FVoyagerDoor& Door = City.Doors[Index];
+            // A door left open keeps animating until it has closed, even out of range.
+            bool bActive = Door.Openness > 0;
+            for (const FVector& View : Views)
+                bActive = bActive || FVector::DistSquared(View,Door.Centre) < FMath::Square(DoorActiveRangeCm);
+            if (bActive) City.ActiveDoors.Add(Index);
+        }
+    }
+}
+void AVoyagerSettlement::AnimateDoors(float DeltaSeconds)
+{
+    if (GetNetMode() == NM_DedicatedServer) return;
+    bool bAnyActive = false;
+    for (const auto& Pair : Cities) bAnyActive = bAnyActive || !Pair.Value.ActiveDoors.IsEmpty();
+    if (!bAnyActive) return;
+    // Anyone who walks through a doorway on this machine's view of the world: every player
+    // character, living residents and officers on foot.
+    TArray<FVector,TInlineAllocator<96>> Walkers;
+    for (TActorIterator<AVoyagerCharacter> It(GetWorld()); It; ++It) Walkers.Add(It->GetActorLocation());
+    for (TActorIterator<AVoyagerCitizen> It(GetWorld()); It; ++It) if (It->IsAlive()) Walkers.Add(It->GetActorLocation());
+    for (TActorIterator<AVoyagerPoliceUnit> It(GetWorld()); It; ++It)
+        if (!It->IsDrone() && !It->IsVehicle() && It->GetHealth() > 0) Walkers.Add(It->GetActorLocation());
+    const AVoyagerDestruction* Damage = AVoyagerDestruction::Find(GetWorld());
+    TSet<UInstancedStaticMeshComponent*> Dirty;
+    for (auto& Pair : Cities)
+    {
+        FVoyagerSettlementRecord& City = Pair.Value;
+        for (int32 DoorIndex : City.ActiveDoors)
+        {
+            if (!City.Doors.IsValidIndex(DoorIndex)) continue;
+            FVoyagerDoor& Door = City.Doors[DoorIndex];
+            if (!City.BuildingInfo.IsValidIndex(Door.Building)) continue;
+            const FVoyagerBuildingInfo& Info = City.BuildingInfo[Door.Building];
+            // A fully collapsed building's leaves are hidden by ApplyDestruction; leave them.
+            if (Damage && AVoyagerDestruction::SurvivingFloors(Damage->FindDamage(BuiltSystem,
+                Pair.Key / SitesPerPlanet,Pair.Key % SitesPerPlanet,Door.Building),Info.FloorCount) <= 0) continue;
+            bool bPresent = false;
+            for (const FVector& At : Walkers)
+            {
+                const FVector Offset = At - Door.Centre;
+                const double Vertical = FVector::DotProduct(Offset,Info.Up);
+                if (FMath::Abs(Vertical) < 260 && (Offset - Info.Up * Vertical).SizeSquared() < FMath::Square(DoorTriggerCm))
+                { bPresent = true; break; }
+            }
+            Door.Hold = bPresent ? DoorHoldSeconds : FMath::Max(0.f,Door.Hold - DeltaSeconds);
+            const float Previous = Door.Openness;
+            Door.Openness = FMath::FInterpConstantTo(Door.Openness,Door.Hold > 0 ? 1.f : 0.f,DeltaSeconds,
+                1.f / (Door.bSliding ? DoorSlideSeconds : DoorSwingSeconds));
+            if (Door.bDrawn && Door.Openness == Previous) continue;
+            Door.bDrawn = true;
+            const double Ease = FMath::SmoothStep(0.0,1.0,double(Door.Openness));
+            for (const FVoyagerDoorPart& Part : Door.Parts)
+            {
+                UInstancedStaticMeshComponent* Mesh = Part.Mesh.Get();
+                if (!Mesh) continue;
+                FVector Local = Part.Offset;
+                FQuat Turn = FQuat::Identity;
+                if (Door.bSliding) Local.X += Part.Side * Ease * DoorSlideCm;
+                else
+                {
+                    // Each leaf turns about its own hinge, into the room.
+                    Turn = FQuat(FVector::UpVector,-Part.Side * Ease * FMath::DegreesToRadians(88.0));
+                    Local = Turn.RotateVector(Local);
+                }
+                Local += FVector(Part.Side * Door.HingeX,Door.PlaneY,0);
+                Mesh->UpdateInstanceTransform(Part.Instance,FTransform(Door.Rotation * Turn,
+                    Door.Floor + Door.Rotation.RotateVector(Local),Part.Size / 100.0),true,false,true);
+                Dirty.Add(Mesh);
+            }
+        }
+    }
+    for (UInstancedStaticMeshComponent* Mesh : Dirty) Mesh->MarkRenderStateDirty();
+}
+
 FVector AVoyagerSettlement::SiteDirection(int32 System, int32 Planet, int32 Site)
 {
     if (Site <= 0) return FVector(30000,12000,Voyager::PlanetRadius(System,Planet)).GetSafeNormal();
@@ -487,7 +607,7 @@ bool AVoyagerSettlement::GetBuildingInfo(int32 System, int32 Planet, int32 Site,
     Out.Index = Index; Out.Role = B.Role; Out.Name = BuildingName(Index,B.Role,B.District);
     Out.Floor = Base.Floor(); Out.Up = Base.Up; Out.Rotation = Base.Rotation;
     Out.Forward = Base.Rotation.GetAxisX(); Out.Right = Base.Rotation.GetAxisY();
-    Out.Width = B.Width; Out.Depth = B.Depth;
+    Out.Width = B.Width; Out.Depth = B.Depth; Out.Facade = int32(B.Facade);
     Out.FloorCount = Storeys(B); Out.FloorHeight = RoomHeight; Out.Height = Out.FloorCount * RoomHeight;
     Out.DoorThreshold = Out.Floor - Out.Right * (B.Depth * .5 + VoyagerCityPlan::FoundationEdgeCm) + Out.Up * 2;
     // The approach point sits in front of the door and follows the plot yaw instead of the
@@ -769,8 +889,13 @@ void AVoyagerSettlement::BuildCity(int32 Key)
     const FCityFrame Frame = CityFrame(BuiltSystem,Planet,Site);
     const FCityPalette Colors = Palette(Voyager::Biome(BuiltSystem,Planet));
     const FString Name = FString::Printf(TEXT("Settlement_%d_%d_"),BuiltSystem,Key);
-    auto* Hull = Instances(this,City,false,Name + TEXT("Towers"),TEXT("Cube"),Frame.Origin,Colors.Wall,false,true,true);
-    auto* Upper = Instances(this,City,false,Name + TEXT("TieredTowers"),TEXT("Cube"),Frame.Origin,Colors.Secondary,false,true,true);
+    // Belts, pilasters and parapets are solid render in muted, biome-tinted stone. On the
+    // windowed facade material these thin pieces drew miniature window grids that read
+    // as grilles from the street.
+    const FLinearColor TrimTint = FMath::Lerp(Colors.Wall,FLinearColor(.56f,.55f,.52f),.6f);
+    const FLinearColor AccentTint = FMath::Lerp(Colors.Secondary,FLinearColor(.28f,.29f,.29f),.5f);
+    auto* Hull = Instances(this,City,false,Name + TEXT("Towers"),TEXT("Cube"),Frame.Origin,TrimTint,false,false,true,0);
+    auto* Upper = Instances(this,City,false,Name + TEXT("TieredTowers"),TEXT("Cube"),Frame.Origin,AccentTint,false,false,true,0);
     auto* Base = Instances(this,City,false,Name + TEXT("Foundations"),TEXT("Cube"),Frame.Origin,Colors.Base,false,false,true);
     auto* Roofs = Instances(this,City,false,Name + TEXT("RoofCaps"),TEXT("Cube"),Frame.Origin,Colors.Roof,false,false,true);
     auto* Roads = Instances(this,City,false,Name + TEXT("Roads"),TEXT("Cube"),Frame.Origin,Colors.Road,false,false,true);
@@ -802,7 +927,13 @@ void AVoyagerSettlement::BuildCity(int32 Key)
     auto* StairTreads = Instances(this,City,false,Name + TEXT("StairTreads"),TEXT("Cube"),Frame.Origin,FLinearColor(.34f,.35f,.33f),false,false,false,4);
     auto* StairCollision = Instances(this,City,false,Name + TEXT("StairSupports"),TEXT("Cube"),Frame.Origin,Colors.Base,false,false,true);
     StairCollision->SetVisibility(false);StairCollision->SetCastShadow(false);
-    auto* Doors = Instances(this,City,false,Name + TEXT("OpenDoors"),TEXT("Cube"),Frame.Origin,FLinearColor(.24f,.16f,.095f),false,false,true,1);
+    // Door leaves animate, so they live in small movable components of their own. None
+    // collides: the doorway stays clear for movement sweeps, routes and sight tests.
+    auto* DoorWood = Instances(this,City,false,Name + TEXT("DoorWood"),TEXT("Cube"),Frame.Origin,FLinearColor(.26f,.15f,.08f),false,false,false,1,true);
+    auto* DoorMetal = Instances(this,City,false,Name + TEXT("DoorMetal"),TEXT("Cube"),Frame.Origin,FLinearColor(.10f,.12f,.13f),false,false,false,2,true);
+    auto* DoorGlass = Instances(this,City,false,Name + TEXT("DoorGlass"),TEXT("Cube"),Frame.Origin,FLinearColor(.13f,.22f,.24f),false,false,false,INDEX_NONE,true);
+    if(auto* GlassMaterial=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Materials/M_VoyagerGlass.M_VoyagerGlass")))DoorGlass->SetMaterial(0,GlassMaterial);
+    DoorGlass->SetCastShadow(false);
     const TArray<FBuilding> Plan = BuildingPlan(BuiltSystem,Planet,Site);
     City.Buildings = Plan.Num();
     for (int32 Index = 0; Index < Plan.Num(); ++Index)
@@ -824,10 +955,6 @@ void AVoyagerSettlement::BuildCity(int32 Key)
         // Facade module and per-building trim. The module follows the building's use; the
         // trim keeps two neighbours of the same use from being the same building twice.
         const VoyagerCityPlan::EFacade Facade=B.Facade;
-        const double BaySpacing=
-            Facade==VoyagerCityPlan::EFacade::Shopfront?340.0:
-            Facade==VoyagerCityPlan::EFacade::RowHouse ?560.0:
-            Facade==VoyagerCityPlan::EFacade::Shed     ?820.0:440.0;
         const uint32 Trim=Voyager::Hash(uint32(Voyager::PlanetSeed(BuiltSystem,Planet))
             ^uint32(Site*7717+Index*104729)^0x5bf03635u);
         const double BeltHeight=54.0+double(Trim%5)*13.0;
@@ -851,7 +978,12 @@ void AVoyagerSettlement::BuildCity(int32 Key)
             Place(Slab,(SX1+B.Width*.5)*.5,0,Ceiling-10,FVector(B.Width*.5-SX1,B.Depth,20));
             Place(Slab,(SX0+SX1)*.5,(-B.Depth*.5+SY0)*.5,Ceiling-10,FVector(SX1-SX0,SY0+B.Depth*.5,20));
             Place(Slab,(SX0+SX1)*.5,(SY1+B.Depth*.5)*.5,Ceiling-10,FVector(SX1-SX0,B.Depth*.5-SY1,20));
-            auto WindowWall=[&](bool AlongX,double Center,double Span,double Fixed)
+            // Punched openings: a solid pier on every bay boundary, half piers at the ends, so
+            // each wall reads as masonry with windows rather than a continuous glass ribbon.
+            // Piers stand proud of the frames outside and flush with the room inside, so the
+            // frames show only as sills and heads within each opening. Shop ground floors
+            // keep full storefront glazing with slim posts.
+            auto WindowWall=[&](bool AlongX,double Center,double Span,double Fixed,bool bStorefront)
             {
                 auto Part=[&](UInstancedStaticMeshComponent* Mesh,double H,FVector Size)
                 {Place(Mesh,AlongX?Center:Fixed,AlongX?Fixed:Center,Z+H,AlongX?Size:FVector(Size.Y,Size.X,Size.Z));};
@@ -860,31 +992,36 @@ void AVoyagerSettlement::BuildCity(int32 Key)
                 Part(Glass,215,FVector(Span-24,8,186));
                 Part(WindowFrames,120,FVector(Span+10,52,16));
                 Part(WindowFrames,310,FVector(Span+10,52,16));
-                const int32 Bays=FMath::Max(2,FMath::RoundToInt(Span/BaySpacing));
-                for(int32 Post=0;Post<=Bays;++Post)
+                const VoyagerCityPlan::FWindowBays Bays=VoyagerCityPlan::WindowBaysFor(Facade,Span,bStorefront);
+                const double Outward=Fixed<0?-1.0:1.0;
+                auto Upright=[&](UInstancedStaticMeshComponent* Mesh,double At,double Offset,double Width,double Depth,double Height)
+                {Place(Mesh,AlongX?At:Fixed+Offset,AlongX?Fixed+Offset:At,Z+215,AlongX?FVector(Width,Depth,Height):FVector(Depth,Width,Height));};
+                for(int32 Post=0;Post<=Bays.Count;++Post)
                 {
-                    const double Axis=Center-Span*.5+Span*Post/Bays;
-                    Place(WindowFrames,AlongX?Axis:Fixed,AlongX?Fixed:Axis,Z+215,AlongX?FVector(28,48,190):FVector(48,28,190));
+                    const double Axis=Center-Span*.5+Bays.BayCm*Post;
+                    if(Bays.PierCm<=0){Upright(WindowFrames,Axis,0,28,48,190);continue;}
+                    const bool bEnd=Post==0||Post==Bays.Count;
+                    const double Width=bEnd?Bays.PierCm*.5:Bays.PierCm;
+                    const double At=Post==0?Axis+Width*.5:Post==Bays.Count?Axis-Width*.5:Axis;
+                    Upright(InteriorWalls,At,Outward*5,Width,46,206);
+                    if(Bays.bMullion&&Post<Bays.Count)Upright(WindowFrames,Axis+Bays.BayCm*.5,0,10,30,190);
                 }
             };
-            for(int32 Side:{-1,1})WindowWall(false,0,B.Depth,Side*B.Width*.5);
-            WindowWall(true,0,B.Width,B.Depth*.5);
+            const bool bShopFloor=Level==0&&Facade==VoyagerCityPlan::EFacade::Shopfront;
+            for(int32 Side:{-1,1})WindowWall(false,0,B.Depth,Side*B.Width*.5,bShopFloor);
+            WindowWall(true,0,B.Width,B.Depth*.5,false);
             if(Level==0)
             {
                 const double Wing=(B.Width-DoorWidth)*.5;
                 for(int32 Side:{-1,1})
                 {
-                    WindowWall(true,Side*(DoorWidth*.5+Wing*.5),Wing,-B.Depth*.5);
+                    WindowWall(true,Side*(DoorWidth*.5+Wing*.5),Wing,-B.Depth*.5,bShopFloor);
                     Place(WindowFrames,Side*(DoorWidth*.5+12),-B.Depth*.5-4,DoorHeight*.5,FVector(24,56,DoorHeight));
-                    // Fixed open leaves sit outside the 4.2 m clear doorway. A
-                    // player never waits for a client/server door state to agree.
-                    Place(Doors,Side*(DoorWidth*.5+22),-B.Depth*.5+91,DoorHeight*.5,FVector(12,182,DoorHeight-12));
-                    Place(WindowFrames,Side*(DoorWidth*.5+31),-B.Depth*.5+155,145,FVector(10,35,12));
                 }
                 Place(InteriorWalls,0,-B.Depth*.5,(RoomHeight+DoorHeight)*.5,FVector(DoorWidth,36,RoomHeight-DoorHeight));
                 Place(WindowFrames,0,-B.Depth*.5-4,DoorHeight,FVector(DoorWidth+48,56,24));
             }
-            else WindowWall(true,0,B.Width,-B.Depth*.5);
+            else WindowWall(true,0,B.Width,-B.Depth*.5,false);
             // Facade belts and projecting pilasters provide depth without
             // filling the actual rooms with a second opaque building volume.
             for(int32 Side:{-1,1})
@@ -975,6 +1112,80 @@ void AVoyagerSettlement::BuildCity(int32 Key)
             Place(Rails,(SX0+SX1)*.5,SY1,Ceiling+105,FVector(SX1-SX0,12,12));
             for(int32 Post=0;Post<5;++Post)
                 Place(WindowFrames,SX0,SY0+Post*(SY1-SY0)/4,Ceiling+50,FVector(10,10,100));
+        }
+        // Automatic entrance, drawn closed. Shops slide two glass leaves outward along the
+        // facade on offset tracks; homes, public buildings and workshops swing a pair of
+        // leaves into the room. AnimateDoors moves them for whoever stands near.
+        {
+            FVoyagerDoor Door;
+            Door.Building = Index; Door.Floor = Floor; Door.Rotation = F.Rotation;
+            Door.bSliding = Facade == VoyagerCityPlan::EFacade::Shopfront;
+            Door.HingeX = DoorWidth * .5;
+            Door.PlaneY = Door.bSliding ? -B.Depth * .5 - 46 : -B.Depth * .5 + 6;
+            Door.Centre = Floor + F.Rotation.RotateVector(FVector(0,-B.Depth * .5,120));
+            // Leaf-local: Along runs from the hinge edge toward the meeting edge, Across is the
+            // thickness offset (negative faces the street), Height is the part centre.
+            auto Leaf = [&](UInstancedStaticMeshComponent* Mesh,int32 Side,double Along,double Across,double Height,FVector Size)
+            {
+                FVoyagerDoorPart Part;
+                Part.Mesh = Mesh; Part.Side = Side; Part.Size = Size;
+                const double Track = Door.bSliding && Side < 0 ? -8.0 : 0.0;
+                Part.Offset = FVector(-Side * Along,Across + Track,Height);
+                const FVector Local = FVector(Side * Door.HingeX,Door.PlaneY,0) + Part.Offset;
+                Part.Instance = Add(Mesh,Floor + F.Rotation.RotateVector(Local),Size,F.Rotation);
+                Door.Parts.Add(Part);
+            };
+            for (int32 Side : {-1,1})
+                switch (Facade)
+                {
+                case VoyagerCityPlan::EFacade::Shopfront:
+                {
+                    constexpr double W = 222;   // the two leaves overlap at the centre
+                    Leaf(DoorGlass,Side,W * .5,0,168,FVector(W - 12,2,312));
+                    Leaf(DoorMetal,Side,3,0,166,FVector(6,6,324));
+                    Leaf(DoorMetal,Side,W - 3,0,166,FVector(6,6,324));
+                    Leaf(DoorMetal,Side,W * .5,0,322,FVector(W,6,10));
+                    Leaf(DoorMetal,Side,W * .5,0,14,FVector(W,6,20));
+                    Leaf(DoorMetal,Side,W - 20,-7,112,FVector(4,4,110));      // pull bar
+                    break;
+                }
+                case VoyagerCityPlan::EFacade::RowHouse:
+                {
+                    constexpr double W = 206;
+                    Leaf(DoorWood,Side,W * .5,0,64,FVector(W,6,120));        // lower panel
+                    Leaf(DoorGlass,Side,W * .5,0,200,FVector(W - 44,2,152)); // glazed light
+                    Leaf(DoorWood,Side,11,0,200,FVector(22,6,152));
+                    Leaf(DoorWood,Side,W - 11,0,200,FVector(22,6,152));
+                    Leaf(DoorWood,Side,W * .5,0,301,FVector(W,6,50));        // top rail
+                    Leaf(DoorMetal,Side,W - 16,-7,106,FVector(5,6,26));      // handle
+                    break;
+                }
+                case VoyagerCityPlan::EFacade::Shed:
+                {
+                    constexpr double W = 206;
+                    Leaf(DoorMetal,Side,W * .5,0,84,FVector(W,6,160));
+                    Leaf(DoorMetal,Side,W * .5,0,289,FVector(W,6,74));
+                    Leaf(DoorMetal,Side,(W * .5 - 20) * .5,0,208,FVector(W * .5 - 20,6,88));
+                    Leaf(DoorMetal,Side,W - (W * .5 - 20) * .5,0,208,FVector(W * .5 - 20,6,88));
+                    Leaf(DoorGlass,Side,W * .5,0,208,FVector(40,2,88));       // vision panel
+                    Leaf(DoorMetal,Side,W - 16,-7,106,FVector(5,6,26));
+                    break;
+                }
+                default:
+                {
+                    constexpr double W = 206;
+                    Leaf(DoorGlass,Side,W * .5,0,176,FVector(W - 16,2,292));
+                    Leaf(DoorMetal,Side,4,0,165,FVector(8,6,322));
+                    Leaf(DoorMetal,Side,W - 4,0,165,FVector(8,6,322));
+                    Leaf(DoorMetal,Side,W * .5,0,321,FVector(W,6,10));
+                    Leaf(DoorMetal,Side,W * .5,0,18,FVector(W,6,28));
+                    Leaf(DoorMetal,Side,W * .5,-6,106,FVector(W - 50,4,6));   // push bar
+                    break;
+                }
+                }
+            if (Door.bSliding)
+                Place(WindowFrames,0,-B.Depth * .5 - 54,350,FVector(DoorWidth * 2 + 40,16,20));  // track header
+            City.Doors.Add(MoveTemp(Door));
         }
         const FVector RampDirection = Info.DoorThreshold - Info.DoorOutside;
         const FQuat RampRotation = FRotationMatrix::MakeFromXZ(RampDirection.GetSafeNormal(),F.Up).ToQuat();
@@ -1141,6 +1352,7 @@ void AVoyagerSettlement::BuildDetails(int32 Key)
     auto* Lamps = Instances(this,City,true,Name + TEXT("StreetLamps"),TEXT("Sphere"),Frame.Origin,Colors.Glow,true);
     auto* Markings = Instances(this,City,true,Name + TEXT("StreetMarkings"),TEXT("Cube"),Frame.Origin,FLinearColor(.7f,.74f,.72f));
     auto* Signs = Instances(this,City,true,Name + TEXT("NavigationLights"),TEXT("Cube"),Frame.Origin,Colors.Glow,true);
+    auto* StreetSigns = Instances(this,City,true,Name + TEXT("StreetSigns"),TEXT("Cube"),Frame.Origin,FLinearColor(.035f,.17f,.10f),false,false,false,2);
     auto* RoofGarden = Instances(this,City,true,Name + TEXT("RoofGardens"),TEXT("Sphere"),Frame.Origin,
         Biome == 4 ? FLinearColor(.43f,.19f,.61f) : FLinearColor(.18f,.35f,.2f));
     auto* Wood = Instances(this,City,true,Name + TEXT("WoodFurniture"),TEXT("Cube"),Frame.Origin,FLinearColor(.28f,.14f,.067f),false,false,true,1);
@@ -1166,12 +1378,26 @@ void AVoyagerSettlement::BuildDetails(int32 Key)
             for(int32 Level=0;Level<Floors;++Level)
                 Add(Frames,Floor+Offset+F.Up*((Level+.5)*RoomHeight),FVector(55,55,RoomHeight),F.Rotation);
         }
-        // Mechanical rooftop boxes, ducts, landing markers and narrow entrance canopies.
+        // Mechanical rooftop boxes, ducts and the address fascia.
         Add(Equipment,Floor + F.Up * (BuildingHeight + 170),FVector(B.Width * .31,B.Depth * .26,290),F.Rotation);
         Add(Pipes,Floor + F.Up * (BuildingHeight + 280) - X * B.Width * .22,FVector(145,145,450),F.Rotation);
-        Add(Frames,Floor - Y * (B.Depth * .5 + 240) + F.Up * 365,FVector(820,700,36),F.Rotation);
         Add(Equipment,Floor - Y * (B.Depth * .5 + 42) + F.Up * 425,FVector(1200,35,95),F.Rotation);
-        Add(LightPanels,Floor - Y * (B.Depth * .5 + 170) + F.Up * 339,FVector(300,35,8),F.Rotation);
+        // Entrance lighting sits under whatever already shelters the door: the shop awning,
+        // the civic colonnade roof, or a modest hood over a terrace or workshop door. A
+        // generic 7 m deep slab used to hang over every entrance on top of those.
+        switch (B.Facade)
+        {
+        case VoyagerCityPlan::EFacade::Shopfront:
+            Add(LightPanels,Floor - Y * (B.Depth * .5 + 100) + F.Up * 362,FVector(260,30,8),F.Rotation);
+            break;
+        case VoyagerCityPlan::EFacade::Civic:
+            Add(LightPanels,Floor - Y * (B.Depth * .5 + 92) + F.Up * 418,FVector(300,30,8),F.Rotation);
+            break;
+        default:
+            Add(Frames,Floor - Y * (B.Depth * .5 + 130) + F.Up * 366,FVector(DoorWidth + 180,260,22),F.Rotation);
+            Add(LightPanels,Floor - Y * (B.Depth * .5 + 130) + F.Up * 351,FVector(220,30,8),F.Rotation);
+            break;
+        }
         if (GetNetMode() != NM_DedicatedServer)
         {
             const FQuat TextRotation = Voyager::TangentRotation(F.Up,-Y).Quaternion();
@@ -1424,7 +1650,25 @@ void AVoyagerSettlement::BuildDetails(int32 Key)
             Add(Lamps,Frame.Ground(X,Y,725 + Kerb),FVector(100,100,65),Rotation);
             City.StreetLightPositions.Add(Frame.Ground(X,Y,725 + Kerb));
             if (XIndex == 4 || YIndex == 4)
-                Add(Signs,Frame.Ground(X,Y,470 + Kerb),FVector(12,300,105),Rotation);
+            {
+                // Two blade signs on the avenue corners, each parallel to the street it
+                // names and lettered on both faces, replace a blank glowing panel.
+                const FVector Up = Frame.Direction(X,Y);
+                for (int32 Blade = 0; Blade < 2; ++Blade)
+                {
+                    const bool bAlongX = Blade == 0;
+                    const int32 Axis = bAlongX ? YIndex : XIndex;
+                    const FQuat BladeRotation = Rotation * FRotator(0,bAlongX ? 0.f : 90.f,0).Quaternion();
+                    const FVector Along = BladeRotation.GetAxisX(), Face = BladeRotation.GetAxisY();
+                    const FVector At = Frame.Ground(X,Y,560 + Kerb + Blade * 48) + Along * 112;
+                    Add(StreetSigns,At,FVector(200,5,38),BladeRotation);
+                    if (GetNetMode() == NM_DedicatedServer) continue;
+                    const FString Street = FString::Printf(TEXT("%s %s"),VoyagerCityPlan::StreetName(Axis,bAlongX),VoyagerCityPlan::StreetSuffix(Axis));
+                    for (int32 Side : {-1,1})
+                        Label(this,City,Name + FString::Printf(TEXT("Street%d_%d_%d_%d"),XIndex,YIndex,Blade,Side),Street,
+                            At + Face * (Side * 4.0),Voyager::TangentRotation(Up,Face * Side).Quaternion(),21,FColor(236,241,232));
+                }
+            }
         }
     // Lane discipline reads the hierarchy back to the player: dashes on the avenue, a
     // single centre line on the arterials, nothing at all on a local street. Paint sits

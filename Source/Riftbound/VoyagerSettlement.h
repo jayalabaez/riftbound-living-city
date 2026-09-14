@@ -18,6 +18,31 @@ struct FVoyagerBuildingPiece
     bool bHidden=false;
 };
 
+/** One instanced piece of a door leaf, stored closed and relative to its hinge. */
+struct FVoyagerDoorPart
+{
+    TWeakObjectPtr<UInstancedStaticMeshComponent> Mesh;
+    int32 Instance=0;
+    int32 Side=1;                           // -1 left leaf, +1 right leaf
+    FVector Offset=FVector::ZeroVector;     // building-local, from the leaf's hinge
+    FVector Size=FVector::OneVector;        // centimetres
+};
+
+/** A presentation-only automatic entrance. Leaves have no collision and open for whoever
+ * stands near on this machine, so nobody waits on a replicated door state and routes,
+ * sweeps and sight tests are unaffected. */
+struct FVoyagerDoor
+{
+    TArray<FVoyagerDoorPart> Parts;
+    FVector Floor=FVector::ZeroVector, Centre=FVector::ZeroVector;
+    FQuat Rotation=FQuat::Identity;
+    double HingeX=210, PlaneY=0;
+    int32 Building=0;
+    bool bSliding=false;
+    float Openness=0, Hold=0;
+    bool bDrawn=false;
+};
+
 /** Positions are in the same double-precision planetary frame as the terrain. */
 struct FVoyagerBuildingInfo
 {
@@ -30,6 +55,8 @@ struct FVoyagerBuildingInfo
     FQuat Rotation = FQuat::Identity;
     double Width = 0, Depth = 0;
     int32 FloorCount = 1;
+    /** `VoyagerCityPlan::EFacade`: decides window rhythm and door type. */
+    int32 Facade = 0;
     double FloorHeight = 480, Height = 480;
 };
 
@@ -45,6 +72,8 @@ struct FVoyagerSettlementRecord
     TArray<FVoyagerBuildingInfo> BuildingInfo;
     TArray<FVector> StreetLightPositions;
     TArray<FVoyagerBuildingPiece> Pieces;
+    TArray<FVoyagerDoor> Doors;
+    TArray<int32> ActiveDoors;
     int32 DamageRevision=0;
     bool bCollisionActive = false;
     int32 Buildings = 0;
@@ -88,6 +117,8 @@ public:
     int32 ActiveDetailCount() const;
     bool ResolveBuildingHit(const FHitResult& Hit,int32& System,int32& Planet,int32& Site,int32& Building) const;
     int32 VisiblePieceCount(int32 Planet,int32 Site,int32 Building) const;
+    /** 0 closed to 1 fully open; negative when the settlement or its door is not built here. */
+    float DoorOpenness(int32 Planet,int32 Site,int32 Building) const;
     static constexpr int32 SitesPerPlanet = 3;
 
 private:
@@ -97,6 +128,9 @@ private:
     void RemoveDetails(FVoyagerSettlementRecord& City);
     void UpdateInteriorLights();
     void ApplyDestruction();
+    void SelectActiveDoors();
+    void AnimateDoors(float DeltaSeconds);
+    float SlowUpdateIn = 0;
     void RemoveCity(int32 Key);
     void ClearAll();
     UPROPERTY() TMap<int32, FVoyagerSettlementRecord> Cities;

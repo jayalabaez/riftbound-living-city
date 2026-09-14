@@ -1,4 +1,5 @@
 #include "VoyagerDestruction.h"
+#include "VoyagerCityPlan.h"
 #include "VoyagerSettlement.h"
 #include "VoyagerCharacter.h"
 #include "VoyagerGameMode.h"
@@ -50,7 +51,16 @@ void Capture(const TCHAR* Name)
 }
 bool TraceWall(UWorld* World,const FVoyagerBuildingInfo& B,double Height,FHitResult& Hit)
 {
-    const FVector At=B.Floor+B.Right*(B.Depth*.17)+B.Up*Height;
+    // Inside the glazed band, aim at the nearest real window: facades have solid piers
+    // between openings, and a pier is not the window this trace is meant to find.
+    double Along=B.Depth*.17;
+    const double InStorey=FMath::Fmod(Height,B.FloorHeight);
+    if(InStorey>122&&InStorey<308)
+    {
+        const bool bShopFloor=Height<B.FloorHeight&&B.Facade==int32(VoyagerCityPlan::EFacade::Shopfront);
+        Along=VoyagerCityPlan::NearestWindowCentreCm(VoyagerCityPlan::EFacade(B.Facade),B.Depth,Along,bShopFloor);
+    }
+    const FVector At=B.Floor+B.Right*Along+B.Up*Height;
     FCollisionQueryParams Query(SCENE_QUERY_STAT(VoyagerDestructionTrace),false);
     // Query actual building collision. Dynamic fragments and pedestrians must
     // not conceal whether the original wall still exists.

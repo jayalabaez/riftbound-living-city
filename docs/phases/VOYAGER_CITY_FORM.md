@@ -347,7 +347,8 @@ Traffic and vehicles. Crosswalk behaviour — the bars are paint, nothing yields
 on sidewalks rather than the carriageway centreline. District-specific interiors: furnishings
 follow the role, but a clinic in the mixed-use ring is laid out like any other clinic.
 Infrastructure networks. Facade colour now varies per building through six component tints,
-but there is no per-instance weathering, signage or material variety. Ambient audio. And the
+but there is no per-instance weathering or material variety. Automatic doors, punched windows,
+solid trim and named street signs followed in [city facades](VOYAGER_CITY_FACADES.md). Ambient audio. And the
 city is still an 8x8 lattice underneath — the street graph API is the seam a real network
 plugs into, and D-036 records why that was not this slice. Settlement sites off the polar
 clearing still sit on unflattened terrain; D-040 makes their geometry follow it rather than

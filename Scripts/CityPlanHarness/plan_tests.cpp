@@ -3,6 +3,7 @@
 #include <cmath>
 #include <vector>
 #include <set>
+#include <string>
 
 using namespace VoyagerCityPlan;
 
@@ -328,6 +329,52 @@ int main()
                 S.System,S.Planet,S.Site,Commercial,Residential);
             Check(Commercial >= Residential + 4.0,"the commercial spine stands above the housing ring",Detail);
         }
+    }
+
+    // --- Window rhythm: every bay centre is glass and every opening is a usable window ---
+    {
+        std::printf("WindowRhythm\n");
+        double NarrowestWindow = 1e9, WidestPierShare = 0;
+        for (int32 FacadeIndex = 0; FacadeIndex < 4; ++FacadeIndex)
+            for (int32 Store = 0; Store < 2; ++Store)
+                for (double Span = 400.0; Span <= 3400.0; Span += 7.0)
+                {
+                    const EFacade Facade = EFacade(FacadeIndex);
+                    const bool bStorefront = Store == 1;
+                    const FWindowBays Bays = WindowBaysFor(Facade,Span,bStorefront);
+                    std::snprintf(Detail,sizeof Detail,"facade=%d storefront=%d span=%.0f bays=%d pier=%.0f window=%.0f",
+                        FacadeIndex,Store,Span,Bays.Count,Bays.PierCm,Bays.WindowCm);
+                    Check(Bays.Count >= 2,"at least two bays per wall",Detail);
+                    Check(std::fabs(Bays.BayCm * Bays.Count - Span) < 1e-6,"bays tile the span exactly",Detail);
+                    Check(bStorefront ? Bays.PierCm == 0.0 : Bays.PierCm > 0.0,"piers only where the wall is not a storefront",Detail);
+                    Check(Bays.WindowCm >= FMath::Min(120.0,Bays.BayCm) - 1e-6,"every opening is a usable window",Detail);
+                    if (Span >= 1400.0) NarrowestWindow = FMath::Min(NarrowestWindow,Bays.WindowCm);
+                    WidestPierShare = FMath::Max(WidestPierShare,Bays.PierCm / Bays.BayCm);
+                    for (double Offset = -Span * .5; Offset <= Span * .5; Offset += Span / 13.0)
+                    {
+                        const double Centre = NearestWindowCentreCm(Facade,Span,Offset,bStorefront);
+                        const double FromBoundary = std::fmod(Centre + Span * .5,Bays.BayCm);
+                        Check(std::fabs(FromBoundary - Bays.BayCm * .5) < 1e-6,"aimed point is a bay centre",Detail);
+                        Check(std::fabs(Centre) <= Span * .5 - Bays.BayCm * .5 + 1e-6,"aimed point stays on the wall",Detail);
+                        Check(std::fabs(Centre - Offset) <= Bays.BayCm * .5 + 1e-6,"aimed point is the nearest window",Detail);
+                    }
+                }
+        std::printf("  narrowest window on a full-size wall %.0f cm, widest pier share %.2f\n",NarrowestWindow,WidestPierShare);
+    }
+
+    // --- Street names follow the road hierarchy ---------------------------------------
+    {
+        std::printf("StreetNames\n");
+        std::set<std::wstring> Across, Along;
+        for (int32 Axis = 0; Axis < StreetAxes; ++Axis)
+        {
+            Across.insert(StreetName(Axis,false));
+            Along.insert(StreetName(Axis,true));
+            const std::wstring Suffix = StreetSuffix(Axis);
+            Check(RoadClassFor(Axis) == ERoadClass::Primary ? Suffix == L"AVE" :
+                  RoadClassFor(Axis) == ERoadClass::Secondary ? Suffix == L"BLVD" : Suffix == L"ST","suffix follows road class");
+        }
+        Check(Across.size() == StreetAxes && Along.size() == StreetAxes,"every street in a city has its own name");
     }
 
     std::printf("\n%d checks, %d failures\n",Checks,Failures);

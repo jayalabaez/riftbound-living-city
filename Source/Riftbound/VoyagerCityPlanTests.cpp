@@ -250,6 +250,54 @@ bool FVoyagerCityEntranceGrade::RunTest(const FString& Parameters)
     return true;
 }
 
+/** Punched facades: every bay centre is glass, so anything aiming at a window finds one,
+ * and piers never close an opening down to a slot. Street names follow the hierarchy. */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVoyagerCityWindowRhythm,
+    "Riftbound.Voyager.CityPlan.WindowRhythmAndStreetNames",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FVoyagerCityWindowRhythm::RunTest(const FString& Parameters)
+{
+    double NarrowestWindow = TNumericLimits<double>::Max();
+    for (int32 FacadeIndex = 0; FacadeIndex < 4; ++FacadeIndex)
+        for (bool bStorefront : {false,true})
+            for (double Span = 400.0; Span <= 3400.0; Span += 7.0)
+            {
+                const EFacade Facade = EFacade(FacadeIndex);
+                const FWindowBays Bays = WindowBaysFor(Facade,Span,bStorefront);
+                const FString What = FString::Printf(TEXT("facade=%d storefront=%d span=%.0f bays=%d pier=%.0f window=%.0f"),
+                    FacadeIndex,bStorefront,Span,Bays.Count,Bays.PierCm,Bays.WindowCm);
+                if (!TestTrue(*FString::Printf(TEXT("Bays tile the wall: %s"),*What),
+                    Bays.Count >= 2 && FMath::IsNearlyEqual(Bays.BayCm * Bays.Count,Span,1e-6))) return false;
+                TestTrue(*FString::Printf(TEXT("Piers only off storefronts: %s"),*What),bStorefront ? Bays.PierCm == 0.0 : Bays.PierCm > 0.0);
+                TestTrue(*FString::Printf(TEXT("Every opening is a usable window: %s"),*What),
+                    Bays.WindowCm >= FMath::Min(120.0,Bays.BayCm) - 1e-6);
+                if (Span >= 1400.0) NarrowestWindow = FMath::Min(NarrowestWindow,Bays.WindowCm);
+                for (double Offset = -Span * .5; Offset <= Span * .5; Offset += Span / 13.0)
+                {
+                    const double Centre = NearestWindowCentreCm(Facade,Span,Offset,bStorefront);
+                    TestTrue(*FString::Printf(TEXT("Aimed point is a bay centre: %s"),*What),
+                        FMath::IsNearlyEqual(FMath::Fmod(Centre + Span * .5,Bays.BayCm),Bays.BayCm * .5,1e-6));
+                    TestTrue(*FString::Printf(TEXT("Aimed point is the nearest window: %s"),*What),
+                        FMath::Abs(Centre - Offset) <= Bays.BayCm * .5 + 1e-6);
+                }
+            }
+    AddInfo(FString::Printf(TEXT("Narrowest window on a full-size wall: %.0f cm"),NarrowestWindow));
+
+    TSet<FString> Across, Along;
+    for (int32 Axis = 0; Axis < StreetAxes; ++Axis)
+    {
+        Across.Add(StreetName(Axis,false));
+        Along.Add(StreetName(Axis,true));
+        const FString Suffix = StreetSuffix(Axis);
+        TestEqual(TEXT("Street suffix follows the road class"),Suffix,
+            FString(RoadClassFor(Axis) == ERoadClass::Primary ? TEXT("AVE") : RoadClassFor(Axis) == ERoadClass::Secondary ? TEXT("BLVD") : TEXT("ST")));
+    }
+    TestEqual(TEXT("Every north-south street has its own name"),Across.Num(),StreetAxes);
+    TestEqual(TEXT("Every east-west street has its own name"),Along.Num(),StreetAxes);
+    return true;
+}
+
 /** The street graph API must reproduce the lattice the citizen and security routers used
  * to hardcode, so moving them onto it changes no behaviour today — and a later street
  * network only has to change the generator and these functions. */

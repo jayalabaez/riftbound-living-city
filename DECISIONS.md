@@ -1108,3 +1108,50 @@ with an explicit patrol witness instead of relying on that leak.
 **Tradeoffs.** A suspect standing at a window can still be identified from across a narrow
 street; hiding deeper inside, or from anyone farther away, now works. The range is one
 number, not a lighting, reflection or glazing-type model.
+
+## D-043 — Entrances are animated, presentation-only automatic doors — 2026-09-14
+
+**Problem.** Every doorway held two fixed leaves swung permanently open, with collision. That
+kept the 4.2 m opening clear, so no player waited on a door, but no building ever had a door
+that closed. It read as an unfinished shell.
+
+**Choice.** Each entrance has real leaves that open for whoever stands within 4.2 m of the
+doorway, and close 1.2 s after the last person leaves. Shops slide two glass leaves outward
+along the facade on offset tracks. Homes, public buildings and workshops swing a pair of
+leaves 88 degrees into the room: timber with glazed lights, framed glass with push bars, or
+steel with vision panels. The leaves live in three small movable components per city and
+have no collision. Each machine animates doors only near its own local players, for any
+player character, living resident or officer on foot, so nothing replicates and no route,
+movement sweep or sightline changes. A dedicated server does no door work and keeps the
+quarter-second settlement tick. Clients now tick the settlement every frame, doing the
+original streaming work at the same quarter-second cadence and only door animation in
+between. Leaves are building pieces, so a collapsed building still hides them.
+
+**Tradeoffs.** A door is not a barrier: it cannot be locked, shot shut or used as cover,
+and a sprinting player can clip a leaf before it finishes opening. That is the price of
+never blocking on network state. The city walkthrough now fails if an entrance does not
+open for the player walking through it, or has not closed four seconds after they leave.
+
+## D-044 — Facades use punched windows and solid trim — 2026-09-14
+
+**Problem.** Every storey of every building was a continuous glass ribbon between a sill
+band and a head band, with thin posts. Belts, pilasters and parapets used the windowed
+architecture material, which drew miniature window grids on thin trim that read as grilles.
+Street corners carried blank glowing panels instead of signs.
+
+**Choice.** `VoyagerCityPlan::WindowBaysFor` puts a solid pier on every bay boundary and a
+half pier at each wall end, so every bay centre is glass. The solid share is 42% for
+terraces, 55% for workshops, 30% for public buildings and 26% above shops; shop ground
+floors keep storefront glazing. A pier never narrows an opening below 1.2 m, and openings
+over 2.9 m get a central mullion. Piers stand 10 cm proud outside and flush inside, hiding
+the sill and head frames except within each opening. The existing glass pane and collision
+are unchanged behind them. Trim now uses the plain room material, tinted toward neutral
+stone. Avenue corners get two named green blade signs, lettered on both faces with names
+that follow the road hierarchy. The generic 7 m entrance canopy slab gives way to the shop
+awning, the civic colonnade roof, or a small hood.
+
+**Tradeoffs.** Anything that must hit glass has to aim at a bay centre;
+`NearestWindowCentreCm` is that API, and the destruction audit uses it. Punched windows
+admit less daylight. Interiors keep their existing lights, and the exposure adaptation
+covers the difference. Window rhythm follows the wall span, not the interior room layout
+behind it.

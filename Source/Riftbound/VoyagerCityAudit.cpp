@@ -48,9 +48,19 @@ void AVoyagerController::RunCityAudit(float DeltaSeconds)
     if(TestStage<28)
     {
         const int32 Case=TestStage/4,Phase=TestStage%4;
-        const int32 Planet=Case==6?1:0,Site=Case==6?1:0;
-        int32 Index=INDEX_NONE;
-        for(int32 I=0;I<AVoyagerSettlement::BuildingCount();++I){FVoyagerBuildingInfo Candidate;if(AVoyagerSettlement::GetBuildingInfo(State->SystemSeed,Planet,Site,I,Candidate)&&Candidate.Role==(Case==6?4:Case)){Index=I;break;}}
+        auto CaseBuilding=[&](int32 Which,int32& OutPlanet,int32& OutSite)
+        {
+            OutPlanet=Which==6?1:0;OutSite=Which==6?1:0;
+            for(int32 I=0;I<AVoyagerSettlement::BuildingCount();++I){FVoyagerBuildingInfo Candidate;if(AVoyagerSettlement::GetBuildingInfo(State->SystemSeed,OutPlanet,OutSite,I,Candidate)&&Candidate.Role==(Which==6?4:Which))return I;}
+            return int32(INDEX_NONE);
+        };
+        auto DoorOpenness=[&](int32 DoorPlanet,int32 DoorSite,int32 Building)
+        {
+            for(TActorIterator<AVoyagerSettlement> It(GetWorld());It;++It)return It->DoorOpenness(DoorPlanet,DoorSite,Building);
+            return -1.f;
+        };
+        int32 Planet=0,Site=0;
+        const int32 Index=CaseBuilding(Case,Planet,Site);
         FVoyagerBuildingInfo B;
         if(!AVoyagerSettlement::GetBuildingInfo(State->SystemSeed,Planet,Site,Index,B))
         {Fail(TEXT("BUILDING_DESCRIPTION"));return;}
@@ -64,6 +74,21 @@ void AVoyagerController::RunCityAudit(float DeltaSeconds)
         if(Phase==1)
         {
             if(Elapsed<4)return;
+            if(Case>0&&CityAuditStep==0)
+            {
+                // The last building's entrance was left at least four seconds ago.
+                int32 PreviousPlanet=0,PreviousSite=0;
+                const int32 Previous=CaseBuilding(Case-1,PreviousPlanet,PreviousSite);
+                const float Left=DoorOpenness(PreviousPlanet,PreviousSite,Previous);
+                if(Left>0){UE_LOG(LogTemp,Error,TEXT("VOYAGER CITY AUDIT DOOR building=%d openness=%.3f"),Previous,Left);Fail(TEXT("DOOR_DID_NOT_CLOSE"));return;}
+                UE_LOG(LogTemp,Display,TEXT("VOYAGER CITY AUDIT PASS DOOR_CLOSED case=%d building=%d openness=%.3f"),Case-1,Previous,Left);
+            }
+            if(CityAuditStep==0)
+            {
+                // Facade and closed entrance, seen from the approach, before walking in.
+                if(Case<=4)Capture();
+                CityAuditStep=-1;
+            }
             const double Distance=Walk(B.DoorInside+B.Up*90,B.Up);
             if(Elapsed>18)
             {
@@ -73,6 +98,10 @@ void AVoyagerController::RunCityAudit(float DeltaSeconds)
             if(Distance<85)
             {
                 if(!Explorer->GetCharacterMovement()->IsMovingOnGround())return;
+                // The automatic entrance must have opened for the player walking through it.
+                const float Open=DoorOpenness(Planet,Site,Index);
+                if(Open<.95f){UE_LOG(LogTemp,Error,TEXT("VOYAGER CITY AUDIT DOOR building=%d openness=%.3f"),Index,Open);Fail(TEXT("DOOR_DID_NOT_OPEN"));return;}
+                UE_LOG(LogTemp,Display,TEXT("VOYAGER CITY AUDIT PASS DOOR_OPENED case=%d building=%d openness=%.3f"),Case,Index,Open);
                 UE_LOG(LogTemp,Display,TEXT("VOYAGER CITY AUDIT PASS DOOR_ENTRY case=%d role=%d planet=%d site=%d walked_cm=%.1f"),Case,B.Role,Planet,Site,FVector::Dist(TestStart,Explorer->GetActorLocation()));
                 Advance();
             }
@@ -139,7 +168,14 @@ void AVoyagerController::RunCityAudit(float DeltaSeconds)
                 if(AVoyagerSettlement::FindBuildingAt(State->SystemSeed,Planet,Site,Explorer->GetActorLocation())==Index)
                 {Fail(TEXT("DID_NOT_EXIT_ROOM"));return;}
                 UE_LOG(LogTemp,Display,TEXT("VOYAGER CITY AUDIT PASS DOOR_EXIT case=%d grounded=%d"),Case,Explorer->GetCharacterMovement()->IsMovingOnGround());
-                Explorer->GetCharacterMovement()->StopMovementImmediately();Advance();
+                Explorer->GetCharacterMovement()->StopMovementImmediately();
+                if(Case==0)
+                {
+                    // Look back at the entrance while its leaves are still held open.
+                    SetControlRotation(Voyager::TangentRotation(B.Up,B.Right).Quaternion().Rotator());
+                    Capture();
+                }
+                Advance();
             }
             return;
         }

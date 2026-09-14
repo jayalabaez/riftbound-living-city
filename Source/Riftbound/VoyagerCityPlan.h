@@ -282,6 +282,80 @@ namespace VoyagerCityPlan
         default:                 return Civic[Step % 3];
         }
     }
+
+    /** Window rhythm along one wall. Bays split the span evenly; a solid pier of `PierCm`
+     * is centred on every inner bay boundary and a half pier closes each end, so the centre
+     * of every bay is always glass. A storefront has no piers, only slim mullion posts. */
+    struct FWindowBays
+    {
+        int32 Count = 2;
+        double BayCm = 0, PierCm = 0, WindowCm = 0;
+        /** A window wider than this carries a central mullion. */
+        bool bMullion = false;
+    };
+    inline double BaySpacingFor(EFacade Facade)
+    {
+        switch (Facade)
+        {
+        case EFacade::Shopfront: return 340.0;
+        case EFacade::RowHouse:  return 560.0;
+        case EFacade::Shed:      return 820.0;
+        default:                 return 440.0;
+        }
+    }
+    /** Solid share of each bay: terraces read as brick with punched sashes, sheds as mostly
+     * wall with wide factory lights, civic buildings as tall regular openings, and the
+     * floors above a shop as a light grid. */
+    inline double PierShareFor(EFacade Facade)
+    {
+        switch (Facade)
+        {
+        case EFacade::Shopfront: return .26;
+        case EFacade::RowHouse:  return .42;
+        case EFacade::Shed:      return .55;
+        default:                 return .30;
+        }
+    }
+    inline FWindowBays WindowBaysFor(EFacade Facade, double SpanCm, bool bStorefront)
+    {
+        FWindowBays Out;
+        Out.Count = FMath::Max(2,int32(SpanCm / BaySpacingFor(Facade) + .5));
+        Out.BayCm = SpanCm / Out.Count;
+        // A short wall keeps real windows: a pier never narrows an opening below 1.2 m.
+        Out.PierCm = bStorefront ? 0.0 : FMath::Min(Out.BayCm * PierShareFor(Facade),FMath::Max(0.0,Out.BayCm - 120.0));
+        Out.WindowCm = Out.BayCm - Out.PierCm;
+        Out.bMullion = !bStorefront && Out.WindowCm > 290.0;
+        return Out;
+    }
+    /** Offset from the wall centre of the window centre nearest `OffsetCm`. Anything that
+     * must hit glass rather than a pier aims here. */
+    inline double NearestWindowCentreCm(EFacade Facade, double SpanCm, double OffsetCm, bool bStorefront)
+    {
+        const FWindowBays Bays = WindowBaysFor(Facade,SpanCm,bStorefront);
+        const int32 Bay = FMath::Clamp(int32((OffsetCm + SpanCm * .5) / Bays.BayCm),0,Bays.Count - 1);
+        return -SpanCm * .5 + (Bay + .5) * Bays.BayCm;
+    }
+
+    /** Street names read back the hierarchy: the avenue each way through the civic square,
+     * boulevards on the arterials, streets elsewhere. `bAlongX` names the road whose
+     * carriageway runs along the city X axis, which is indexed by its Y axis. */
+    inline const TCHAR* StreetName(int32 Axis, bool bAlongX)
+    {
+        static const TCHAR* AcrossNames[StreetAxes] = {TEXT("FOUNDRY"),TEXT("CEDAR"),TEXT("ORCHARD"),TEXT("LANTERN"),
+            TEXT("CENTRAL"),TEXT("MERIDIAN"),TEXT("HARBOR"),TEXT("QUARRY"),TEXT("SUMMIT")};
+        static const TCHAR* AlongNames[StreetAxes] = {TEXT("FIRST"),TEXT("SECOND"),TEXT("THIRD"),TEXT("FOURTH"),
+            TEXT("CIVIC"),TEXT("SIXTH"),TEXT("SEVENTH"),TEXT("EIGHTH"),TEXT("NINTH")};
+        return (bAlongX ? AlongNames : AcrossNames)[FMath::Clamp(Axis,0,StreetAxes - 1)];
+    }
+    inline const TCHAR* StreetSuffix(int32 Axis)
+    {
+        switch (RoadClassFor(Axis))
+        {
+        case ERoadClass::Primary:   return TEXT("AVE");
+        case ERoadClass::Secondary: return TEXT("BLVD");
+        default:                    return TEXT("ST");
+        }
+    }
     inline const TCHAR* DistrictName(EDistrict District)
     {
         switch (District)
