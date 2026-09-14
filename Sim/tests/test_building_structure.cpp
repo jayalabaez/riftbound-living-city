@@ -124,13 +124,21 @@ LC_TEST(structure_projectile_breach_is_local_and_widens_to_its_limit) {
     // A separate hit elsewhere is its own opening.
     LC_CHECK(ApplyBreach(state, shape, -1020, -300, 200, 46, BreachKind::Structure, limits));
     LC_CHECK_EQ(state.breachCount, 2);
+    // A hit on the remaining rim of the full-size opening still breaks something there.
+    LC_CHECK(ApplyBreach(state, shape, 1020, 180, 820, 46, BreachKind::Structure, limits));
+    LC_CHECK_EQ(state.breachCount, 3);
+    LC_CHECK(ApplyBreach(state, shape, 1020, 180, 820, 46, BreachKind::Structure, limits));
+    LC_CHECK_EQ(state.breachCount, 3);
+    LC_CHECK_EQ(static_cast<i32>(state.breaches[2].radius), 60);
 }
 LC_TEST(structure_glass_breach_never_loads_supports) {
     const StructureShape shape{4, 1800, 1800, 480};
     BuildingStructure state;
     LC_CHECK(ApplyBreach(state, shape, 904, 300, 215, 120, BreachKind::Glass));
-    LC_CHECK(!ApplyBreach(state, shape, 904, 320, 225, 120, BreachKind::Glass));
+    // Firing into the broken pane again widens the break instead of doing nothing.
+    LC_CHECK(ApplyBreach(state, shape, 904, 320, 225, 120, BreachKind::Glass));
     LC_CHECK_EQ(state.breachCount, 1);
+    LC_CHECK_EQ(static_cast<i32>(state.breaches[0].radius), 134);
     LC_CHECK(state.breaches[0].kind == BreachKind::Glass);
     LC_CHECK(Unloaded(state));
     LC_CHECK_EQ(state.integrity, StructureFullIntegrity);
@@ -257,7 +265,8 @@ LC_TEST(structure_invalid_breaches_are_rejected_without_mutation) {
     LC_CHECK(!ApplyBreach(state, StructureShape{4, 50, 1600, 480}, 0, 0, 0, 40, BreachKind::Structure));
     LC_CHECK(!ApplyBreach(state, shape, 0, 0, 100, 0, BreachKind::Structure));
     LC_CHECK(!ApplyBreach(state, shape, 800 + StructureBreachMarginCm + 1, 0, 100, 40, BreachKind::Structure));
-    LC_CHECK(!ApplyBreach(state, shape, 0, 0, 4 * 480 + StructureBreachMarginCm, 40, BreachKind::Structure));
+    LC_CHECK(!ApplyBreach(state, shape, 0, 0, 4 * 480 + StructureBreachRoofMarginCm, 40, BreachKind::Structure));
+    LC_CHECK(!ApplyBreach(state, shape, 0, 0, -StructureBreachMarginCm - 1, 40, BreachKind::Structure));
     LC_CHECK(!ApplyBreach(state, shape, 0, 0, 100, 40, static_cast<BreachKind>(2)));
     StructureLimits invalid; invalid.wallLossPercent = 0;
     LC_CHECK(!ApplyBreach(state, shape, 0, 0, 100, 40, BreachKind::Structure, invalid));
@@ -265,19 +274,62 @@ LC_TEST(structure_invalid_breaches_are_rejected_without_mutation) {
     LC_CHECK(!ApplyBlast(state, shape, StructureBlast{0, 0, 100, 0, 0, 100, 0, 200, 1000}));
     LC_CHECK(SameStructure(state, before));
 }
-LC_TEST(structure_breach_capacity_absorbs_only_touching_hits) {
-    const StructureShape shape{18, 11000, 11000, 480};
+LC_TEST(structure_full_record_merges_closest_openings_and_never_restores_any) {
+    const StructureShape shape{18, 10000, 10000, 480};
     BuildingStructure state;
     for (i32 i = 0; i < StructureMaxBreaches; ++i)
-        LC_CHECK(ApplyBreach(state, shape, -4800 + (i % 12) * 800, -4800 + (i / 12) * 800, 100, 30, BreachKind::Structure));
+        LC_CHECK(ApplyBreach(state, shape, -4800 + (i % 16) * 600, -4800 + (i / 16) * 600, 100, 30, BreachKind::Structure));
     LC_CHECK_EQ(state.breachCount, StructureMaxBreaches);
     const BuildingStructure full = state;
-    LC_CHECK(!ApplyBreach(state, shape, -4400, -4400, 100, 30, BreachKind::Structure));
-    LC_CHECK(!ApplyBreach(state, shape, -4400, -4400, 100, 30, BreachKind::Glass));
-    LC_CHECK(SameStructure(state, full));
-    LC_CHECK(ApplyBreach(state, shape, -4750, -4800, 100, 30, BreachKind::Structure));
+    // A full record still takes a hit anywhere: the closest pair merges to make room.
+    LC_CHECK(ApplyBreach(state, shape, 4700, 4700, 5000, 30, BreachKind::Structure));
     LC_CHECK_EQ(state.breachCount, StructureMaxBreaches);
-    LC_CHECK_EQ(static_cast<i32>(state.breaches[0].radius), 44);
+    const StructureBreach& last = state.breaches[static_cast<std::size_t>(StructureMaxBreaches - 1)];
+    LC_CHECK(last.x == 4700 && last.y == 4700 && last.z == 5000);
+    // Geometry inside an opening is already gone, so only a hit outside every opening lands
+    // on something. Each of those must be accepted, however full the record is.
+    u32 outside = 0;
+    for (i32 hit = 0; hit < 96; ++hit) {
+        const i32 x = -4500 + (hit % 16) * 600, y = -4500 + (hit / 16) * 600, z = 900;
+        const BreachKind kind = hit % 4 == 3 ? BreachKind::Glass : BreachKind::Structure;
+        bool inside = false;
+        for (i32 j = 0; j < state.breachCount && !inside; ++j) {
+            const StructureBreach& b = state.breaches[static_cast<std::size_t>(j)];
+            inside = b.kind == kind && StructureDistanceSq(b, x, y, z) <= (i64(b.radius) * 3 / 4) * (i64(b.radius) * 3 / 4);
+        }
+        const bool accepted = ApplyBreach(state, shape, x, y, z, 30, kind);
+        if (!inside) { ++outside; LC_CHECK(accepted); }
+    }
+    LC_CHECK_EQ(state.breachCount, StructureMaxBreaches);
+    LC_CHECK(outside > 0);
+    LC_CHECK(ValidStructure(state));
+    // Every opening made before the record filled is still inside an opening of its kind.
+    for (i32 i = 0; i < full.breachCount; ++i) {
+        const StructureBreach& old = full.breaches[static_cast<std::size_t>(i)];
+        bool covered = false;
+        for (i32 j = 0; j < state.breachCount && !covered; ++j) {
+            const StructureBreach& now = state.breaches[static_cast<std::size_t>(j)];
+            const i64 distance = static_cast<i64>(StructureIsqrt(static_cast<u64>(StructureDistanceSq(now, old.x, old.y, old.z))));
+            covered = now.kind == old.kind && distance + old.radius <= now.radius;
+        }
+        LC_CHECK(covered);
+    }
+}
+LC_TEST(structure_ruins_keep_their_foundation_destructible) {
+    const StructureShape shape{5, 1600, 1600, 480};
+    BuildingStructure state;
+    LC_CHECK(ApplyStructuralImpact(state, 5, 0, 0, 18000, false));
+    LC_CHECK(ApplyStructuralImpact(state, 5, 0, 1, 18000, false));
+    LC_CHECK_EQ(StandingFloors(state, shape.floors), 0);
+    LC_CHECK(ApplyBreach(state, shape, 0, -800, -20, 46, BreachKind::Structure));
+    LC_CHECK_EQ(state.breachCount, 1);
+    // Nothing stands above the ruin band, so a hit there would open nothing.
+    LC_CHECK(!ApplyBreach(state, shape, 0, -800, 600, 46, BreachKind::Structure));
+    LC_CHECK(ApplyBlast(state, shape, StructureBlast{400, -900, 0, 400, -800, 0, 900, 240, 20000}));
+    LC_CHECK_EQ(state.breachCount, 2);
+    LC_CHECK_EQ(state.integrity, StructureFullIntegrity - 36000 - 20000);
+    LC_CHECK_EQ(static_cast<i32>(state.supportDamage[2]), 0);
+    LC_CHECK_EQ(StandingFloors(state, shape.floors), 0);
 }
 LC_TEST(structure_breach_and_blast_allocate_nothing) {
     if (!AllocTrackingEnabled()) return;

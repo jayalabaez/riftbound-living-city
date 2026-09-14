@@ -46,6 +46,9 @@ namespace
         float BlastStructuralReach=.5f;
         int32 GlassBreachRadius=120,BlastBreachRadius=240;
         int32 ImpactChunks=8,GlassChunks=6,BlastChunks=18,CollapseBodies=72;
+        // Physics level of detail: full simulation near a player, early sleep at middle range,
+        // and beyond the far range small bodies are neither spawned nor kept.
+        float FullRange=3000.f,FarRange=12000.f,CosmeticRange=25000.f,SmallBodyKg=200.f;
     };
     const FDestructionSettings& Settings()
     {
@@ -73,6 +76,10 @@ namespace
                 ReadInt(TEXT("blast_chunk_bodies"),S.BlastChunks,0,48);
                 ReadInt(TEXT("collapse_debris_bodies"),S.CollapseBodies,8,96);
                 Read(TEXT("debris_lifetime_seconds"),S.Lifetime,8.f,45.f);
+                float Full=S.FullRange*.01f,Far=S.FarRange*.01f,Cosmetic=S.CosmeticRange*.01f;
+                Read(TEXT("physics_full_range_m"),Full,5.f,200.f);Read(TEXT("physics_far_range_m"),Far,20.f,600.f);
+                Read(TEXT("physics_cosmetic_range_m"),Cosmetic,40.f,2000.f);Read(TEXT("physics_small_body_kg"),S.SmallBodyKg,1.f,1500.f);
+                S.FullRange=Full*100.f;S.FarRange=FMath::Max(Far*100.f,S.FullRange);S.CosmeticRange=FMath::Max(Cosmetic*100.f,S.FarRange);
                 auto Surface=[&](const FString& Prefix,FDebrisSurface& M)
                 {
                     Read(Prefix+TEXT("_density_kg_m3"),M.Density,500.f,3500.f);
@@ -208,12 +215,17 @@ void AVoyagerDebris::Tick(float D)
     if(HasAuthority())
     {
         if(auto State=GetWorld()->GetGameState<AVoyagerState>();!State||State->SystemSeed!=System){Destroy();return;}
+        if(Age>=NextRangeCheck){NextRangeCheck=Age+.5f;NearestPlayerCm=AVoyagerDestruction::NearestPlayerDistance(GetWorld(),GetActorLocation());}
+        const auto& Lod=Settings();
         if(Body->IsSimulatingPhysics())
         {
+            // Nobody sees a small chunk tumble beyond the far range; release its body.
+            if(NearestPlayerCm>Lod.FarRange&&Age>2&&Body->GetMass()<Lod.SmallBodyKg){Destroy();return;}
             Body->AddForce(-Voyager::SurfaceNormal(System,Planet,GetActorLocation())*980.f,NAME_None,true);
             if(Body->GetPhysicsLinearVelocity().SizeSquared()>FMath::Square(5000.))Body->SetPhysicsLinearVelocity(Body->GetPhysicsLinearVelocity().GetClampedToMaxSize(5000));
             if(Voyager::SurfaceAltitude(System,Planet,GetActorLocation())<-250){Destroy();return;}
-            if(Age>10&&Body->GetPhysicsLinearVelocity().SizeSquared()<FMath::Square(15.0)&&Body->GetPhysicsAngularVelocityInDegrees().SizeSquared()<FMath::Square(10.0))
+            const float SleepAge=NearestPlayerCm<=Lod.FullRange?10.f:NearestPlayerCm<=Lod.FarRange?4.f:2.f;
+            if(Age>SleepAge&&Body->GetPhysicsLinearVelocity().SizeSquared()<FMath::Square(15.0)&&Body->GetPhysicsAngularVelocityInDegrees().SizeSquared()<FMath::Square(10.0))
                 Body->SetSimulatePhysics(false);
         }
         Position=GetActorLocation();Rotation=GetActorQuat();
@@ -298,6 +310,14 @@ const FVoyagerBuildingDamage* AVoyagerDestruction::FindDamage(int32 S,int32 P,in
 int32 AVoyagerDestruction::SurvivingFloors(const FVoyagerBuildingDamage* Damage,int32 Floors)
 {return Damage?lc::StandingFloors(Damage->CollapsedFromFloor,Floors):Floors;}
 int32 AVoyagerDestruction::DebrisCount() const {int32 Count=0;for(const auto& Piece:Debris)if(IsValid(Piece))++Count;return Count;}
+double AVoyagerDestruction::NearestPlayerDistance(const UWorld* World,const FVector& At)
+{
+    double Nearest=TNumericLimits<double>::Max();
+    if(World)for(FConstPlayerControllerIterator It=World->GetPlayerControllerIterator();It;++It)
+        if(const APlayerController* PC=It->Get())if(const APawn* Pawn=PC->GetPawn())
+            Nearest=FMath::Min(Nearest,FVector::DistSquared(Pawn->GetActorLocation(),At));
+    return Nearest==TNumericLimits<double>::Max()?Nearest:FMath::Sqrt(Nearest);
+}
 bool AVoyagerDestruction::DamageHit(const FHitResult& Hit,float Amount,AController* DamageInstigator)
 {
     auto City=Cast<AVoyagerSettlement>(Hit.GetActor());if(!City)return false;
@@ -318,25 +338,26 @@ bool AVoyagerDestruction::DamageBuilding(int32 S,int32 P,int32 C,int32 B,float A
     if(!lc::ApplyBreach(Structure,ShapeOf(Info),At.X,At.Y,At.Z,FMath::Max(1,Radius),bGlass?lc::BreachKind::Glass:lc::BreachKind::Structure,Settings().Structure))return false;
     return CommitDamage(S,P,C,B,Info,Structure,Before,Impact,DamageInstigator,bGlass?Settings().GlassChunks:Settings().ImpactChunks,bGlass,false);
 }
-bool AVoyagerDestruction::BlastBuilding(int32 S,int32 P,int32 C,int32 B,float Amount,FVector Centre,float Radius,AController* DamageInstigator)
+bool AVoyagerDestruction::BlastBuilding(int32 S,int32 P,int32 C,int32 B,float Amount,FVector Centre,float Radius,AController* DamageInstigator,float BreachRadius)
 {
     if(!HasAuthority()||!FMath::IsFinite(Amount)||Amount<=0||!FMath::IsFinite(Radius)||Radius<1||S!=ActiveSystem||S<1||P<0||P>=Voyager::PlanetCount||
-        C<0||C>=AVoyagerSettlement::SitesPerPlanet||B<0||B>=AVoyagerSettlement::BuildingCount()||Centre.ContainsNaN())return false;
+        C<0||C>=AVoyagerSettlement::SitesPerPlanet||B<0||B>=AVoyagerSettlement::BuildingCount()||Centre.ContainsNaN()||!FMath::IsFinite(BreachRadius))return false;
     FVoyagerBuildingInfo Info;if(!AVoyagerSettlement::GetBuildingInfo(S,P,C,B,Info))return false;
     lc::BuildingStructure Structure;
     if(const auto* Entry=FindDamage(S,P,C,B);Entry&&!ReadStructure(*Entry,Structure))return false;
-    const int32 Before=lc::StandingFloors(Structure,Info.FloorCount);if(Before<=0)return false;
+    const int32 Before=lc::StandingFloors(Structure,Info.FloorCount);
     const FVector Local=Info.Rotation.UnrotateVector(Centre-Info.Floor);
     // The nearest surviving surface, including blasts above collapsed upper storeys. Keep a
-    // roof contact inside the top storey's half-open range.
+    // roof contact inside the top storey's half-open range; a ruin offers its ground slab.
     const FVector Surface(FMath::Clamp(Local.X,-Info.Width*.5,Info.Width*.5),FMath::Clamp(Local.Y,-Info.Depth*.5,Info.Depth*.5),
-        FMath::Clamp(Local.Z,0.,Before*Info.FloorHeight-1.0));
+        FMath::Clamp(Local.Z,0.,Before>0?Before*Info.FloorHeight-1.0:0.));
     const float Reach=FMath::Min(Radius*Settings().BlastStructuralReach,100000.f);
     if(Reach<1||FVector::DistSquared(Local,Surface)>=FMath::Square(double(Reach)))return false;
     const FIntVector From=LocalCm(Local),At=LocalCm(Surface);
     lc::StructureBlast Blast;
     Blast.centreX=From.X;Blast.centreY=From.Y;Blast.centreZ=From.Z;Blast.surfaceX=At.X;Blast.surfaceY=At.Y;Blast.surfaceZ=At.Z;
-    Blast.radiusCm=FMath::RoundToInt(Reach);Blast.breachRadiusCm=Settings().BlastBreachRadius;
+    Blast.radiusCm=FMath::RoundToInt(Reach);
+    Blast.breachRadiusCm=BreachRadius>=1.f?FMath::Clamp(FMath::RoundToInt(BreachRadius),1,lc::StructureBreachRadiusLimitCm):Settings().BlastBreachRadius;
     Blast.damage=FMath::Max(1,FMath::RoundToInt(FMath::Min(Amount,1200.f)*100.f));
     if(!lc::ApplyBlast(Structure,ShapeOf(Info),Blast,Settings().Structure))return false;
     return CommitDamage(S,P,C,B,Info,Structure,Before,Info.Floor+Info.Rotation.RotateVector(Surface),DamageInstigator,Settings().BlastChunks,false,true);
@@ -394,11 +415,15 @@ AVoyagerDebris* AVoyagerDestruction::AcquireDebris(FVector At)
 void AVoyagerDestruction::EmitFragment(const FTransform& World,FLinearColor Color,FVector Impulse,FVector Velocity,int32 S,int32 P,bool bGlass,uint8 Surface)
 {
     if(!HasAuthority()||World.ContainsNaN()||S<1||P<0||P>=Voyager::PlanetCount)return;
+    const FVector Scale=World.GetScale3D().GetAbs();
+    const double Kg=Scale.X*Scale.Y*Scale.Z*(bGlass?Settings().Glass.Density:Settings().Concrete.Density);
+    if(Kg<Settings().SmallBodyKg&&NearestPlayerDistance(GetWorld(),World.GetLocation())>Settings().CosmeticRange)return;
     if(auto* Piece=AcquireDebris(World.GetLocation()))Piece->InitializePiece(World,Color,Impulse,S,P,bGlass,Surface,Velocity);
 }
 void AVoyagerDestruction::EmitDebris(FVector Center,FVector Up,int32 S,int32 P,int32 Count,bool Glass)
 {
     if(!HasAuthority()||Center.ContainsNaN()||Up.ContainsNaN()||S<1||P<0||P>=Voyager::PlanetCount)return;
+    if(NearestPlayerDistance(GetWorld(),Center)>Settings().CosmeticRange)return;
     Count=FMath::Clamp(Count,0,Settings().MaxDebris);Up=Up.GetSafeNormal(UE_SMALL_NUMBER,FVector::UpVector);
     Debris.RemoveAll([](const auto& Piece){return !IsValid(Piece);});
     FRandomStream Random{DamageRevision*193+Debris.Num()*7};
@@ -454,25 +479,33 @@ int32 AVoyagerDestruction::EmitCollapse(const FVoyagerBuildingInfo& Info,int32 S
     }
     return Emitted;
 }
-void AVoyagerDestruction::Explode(FVector Center,AController* DamageInstigator)
+void AVoyagerDestruction::Explode(FVector Center,AController* DamageInstigator,const FVoyagerBlastProfile& Profile)
 {
-    if(!HasAuthority()||Center.ContainsNaN())return;auto State=GetWorld()->GetGameState<AVoyagerState>();if(!State)return;
-    const int32 P=Voyager::NearestPlanet(State->SystemSeed,Center);const float Radius=2200;
+    if(!HasAuthority()||Center.ContainsNaN()||!FMath::IsFinite(Profile.Radius)||Profile.Radius<1)return;
+    auto State=GetWorld()->GetGameState<AVoyagerState>();if(!State)return;
+    const int32 P=Voyager::NearestPlanet(State->SystemSeed,Center);const float Radius=FMath::Min(Profile.Radius,20000.f);
     for(int32 Site=0;Site<AVoyagerSettlement::SitesPerPlanet;++Site)for(int32 Building=0;Building<AVoyagerSettlement::BuildingCount();++Building)
     {
         FVoyagerBuildingInfo Info;if(!AVoyagerSettlement::GetBuildingInfo(State->SystemSeed,P,Site,Building,Info))continue;
         const int32 Floors=SurvivingFloors(FindDamage(State->SystemSeed,P,Site,Building),Info.FloorCount);
-        if(Floors<=0)continue;
         const FVector Local=Info.Rotation.UnrotateVector(Center-Info.Floor);
         const FVector Nearest(FMath::Clamp(Local.X,-Info.Width*.5,Info.Width*.5),FMath::Clamp(Local.Y,-Info.Depth*.5,Info.Depth*.5),FMath::Clamp(Local.Z,0.,Floors*Info.FloorHeight));
         if(FVector::DistSquared(Local,Nearest)>=FMath::Square(Radius))continue;
-        BlastBuilding(State->SystemSeed,P,Site,Building,750,Center,Radius,DamageInstigator);
+        BlastBuilding(State->SystemSeed,P,Site,Building,Profile.StructureDamage,Center,Radius,DamageInstigator,Profile.BreachRadius);
     }
     for(TActorIterator<AActor> It(GetWorld());It;++It)
     {
         if(!(Cast<AVoyagerCharacter>(*It)||Cast<AVoyagerCitizen>(*It)||Cast<AVoyagerAnimal>(*It)||Cast<AVoyagerPatrolShip>(*It)||Cast<AVoyagerShip>(*It)||Cast<AVoyagerPoliceUnit>(*It)))continue;
         const double Distance=FVector::Dist(Center,It->GetActorLocation());if(Distance<Radius)
-            UGameplayStatics::ApplyDamage(*It,float(95*(1-Distance/Radius)),DamageInstigator,this,nullptr);
+            UGameplayStatics::ApplyDamage(*It,float(Profile.PawnDamage*(1-Distance/Radius)),DamageInstigator,this,nullptr);
+    }
+    // Rubble already lying or falling nearby is thrown by the blast, waking resting bodies.
+    const float Shove=FMath::Clamp(Profile.StructureDamage*2.f,300.f,2400.f);
+    for(AVoyagerDebris* Piece:Debris)
+    {
+        if(!IsValid(Piece)||!Piece->Body||FVector::DistSquared(Piece->GetActorLocation(),Center)>=FMath::Square(Radius))continue;
+        if(!Piece->Body->IsSimulatingPhysics())Piece->Body->SetSimulatePhysics(true);
+        Piece->Body->AddRadialImpulse(Center,Radius,Shove,ERadialImpulseFalloff::RIF_Linear,true);
     }
     BlastEffect(Center,Radius);
 }
@@ -489,7 +522,8 @@ void AVoyagerDestruction::BlastEffect_Implementation(FVector Center,float Radius
     {Cloud->Radius=Radius;UGameplayStatics::FinishSpawningActor(Cloud,Frame);DustClouds.Add(Cloud);}
     if(auto* Sparks=GetWorld()->SpawnActorDeferred<ARiftBurst>(ARiftBurst::StaticClass(),Frame))
     {Sparks->Color=FLinearColor(1.f,.26f,.025f);Sparks->Size=FMath::Clamp(Radius/250.f,1.f,10.f);UGameplayStatics::FinishSpawningActor(Sparks,Frame);}
-    if(auto Sound=LoadObject<USoundBase>(nullptr,TEXT("/Game/Audio/S_Gun.S_Gun")))UGameplayStatics::PlaySoundAtLocation(this,Sound,Center,.65f,.35f);
+    if(auto Sound=LoadObject<USoundBase>(nullptr,TEXT("/Game/Audio/S_Explosion.S_Explosion")))UGameplayStatics::PlaySoundAtLocation(this,Sound,Center,FMath::Clamp(Radius/2200.f,.35f,1.f));
+    else if(auto Fallback=LoadObject<USoundBase>(nullptr,TEXT("/Game/Audio/S_Gun.S_Gun")))UGameplayStatics::PlaySoundAtLocation(this,Fallback,Center,.65f,.35f);
 }
 void AVoyagerDestruction::ImpactEffect_Implementation(FVector Center,bool bGlass)
 {

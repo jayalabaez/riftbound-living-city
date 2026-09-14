@@ -269,3 +269,23 @@ Smart App Control twice refused unchanged or rebuilt editor DLLs during this wor
 (`GetLastError=4551`, D-014); relinking produced permitted binaries. Remaining limits:
 openings are measured on the perimeter rectangle, with no interior load path; fallen
 sections are bounded boxes that expire; residents' routes do not avoid holes.
+
+## No damage ceiling, blasters and jetpack — 2026-09-14 (engine qualification pending)
+
+Implemented under D-047. Each building stores 256 openings; a full record merges its two
+closest openings instead of refusing hits. Every building component breaks, including ruined
+foundations. The sidearm and ship fire explosive blaster bolts on right mouse. Holding jump
+flies a network-predicted jetpack. Debris uses physics level of detail by player distance.
+`Scripts/Test-VoyagerGear.ps1` covers the jetpack, both blasters and several hundred traced
+hits on one building, and adds a remote jetpack and replicated damage with `-Network`.
+
+Verified so far: the pure CI gate is green with 225/225 tests, cross-process determinism
+and replay. Editor and game code compile without warnings. An editor destruction run on
+this code reached wall-loss and ground-blast collapse, and its presentation cost 2.5–4.4 ms
+per hit. A fixture defect stopped it at the debris-pool check; the check now counts
+generations instead of displacement.
+
+**Not yet verified:** the full destruction audit, the gear audit, network runs and a
+package. Smart App Control refused `UnrealEditor-LivingCitySim.dll` on every relink, which
+blocks editor runs and cooking (D-014 update). Rerun both scripts, headless, `-Render` and
+`-Network`, then package, before treating this as qualified.

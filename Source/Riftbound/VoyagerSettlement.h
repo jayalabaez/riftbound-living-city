@@ -25,6 +25,18 @@ struct FVoyagerBuildingPiece
     bool bFragmented=false;
 };
 
+/** A breakable piece's box and the storeys it spans, cached because pieces never move. Large
+ * static cubes split into cells; door leaves and small or rounded pieces break whole. */
+struct FVoyagerBreakablePiece
+{
+    int32 Piece=0;
+    FVector Centre=FVector::ZeroVector, Half=FVector::ZeroVector;
+    FQuat Rotation=FQuat::Identity;
+    double Bound=0;
+    int32 LevelLo=0, LevelHi=0;
+    bool bSplit=true, bGlass=false;
+};
+
 /** The instances standing in for one breached piece. Slots are reused so instance indices,
  * and the collision bodies behind them, stay stable while the opening widens. */
 struct FVoyagerPieceFragments
@@ -79,6 +91,7 @@ struct FVoyagerDoorPart
     TWeakObjectPtr<UInstancedStaticMeshComponent> Mesh;
     int32 Instance=0;
     int32 Side=1;                           // -1 left leaf, +1 right leaf
+    int32 Piece=INDEX_NONE;                 // the building piece this part was captured as
     FVector Offset=FVector::ZeroVector;     // building-local, from the leaf's hinge
     FVector Size=FVector::OneVector;        // centimetres
 };
@@ -130,8 +143,8 @@ struct FVoyagerSettlementRecord
     TArray<FVoyagerDoor> Doors;
     TArray<int32> ActiveDoors;
     int32 DamageRevision=0;
-    /** Breakable piece indices per building, rebuilt when the piece list changes length. */
-    TArray<TArray<int32>> BreakablePieces;
+    /** Breakable pieces per building, rebuilt when the piece list changes length. */
+    TArray<TArray<FVoyagerBreakablePiece>> BreakablePieces;
     int32 BreakableFor=INDEX_NONE;
     /** Per building: the damage key last presented, so unchanged buildings are skipped. */
     TArray<uint32> PresentedDamage;
@@ -213,7 +226,7 @@ private:
     void UpdateInteriorLights();
     void PresentBreaches(FVoyagerSettlementRecord& City, int32 CityKey, int32 Building, const FVoyagerBuildingDamage* Record,
         FVoyagerChunkRequest* Request, TSet<UInstancedStaticMeshComponent*>& Dirty);
-    void RebuildFragments(FVoyagerSettlementRecord& City, int32 PieceIndex, TConstArrayView<FVoyagerBreachView> Breaches,
+    void RebuildFragments(FVoyagerSettlementRecord& City, const FVoyagerBreakablePiece& Box, TConstArrayView<FVoyagerBreachView> Breaches,
         uint32 Signature, FVoyagerChunkRequest* Request, TSet<UInstancedStaticMeshComponent*>& Dirty);
     UInstancedStaticMeshComponent* FragmentMesh(FVoyagerSettlementRecord& City, int32 Building, UInstancedStaticMeshComponent* Source);
     void SelectActiveDoors();

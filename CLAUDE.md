@@ -297,7 +297,8 @@ Living City mode remains available; it does not run behind Voyager.
   cleared on save. This overrides every earlier Voyager custody requirement.
 - Existing authoritative Voyager actors own police pursuit and animal combat. Building
   damage now calls the pure bounded `LivingCitySim` breach and regional support rule: shots
-  open local openings, and storeys fail from lost wall area or blast load (D-046). Actors
+  open local openings, and storeys fail from lost wall area or blast load (D-046), with no
+  damage ceiling; explosive blasters and a predicted jetpack were added (D-047). Actors
   present and archive its results. Chaos animates chunks and falling storey sections and
   never decides saved damage.
   This is a coarse storey/support abstraction, not a beam-load engineering solver. Geometry

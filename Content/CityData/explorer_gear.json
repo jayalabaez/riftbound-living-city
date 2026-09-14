@@ -1,0 +1,23 @@
+{
+  "sidearm_blaster_speed_m_s": 90,
+  "sidearm_blaster_flight_seconds": 3,
+  "sidearm_blaster_cooldown_seconds": 0.7,
+  "sidearm_blaster_energy_cells": 4,
+  "sidearm_blaster_blast_radius_m": 7,
+  "sidearm_blaster_blast_structure_damage": 280,
+  "sidearm_blaster_blast_pawn_damage": 45,
+  "sidearm_blaster_blast_opening_cm": 160,
+  "ship_blaster_speed_m_s": 260,
+  "ship_blaster_flight_seconds": 4,
+  "ship_blaster_cooldown_seconds": 1.1,
+  "ship_blaster_energy_cells": 0,
+  "ship_blaster_blast_radius_m": 15,
+  "ship_blaster_blast_structure_damage": 650,
+  "ship_blaster_blast_pawn_damage": 80,
+  "ship_blaster_blast_opening_cm": 300,
+  "jetpack_acceleration_m_s2": 21,
+  "jetpack_max_rise_m_s": 9.5,
+  "jetpack_thrust_seconds": 4,
+  "jetpack_recharge_seconds": 5,
+  "jetpack_air_control": 0.85
+}

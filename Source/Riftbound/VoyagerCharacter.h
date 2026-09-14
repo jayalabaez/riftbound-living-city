@@ -9,12 +9,14 @@ class UAudioComponent;
 class AVoyagerCitizen;
 class AVoyagerAnimal;
 class UProceduralMeshComponent;
+class UStaticMeshComponent;
+class UVoyagerMovementComponent;
 UCLASS()
 class RIFTBOUND_API AVoyagerCharacter : public ACharacter
 {
     GENERATED_BODY()
 public:
-    AVoyagerCharacter();
+    AVoyagerCharacter(const FObjectInitializer& ObjectInitializer);
     virtual void BeginPlay() override;
     virtual void Tick(float DeltaSeconds) override;
     virtual void FaceRotation(FRotator NewControlRotation,float DeltaTime=0.f) override;
@@ -43,11 +45,22 @@ public:
     AVoyagerAnimal* FocusedAnimal() const;
     UFUNCTION(Server,Reliable) void ServerScan();
     UFUNCTION(Server,Reliable) void ServerMine(FVector_NetQuantizeNormal Direction);
+    /** Explosive blaster bolt from the armed sidearm; costs energy cells. */
+    UFUNCTION(Server,Reliable) void ServerBlast(FVector_NetQuantizeNormal Direction);
+    UVoyagerMovementComponent* GetVoyagerMovement() const;
+    float BlasterReadyIn() const;
+    /** Remote players see the jetpack exhaust; the owner reads the fuel gauge. */
+    UPROPERTY(Replicated) bool bJetpackFlame=false;
     UFUNCTION(Server,Reliable) void ServerSprint(bool bValue);
     UFUNCTION(NetMulticast,Unreliable) void MiningBeam(FVector End,bool Success);
 private:
     UPROPERTY() TObjectPtr<USceneComponent> Tool;
     UPROPERTY() TObjectPtr<UProceduralMeshComponent> SupplyVisual;
+    UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> JetFlames;
+    float NextBlast=0,LastServerBlast=-10;
+    void JumpPressed();
+    void JumpReleased();
+    void FireBlaster();
     void CycleSupply();
     TWeakObjectPtr<AVoyagerCitizen> TalkPartner;
     bool bMining=false;

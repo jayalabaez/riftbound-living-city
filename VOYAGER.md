@@ -18,7 +18,7 @@ Open **Escape → Graphics** to cycle Low, Medium and High. The selection is sav
 all three use full display resolution. Texture budgets are 1, 2 and 4 GB, limited by VRAM.
 These settings change rendering quality, not simulation populations or collision.
 
-- **WASD** walk; **mouse** look; **Shift** sprint; **Space** jump.
+- **WASD** walk; **mouse** look; **Shift** sprint; **Space** jump. Hold **Space** after jumping to fly with the jetpack: it climbs at up to 9.5 m/s for four seconds of thrust, steers well in the air, and refills in five seconds on the ground. The HUD shows the remaining fuel.
 - **F** scan and record this planet. A first discovery earns 30 minerals.
 - **Left mouse** mines a targeted crystal within 18 metres. **V** switches to the pulse sidearm; left mouse then fires out to 1,200 metres. Both tools can hurt residents, so aim carefully.
 - **E** talks to the resident you are looking toward within 4 metres, or boards your own ship within 11 metres.
@@ -31,12 +31,13 @@ These settings change rendering quality, not simulation populations or collision
 - **I** opens the backpack; **1–8** selects food, crafting and equipment actions. **I**, **Escape** or **Backspace** closes it; **P** switches to the city phone.
 - **Q** cycles owned supplies and returns to the extraction tool at the end. **Left mouse** uses held food, medicine or a charge through the same backpack actions. Hide, bone and energy cells are crafting/ammunition supplies. **V** puts the supply away and equips the sidearm.
 - **R** reloads the sidearm's 24-shot magazine in 1.4 seconds. Each shot consumes one energy cell; the backpack can craft more.
+- With the sidearm armed, **right mouse** fires an explosive blaster bolt for four energy cells, every 0.7 seconds. It detonates on the first thing it hits with a 7 m blast that opens buildings, loads their supports and throws nearby rubble.
 
 ## Flying
 
 - **Space** lifts off and rises away from the nearest planet. **Left Ctrl** descends toward it. These directions follow local gravity as you move around a spherical world.
 - **W** increases forward speed. **S** brakes to a stop. **A/D** strafe. **Mouse** steers.
-- **Shift** boosts forward flight and ascent/descent. **Left mouse** fires twin lasers.
+- **Shift** boosts forward flight and ascent/descent. **Left mouse** fires twin lasers. **Right mouse** fires the ship's heavy explosive blaster at the reticle, every 1.1 seconds, with a 15 m blast; it only fires in flight.
 - Keep climbing to fly through the **60 km** atmosphere into space. The planet stays beneath you throughout the flight; crossing the atmosphere never teleports the ship.
 - On a planet, descend below 10 metres, release thrust and brake to 5 m/s or slower,
   then press **E** over a level clearing. The full wing area and exit route must be clear.
@@ -93,7 +94,9 @@ The **I** backpack has seven item stacks and eight actions. **1** eats raw meat,
 
 Charges detonate after three seconds with a 22 m damage radius. A shot opens a hole where it lands, knocking out chunks of wall, glass or floor, and further hits on the same spot widen it to about 5 m. A broken window clears only the pane that was hit. Each floor rests on four corner support regions; losing two brings that floor and everything above it down. A region is lost when about half of its walls have been shot away, or when a blast overloads it: a charge attached to a wall brings that storey down, one set off across the street only scars it. Services stop in fully collapsed buildings, even when their aggregate integrity remains positive.
 
-A maximum of 96 temporary fragments use Unreal's native Chaos rigid-body simulation and radial gravity. Knocked-out chunks keep the size and finish of the wall, glass or slab they came from, and fallen storeys come down as wall panels and slab sections that pile onto what still stands. Glass and concrete have different density, friction, bounce, damping and mass-dependent impulse response. At capacity, debris actors are reused. Openings, integrity and support damage are saved; rubble motion never decides the structure. This is a coarse perimeter-and-storey model with cuboid fragments, not Geometry Collection fracture, voxel excavation, fire propagation or an engineering load solver. Schema 6 stores openings; loading an older save keeps exactly the floors its integrity had already removed.
+There is no damage ceiling. Walls, glass, slabs, stairs, railings, doors, furniture, rooftop plant and foundations all break, and a building keeps reacting to fire until its foundation is shot apart. A record full of openings merges its two closest ones rather than refusing the next hit.
+
+A maximum of 96 temporary fragments use Unreal's native Chaos rigid-body simulation and radial gravity. Knocked-out chunks keep the size and finish of the wall, glass or slab they came from, and fallen storeys come down as wall panels and slab sections that pile onto what still stands. Explosions throw nearby rubble. Rubble is fully simulated within 30 m of a player, settles sooner out to 120 m, and small pieces are not kept or spawned beyond that. Glass and concrete have different density, friction, bounce, damping and mass-dependent impulse response. At capacity, debris actors are reused. Openings, integrity and support damage are saved; rubble motion never decides the structure. This is a coarse perimeter-and-storey model with cuboid fragments, not Geometry Collection fracture, voxel excavation, fire propagation or an engineering load solver. Schema 6 stores openings; loading an older save keeps exactly the floors its integrity had already removed.
 
 ## Combat and progression
 

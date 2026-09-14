@@ -28,6 +28,16 @@ struct FVoyagerBuildingDamage
     bool Matches(int32 S,int32 P,int32 C,int32 B) const{return System==S&&Planet==P&&Site==C&&Building==B;}
 };
 
+/** One kind of explosion: demolition charge, sidearm blaster bolt or ship blaster bolt. */
+struct FVoyagerBlastProfile
+{
+    float Radius=2200.f;          // pawn damage and debris shove, cm
+    float StructureDamage=750.f;  // legacy integrity points; supports feel it over half the radius
+    float PawnDamage=95.f;
+    float BreachRadius=240.f;     // opening at the nearest surface, cm
+    static FVoyagerBlastProfile Charge(){return {};}
+};
+
 /** Server Chaos rigid body with compact double-precision presentation snapshots. */
 UCLASS()
 class RIFTBOUND_API AVoyagerDebris : public AActor
@@ -58,7 +68,8 @@ private:
     UFUNCTION() void OnRep_Recycled();
     bool bReceivedPosition=false;
     int32 System=1,Planet=0;
-    float Age=0;
+    float Age=0,NextRangeCheck=0;
+    double NearestPlayerCm=0;
 };
 
 /** Short-lived local dust; no gameplay collision or simulation decisions. */
@@ -109,9 +120,12 @@ public:
     /** A projectile or glass hit: opens or widens a local breach where it lands. */
     bool DamageBuilding(int32 System,int32 Planet,int32 Site,int32 Building,float Amount,FVector Impact,AController* DamageInstigator,bool bGlass=false);
     bool DamageHit(const FHitResult& Hit,float Amount,AController* DamageInstigator);
-    /** A charge: opens the nearest surviving surface and loads that storey's supports. */
-    bool BlastBuilding(int32 System,int32 Planet,int32 Site,int32 Building,float Amount,FVector Centre,float Radius,AController* DamageInstigator);
-    void Explode(FVector Center,AController* DamageInstigator);
+    /** A blast: opens the nearest surviving surface and loads that storey's supports. A ruin's
+     * foundation still takes the opening. BreachRadius below 1 uses the charge's. */
+    bool BlastBuilding(int32 System,int32 Planet,int32 Site,int32 Building,float Amount,FVector Centre,float Radius,AController* DamageInstigator,float BreachRadius=-1.f);
+    void Explode(FVector Center,AController* DamageInstigator,const FVoyagerBlastProfile& Profile=FVoyagerBlastProfile::Charge());
+    /** Distance from a point to the nearest player's pawn, for physics level of detail. */
+    static double NearestPlayerDistance(const UWorld* World,const FVector& At);
     void EmitDebris(FVector Center,FVector Up,int32 System,int32 Planet,int32 Count,bool bGlass=false);
     void EmitFragment(const FTransform& World,FLinearColor Color,FVector Impulse,FVector Velocity,int32 System,int32 Planet,bool bGlass,uint8 SurfaceType);
     /** Fallen storeys come down as wall panels and slab sections. Returns bodies emitted. */

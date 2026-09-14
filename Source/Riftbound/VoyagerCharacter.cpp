@@ -11,6 +11,8 @@
 #include "VoyagerLocalAI.h"
 #include "VoyagerData.h"
 #include "VoyagerItemVisuals.h"
+#include "VoyagerGear.h"
+#include "VoyagerMovement.h"
 #include "ProceduralMeshComponent.h"
 #include "RiftVisual.h"
 #include "Camera/CameraComponent.h"
@@ -53,7 +55,8 @@ public:
     FSimpleDelegate Close;
 };
 
-AVoyagerCharacter::AVoyagerCharacter()
+AVoyagerCharacter::AVoyagerCharacter(const FObjectInitializer& ObjectInitializer)
+    :Super(ObjectInitializer.SetDefaultSubobjectClass<UVoyagerMovementComponent>(ACharacter::CharacterMovementComponentName))
 {
     PrimaryActorTick.bCanEverTick=true;bReplicates=true;SetNetUpdateFrequency(40);
     GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Visibility,ECR_Block);
@@ -83,8 +86,16 @@ void AVoyagerCharacter::BeginPlay()
     auto Helmet=RiftVisual::Mesh(this,GetRootComponent(),TEXT("ExplorerHelmet"),TEXT("Sphere"),FVector(0,0,48),FVector(.45f),Ink);Helmet->SetOwnerNoSee(true);
     auto Visor=RiftVisual::Mesh(this,GetRootComponent(),TEXT("ExplorerVisor"),TEXT("Sphere"),FVector(14,0,50),FVector(.2f,.36f,.22f),Mint,true);Visor->SetOwnerNoSee(true);
     for(int I=-1;I<=1;I+=2){auto Leg=RiftVisual::Mesh(this,GetRootComponent(),FName(*FString::Printf(TEXT("Boot%d"),I)),TEXT("Cube"),FVector(0,I*15,-66),FVector(.2f,.21f,.44f),Ink);Leg->SetOwnerNoSee(true);}
+    // A twin-nozzle jetpack on the suit's back; its exhaust shows while it thrusts.
+    auto Pack=RiftVisual::Mesh(this,GetRootComponent(),TEXT("JetpackBody"),TEXT("Cube"),FVector(-30,0,8),FVector(.16f,.42f,.5f),Ink);Pack->SetOwnerNoSee(true);
+    for(int I=-1;I<=1;I+=2)
+    {
+        auto Flame=RiftVisual::Mesh(this,GetRootComponent(),FName(*FString::Printf(TEXT("JetpackFlame%d"),I)),TEXT("Cone"),FVector(-32,I*13,-48),FVector(.12f,.12f,.45f),FLinearColor(1.f,.45f,.08f),true);
+        Flame->SetRelativeRotation(FRotator(180,0,0));Flame->SetOwnerNoSee(true);Flame->SetVisibility(false);JetFlames.Add(Flame);
+    }
 }
-void AVoyagerCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const{Super::GetLifetimeReplicatedProps(OutLifetimeProps);DOREPLIFETIME(AVoyagerCharacter,Health);DOREPLIFETIME(AVoyagerCharacter,bWeaponMode);DOREPLIFETIME(AVoyagerCharacter,HeldSupply);}
+UVoyagerMovementComponent* AVoyagerCharacter::GetVoyagerMovement() const{return Cast<UVoyagerMovementComponent>(GetCharacterMovement());}
+void AVoyagerCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const{Super::GetLifetimeReplicatedProps(OutLifetimeProps);DOREPLIFETIME(AVoyagerCharacter,Health);DOREPLIFETIME(AVoyagerCharacter,bWeaponMode);DOREPLIFETIME(AVoyagerCharacter,HeldSupply);DOREPLIFETIME_CONDITION(AVoyagerCharacter,bJetpackFlame,COND_SkipOwner);}
 bool AVoyagerCharacter::CanAct() const
 {
     if(Health<=0)return false;
@@ -94,7 +105,8 @@ bool AVoyagerCharacter::CanAct() const
 void AVoyagerCharacter::SetupPlayerInputComponent(UInputComponent* I)
 {
     Super::SetupPlayerInputComponent(I);I->BindAxis("MoveForward",this,&AVoyagerCharacter::Forward);I->BindAxis("MoveRight",this,&AVoyagerCharacter::Right);I->BindAxis("Turn",this,&AVoyagerCharacter::Turn);I->BindAxis("LookUp",this,&AVoyagerCharacter::Look);
-    I->BindAction("Jump",IE_Pressed,this,&ACharacter::Jump);I->BindAction("Jump",IE_Released,this,&ACharacter::StopJumping);
+    I->BindAction("Jump",IE_Pressed,this,&AVoyagerCharacter::JumpPressed);I->BindAction("Jump",IE_Released,this,&AVoyagerCharacter::JumpReleased);
+    I->BindKey(EKeys::RightMouseButton,IE_Pressed,this,&AVoyagerCharacter::FireBlaster);
     I->BindAction("Fire",IE_Pressed,this,&AVoyagerCharacter::StartMine);I->BindAction("Fire",IE_Released,this,&AVoyagerCharacter::StopMine);
     I->BindAction("Interact",IE_Pressed,this,&AVoyagerCharacter::Interact);I->BindAction("Scan",IE_Pressed,this,&AVoyagerCharacter::Scan);
     I->BindAction("Sprint",IE_Pressed,this,&AVoyagerCharacter::Sprint);I->BindAction("Sprint",IE_Released,this,&AVoyagerCharacter::StopSprint);
@@ -106,6 +118,40 @@ void AVoyagerCharacter::ToggleBodycam()
 {
     bBodycam=!bBodycam;
     if(auto* PC=Cast<AVoyagerController>(Controller))PC->Notify(bBodycam?TEXT("Field camera: wide lens and subtle walking motion. C switches camera style."):TEXT("Steady explorer camera. C switches camera style."));
+}
+void AVoyagerCharacter::JumpPressed()
+{
+    // A tap jumps; holding on keeps the jetpack thrusting once airborne.
+    if(!CanAct())return;
+    Jump();if(auto* Movement=GetVoyagerMovement())Movement->SetJetpackInput(true);
+}
+void AVoyagerCharacter::JumpReleased()
+{
+    StopJumping();if(auto* Movement=GetVoyagerMovement())Movement->SetJetpackInput(false);
+}
+float AVoyagerCharacter::BlasterReadyIn() const{return FMath::Max(0.f,NextBlast-GetWorld()->GetTimeSeconds());}
+void AVoyagerCharacter::FireBlaster()
+{
+    if(!CanAct())return;
+    auto* PC=Cast<AVoyagerController>(Controller);if(PC&&PC->bCityPhoneVisible)return;
+    if(!bWeaponMode||HeldSupply>=0){if(PC)PC->Notify(TEXT("V arms the sidearm. RMB then fires an explosive blaster bolt."));return;}
+    if(GetWorld()->GetTimeSeconds()<NextBlast)return;
+    NextBlast=GetWorld()->GetTimeSeconds()+VoyagerGear::Settings().Sidearm.Cooldown;
+    ServerBlast(Camera->GetForwardVector());
+}
+void AVoyagerCharacter::ServerBlast_Implementation(FVector_NetQuantizeNormal Direction)
+{
+    const VoyagerGear::FBolt& Bolt=VoyagerGear::Settings().Sidearm;
+    if(!CanAct()||!bWeaponMode||HeldSupply>=0||Direction.ContainsNaN()||!FMath::IsNearlyEqual(Direction.SizeSquared(),1.f,.02f))return;
+    // A little latency tolerance, never a faster rate than the reviewed cooldown allows.
+    const float Now=GetWorld()->GetTimeSeconds();if(Now-LastServerBlast<Bolt.Cooldown*.85f)return;
+    auto* PC=Cast<AVoyagerController>(Controller);auto* PS=GetPlayerState<AVoyagerPlayerState>();if(!PC||!PS)return;
+    if(Bolt.EnergyCells>0&&!PS->TakeItem(EVoyagerItem::EnergyCell,Bolt.EnergyCells))
+    {PC->Notify(FString::Printf(TEXT("The blaster needs %d energy cells. Craft ammunition in I / backpack."),Bolt.EnergyCells));return;}
+    LastServerBlast=Now;
+    const FVector Dir=FVector(Direction).GetSafeNormal();
+    AVoyagerBlasterBolt::Launch(GetWorld(),GetPawnViewLocation()+Dir*70.f,Dir,false,Controller,this);
+    for(TActorIterator<AVoyagerCitizenManager> It(GetWorld());It;++It)It->ReportDisturbance(GetActorLocation());
 }
 void AVoyagerCharacter::Forward(float V){if(CanAct())AddMovementInput(GetActorForwardVector(),V);}
 void AVoyagerCharacter::Right(float V){if(CanAct())AddMovementInput(GetActorRightVector(),V);}
@@ -180,6 +226,14 @@ void AVoyagerCharacter::Tick(float D)
         if(IsLocallyControlled())Tool->SetVisibility(HeldSupply<0&&(bMining||MiningFeedback>.05f),true);
     }
     Super::Tick(D);ScanPulse=FMath::Max(0.f,ScanPulse-D*.42f);MiningFeedback=FMath::Max(0.f,MiningFeedback-D);
+    if(auto* Movement=GetVoyagerMovement())
+    {
+        if(IsLocallyControlled()&&!CanAct())Movement->SetJetpackInput(false);
+        if(HasAuthority()&&bJetpackFlame!=Movement->IsJetpackThrusting())bJetpackFlame=Movement->IsJetpackThrusting();
+        // Machines that simulate this pawn's movement know; everyone else reads the flag.
+        const bool bFlame=IsLocallyControlled()||HasAuthority()?Movement->IsJetpackThrusting():bJetpackFlame;
+        for(UStaticMeshComponent* Flame:JetFlames)if(Flame&&Flame->GetVisibleFlag()!=bFlame)Flame->SetVisibility(bFlame);
+    }
     if(IsLocallyControlled())
     {
         if(!CanAct())bMining=false;

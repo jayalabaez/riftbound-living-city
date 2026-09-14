@@ -8,6 +8,7 @@
 #include "VoyagerSettlement.h"
 #include "VoyagerWildlife.h"
 #include "VoyagerCitizen.h"
+#include "VoyagerMovement.h"
 #include "Camera/CameraComponent.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
@@ -222,17 +223,24 @@ void AVoyagerHUD::DrawHUD()
         Text(FString::Printf(TEXT("%03d"), FMath::CeilToInt(Explorer->Health)), 48, VH - 119, 1.6f, Explorer->Health < 30 ? Amber : White);
         Text(TEXT("%"), 146, VH - 97, .67f, Muted);
         Bar(49, VH - 63, 256, Explorer->Health / 100.f, Explorer->Health < 30 ? Amber : Mint);
+        if (const UVoyagerMovementComponent* Movement = Explorer->GetVoyagerMovement())
+        {
+            const float Fuel = Movement->GetJetpackFuel();
+            Text(FString::Printf(TEXT("JETPACK  %03d%%"), FMath::RoundToInt(Fuel * 100.f)), 186, VH - 117, .55f, Movement->IsJetpackThrusting() ? Amber : Muted);
+            Bar(186, VH - 95, 119, Fuel, Fuel < .2f ? Amber : White);
+        }
 
         Panel(VW - 322, VH - 155, 290, 109);
         const bool Held=Explorer->HeldSupply>=0&&Explorer->HeldSupply<int32(EVoyagerItem::Count);
         const auto Supply=EVoyagerItem(Explorer->HeldSupply);
         Text(Held?VoyagerItems::Name(Supply):Explorer->bWeaponMode?TEXT("PULSE SIDEARM"):TEXT("TERRAIN MULTITOOL"), VW - 305, VH - 140, .57f, Muted);
         const bool Usable=Held&&(Supply==EVoyagerItem::RawMeat||Supply==EVoyagerItem::CookedMeat||Supply==EVoyagerItem::Medkit||Supply==EVoyagerItem::DemolitionCharge);
-        Text(Held?(Usable?TEXT("LMB USE / Q NEXT"):TEXT("I CRAFT / Q NEXT")):Explorer->bWeaponMode?TEXT("LMB FIRE / V HOLSTER"):TEXT("LMB EXTRACT / V ARM"), VW - 305, VH - 111, .82f, White);
-        Text(Held?FString::Printf(TEXT("%d IN PACK   /   V SIDEARM"),Expedition?Expedition->ItemCount(Supply):0):Explorer->bWeaponMode?(PC->ReloadRemaining>0?FString::Printf(TEXT("RELOADING  %.1f s"),PC->ReloadRemaining):FString::Printf(TEXT("%02d / %03d CELLS   R RELOAD"),PC->Magazine,Expedition?Expedition->ItemCount(EVoyagerItem::EnergyCell):0)):TEXT("F SCAN / I PACK / Q EQUIP"), VW - 305, VH - 76, .55f, Mint);
+        Text(Held?(Usable?TEXT("LMB USE / Q NEXT"):TEXT("I CRAFT / Q NEXT")):Explorer->bWeaponMode?TEXT("LMB FIRE / RMB BLAST"):TEXT("LMB EXTRACT / V ARM"), VW - 305, VH - 111, .82f, White);
+        const FString BlastState = Explorer->BlasterReadyIn() > 0 ? FString::Printf(TEXT("BLAST %.1f s"), Explorer->BlasterReadyIn()) : FString(TEXT("BLAST READY"));
+        Text(Held?FString::Printf(TEXT("%d IN PACK   /   V SIDEARM"),Expedition?Expedition->ItemCount(Supply):0):Explorer->bWeaponMode?(PC->ReloadRemaining>0?FString::Printf(TEXT("RELOADING  %.1f s"),PC->ReloadRemaining):FString::Printf(TEXT("%02d / %03d CELLS   %s"),PC->Magazine,Expedition?Expedition->ItemCount(EVoyagerItem::EnergyCell):0,*BlastState)):TEXT("F SCAN / I PACK / Q EQUIP"), VW - 305, VH - 76, .55f, Mint);
 
         Action = TEXT("EXPLORE  /  SCAN  /  COLLECT");
-        SubAction = TEXT("WASD move   -   SHIFT sprint   -   SPACE jump   -   C camera");
+        SubAction = TEXT("WASD move   -   SHIFT sprint   -   SPACE jump, hold to jetpack   -   C camera");
         float NearestShip = TNumericLimits<float>::Max();
         AVoyagerShip* ParkedShip = nullptr;
         for (TActorIterator<AVoyagerShip> It(GetWorld()); It; ++It)
@@ -313,6 +321,8 @@ void AVoyagerHUD::DrawHUD()
         Text(bKilometersPerSecond ? FString::Printf(TEXT("%.1f"), SpeedMeters / 1000.0) : FString::Printf(TEXT("%.0f"), SpeedMeters), TelemetryX + 16, VH - 185, 1.5f, White);
         Text(bKilometersPerSecond ? TEXT("km/s") : TEXT("m/s"), TelemetryX + 183, VH - 163, .61f, Muted);
         Text(FString::Printf(TEXT("SHIELD  %03d"), FMath::CeilToInt(Ship->Shield)), TelemetryX + 17, VH - 125, .59f, Mint);
+        Text(Ship->BlasterReadyIn() > 0 ? FString::Printf(TEXT("BLASTER %.1f s"), Ship->BlasterReadyIn()) : FString(TEXT("BLASTER READY")),
+            TelemetryX + 150, VH - 125, .59f, Ship->BlasterReadyIn() > 0 ? Muted : Amber);
         Bar(TelemetryX + 17, VH - 101, 254, Ship->Shield / 100.f, Mint);
         Text(FString::Printf(TEXT("HULL     %03d"), FMath::CeilToInt(Ship->Hull)), TelemetryX + 17, VH - 88, .59f, Ship->Hull < 35 ? Red : White);
         Bar(TelemetryX + 17, VH - 63, 254, Ship->Hull / 100.f, Ship->Hull < 35 ? Red : White);
@@ -462,7 +472,7 @@ void AVoyagerHUD::DrawHUD()
         Panel(CX - 360, VH - 226, 720, 52);
         Center(PC->Notice, CX, VH - 210, .69f, White, 684);
     }
-    const FString Footer = Ship ? TEXT("WASD THRUST   SHIFT BOOST   SPACE / CTRL VERTICAL   LMB FIRE   TAB TARGET   J CRUISE   B ANOMALY   H NEXT STAR") : TEXT("WASD MOVE   SHIFT SPRINT   SPACE JUMP   E INTERACT   V SIDEARM   R RELOAD   I BACKPACK   P PHONE   WATCH FOR DRONES");
+    const FString Footer = Ship ? TEXT("WASD THRUST   SHIFT BOOST   SPACE / CTRL VERTICAL   LMB FIRE   RMB BLASTER   TAB TARGET   J CRUISE   B ANOMALY   H NEXT STAR") : TEXT("WASD MOVE   SHIFT SPRINT   SPACE JUMP / HOLD JETPACK   E INTERACT   V SIDEARM   RMB BLAST   R RELOAD   I BACKPACK   P PHONE");
     Center(Footer, CX, VH - 27, .48f, Muted);
 
     if (Ship && Ship->DamageFeedback > 0)

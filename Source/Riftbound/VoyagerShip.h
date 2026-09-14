@@ -92,6 +92,9 @@ public:
     UFUNCTION(Server,Reliable) void ServerNextSystem();
     UFUNCTION(Server,Reliable) void ServerSurveyAnomaly();
     UFUNCTION(Server,Unreliable) void ServerShoot();
+    /** Heavy explosive blaster bolt; ship must be airborne. */
+    UFUNCTION(Server,Reliable) void ServerBlast();
+    float BlasterReadyIn() const;
     UFUNCTION(NetMulticast,Unreliable) void LaserEffect(FVector End,bool bHit);
     UFUNCTION(NetMulticast,Unreliable) void DamageEffect(bool bDestroyed);
     UFUNCTION(Client,Unreliable) void ConfirmHit();
@@ -135,6 +138,8 @@ private:
     void StopBoost();
     void StartFire();
     void StopFire();
+    void FireBlaster();
+    float NextBlast=0,LastServerBlast=-10;
     void Interact();
     void SelectTarget();
     void Warp();

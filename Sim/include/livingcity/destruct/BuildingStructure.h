@@ -16,12 +16,17 @@ constexpr u32 StructureGlassMask = (1u << StructureMaxFloors) - 1u;
 // Breaches are local openings: spheres in the building's own frame, in centimetres. X runs
 // across the width, Y across the depth, Z up from the ground-floor datum. The host packs
 // each into four u16 save fields: x, y, z (two's complement) and radius with a glass flag.
-constexpr i32 StructureMaxBreaches = 96;
+// 256 openings keep a record inside Unreal's replicated-array limit (2,048 elements). A full
+// record merges its two closest openings instead of refusing the next hit, so a building
+// can always be shot further, down to its foundation.
+constexpr i32 StructureMaxBreaches = 256;
 constexpr i32 StructureBreachFields = 4;
 constexpr i32 StructureBreachFieldCount = StructureMaxBreaches * StructureBreachFields;
-constexpr i32 StructureBreachMarginCm = 300;     // how far outside the walls a hit may land
+constexpr i32 StructureBreachMarginCm = 900;     // how far beside or below the walls a hit may land
+constexpr i32 StructureBreachRoofMarginCm = 1300; // how far above the standing storeys (antennas)
+constexpr i32 StructureRuinBandCm = 40;          // openings reaching below a fallen ceiling persist
 constexpr i32 StructureBreachReachCm = 6000;     // stored |x| and |y| bound
-constexpr i32 StructureBreachMinZCm = -600;
+constexpr i32 StructureBreachMinZCm = -1000;
 constexpr i32 StructureBreachMaxZCm = 12000;
 constexpr i32 StructureBreachRadiusLimitCm = 2000;
 constexpr u16 StructureBreachGlassFlag = 0x8000;
@@ -224,8 +229,9 @@ inline void SettleStructure(BuildingStructure& state, i32 floors, i32 firstLevel
     }
     state.collapsedFromFloor = std::min(state.collapsedFromFloor, standing);
     if (!shape || standing >= floors) return;
-    // Openings wholly inside fallen storeys describe nothing; free their slots in order.
-    const i64 ceiling = i64(standing) * shape->floorHeightCm;
+    // Openings wholly inside fallen storeys describe nothing; free their slots in order. The
+    // standing top slab, foundation and ground slab lie within the ruin band.
+    const i64 ceiling = i64(standing) * shape->floorHeightCm + StructureRuinBandCm;
     i32 kept = 0;
     for (i32 i = 0; i < state.breachCount; ++i) {
         const StructureBreach b = state.breaches[static_cast<std::size_t>(i)];
@@ -235,46 +241,99 @@ inline void SettleStructure(BuildingStructure& state, i32 floors, i32 firstLevel
     for (i32 i = kept; i < state.breachCount; ++i) state.breaches[static_cast<std::size_t>(i)] = StructureBreach{};
     state.breachCount = kept;
 }
+// Replaces the two closest openings of one kind with the smallest sphere holding both. It
+// frees a slot without restoring anything either had opened. Ties keep the lowest slots.
+// Returns the merged slot, or -1 when no pair fits inside the radius limit.
+inline i32 MergeClosestBreaches(BuildingStructure& state) {
+    i32 bestI = -1, bestJ = -1;
+    i64 bestGap = 0;
+    StructureBreach bestMerged;
+    for (i32 i = 0; i < state.breachCount; ++i) {
+        const StructureBreach& a = state.breaches[static_cast<std::size_t>(i)];
+        for (i32 j = i + 1; j < state.breachCount; ++j) {
+            const StructureBreach& b = state.breaches[static_cast<std::size_t>(j)];
+            if (a.kind != b.kind) continue;
+            const i64 distanceSq = StructureDistanceSq(a, b.x, b.y, b.z);
+            if (bestI >= 0) {
+                // Only a pair closer than the best gap so far needs its exact distance.
+                const i64 limit = bestGap + a.radius + b.radius;
+                if (limit <= 0 || distanceSq >= limit * limit) continue;
+            }
+            const i64 distance = static_cast<i64>(StructureIsqrt(static_cast<u64>(distanceSq)));
+            const i64 gap = distance - a.radius - b.radius;
+            if (bestI >= 0 && gap >= bestGap) continue;
+            StructureBreach merged = a;
+            if (distance + b.radius <= a.radius) {
+                merged = a;
+            } else if (distance + a.radius <= b.radius) {
+                merged = b;
+            } else {
+                // One centimetre of slack covers the integer rounding of the centre.
+                const i64 radius = (distance + a.radius + b.radius + 1) / 2 + 1;
+                if (radius > StructureBreachRadiusLimitCm) continue;
+                const i64 shift = radius - a.radius;
+                merged.x = static_cast<i16>(a.x + (i64(b.x) - a.x) * shift / distance);
+                merged.y = static_cast<i16>(a.y + (i64(b.y) - a.y) * shift / distance);
+                merged.z = static_cast<i16>(a.z + (i64(b.z) - a.z) * shift / distance);
+                merged.radius = static_cast<u16>(radius);
+            }
+            bestI = i; bestJ = j; bestGap = gap; bestMerged = merged;
+        }
+    }
+    if (bestI < 0) return -1;
+    state.breaches[static_cast<std::size_t>(bestI)] = bestMerged;
+    for (i32 k = bestJ; k + 1 < state.breachCount; ++k)
+        state.breaches[static_cast<std::size_t>(k)] = state.breaches[static_cast<std::size_t>(k + 1)];
+    state.breaches[static_cast<std::size_t>(--state.breachCount)] = StructureBreach{};
+    return bestI;
+}
 // Opens a new breach or widens the one a hit lands inside. Returns the changed slot, or -1.
-inline i32 OpenBreach(BuildingStructure& state, i32 x, i32 y, i32 z, i32 radius, BreachKind kind, const StructureLimits& limits) {
+// A full record first merges its closest pair; that slot is reported through merged.
+inline i32 OpenBreach(BuildingStructure& state, i32 x, i32 y, i32 z, i32 radius, BreachKind kind,
+    const StructureLimits& limits, i32* merged = nullptr) {
+    if (merged) *merged = -1;
     auto widen = [&](StructureBreach& b) {
         const i32 widened = std::min(limits.breachMaxRadiusCm, std::max(i32(b.radius) + limits.breachGrowthCm, radius));
         if (widened <= b.radius) return false;
         b.radius = static_cast<u16>(widened);
         return true;
     };
+    // When nothing holding the hit can widen, the hit struck what is left of a rim and opens
+    // a small opening of its own. Only a hit near the centre of a full-size opening, where
+    // nothing is left to strike, is refused.
+    bool centred = false;
     for (i32 i = 0; i < state.breachCount; ++i) {
         StructureBreach& b = state.breaches[static_cast<std::size_t>(i)];
-        const i64 inner = i64(b.radius) * 3 / 4;
-        if (b.kind != kind || StructureDistanceSq(b, x, y, z) > inner * inner) continue;
-        // Glass inside a broken pane has nothing left to break.
-        if (kind == BreachKind::Glass) return -1;
-        return widen(b) ? i : -1;
+        const i64 inner = i64(b.radius) * 3 / 4, distance = StructureDistanceSq(b, x, y, z);
+        if (b.kind != kind || distance > inner * inner) continue;
+        if (widen(b)) return i;
+        centred = centred || distance * 16 <= i64(b.radius) * b.radius;
     }
-    if (state.breachCount < StructureMaxBreaches) {
-        StructureBreach& b = state.breaches[static_cast<std::size_t>(state.breachCount)];
-        b.x = static_cast<i16>(x); b.y = static_cast<i16>(y); b.z = static_cast<i16>(z);
-        b.radius = static_cast<u16>(radius); b.kind = kind;
-        return state.breachCount++;
+    if (centred) return -1;
+    if (state.breachCount >= StructureMaxBreaches) {
+        const i32 slot = MergeClosestBreaches(state);
+        if (slot < 0) return -1;
+        if (merged) *merged = slot;
     }
-    if (kind == BreachKind::Glass) return -1;
-    // At capacity the nearest touching opening absorbs the hit; ties keep the lower slot.
-    i32 best = -1;
-    i64 bestDistance = 0;
-    for (i32 i = 0; i < state.breachCount; ++i) {
-        const StructureBreach& b = state.breaches[static_cast<std::size_t>(i)];
-        const i64 distance = StructureDistanceSq(b, x, y, z), touch = i64(b.radius) + radius;
-        if (b.kind != kind || distance > touch * touch || (best >= 0 && distance >= bestDistance)) continue;
-        best = i; bestDistance = distance;
-    }
-    return best >= 0 && widen(state.breaches[static_cast<std::size_t>(best)]) ? best : -1;
+    StructureBreach& b = state.breaches[static_cast<std::size_t>(state.breachCount)];
+    b.x = static_cast<i16>(x); b.y = static_cast<i16>(y); b.z = static_cast<i16>(z);
+    b.radius = static_cast<u16>(radius); b.kind = kind;
+    return state.breachCount++;
 }
+// A fully fallen building still has a foundation and ground slab to break.
 inline bool BreachPointInReach(const BuildingStructure& state, const StructureShape& shape, i32 x, i32 y, i32 z) {
     const i32 standing = StandingFloors(state, shape.floors);
-    return standing > 0 &&
-        x >= -shape.widthCm / 2 - StructureBreachMarginCm && x <= shape.widthCm / 2 + StructureBreachMarginCm &&
+    return x >= -shape.widthCm / 2 - StructureBreachMarginCm && x <= shape.widthCm / 2 + StructureBreachMarginCm &&
         y >= -shape.depthCm / 2 - StructureBreachMarginCm && y <= shape.depthCm / 2 + StructureBreachMarginCm &&
-        z >= -StructureBreachMarginCm && z < standing * shape.floorHeightCm + StructureBreachMarginCm;
+        z >= -StructureBreachMarginCm && z < standing * shape.floorHeightCm + StructureBreachRoofMarginCm;
+}
+// An opening wholly above a fallen ceiling would be released at once and open nothing.
+inline bool BreachAboveRuin(const BuildingStructure& state, const StructureShape& shape, i32 z, i32 radius) {
+    const i32 standing = StandingFloors(state, shape.floors);
+    return standing < shape.floors && i64(z) - radius >= i64(standing) * shape.floorHeightCm + StructureRuinBandCm;
+}
+inline i32 BreachLevel(i32 z, const StructureShape& shape) {
+    return z < 0 ? -1 : z / shape.floorHeightCm;
 }
 // A projectile opens or widens one breach where it lands. Structure breaches can fail a
 // storey through lost wall area; glass breaches only clear glazing. Nothing changes, and
@@ -283,14 +342,21 @@ inline bool ApplyBreach(BuildingStructure& state, const StructureShape& shape, i
     i32 radiusCm, BreachKind kind, const StructureLimits& limits = {}) {
     if (!ValidStructure(state) || !ValidShape(shape) || !ValidLimits(limits) || radiusCm < 1 ||
         (kind != BreachKind::Structure && kind != BreachKind::Glass) || !BreachPointInReach(state, shape, x, y, z)) return false;
+    radiusCm = std::min(radiusCm, limits.breachMaxRadiusCm);
+    if (BreachAboveRuin(state, shape, z, radiusCm)) return false;
     BuildingStructure next = state;
-    const i32 slot = OpenBreach(next, x, y, z, std::min(radiusCm, limits.breachMaxRadiusCm), kind, limits);
+    i32 merged = -1;
+    const i32 slot = OpenBreach(next, x, y, z, radiusCm, kind, limits, &merged);
     if (slot < 0) return false;
-    if (kind == BreachKind::Structure) {
-        const StructureBreach& b = next.breaches[static_cast<std::size_t>(slot)];
-        SettleStructure(next, shape.floors, (i32(b.z) - b.radius) / shape.floorHeightCm,
-            (i32(b.z) + b.radius) / shape.floorHeightCm, limits, &shape);
+    i32 first = shape.floors, last = -1;
+    for (const i32 changed : {slot, merged}) {
+        if (changed < 0) continue;
+        const StructureBreach& b = next.breaches[static_cast<std::size_t>(changed)];
+        if (b.kind != BreachKind::Structure) continue;
+        first = std::min(first, BreachLevel(i32(b.z) - b.radius, shape));
+        last = std::max(last, BreachLevel(i32(b.z) + b.radius, shape));
     }
+    if (last >= 0) SettleStructure(next, shape.floors, first, last, limits, &shape);
     state = next;
     return true;
 }
@@ -306,15 +372,18 @@ inline bool ApplyBlast(BuildingStructure& state, const StructureShape& shape, co
     const i64 standoff = static_cast<i64>(StructureIsqrt(static_cast<u64>(StructureDistanceSq(surface, blast.centreX, blast.centreY, blast.centreZ))));
     if (standoff >= reach) return false;
     const i32 standing = StandingFloors(state, shape.floors);
-    const i32 level = std::clamp(blast.surfaceZ / shape.floorHeightCm, 0, standing - 1);
     BuildingStructure next = state;
     const i32 damage = std::min(blast.damage, StructureFullIntegrity);
     next.integrity = std::max(0, next.integrity - damage);
     const i32 opening = static_cast<i32>(std::max<i64>(1, i64(std::min(blast.breachRadiusCm, limits.breachMaxRadiusCm)) * (reach - standoff) / reach));
-    const i32 slot = OpenBreach(next, blast.surfaceX, blast.surfaceY, blast.surfaceZ, opening, BreachKind::Structure, limits);
+    i32 merged = -1;
+    const i32 slot = BreachAboveRuin(next, shape, blast.surfaceZ, opening) ? -1
+        : OpenBreach(next, blast.surfaceX, blast.surfaceY, blast.surfaceZ, opening, BreachKind::Structure, limits, &merged);
+    // A ruin has no storey left to load; its foundation still takes the opening.
+    const i32 level = standing > 0 ? std::clamp(blast.surfaceZ / shape.floorHeightCm, 0, standing - 1) : -1;
     const i32 halfW = shape.widthCm / 2, halfD = shape.depthCm / 2;
     const i32 z0 = level * shape.floorHeightCm, z1 = z0 + shape.floorHeightCm;
-    for (i32 region = 0; region < StructureSupportsPerFloor; ++region) {
+    for (i32 region = 0; level >= 0 && region < StructureSupportsPerFloor; ++region) {
         const i32 x0 = (region & 1) ? 0 : -halfW, x1 = (region & 1) ? halfW : 0;
         const i32 y0 = (region & 2) ? 0 : -halfD, y1 = (region & 2) ? halfD : 0;
         const i64 distance = static_cast<i64>(StructureIsqrt(static_cast<u64>(
@@ -325,12 +394,14 @@ inline bool ApplyBlast(BuildingStructure& state, const StructureShape& shape, co
         auto& load = next.supportDamage[static_cast<std::size_t>(level * StructureSupportsPerFloor + region)];
         load = static_cast<u16>(std::min<i64>(65535, i64(load) + i64(damage) * (reach - distance) * (reach - distance) / (reach * reach)));
     }
-    i32 first = level, last = level;
-    if (slot >= 0) {
-        const StructureBreach& b = next.breaches[static_cast<std::size_t>(slot)];
-        first = std::min(first, (i32(b.z) - b.radius) / shape.floorHeightCm);
-        last = std::max(last, (i32(b.z) + b.radius) / shape.floorHeightCm);
+    i32 first = level >= 0 ? level : shape.floors, last = level;
+    for (const i32 changed : {slot, merged}) {
+        if (changed < 0) continue;
+        const StructureBreach& b = next.breaches[static_cast<std::size_t>(changed)];
+        first = std::min(first, BreachLevel(i32(b.z) - b.radius, shape));
+        last = std::max(last, BreachLevel(i32(b.z) + b.radius, shape));
     }
+    if (slot < 0 && level < 0) return false;
     SettleStructure(next, shape.floors, first, last, limits, &shape);
     state = next;
     return true;

@@ -401,6 +401,16 @@ This moves D-014 from an annoyance to a **blocker on running and gating the proj
 recommendation stands and so does its cost: turning Smart App Control off is irreversible
 without reinstalling Windows.
 
+### D-014 update - 2026-09-14
+
+The block now reaches Unreal. An unchanged `UnrealEditor-LivingCitySim.dll` that had loaded
+the day before was refused (Code Integrity events 3033/3077, `GetLastError=4551`), and
+single relinks cleared it twice. Later the same afternoon it was refused on more than
+twelve consecutive relinks and again after a wait. Cooking loads the editor modules, so the
+block stopped editor audits **and packaging** alike. No security setting was changed and no
+binary was altered to evade the check. Until the owner decides, engine qualification of a
+change may be impossible for hours; that is an environment block, not a test result.
+
 ---
 
 ## D-015 — The sim module must export its symbols, and implement a module — DECIDED — 2026-09-09
@@ -1239,3 +1249,77 @@ spike headroom (packaged and editor, RX 7900 XT).
 **Fallback.** `LocalOpeningSaveVersion` gates the fold, so reverting the presenter leaves
 saves loadable. Empty breach arrays reproduce support-only behaviour, and the cuboid
 emitter remains for impacts on geometry that is not built on this machine.
+
+## D-047 — No damage ceiling; explosive blasters, a predicted jetpack and physics LOD — 2026-09-14
+
+**Problem.** After D-046 the owner found that a building eventually stopped reacting to fire.
+Four limits caused it. A record held 96 openings and refused any hit that touched none of
+them. A hit inside a full-size opening was refused. Stairs, foundations, railings, doors
+and furniture never broke, so they absorbed shots. A fully fallen building refused every
+hit. The owner also asked for explosive blasters on foot and on the ship, and a jetpack.
+They pointed to a Chaos architecture: raycast bullets, rigid-body explosives, physics
+level of detail, and Chaos only for relevant debris.
+
+**Choice.**
+
+- *Pure rule.* 256 openings, 1,024 u16 fields, which stays inside Unreal's 2,048-element
+  replicated array limit. A full record replaces its two closest same-kind openings with
+  the smallest sphere holding both, so nothing ever opened is restored, then takes the hit.
+  A hit that can widen nothing opens a small opening where it landed, unless it is at the
+  centre of a full-size opening where nothing is left. Glass widens the same way. Ruins
+  keep openings within 40 cm of the fallen ceiling, so foundations and ground slabs stay
+  destructible. Hits may land 9 m beside a building and 13 m above its standing storeys.
+- *Presentation.* Every building component breaks. Large static cubes split into cells;
+  door leaves, cylinders, spheres and boxes up to 1.5 m break whole and fall as one body.
+  Piece boxes are cached per building on its first damage and openings are bucketed by
+  storey, so a hit tests only nearby openings. Furniture fragments stream with the details
+  they replace.
+- *Blasters.* Bolts are replicated actors that fly a straight line. The authority sweeps
+  them; every machine draws the same flight from the replicated origin and direction,
+  so their motion never replicates. On impact the shared `Explode` runs with a blast
+  profile. The sidearm bolt costs 4 energy cells with a 0.7 s cooldown, a 7 m radius and
+  280 structure damage. The ship bolt has a 1.1 s cooldown, a 15 m radius and 650 damage,
+  and fires only in flight. Explosions wake and shove nearby rubble.
+- *Jetpack.* A `UCharacterMovementComponent` subclass sends held jump in a compressed
+  saved-move flag and restores fuel on replay. The authority therefore simulates the thrust
+  the owning client predicted, instead of correcting it. Thrust opposes the current radial
+  gravity.
+- *Physics LOD.* Rubble is fully simulated within 30 m of a player and settles after 4 s out
+  to 120 m. Beyond that, bodies under 200 kg are released after 2 s and not spawned past
+  250 m. Tuning lives in `destruction.json` and `explorer_gear.json`.
+
+**Tradeoffs.** A merged opening removes the gap between two openings as well, so heavy fire
+leaves rounder holes than the shots themselves. Whole-piece breaks drop a table or door
+leaf as one box. Presenting a hit costs 2.5–4.4 ms, up from 1.2–1.9 ms, because far more
+pieces now break. That was measured in the editor on the RX 7900 XT, and the first hit on a
+building includes measuring its pieces. The blaster self-damages inside its radius. Bolts
+are swept, not Chaos rigid bodies. A straight bolt needs no solver, and the destruction is
+what Chaos animates. Geometry Collections were not adopted: these buildings are runtime
+instances with no authored fracture assets.
+
+**Verification status.** Pure tests and CI pass. The engine destruction audit ran through
+wall-loss and ground-blast collapse on this code before a fixture defect, since corrected,
+stopped it at the debris-pool check. Smart App Control then refused
+`UnrealEditor-LivingCitySim.dll` on every relink, which blocked editor runs, cooking and
+packaging (D-014). The gear audit and packaged runs are pending that block.
+
+## D-048 — Volumetric destructible planets — **OPEN, owner decision required** — 2026-09-14
+
+The owner asked for planets that can be tunnelled to the core and destroyed. Voyager terrain
+is an analytic, single-valued radial heightfield (`VoyagerData.h`). It is meshed as a
+cube-sphere quadtree of ProceduralMeshComponent patches and never saved. The player's gravity
+and underground rescue, ship flight collision, landing, settlements, residents, police,
+wildlife, resources and vegetation all read that function directly, so caves break far more
+than the renderer. D-003 (runtime meshes have no distance fields for software Lumen), D-004
+(the mesh component) and D-023 (heightfield first) bear on it. Planets are 600–900 km in
+radius, so an excavation to the core at any playable voxel size can only exist as level of
+detail. Nothing has been built.
+
+| | Approach | Cost |
+|---|---|---|
+| **A** | **Local volumetric excavation.** The analytic planet stays the far field. Within about 300 m of players, patches are replaced by sparse voxel chunks of a pure, integer density function in `LivingCitySim` with rock layers by depth. Surface nets run on worker threads. Edits are sphere subtractions, saved and replicated as sparse deltas like breaches, and blasts dig craters. Gravity, rescue, landing and ground-snapping move to density or collision queries. | 2–3 milestones. Collision cooking hitches, no software-Lumen distance fields, chunk streaming and edit bandwidth. Tunnels reach a bounded depth (kilometres), not the core. |
+| **B** | **Full planetary SDF octree.** The whole planet is volumetric, with LOD from surface to core, layered interiors, and staged fracture into Chaos chunks. | Many milestones. Rewrites terrain, oceans, atmosphere ground, vegetation and settlement placement. It is the highest-risk path to 60 FPS. |
+| **C** | **Planet-destruction event.** A late-game weapon triggers an authoritative staged state: crust fracture, a bounded shell of large Chaos chunks, atmosphere loss, then a saved debris field. No digging. | 1 milestone, independent of A and B. A spectacle and a persistent state change, not voxel physics. |
+
+**Recommendation: A, then C;** extend A toward B only once A holds its budget with four
+players. Awaiting the owner's choice.

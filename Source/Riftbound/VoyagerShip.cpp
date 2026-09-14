@@ -10,6 +10,7 @@
 #include "VoyagerEcumenopolis.h"
 #include "VoyagerCitizen.h"
 #include "VoyagerData.h"
+#include "VoyagerGear.h"
 #include "RiftCharacter.h"
 #include "RiftVisual.h"
 #include "Camera/CameraComponent.h"
@@ -255,6 +256,7 @@ void AVoyagerShip::SetupPlayerInputComponent(UInputComponent* Input)
     Input->BindAction(TEXT("Boost"),IE_Released,this,&AVoyagerShip::StopBoost);
     Input->BindAction(TEXT("Fire"),IE_Pressed,this,&AVoyagerShip::StartFire);
     Input->BindAction(TEXT("Fire"),IE_Released,this,&AVoyagerShip::StopFire);
+    Input->BindKey(EKeys::RightMouseButton,IE_Pressed,this,&AVoyagerShip::FireBlaster);
     Input->BindAction(TEXT("Interact"),IE_Pressed,this,&AVoyagerShip::Interact);
     Input->BindAction(TEXT("Target"),IE_Pressed,this,&AVoyagerShip::SelectTarget);
     Input->BindAction(TEXT("Warp"),IE_Pressed,this,&AVoyagerShip::Warp);
@@ -563,6 +565,30 @@ void AVoyagerShip::Boost(){bBoostInput=true;}
 void AVoyagerShip::StopBoost(){bBoostInput=false;}
 void AVoyagerShip::StartFire(){if(CanAct())bFiring=true;}
 void AVoyagerShip::StopFire(){bFiring=false;}
+float AVoyagerShip::BlasterReadyIn() const{return FMath::Max(0.f,NextBlast-GetWorld()->GetTimeSeconds());}
+void AVoyagerShip::FireBlaster()
+{
+    if(!CanAct()||GetWorld()->GetTimeSeconds()<NextBlast)return;
+    NextBlast=GetWorld()->GetTimeSeconds()+VoyagerGear::Settings().Ship.Cooldown;
+    ServerBlast();
+}
+void AVoyagerShip::ServerBlast_Implementation()
+{
+    const VoyagerGear::FBolt& Bolt=VoyagerGear::Settings().Ship;
+    if(!CanAct())return;
+    if(bLanded){if(auto* PC=Cast<AVoyagerController>(GetController()))PC->Notify(TEXT("Lift off before firing the ship blaster."));return;}
+    const float Now=GetWorld()->GetTimeSeconds();if(Now-LastServerBlast<Bolt.Cooldown*.85f)return;LastServerBlast=Now;
+    // Aim where the camera looks, from the nose, so a bolt lands on the reticle target.
+    const FVector Sight=Camera->GetComponentLocation(),Forward=GetActorForwardVector();
+    FVector Aim=Sight+Forward*(Bolt.Speed*Bolt.Seconds);
+    FHitResult SightHit;FCollisionQueryParams Query(SCENE_QUERY_STAT(VoyagerShipBlasterAim),false,this);
+    if(GetWorld()->LineTraceSingleByChannel(SightHit,Sight,Aim,ECC_Visibility,Query))Aim=SightHit.ImpactPoint;
+    const FVector Start=GetActorLocation()+Forward*320.f;
+    FVector Direction=(Aim-Start).GetSafeNormal();
+    if(FVector::DotProduct(Direction,Forward)<.5)Direction=Forward;
+    AVoyagerBlasterBolt::Launch(GetWorld(),Start,Direction,true,GetController(),this);
+    for(TActorIterator<AVoyagerCitizenManager> It(GetWorld());It;++It)It->ReportDisturbance(Start);
+}
 void AVoyagerShip::Interact(){if(CanAct())ServerInteract();}
 void AVoyagerShip::SelectTarget(){if(CanAct())ServerSelectTarget();}
 void AVoyagerShip::Warp(){if(CanAct())ServerWarp();}

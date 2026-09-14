@@ -245,7 +245,7 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
     {
         if(Elapsed<(World->GetNetMode()==NM_ListenServer?12.0:1.2))return;
         if(Damage->DamageBuilding(Run->System,0,0,0,-1,B.Floor,nullptr)||Damage->DamageBuilding(Run->System,0,0,60,100,B.Floor,nullptr)||
-            Damage->DamageBuilding(Run->System,0,0,0,80,B.Floor+B.Forward*(B.Width*.5+900),nullptr)||Damage->FindDamage(Run->System,0,0,0))
+            Damage->DamageBuilding(Run->System,0,0,0,80,B.Floor+B.Forward*(B.Width*.5+1500),nullptr)||Damage->FindDamage(Run->System,0,0,0))
         {Fail(TEXT("INVALID_DAMAGE"));return;}Pass(TEXT("INVALID_BUILDING_DAMAGE_REJECTED"));
         if(!TraceWall(World,B,215,Run->GlassHit)||!Resolved(Run->GlassHit,0)||!Run->GlassHit.GetComponent()->ComponentHasTag(TEXT("VoyagerGlass")))
         {Fail(TEXT("REAL_GLASS_TRACE"));return;}Pass(TEXT("REAL_TRACE_RESOLVES_WINDOW"));
@@ -272,8 +272,11 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
         if(FMath::Abs(FacadeAlong(B,215,OtherFraction)-FacadeAlong(B,215))<400)OtherFraction=.45;
         if(!TraceWall(World,B,215,Hit,OtherFraction)||!Hit.GetComponent()->ComponentHasTag(TEXT("VoyagerGlass"))||!Resolved(Hit,0))
         {Fail(TEXT("GLASS_BREAK_NOT_LOCAL"));return;}
-        if(Damage->DamageHit(Run->GlassHit,34,nullptr)){Fail(TEXT("REPEATED_WINDOW_DAMAGE"));return;}
-        Pass(TEXT("LOCAL_GLASS_BREAK_REMOVES_PANE_COLLISION"));Pass(TEXT("LOCAL_GLASS_BREAK_KEEPS_OTHER_PANES"));Pass(TEXT("REPEATED_GLASS_BREAK_REJECTED"));
+        // Firing into the broken pane again widens that break rather than doing nothing.
+        if(!Damage->DamageBuilding(Run->System,0,0,0,34,Run->GlassHit.ImpactPoint,nullptr,true)){Fail(TEXT("REPEATED_WINDOW_DAMAGE"));return;}
+        Entry=Damage->FindDamage(Run->System,0,0,0);
+        if(BreachCount(Entry)!=1||(Entry->Breaches[3]&0x7fff)!=134){Fail(TEXT("REPEATED_WINDOW_WIDENING"));return;}
+        Pass(TEXT("LOCAL_GLASS_BREAK_REMOVES_PANE_COLLISION"));Pass(TEXT("LOCAL_GLASS_BREAK_KEEPS_OTHER_PANES"));Pass(TEXT("REPEATED_GLASS_HIT_WIDENS_THE_BREAK"));
         bool Moved=false;for(const auto& Pair:Run->DebrisPositions)if(Pair.Key.IsValid()&&FVector::DistSquared(Pair.Key->GetActorLocation(),Pair.Value)>25.f){Moved=true;break;}
         if(!Moved){Fail(TEXT("CHAOS_DEBRIS_STATIC"));return;}Pass(TEXT("CHAOS_DEBRIS_ACTUALLY_MOVES"));
         Capture(TEXT("GlassBroken"));Next(Now,4);return;
@@ -394,20 +397,26 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
         // Hold the full pool across several server updates so a peer can observe
         // its original serials and then the actual replicated reuse event.
         if(Elapsed<1.2)return;
+        // Reuse is counted by each body's replicated generation, not by how far it moved:
+        // overlapping stress bodies can already have been thrown near the recycling point.
+        const auto* SerialProperty=FindFProperty<FUInt16Property>(AVoyagerDebris::StaticClass(),TEXT("PieceSerial"));
+        if(!SerialProperty){Fail(TEXT("DEBRIS_SERIAL_PROPERTY"));return;}
+        TMap<TWeakObjectPtr<AVoyagerDebris>,uint16> Serials;
         for(TActorIterator<AVoyagerDebris> It(World);It;++It)
         {
-            auto* Old=Run->PoolPositions.Find(*It);if(!Old){Fail(TEXT("DEBRIS_POOL_CHANGED_DURING_HOLD"));return;}
-            *Old=It->GetActorLocation();
+            if(!Run->PoolPositions.Contains(*It)){Fail(TEXT("DEBRIS_POOL_CHANGED_DURING_HOLD"));return;}
+            Serials.Add(*It,SerialProperty->GetPropertyValue_InContainer(*It));
         }
         Damage->EmitDebris(B.Floor,B.Up,Run->System,0,12);
         if(Damage->DebrisCount()!=96){Fail(TEXT("DEBRIS_BOUND_EXCEEDED"));return;}Pass(TEXT("DEBRIS_HARD_LIMIT_96"));
         int32 Reused=0,Existing=0;
         for(TActorIterator<AVoyagerDebris> It(World);It;++It)
         {
-            const auto* Old=Run->PoolPositions.Find(*It);if(!Old){Fail(TEXT("DEBRIS_POOL_ALLOCATES_AT_CAP"));return;}
-            ++Existing;if(FVector::DistSquared(*Old,It->GetActorLocation())>1000000.)++Reused;
+            const auto* Old=Serials.Find(*It);if(!Old){Fail(TEXT("DEBRIS_POOL_ALLOCATES_AT_CAP"));return;}
+            ++Existing;if(SerialProperty->GetPropertyValue_InContainer(*It)!=*Old)++Reused;
         }
-        if(Existing!=96||Reused!=12){Fail(TEXT("DEBRIS_POOL_DOES_NOT_RECYCLE"));return;}
+        if(Existing!=96||Reused!=12)
+        {UE_LOG(LogTemp,Error,TEXT("VOYAGER DESTRUCTION AUDIT pool existing=%d reused=%d"),Existing,Reused);Fail(TEXT("DEBRIS_POOL_DOES_NOT_RECYCLE"));return;}
         Pass(TEXT("CHAOS_POOL_REUSES_BODIES_WITHOUT_ACTOR_GROWTH"));
         PC->ServerSave();Next(Now,12);return;
     }
