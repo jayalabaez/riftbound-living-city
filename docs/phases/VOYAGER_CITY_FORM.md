@@ -7,11 +7,12 @@ Addresses immersion problem **#2 — "Uniform tower grid and repeated facades do
 city silhouette"** and the audit's `City generation` row
 (`solid / weak / partial / partial — 60 buildings per site; repeating 8x8 grid`).
 
-> **Verification status.** The pure layout rules are compile-verified and exercised:
-> 5,885,409 assertions over 6,045 sites, 0 failures, on a host compiler. **Nothing in the
-> Unreal layer has been built, cooked or run.** The engine automation tests, editor audits,
-> renders and benchmarks in §7 are all outstanding. Treat every claim about in-engine
-> behaviour as unproven until those pass.
+> **Verification status, 2026-09-14.** The §7 checklist has now run in-engine. It found
+> five defects the pure harness could not see: unwalkable hillside entrances, floating
+> road slabs, skybridges through rooms, facades that ignored a building's use, and a
+> police sightline leak through glass. §7a records the fixes and evidence: 13 editor
+> gates, 6 native tests, the host harness and packaged benchmarks all pass. The section
+> below this note is the original proposal and is kept as written.
 
 ---
 
@@ -230,11 +231,124 @@ rather than a claim.
 
 ---
 
+## 7a. Qualification and repair pass — 2026-09-14
+
+The checklist ran against the integrated tree (`89ad83c`). Before any change,
+`Test-VoyagerCrime`, `Test-VoyagerCity -Seed 1` and `Test-VoyagerBuildings` failed; police,
+city network, seed 9001, rendered network destruction and rendered seeds 42 and 700001
+passed. The seed-1 and building failures traced to system 1, planet 1, site 1, a settlement
+on unflattened terrain with about a 13% grade. The crime failure, at planet 0 site 0, traced
+to one police sightline rule. Decisions D-040 to D-042 record the choices.
+
+### Defects found and fixed
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| Seed 1 `WALK_THROUGH_DOOR`: player stuck 6.1 m from a door | The planned approach shortened the entrance ramp. The foundation stands on its highest apron corner, so a downhill entrance rose 4.5 m over a few metres. 442 of 3,600 swept entrances exceeded 30 degrees. | Search the approach outward: a ramp at 26.6 degrees or less inside the sidewalk, otherwise steps of at most 35 degrees toward the centreline. Grades over 20 degrees are drawn as level treads over the ramp collider. |
+| Stair-stepped sidewalk slabs with thick exposed edges in the remote-city captures | Each block-long carriageway or sidewalk was one box tangent to the sphere at its centre | Every road, sidewalk, pad and paint strip is a plane through the ground at its four edge midpoints. Same instance count. |
+| Buildings `CITY_GEOMETRY`, planet 1 site 1 (audit now names building 13, level 1, `Foundations` item 85) | Decorative skybridges ran cell centre to cell centre at 8.5 m, through both buildings' first-floor rooms and, with plot jitter, a stair landing | Skybridges span only the street between two facing walls, flush with the second-storey slab |
+| Crime `SHELTER_DID_NOT_BREAK_SIGHT` | A security guard 132 m away saw the hidden player through a rear window; every sensor treated glass as transparent at any range | One `AVoyagerLaw::HasSightline` rule; glass passes sight only within `window_sight_range_cm` (3,000) in `police.json` |
+| Crime `MAX_STARS` after the sight fix | The escalation fixture reported a crime from inside the shelter and relied on that leak | The fixture reports from the open plaza with an explicit patrol witness |
+
+Also fixed in passing:
+
+- Facades follow the building's use, not only its district. On established planets a market
+  no longer wears a row-house stoop, and on the home world ten cafes no longer get terrace
+  fronts.
+- Six wall finishes now vary façade colour, the item §8 listed as not done.
+- Lane paint sits 3 cm proud of the carriageway, not 11.
+- The city-plan harness compile line picked up the real `VoyagerData.h`; it now stages
+  through `Scripts/CityPlanHarness/Run.ps1`.
+- `Scripts/Package.ps1` called an API missing from Windows PowerShell 5.1.
+
+### Evidence
+
+- **Native automation, 6/6:** `CityPlan.DistrictsAndRoleBudget`,
+  `PlotContainmentAndMassing`, `StreetGraph`, and the new `EntranceRampGrade`, which sweeps
+  3,600 entrances on seeds 1, 42, 9001 and 700001 (worst 34.6 degrees; 772 drawn as steps).
+  Also `Furniture.FacingSupportAndRadialFrames` and `Home.SpatialAddressAndMap`, which still
+  checks all 2,700 legacy role assignments.
+- **Host harness:** 8,068,269 checks over 6,045 sites, 0 failures. All six wall finishes
+  appear on every site; the most plots sharing one finish is 15 of 60.
+- **Pure core:** `Run-CI.ps1 -Quick` green, 216/216, cross-process determinism and 40-checkpoint
+  replay, 35.4 s.
+- **Editor gates on the final build, run sequentially, all passed** with both normal
+  expedition saves unchanged:
+
+  | Gate | Time |
+  | --- | --- |
+  | Police | 29.4 s |
+  | Crime | 91.5 s |
+  | City network, two processes | 42.4 s |
+  | City, seed 1 | 120.8 s |
+  | City, seed 9001 | 120.5 s |
+  | Destruction, network and rendered | 55.4 s |
+  | Buildings: 78 checks, including all geometry on the steep site | 334.5 s |
+  | City, rendered, seed 42 | 125.0 s |
+  | City, rendered, seed 700001 | 121.8 s |
+  | City life, seed 1 | 133.7 s |
+  | City life, seed 700001 | 133.8 s |
+  | Home, rendered | 47.8 s |
+  | Landing safety, seeds 1, 42 and 9001 | 66.1 s |
+
+- **Package:** build, cook and stage in 91.8 s, 0 cook errors and 0 warnings, no compiler or
+  linker warnings. `city_form.json` and the updated `police.json` are in the staged UFS
+  manifest.
+- **Inspected captures:** the remote Boreal Reach 02 and Cinder Foundry 02 street views
+  before the fix showed stair-stepped sidewalk slabs, and afterwards continuous strips
+  following the grade ([steep site after](../benchmarks/city-form-qualification-20260914/SteepSite-After.png)).
+  The system-42 city exterior shows off-white, terracotta, blue-grey and concrete
+  neighbours ([capture](../benchmarks/city-form-qualification-20260914/CityExterior-WallFinishes.png)).
+
+### Performance, packaged, 1920x1080, quality 2, 60 FPS cap, RX 7900 XT
+
+Against [production tier 2, 2026-09-13](../benchmarks/production-quality-tier2-20260913.json),
+which predates all of Phase D ([raw](../benchmarks/city-form-qualification-20260914/Tier2-System42-Measurements.json)):
+
+| Scene | GPU busy mean | Worst wall frame | Actors | Draw calls |
+| --- | --- | --- | --- | --- |
+| Wilderness | 4.98 → 4.79 ms | 17.45 → 17.25 ms | 166 → 166 | 1339 → 1292 |
+| City exterior | 3.78 → 3.80 ms | 17.42 → 17.41 ms | 166 → 166 | 674 → 638 |
+| Interior | 3.90 → 3.83 ms | 17.51 → 17.44 ms | 168 → 167 | 696 → 666 |
+| Orbit | 9.13 → 8.73 ms | 17.11 → 17.23 ms | 31 → 32 | 157 → 153 |
+
+The budget in §7 holds: city GPU busy +0.02 ms (limit +0.8), worst sampled frame 17.44 ms
+(limit 18.64), no added actors. Against the
+[home-world measurements](../benchmarks/asterion-home-20260914/Measurements.json) taken
+earlier the same day ([raw](../benchmarks/city-form-qualification-20260914/Home-Measurements.json)),
+city GPU busy is 3.61 → 3.70 ms and every worst frame stays under 17.6 ms. Components rose
+by 5, the added wall-finish components. Draw calls rose by 90 in the street scene and 51
+indoors, because each finish component also renders into shadow passes. That is the
+measured cost of per-building colour. These are settled 10-second samples on high-end
+hardware, not a streaming or mid-range qualification.
+
+Settlement core construction is synchronous and now logs `build_ms`. Seven builds across
+the final gates took 8.2–22.1 ms; the highest two were the first build in their process.
+There is no earlier measurement to compare with. It remains the audit's known
+synchronous-construction hitch when a settlement streams in, not a per-frame cost.
+
+An editor-mode run of the same benchmark is not comparable for residency or game-thread
+time (about 3 GB and 2.2 ms, as in the editor preview of 2026-09-13); the packaged figures
+above are the comparison.
+
+### Not verified here
+
+Instance deltas from `ActiveDetailCount()` were not logged; the benchmark records
+components and draw calls, not instances. Hillside steps are presentation over a
+sloped collider, verified by walking and grade tests rather than by individual tread collision.
+The glass sight range is one reviewed number, not a lighting or glazing model. Four-player,
+streaming-transition and mid-range hardware qualification remain open.
+
+---
+
 ## 8. Still not done after this phase
 
 Traffic and vehicles. Crosswalk behaviour — the bars are paint, nothing yields. Pedestrians
 on sidewalks rather than the carriageway centreline. District-specific interiors: furnishings
 follow the role, but a clinic in the mixed-use ring is laid out like any other clinic.
-Infrastructure networks. Per-building facade colour. Ambient audio. And the city is still an
-8x8 lattice underneath — the street graph API is the seam a real network plugs into, and
-D-036 records why that was not this slice.
+Infrastructure networks. Facade colour now varies per building through six component tints,
+but there is no per-instance weathering, signage or material variety. Ambient audio. And the
+city is still an 8x8 lattice underneath — the street graph API is the seam a real network
+plugs into, and D-036 records why that was not this slice. Settlement sites off the polar
+clearing still sit on unflattened terrain; D-040 makes their geometry follow it rather than
+grading terraces.

@@ -12,7 +12,10 @@ $targetRoot = [IO.Path]::GetFullPath((Join-Path $archivePath 'Windows'))
 if (-not (Test-Path -LiteralPath (Join-Path $stagedRoot 'Riftbound\Binaries\Win64\Riftbound.exe'))) { throw 'Staged game executable is missing.' }
 $copied=0; $unchanged=0
 foreach ($source in Get-ChildItem -LiteralPath $stagedRoot -Recurse -File) {
-    $relative=[IO.Path]::GetRelativePath($stagedRoot,$source.FullName)
+    # Windows PowerShell 5.1 runs on .NET Framework, which has no Path.GetRelativePath.
+    # Every enumerated file is under the staged root, so the relative path is its suffix.
+    if (-not $source.FullName.StartsWith($stagedRoot+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)) { throw 'Staged file escaped the staging directory.' }
+    $relative=$source.FullName.Substring($stagedRoot.Length+1)
     $destination=[IO.Path]::GetFullPath((Join-Path $targetRoot $relative))
     if (-not $destination.StartsWith($targetRoot+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)) { throw 'Archive destination escaped the game directory.' }
     if (Test-Path -LiteralPath $destination) {

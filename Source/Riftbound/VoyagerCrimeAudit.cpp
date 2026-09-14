@@ -3,6 +3,7 @@
 #include "VoyagerCharacter.h"
 #include "VoyagerCitizen.h"
 #include "VoyagerGameMode.h"
+#include "VoyagerPolice.h"
 #include "VoyagerSettlement.h"
 #include "VoyagerShip.h"
 #include "VoyagerData.h"
@@ -47,6 +48,36 @@ namespace VoyagerCrimeAudit
         Pawn->GetCharacterMovement()->StopMovementImmediately();Pawn->GetCharacterMovement()->SetGravityDirection(-Up);
         Pawn->SetActorLocationAndRotation(Location,Voyager::TangentRotation(Up,Forward),false,nullptr,ETeleportType::TeleportPhysics);
         Run->PC->SetControlRotation(Forward.Rotation());Pawn->GetCharacterMovement()->SetMovementMode(MOVE_Falling);
+    }
+    /** Names every observer that still holds sight of a sheltered suspect, in the shelter's
+     * own frame, and each window pane the sightline crosses. A failure then says which
+     * opening leaks instead of only that one does. */
+    void DescribeObservers(UWorld* World,AController* PC,APawn* Pawn,const FVoyagerBuildingInfo& Shelter)
+    {
+        auto Local=[&](FVector World){const FVector L=Shelter.Rotation.UnrotateVector(World-Shelter.Floor);return FString::Printf(TEXT("(%.0f,%.0f,%.0f)"),L.X,L.Y,L.Z);};
+        auto Report=[&](const TCHAR* Kind,const AActor* Observer,FVector Eye,bool bSees)
+        {
+            FString Panes;FHitResult Hit;FCollisionQueryParams Query(SCENE_QUERY_STAT(CrimeAuditSight),false,Observer);Query.AddIgnoredActor(Pawn);
+            for(int32 Pane=0;Pane<16&&World->LineTraceSingleByChannel(Hit,Eye,Pawn->GetPawnViewLocation(),ECC_Visibility,Query);++Pane)
+            {
+                const UPrimitiveComponent* Component=Hit.GetComponent();
+                Panes+=FString::Printf(TEXT(" %s@%s"),*GetNameSafe(Component),*Local(Hit.ImpactPoint));
+                if(!Component||!Component->ComponentHasTag(TEXT("VoyagerGlass")))break;
+                Query.AddIgnoredComponent(Component);
+            }
+            UE_LOG(LogTemp,Error,TEXT("VOYAGER CRIME AUDIT OBSERVER kind=%s sees=%d local=%s distance_cm=%.0f eye_local=%s hits=[%s ]"),
+                Kind,bSees,*Local(Observer->GetActorLocation()),FVector::Dist(Eye,Pawn->GetPawnViewLocation()),*Local(Pawn->GetPawnViewLocation()),*Panes);
+        };
+        for(TActorIterator<AVoyagerPatrolShip> It(World);It;++It)
+            if(It->TargetController()==PC)Report(TEXT("patrol_ship"),*It,It->GetActorLocation(),It->CanSee(Pawn));
+        for(TActorIterator<AVoyagerPoliceUnit> It(World);It;++It)
+            if(It->TargetController()==PC)
+                Report(It->IsDrone()?TEXT("drone"):It->IsVehicle()?TEXT("hover_car"):TEXT("officer"),*It,
+                    It->GetActorLocation()+It->GetActorUpVector()*(It->IsDrone()?0.f:150.f),It->CanSee(Pawn));
+        if(auto Law=AVoyagerLaw::Find(World))
+            for(TActorIterator<AVoyagerCitizen> It(World);It;++It)
+                if(It->IsSecurityGuard()&&Law->GetGuardTarget(*It)==Pawn)
+                    Report(TEXT("guard"),*It,It->GetActorLocation()+It->GetActorUpVector()*150.f,AVoyagerPoliceUnit::HasClearSight(*It,Pawn,20000));
     }
     void Tick(UWorld* World,ELevelTick Type,float D)
     {
@@ -159,7 +190,17 @@ namespace VoyagerCrimeAudit
         {
             if(Elapsed<5)return;
             bool AnySees=false;for(TActorIterator<AVoyagerPatrolShip> It(World);It;++It)if(It->TargetController()==PC&&It->CanSee(Pawn))AnySees=true;
-            if(AnySees||!PS->bLawSearching){Fail(TEXT("SHELTER_DID_NOT_BREAK_SIGHT"));return;}
+            if(AnySees||!PS->bLawSearching)
+            {
+                FVoyagerBuildingInfo Shelter;
+                if(AVoyagerSettlement::GetBuildingInfo(State->SystemSeed,Run->DeadPlanet,Run->DeadSite,8,Shelter))
+                {
+                    UE_LOG(LogTemp,Error,TEXT("VOYAGER CRIME AUDIT SHELTER building=8 role=%d width=%.0f depth=%.0f floors=%d searching=%d contact_age_s=%.2f"),
+                        Shelter.Role,Shelter.Width,Shelter.Depth,Shelter.FloorCount,PS->bLawSearching,World->GetTimeSeconds()-PS->LastLawContact);
+                    DescribeObservers(World,PC,Pawn,Shelter);
+                }
+                Fail(TEXT("SHELTER_DID_NOT_BREAK_SIGHT"));return;
+            }
             if(FVector::Dist(PS->LastKnownPosition,Pawn->GetActorLocation())<300){Fail(TEXT("SEARCH_TRACKS_HIDDEN_PLAYER"));return;}
             Pass(TEXT("BUILDING_BREAKS_LINE_OF_SIGHT"));Pass(TEXT("SEARCH_LAST_KNOWN_POSITION"));Capture(TEXT("Searching"));Advance(Now);return;
         }
@@ -176,7 +217,19 @@ namespace VoyagerCrimeAudit
             for(TActorIterator<AVoyagerCitizen> It(World);It;++It)
                 if(It->PlanetIndex()==Run->DeadPlanet&&It->SiteIndex()==Run->DeadSite&&It->OrdinalIndex()==Run->DeadOrdinal&&It->IsAlive()){Fail(TEXT("DEAD_IDENTITY_RESPAWNED"));return;}
             Pass(TEXT("DEATH_SURVIVES_CORPSE_RETIREMENT"));
-            Law->ReportCrime(PC,Pawn->GetActorLocation(),400,TEXT("audit escalation fixture"));
+            {
+                // Escalation needs a real observer. The suspect is still in the shelter that
+                // stage 7 proved nobody can see into, so step back out to the open plaza and
+                // let an unassigned patrol craft overhead witness the report. Unassigned, it
+                // retires itself on its next tick.
+                const FVector Up=AVoyagerSettlement::SiteDirection(State->SystemSeed,Run->DeadPlanet,Run->DeadSite);
+                const FRotator Frame=Voyager::TangentRotation(Up);
+                Place(Pawn,Voyager::SurfacePoint(State->SystemSeed,Run->DeadPlanet,Up,115)+Frame.Vector()*1500,Frame.Vector());
+                FActorSpawnParameters Params;Params.SpawnCollisionHandlingOverride=ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+                auto Witness=World->SpawnActor<AVoyagerPatrolShip>(Pawn->GetActorLocation()+Up*3000,FRotator::ZeroRotator,Params);
+                if(!Witness){Fail(TEXT("ESCALATION_WITNESS_FIXTURE"));return;}
+                Law->ReportCrime(PC,Pawn->GetActorLocation(),400,TEXT("audit escalation fixture"),Witness);
+            }
             if(PS->WantedStars!=5){Fail(TEXT("MAX_STARS"));return;}Pass(TEXT("FIVE_STAR_LIMIT"));
             const int32 Cargo=PS->Minerals;FDamageEvent Damage;Pawn->TakeDamage(200,Damage,nullptr,nullptr);
             if(Pawn->Health!=100||PS->WantedStars!=0||PS->Minerals!=Cargo){Fail(TEXT("PLAYER_RECOVERY"));return;}

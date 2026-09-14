@@ -41,6 +41,16 @@ namespace VoyagerCityPlan
     constexpr double RoomHeightCm = 480.0;
     constexpr int32 MinStoreys = 3, MaxStoreys = 18;
     constexpr double MaxRoadGradeCm = 190.0;              // per 1500 cm road segment
+    /** Rise over run from the foundation edge to the approach point. The character walks
+     * 44.8 degrees. A plain ramp is kept at or under MaxEntranceGrade (26.6 degrees) inside
+     * the sidewalk; only a hillside entrance goes steeper, as a flight of steps of at most
+     * MaxEntranceStepGrade (35 degrees) reaching toward the street centreline. Anything
+     * steeper than EntranceStepGrade is drawn as steps over its continuous collider. */
+    constexpr double MaxEntranceGrade = .5;
+    constexpr double MaxEntranceStepGrade = .7;
+    constexpr double EntranceStepGrade = .36;
+    constexpr double EntranceRiserCm = 18.0;
+    constexpr double FoundationEdgeCm = 225.0;            // threshold sits on the apron edge
 
     enum class EDistrict : uint8 { Civic = 0, Commercial, MixedUse, Residential, Industrial };
     enum class ERoadClass : uint8 { Primary = 0, Secondary, Local };
@@ -234,15 +244,42 @@ namespace VoyagerCityPlan
         }
     }
 
-    inline EFacade FacadeFor(EDistrict District)
+    /** The facade shows what a building is used for; the district only refines homes.
+     * Established planets keep their archived role at every index, and even on the home
+     * world a housing ring holds corner cafes, so a district-only facade put a stoop on a
+     * market and a party wall on a clinic. Homes on the commercial spine and in the civic
+     * core stand above ground-floor shops; elsewhere they read as terraces. */
+    inline EFacade FacadeFor(int32 Role, EDistrict District)
     {
-        switch (District)
+        switch (Role)
         {
-        case EDistrict::Commercial: return EFacade::Shopfront;
-        case EDistrict::MixedUse:   return EFacade::Shopfront;
-        case EDistrict::Residential:return EFacade::RowHouse;
-        case EDistrict::Industrial: return EFacade::Shed;
-        default:                    return EFacade::Civic;
+        case 0: case 2: return EFacade::Shopfront;   // cafe, market
+        case 3:         return EFacade::Shed;        // workshop
+        case 4:         return District == EDistrict::Commercial || District == EDistrict::Civic
+                            ? EFacade::Shopfront : EFacade::RowHouse;
+        default:        return EFacade::Civic;       // clinic, security
+        }
+    }
+    /** Wall finishes: 0 limestone, 1 pale concrete, 2 clay brick, 3 ochre render,
+     * 4 blue-grey render, 5 off-white. The presenter owns the actual colours. */
+    constexpr int32 WallFinishCount = 6;
+    /** Every module draws from its own short list, so terraces vary in colour without a
+     * shed turning off-white or a clinic turning brick. `Rank` is how many lower-index plots
+     * share this facade: independent random picks let one colour cover nearly half of a
+     * site in the sweep, while cycling each list from a seed-chosen start keeps the mix even
+     * and gives same-kind neighbours different colours. Public buildings take three
+     * finishes because there are twenty of them. */
+    inline int32 WallFinishFor(EFacade Facade, uint32 SiteSeed, int32 Rank)
+    {
+        static const int32 Shopfront[] = {5,3,4,0}, RowHouse[] = {2,3,0,4}, Shed[] = {1,4,2}, Civic[] = {0,5,1};
+        const uint32 Start = Voyager::Hash(SiteSeed ^ (0x51ed27u + uint32(Facade) * 7919u));
+        const uint32 Step = uint32(FMath::Max(0,Rank)) + Start;
+        switch (Facade)
+        {
+        case EFacade::Shopfront: return Shopfront[Step % 4];
+        case EFacade::RowHouse:  return RowHouse[Step % 4];
+        case EFacade::Shed:      return Shed[Step % 3];
+        default:                 return Civic[Step % 3];
         }
     }
     inline const TCHAR* DistrictName(EDistrict District)
@@ -285,7 +322,7 @@ namespace VoyagerCityPlan
         int32 Index = INDEX_NONE, Column = 0, Row = 0;
         EDistrict District = EDistrict::Civic;
         EFacade Facade = EFacade::Civic;
-        int32 Role = 0, Style = 0, Storeys = MinStoreys;
+        int32 Role = 0, Style = 0, Storeys = MinStoreys, WallFinish = 0;
         /** Footprint centre in the city tangent frame: +X along Forward, +Y along Right. */
         double CentreXCm = 0, CentreYCm = 0;
         double WidthCm = 0, DepthCm = 0, HeightCm = 0, YawRadians = 0;
@@ -293,6 +330,10 @@ namespace VoyagerCityPlan
         double HalfXCm = 0, HalfYCm = 0;
         /** Entrance approach distance in front of the street-facing face. */
         double ApproachCm = 0;
+        /** Face to the carriageway edge of the entrance street. On sloped ground the
+         * presenter lengthens a ramp approach up to here, and a hillside flight of steps
+         * past it toward the centreline. */
+        double KerbCm = 0;
     };
 
     /** Free span between a cell's two bounding streets, minus margins. Asymmetric,
@@ -316,8 +357,16 @@ namespace VoyagerCityPlan
         Out = FPlot();
         Out.Index = Index; Out.Column = Column; Out.Row = Row;
         Out.District = DistrictFor(Column,Row,SiteSeed);
-        Out.Facade = FacadeFor(Out.District);
         Out.Role = Roles ? Roles[Index] : 0;
+        Out.Facade = FacadeFor(Out.Role,Out.District);
+        int32 Rank = 0;
+        for (int32 Earlier = 0; Earlier < Index; ++Earlier)
+        {
+            int32 EarlierColumn = 0, EarlierRow = 0;
+            PlotCellOf(Earlier,EarlierColumn,EarlierRow);
+            Rank += FacadeFor(Roles ? Roles[Earlier] : 0,DistrictFor(EarlierColumn,EarlierRow,SiteSeed)) == Out.Facade;
+        }
+        Out.WallFinish = WallFinishFor(Out.Facade,SiteSeed,Rank);
         Out.Style = int32(Unit(PlotStream(SiteSeed,Index,5)) * 4.0) & 3;
 
         const FDistrictForm& D = Form.Districts[int32(Out.District)];
@@ -378,6 +427,7 @@ namespace VoyagerCityPlan
         // The entrance apron sits between the face and the sidewalk, never on a carriageway.
         const double FaceToStreet = Front - (Out.HalfYCm - OffsetY);
         Out.ApproachCm = FMath::Clamp(FaceToStreet + DoorApronCm * .6,260.0,DoorApronCm + 520.0);
+        Out.KerbCm = FaceToStreet + DoorApronCm + PlotMarginCm + RoadFormFor(Row,Form).SidewalkCm;
 
         // Height bias per district. A uniform draw inside each band still produced sites
         // where the commercial spine happened to sample low and the skyline flattened

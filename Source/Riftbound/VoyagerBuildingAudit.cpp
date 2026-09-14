@@ -5,6 +5,7 @@
 #include "VoyagerGameMode.h"
 #include "VoyagerSettlement.h"
 #include "Components/CapsuleComponent.h"
+#include "Engine/OverlapResult.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "HAL/FileManager.h"
@@ -78,33 +79,47 @@ namespace VoyagerBuildingAudit
     {
         auto* World=Run->World.Get();FCollisionQueryParams Q(SCENE_QUERY_STAT(VoyagerBuildingAudit),false);
         Q.AddIgnoredActor(Run->Explorer.Get());int32 Floors=0;
+        // Name the building, level and blocking component, so a geometry regression points
+        // at the piece that caused it rather than at the whole city.
+        auto Reject=[&](int32 Index,int32 Level,const TCHAR* Why,const FHitResult* Hit=nullptr)
+        {
+            UE_LOG(LogTemp,Error,TEXT("VOYAGER BUILDING AUDIT GEOMETRY building=%d level=%d reason=%s component=%s item=%d"),
+                Index,Level,Why,Hit?*GetNameSafe(Hit->GetComponent()):TEXT("none"),Hit?Hit->Item:INDEX_NONE);
+            return false;
+        };
         for(int32 Index=0;Index<AVoyagerSettlement::BuildingCount();++Index)
         {
-            FVoyagerBuildingInfo B;if(!AVoyagerSettlement::GetBuildingInfo(System,Planet,Site,Index,B))return false;
-            if(B.FloorCount<3||B.Height!=B.FloorCount*B.FloorHeight)return false;
+            FVoyagerBuildingInfo B;if(!AVoyagerSettlement::GetBuildingInfo(System,Planet,Site,Index,B))return Reject(Index,-1,TEXT("INFO"));
+            if(B.FloorCount<3||B.Height!=B.FloorCount*B.FloorHeight)return Reject(Index,-1,TEXT("STOREYS"));
             for(int32 Level=0;Level<=B.FloorCount;++Level)
             {
-                FVector Landing;if(!AVoyagerSettlement::GetFloorLanding(System,Planet,Site,Index,Level,Landing))return false;
+                FVector Landing;if(!AVoyagerSettlement::GetFloorLanding(System,Planet,Site,Index,Level,Landing))return Reject(Index,Level,TEXT("LANDING_INFO"));
                 FHitResult Hit;
-                if(!World->LineTraceSingleByChannel(Hit,Landing+B.Up*45,Landing-B.Up*35,ECC_Visibility,Q)||
-                    FVector::DotProduct(Hit.ImpactNormal,B.Up)<.85)return false;
+                if(!World->LineTraceSingleByChannel(Hit,Landing+B.Up*45,Landing-B.Up*35,ECC_Visibility,Q))return Reject(Index,Level,TEXT("NO_FLOOR"));
+                if(FVector::DotProduct(Hit.ImpactNormal,B.Up)<.85)return Reject(Index,Level,TEXT("FLOOR_NOT_LEVEL"),&Hit);
                 // An entire capsule fits above the actual landing, including
                 // the roof. A decorative solid upper tower fails this check.
-                if(World->OverlapBlockingTestByChannel(Landing+B.Up*92,B.Rotation,ECC_Pawn,
-                    FCollisionShape::MakeCapsule(34.f,86.f),Q))return false;
+                if(World->OverlapBlockingTestByChannel(Landing+B.Up*92,B.Rotation,ECC_Pawn,FCollisionShape::MakeCapsule(34.f,86.f),Q))
+                {
+                    TArray<FOverlapResult> Overlaps;
+                    World->OverlapMultiByChannel(Overlaps,Landing+B.Up*92,B.Rotation,ECC_Pawn,FCollisionShape::MakeCapsule(34.f,86.f),Q);
+                    FHitResult Named;
+                    for(const FOverlapResult& Overlap:Overlaps)if(Overlap.bBlockingHit){Named.Component=Overlap.Component;Named.Item=Overlap.ItemIndex;break;}
+                    return Reject(Index,Level,TEXT("LANDING_BLOCKED"),&Named);
+                }
                 if(Level<B.FloorCount)
                 {
                     TArray<FVector> Route;
-                    if(!AVoyagerSettlement::GetStairRoute(System,Planet,Site,Index,Level,Route)||Route.Num()!=4)return false;
+                    if(!AVoyagerSettlement::GetStairRoute(System,Planet,Site,Index,Level,Route)||Route.Num()!=4)return Reject(Index,Level,TEXT("STAIR_ROUTE"));
                     const FVector W=B.Floor+B.Forward*(B.Width*.5)+B.Right*155+B.Up*(Level*B.FloorHeight+215);
-                    if(!World->LineTraceSingleByChannel(Hit,W-B.Forward*65,W+B.Forward*65,ECC_Visibility,Q))return false;
+                    if(!World->LineTraceSingleByChannel(Hit,W-B.Forward*65,W+B.Forward*65,ECC_Visibility,Q))return Reject(Index,Level,TEXT("SIDE_WALL_MISSING"));
                 }
                 ++Floors;
             }
             FHitResult DoorHit;
             const FVector Door=B.Floor-B.Right*(B.Depth*.5)+B.Up*160;
             if(World->SweepSingleByChannel(DoorHit,Door-B.Right*120,Door+B.Right*220,B.Rotation,ECC_Pawn,
-                FCollisionShape::MakeCapsule(34.f,86.f),Q))return false;
+                FCollisionShape::MakeCapsule(34.f,86.f),Q))return Reject(Index,0,TEXT("DOORWAY_BLOCKED"),&DoorHit);
         }
         Pass(TEXT("ALL_BUILDING_GEOMETRY"),FString::Printf(TEXT("planet=%d site=%d buildings=60 floors_and_roofs=%d"),Planet,Site,Floors));
         return true;

@@ -8,6 +8,13 @@ roles; only the new home world uses district reassignment. See
 [VOYAGER_HOME_WORLD](phases/VOYAGER_HOME_WORLD.md) for measured rendering evidence and
 the explicit distinction between detailed settlements and exterior skyline towers.
 
+**2026-09-14 city-form qualification:** the full city-form checklist ran in-engine and
+found hillside defects the layout harness could not: unwalkable entrances, floating road
+slabs and skybridges crossing rooms. It also found a police sightline that passed through
+glass at any range. All are fixed (D-040–D-042). Thirteen editor gates, six native tests
+and a packaged tier-2 benchmark pass within the phase budget; see
+[VOYAGER_CITY_FORM §7a](phases/VOYAGER_CITY_FORM.md). The matrix below stays historical.
+
 Audit opened 2026-09-13 against `432724f31e295a0b048243ddc25c129025ed655e`,
 Unreal 5.8.2, branch `codex/public-release`. This is the first deliverable of the owner's
 master production brief. It is a source audit with identified runtime evidence, not a
@@ -285,3 +292,22 @@ checks, nature validation and rendered surface-to-space ascent passed with norma
 preserved. Full-resolution Low/Medium/High settled benchmarks and inspected screenshots
 are recorded in the [production report](phases/VOYAGER_PRODUCTION.md). The broader reference
 planet and four-player/mid-range/long-session qualification remain unfinished.
+
+## City form qualification follow-up — 2026-09-14
+
+Current evidence for the `City generation` and `Buildings` rows, which stay historical above:
+
+- **City generation.** Five districts and a three-class road hierarchy are in place.
+  Established planets keep their archived roles and the home world uses district zoning.
+  Roads, sidewalks and paint follow the terrain grade. Facades follow building use, with
+  six wall finishes balanced per site. It is still an 8x8 lattice with synchronous
+  construction, measured at 8.2–22.1 ms per settlement build.
+- **Buildings.** The building audit walks entrances, every storey and roofs on a flat and
+  a 13%-grade site, 78 checks in all. Every one of 3,600 swept entrances is at most
+  34.6 degrees, and steep ones are drawn as steps. Skybridges no longer enter rooms.
+- **Law.** Sightlines through glass are limited to 30 m, so sheltering inside a building
+  breaks pursuit. The previous any-range rule let a guard 132 m away see through a window.
+
+Evidence and budgets are in [VOYAGER_CITY_FORM §7a](phases/VOYAGER_CITY_FORM.md). Pedestrians
+still use carriageway centrelines, and there is no traffic. Unflattened settlement sites
+are handled by geometry that follows the ground, not by terraced grading.

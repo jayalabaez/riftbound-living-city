@@ -112,13 +112,7 @@ bool AVoyagerPoliceUnit::HasClearSight(const AActor* Observer,const APawn* Targe
     if(!Observer||!Target)return false;
     const FVector Eye=Observer->GetActorLocation()+Observer->GetActorUpVector()*(Cast<AVoyagerPoliceUnit>(Observer)&&Cast<AVoyagerPoliceUnit>(Observer)->IsDrone()?0.f:150.f);
     if(FVector::DistSquared(Eye,Target->GetPawnViewLocation())>FMath::Square(double(Range)))return false;
-    FHitResult Hit;FCollisionQueryParams Query(SCENE_QUERY_STAT(GroundPoliceSensor),false,Observer);Query.AddIgnoredActor(Target);
-    for(int32 Pane=0;Pane<16;++Pane)
-    {
-        if(!Observer->GetWorld()->LineTraceSingleByChannel(Hit,Eye,Target->GetPawnViewLocation(),ECC_Visibility,Query))return true;
-        auto Component=Hit.GetComponent();if(!Component||!Component->ComponentHasTag(TEXT("VoyagerGlass")))return false;Query.AddIgnoredComponent(Component);
-    }
-    return false;
+    return AVoyagerLaw::HasSightline(Observer->GetWorld(),Eye,Target,Observer);
 }
 bool AVoyagerPoliceUnit::CanSee(APawn* Target) const { return HasClearSight(this,Target,bDrone?18000.f:bVehicle?35000.f:26000.f); }
 void AVoyagerPoliceUnit::MoveToward(const FVector& Target,float D)

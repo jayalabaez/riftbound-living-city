@@ -165,10 +165,25 @@ namespace
         double X, Y, Width, Depth, Height;
         int32 Style, Column, Row;
         int32 Role = 0, Storeys = VoyagerCityPlan::MinStoreys;
-        double Yaw = 0, Approach = 300;
+        double Yaw = 0, Approach = 300, Kerb = 600;
         VoyagerCityPlan::EDistrict District = VoyagerCityPlan::EDistrict::Civic;
         VoyagerCityPlan::EFacade Facade = VoyagerCityPlan::EFacade::Civic;
+        int32 WallFinish = 0;
     };
+    /** Linear wall colours for the plan's finish indices. Muted on purpose: the room
+     * material multiplies these by its own plaster variation, and interiors share them. */
+    FLinearColor WallFinishColour(int32 Finish)
+    {
+        static const FLinearColor Colours[VoyagerCityPlan::WallFinishCount] = {
+            FLinearColor(.70f,.66f,.58f),   // limestone
+            FLinearColor(.60f,.61f,.60f),   // pale concrete
+            FLinearColor(.50f,.33f,.26f),   // clay brick
+            FLinearColor(.70f,.57f,.40f),   // ochre render
+            FLinearColor(.48f,.54f,.60f),   // blue-grey render
+            FLinearColor(.80f,.79f,.75f)    // off-white
+        };
+        return Colours[FMath::Clamp(Finish,0,VoyagerCityPlan::WallFinishCount - 1)];
+    }
     int32 Storeys(const FBuilding& B) { return B.Storeys; }
     FBuilding FromPlot(const VoyagerCityPlan::FPlot& P)
     {
@@ -177,8 +192,8 @@ namespace
         B.Width = P.WidthCm; B.Depth = P.DepthCm; B.Height = P.HeightCm;
         B.Style = P.Style; B.Column = P.Column; B.Row = P.Row;
         B.Role = P.Role; B.Storeys = P.Storeys;
-        B.Yaw = P.YawRadians; B.Approach = P.ApproachCm;
-        B.District = P.District; B.Facade = P.Facade;
+        B.Yaw = P.YawRadians; B.Approach = P.ApproachCm; B.Kerb = P.KerbCm;
+        B.District = P.District; B.Facade = P.Facade; B.WallFinish = P.WallFinish;
         return B;
     }
     void SettlementRoles(int32 System,int32 Planet,uint32 Seed,int32* Roles)
@@ -199,6 +214,10 @@ namespace
         Out = FromPlot(Plot);
         return true;
     }
+    /** Top of a raised sidewalk strip above the sampled ground: the strip is centred at
+     * 10 cm plus the curb and is 16 cm plus twice the curb thick. An approach extended onto
+     * the sidewalk lands on its surface. */
+    double SidewalkTop(const VoyagerCityPlan::FRoadForm& Road) { return 18.0 + Road.CurbHeightCm * 2.0; }
     double StairMinX(const FBuilding& B) { return B.Width * .5 - 600; }
     double StairMaxX(const FBuilding& B) { return B.Width * .5 - 60; }
     // Leave a full capsule-width cross aisle behind the 182 cm open door leaves.
@@ -318,12 +337,26 @@ namespace
             CapturedCity->Pieces.Add(Piece);
         }
     }
+    /** A flat box laid on sampled ground. Its plane passes through the ground at the
+     * midpoints of all four edges instead of sitting tangent to the sphere at its centre,
+     * so a block-long segment on a hillside follows the grade rather than floating off one
+     * end and burying the other, and neighbours sharing an edge meet at the same height.
+     * Across one block the terrain field is linear to well under a centimetre. */
     void GroundStrip(UInstancedStaticMeshComponent* Mesh, const FCityFrame& Frame,
         double X, double Y, double Length, double Width, double Height, bool bAlongY,
         double Thickness = 16)
     {
-        const FQuat Rotation = Frame.Rotation(X,Y) * FRotator(0,bAlongY ? 90.f : 0.f,0).Quaternion();
-        Add(Mesh,Frame.Ground(X,Y,Height),FVector(Length,Width,Thickness),Rotation);
+        const double SizeX = bAlongY ? Width : Length, SizeY = bAlongY ? Length : Width;
+        const FVector West = Frame.Ground(X - SizeX * .5,Y), East = Frame.Ground(X + SizeX * .5,Y);
+        const FVector South = Frame.Ground(X,Y - SizeY * .5), North = Frame.Ground(X,Y + SizeY * .5);
+        const FVector Up = Frame.Direction(X,Y);
+        FVector Normal = FVector::CrossProduct(East - West,North - South).GetSafeNormal();
+        if (FVector::DotProduct(Normal,Up) < .7) Normal = Up;
+        const FMatrix Basis = FRotationMatrix::MakeFromZX(Normal,East - West);
+        Add(Mesh,(West + East + South + North) * .25 + Normal * Height,
+            FVector(FMath::Abs(FVector::DotProduct(East - West,Basis.GetUnitAxis(EAxis::X))),
+                FMath::Abs(FVector::DotProduct(North - South,Basis.GetUnitAxis(EAxis::Y))),Thickness),
+            Basis.ToQuat());
     }
     void Label(AActor* Owner, FVoyagerSettlementRecord& Record, const FString& Name,
         const FString& Message, FVector Position, FQuat Rotation, float Size, FColor Color)
@@ -456,12 +489,31 @@ bool AVoyagerSettlement::GetBuildingInfo(int32 System, int32 Planet, int32 Site,
     Out.Forward = Base.Rotation.GetAxisX(); Out.Right = Base.Rotation.GetAxisY();
     Out.Width = B.Width; Out.Depth = B.Depth;
     Out.FloorCount = Storeys(B); Out.FloorHeight = RoomHeight; Out.Height = Out.FloorCount * RoomHeight;
-    // The approach point sits on the entrance apron in front of the door, never on a
-    // carriageway, and follows the plot yaw instead of the raw grid axis.
-    Out.DoorOutside = Voyager::SurfacePoint(System,Planet,
-        (Base.Floor() - Base.Rotation.GetAxisY() * (B.Depth * .5 + B.Approach)
-            - Voyager::PlanetCenter(System,Planet)).GetSafeNormal(),20);
-    Out.DoorThreshold = Out.Floor - Out.Right * (B.Depth * .5 + 225) + Out.Up * 2;
+    Out.DoorThreshold = Out.Floor - Out.Right * (B.Depth * .5 + VoyagerCityPlan::FoundationEdgeCm) + Out.Up * 2;
+    // The approach point sits in front of the door and follows the plot yaw instead of the
+    // raw grid axis. On sloped ground the foundation, which stands on its highest apron
+    // corner, can be metres above the planned approach. The approach then moves out toward
+    // the kerb until a ramp is comfortable, and on a real hillside on toward the street
+    // centreline until a flight of steps is walkable. Flat sites keep the planned apron.
+    const VoyagerCityPlan::FRoadForm& Street = VoyagerCityPlan::RoadFormFor(B.Row,CityForm());
+    const double OnSidewalk = B.Kerb - Street.SidewalkCm;
+    const double KerbSide = FMath::Max(B.Approach,B.Kerb - 40.0);
+    const double Centreline = FMath::Max(KerbSide,B.Kerb + Street.CarriagewayCm * .5 - 60.0);
+    const FVector Centre = Voyager::PlanetCenter(System,Planet);
+    auto Walkable = [&](double Distance, double Grade)
+    {
+        Out.DoorOutside = Voyager::SurfacePoint(System,Planet,
+            (Base.Floor() - Out.Right * (B.Depth * .5 + Distance) - Centre).GetSafeNormal(),
+            Distance > OnSidewalk && Distance <= B.Kerb ? SidewalkTop(Street) + 2.0 : 20.0);
+        const double Rise = FMath::Abs(FVector::DotProduct(Out.DoorThreshold - Out.DoorOutside,Out.Up));
+        return Rise <= (Distance - VoyagerCityPlan::FoundationEdgeCm) * Grade;
+    };
+    constexpr int32 SearchSteps = 8;
+    bool bFound = false;
+    for (int32 Step = 0; Step <= SearchSteps && !bFound; ++Step)
+        bFound = Walkable(FMath::Lerp(B.Approach,KerbSide,double(Step) / SearchSteps),VoyagerCityPlan::MaxEntranceGrade);
+    for (int32 Step = 0; Step <= SearchSteps && !bFound; ++Step)
+        bFound = Walkable(FMath::Lerp(KerbSide,Centreline,double(Step) / SearchSteps),VoyagerCityPlan::MaxEntranceStepGrade);
     Out.DoorInside = Out.Floor - Out.Right * (B.Depth * .5 - 180) + Out.Up * 2;
     Out.InteriorPoint = Out.Floor + Out.Up * 2;
     return true;
@@ -711,6 +763,7 @@ void AVoyagerSettlement::Refresh()
 void AVoyagerSettlement::BuildCity(int32 Key)
 {
     if (Cities.Contains(Key) || Cities.Num() >= MaxCities) return;
+    const double BuildStarted = FPlatformTime::Seconds();
     FVoyagerSettlementRecord& City = Cities.Add(Key);
     const int32 Planet = Key / SitesPerPlanet, Site = Key % SitesPerPlanet;
     const FCityFrame Frame = CityFrame(BuiltSystem,Planet,Site);
@@ -727,7 +780,17 @@ void AVoyagerSettlement::BuildCity(int32 Key)
     auto* Plazas = Instances(this,City,false,Name + TEXT("Plazas"),TEXT("Cylinder"),Frame.Origin,Colors.Base,false,false,true);
     auto* Silhouette = Instances(this,City,false,Name + TEXT("SpireTops"),TEXT("Cylinder"),Frame.Origin,Colors.Secondary,false,false);
     auto* Beacons = Instances(this,City,false,Name + TEXT("RoofBeacons"),TEXT("Sphere"),Frame.Origin,Colors.Glow,true);
-    auto* InteriorWalls = Instances(this,City,false,Name + TEXT("RoomWalls"),TEXT("Cube"),Frame.Origin,FLinearColor(.70f,.68f,.60f),false,false,true,0);
+    // One wall component per finish actually used, created on first use. The shared room
+    // material takes one tint per component, so this is the whole cost of the variety.
+    UInstancedStaticMeshComponent* WallFinishes[VoyagerCityPlan::WallFinishCount] = {};
+    auto WallsFor = [&](int32 Finish) -> UInstancedStaticMeshComponent*
+    {
+        Finish = FMath::Clamp(Finish,0,VoyagerCityPlan::WallFinishCount - 1);
+        if (!WallFinishes[Finish])
+            WallFinishes[Finish] = Instances(this,City,false,Name + FString::Printf(TEXT("RoomWalls%d"),Finish),TEXT("Cube"),
+                Frame.Origin,WallFinishColour(Finish),false,false,true,0);
+        return WallFinishes[Finish];
+    };
     auto* Floors = Instances(this,City,false,Name + TEXT("RoomFloors"),TEXT("Cube"),Frame.Origin,FLinearColor(.31f,.32f,.30f),false,false,true,4);
     auto* WindowFrames = Instances(this,City,false,Name + TEXT("WindowFrames"),TEXT("Cube"),Frame.Origin,FLinearColor(.085f,.11f,.12f),false,false,false,2);
     auto* Rails = Instances(this,City,false,Name + TEXT("StairRailings"),TEXT("Cube"),Frame.Origin,FLinearColor(.085f,.11f,.12f),false,false,true,2);
@@ -758,8 +821,8 @@ void AVoyagerSettlement::BuildCity(int32 Key)
         const int32 FloorCount=Storeys(B);
         const double BuildingHeight=FloorCount*RoomHeight;
         const double SX0=StairMinX(B),SX1=StairMaxX(B),SY0=StairStartY(B),SY1=StairEndY(B);
-        // Facade module and per-building trim. The module follows the district; the trim
-        // keeps two neighbours of the same district from being the same building twice.
+        // Facade module and per-building trim. The module follows the building's use; the
+        // trim keeps two neighbours of the same use from being the same building twice.
         const VoyagerCityPlan::EFacade Facade=B.Facade;
         const double BaySpacing=
             Facade==VoyagerCityPlan::EFacade::Shopfront?340.0:
@@ -770,6 +833,7 @@ void AVoyagerSettlement::BuildCity(int32 Key)
         const double BeltHeight=54.0+double(Trim%5)*13.0;
         const double BeltDepth=18.0+double((Trim>>4)%4)*6.0;
         const bool bParapet=Facade==VoyagerCityPlan::EFacade::RowHouse||Facade==VoyagerCityPlan::EFacade::Civic;
+        UInstancedStaticMeshComponent* const InteriorWalls=WallsFor(B.WallFinish);
         auto Segment=[&](UInstancedStaticMeshComponent* Mesh,FVector A,FVector C,double Width,double Thickness)
         {
             A=Floor+F.Rotation.RotateVector(A);C=Floor+F.Rotation.RotateVector(C);
@@ -916,6 +980,23 @@ void AVoyagerSettlement::BuildCity(int32 Key)
         const FQuat RampRotation = FRotationMatrix::MakeFromXZ(RampDirection.GetSafeNormal(),F.Up).ToQuat();
         Add(Floors,(Info.DoorThreshold + Info.DoorOutside) * .5 - RampRotation.GetAxisZ() * 10,
             FVector(RampDirection.Size() + 12,DoorWidth + 130,20),RampRotation);
+        // A hillside entrance reads as a flight of steps. Level treads sit on the ramp slab,
+        // whose top surface stays the one continuous collider, as the interior stairs do.
+        // Each tread's rear lower edge is buried in the 20 cm slab, so none floats.
+        const double EntranceRise = FVector::DotProduct(RampDirection,F.Up);
+        const FVector EntranceRun = FVector::VectorPlaneProject(RampDirection,F.Up);
+        if (FMath::Abs(EntranceRise) > EntranceRun.Size() * VoyagerCityPlan::EntranceStepGrade)
+        {
+            const bool bClimbsToDoor = EntranceRise > 0;
+            const FVector Low = bClimbsToDoor ? Info.DoorOutside : Info.DoorThreshold;
+            const FVector Along = (bClimbsToDoor ? EntranceRun : -EntranceRun).GetSafeNormal();
+            const int32 Treads = FMath::Max(2,FMath::CeilToInt(FMath::Abs(EntranceRise) / VoyagerCityPlan::EntranceRiserCm));
+            const double Riser = FMath::Abs(EntranceRise) / Treads, Going = EntranceRun.Size() / Treads;
+            const FQuat Level = FRotationMatrix::MakeFromXZ(Along,F.Up).ToQuat();
+            for (int32 Tread = 0; Tread < Treads; ++Tread)
+                Add(StairTreads,Low + Along * (Going * (Tread + .5)) + F.Up * (Riser * (Tread + .5)),
+                    FVector(Going + 2,DoorWidth + 110,Riser),Level);
+        }
         if (Index % 10 == 4 && B.Role != 2)
         {
             // A rear gallery uses ordinary twenty-centimetre steps and stays out
@@ -994,15 +1075,13 @@ void AVoyagerSettlement::BuildCity(int32 Key)
                 const VoyagerCityPlan::FRoadForm& Column = VoyagerCityPlan::RoadFormFor(Down,Form);
                 const VoyagerCityPlan::FRoadForm& RowRoad = VoyagerCityPlan::RoadFormFor(Across,Form);
                 const double X = (Down - 4) * PlotSpacing, Y = (Across - 4) * PlotSpacing;
-                Add(Roads,Frame.Ground(X,Y,10),
-                    FVector(Column.CarriagewayCm,RowRoad.CarriagewayCm,16),Frame.Rotation(X,Y));
+                GroundStrip(Roads,Frame,X,Y,Column.CarriagewayCm,RowRoad.CarriagewayCm,10,false);
                 const double Curb = FMath::Max(Column.CurbHeightCm,RowRoad.CurbHeightCm);
                 for (int32 Corner = 0; Corner < 4; ++Corner)
                 {
                     const double CX = X + (Corner & 1 ? 1 : -1) * (Column.CarriagewayCm + Column.SidewalkCm) * .5;
                     const double CY = Y + (Corner & 2 ? 1 : -1) * (RowRoad.CarriagewayCm + RowRoad.SidewalkCm) * .5;
-                    Add(Walks,Frame.Ground(CX,CY,10 + Curb),
-                        FVector(Column.SidewalkCm,RowRoad.SidewalkCm,16 + Curb * 2),Frame.Rotation(CX,CY));
+                    GroundStrip(Walks,Frame,CX,CY,Column.SidewalkCm,RowRoad.SidewalkCm,10 + Curb,false,16 + Curb * 2);
                 }
             }
     }
@@ -1011,16 +1090,38 @@ void AVoyagerSettlement::BuildCity(int32 Key)
     const double Square = PlotSpacing * 2.0;
     Add(Plazas,Frame.Ground(0,0,1),FVector(Square * .80,Square * .80,22),Frame.Rotation(0,0));
     Add(Plazas,Frame.Ground(0,0,15),FVector(Square * .59,Square * .59,20),Frame.Rotation(0,0));
-    // A few bridges form a readable urban silhouette without filling the civic square.
+    // A few skybridges form a readable urban silhouette without filling the civic square.
+    // Each spans only the street between two neighbours' facing walls, its deck flush with
+    // their second-storey slabs and inset a few centimetres into the outer wall. The old
+    // bridges ran cell centre to cell centre at 8.5 m, straight through both buildings'
+    // first-floor rooms, and once plots gained setback and jitter, through a stair landing.
     for (int32 Row : {1,6})
         for (int32 Pair : {1,5})
         {
-            const double X = (Pair - 3.0) * PlotSpacing, Y = (Row - 3.5) * PlotSpacing;
-            Add(Base,Frame.Ground(X,Y,850),FVector(PlotSpacing,620,90),Frame.Rotation(X,Y));
-            Add(Roofs,Frame.Ground(X,Y,1140),FVector(PlotSpacing,740,70),Frame.Rotation(X,Y));
+            const int32 WestIndex = VoyagerCityPlan::PlotIndexAt(Pair,Row), EastIndex = VoyagerCityPlan::PlotIndexAt(Pair + 1,Row);
+            if (!Plan.IsValidIndex(WestIndex) || !Plan.IsValidIndex(EastIndex)) continue;
+            const FBuilding& West = Plan[WestIndex];
+            const FBuilding& East = Plan[EastIndex];
+            // Stay on both side walls, clear of their front and rear corners.
+            const double Low = FMath::Max(West.Y - West.Depth * .5,East.Y - East.Depth * .5) + 400;
+            const double High = FMath::Min(West.Y + West.Depth * .5,East.Y + East.Depth * .5) - 400;
+            if (High - Low < 740) continue;
+            const double BridgeY = (Low + High) * .5;
+            constexpr double DeckCentre = RoomHeight * 2 - 45, WallInset = 10;
+            const FBuildingBase WestBase = Foundation(Frame,West), EastBase = Foundation(Frame,East);
+            const FVector WestEnd = WestBase.Floor() + WestBase.Rotation.RotateVector(
+                FVector(West.Width * .5 + 18 - WallInset,BridgeY - West.Y,DeckCentre));
+            const FVector EastEnd = EastBase.Floor() + EastBase.Rotation.RotateVector(
+                FVector(-East.Width * .5 - 18 + WallInset,BridgeY - East.Y,DeckCentre));
+            const FVector Up = Frame.Direction((West.X + East.X) * .5,BridgeY);
+            const FQuat Span = FRotationMatrix::MakeFromXZ((EastEnd - WestEnd).GetSafeNormal(),Up).ToQuat();
+            const double Length = (EastEnd - WestEnd).Size();
+            Add(Base,(WestEnd + EastEnd) * .5,FVector(Length,620,90),Span);
+            Add(Roofs,(WestEnd + EastEnd) * .5 + Span.GetAxisZ() * 290,FVector(Length,740,70),Span);
         }
-    UE_LOG(LogTemp,Display,TEXT("VOYAGER CITY BUILT site=%s planet=%d buildings=%d center=%s"),
-        *SiteName(BuiltSystem,Planet,Site),Planet,City.Buildings,*Frame.Origin.ToString());
+    UE_LOG(LogTemp,Display,TEXT("VOYAGER CITY BUILT site=%s planet=%d buildings=%d center=%s build_ms=%.2f"),
+        *SiteName(BuiltSystem,Planet,Site),Planet,City.Buildings,*Frame.Origin.ToString(),
+        (FPlatformTime::Seconds() - BuildStarted) * 1000.0);
 }
 
 void AVoyagerSettlement::BuildDetails(int32 Key)
@@ -1326,7 +1427,9 @@ void AVoyagerSettlement::BuildDetails(int32 Key)
                 Add(Signs,Frame.Ground(X,Y,470 + Kerb),FVector(12,300,105),Rotation);
         }
     // Lane discipline reads the hierarchy back to the player: dashes on the avenue, a
-    // single centre line on the arterials, nothing at all on a local street.
+    // single centre line on the arterials, nothing at all on a local street. Paint sits
+    // three centimetres proud of the 18 cm carriageway top, not as an 11 cm raised bar.
+    constexpr double PaintHeight = 18.0, PaintThickness = 6.0;
     for (int32 Axis = 0; Axis < VoyagerCityPlan::StreetAxes; ++Axis)
     {
         const VoyagerCityPlan::FRoadForm& Road = VoyagerCityPlan::RoadFormFor(Axis,Form);
@@ -1339,13 +1442,13 @@ void AVoyagerSettlement::BuildDetails(int32 Key)
                 for (int32 Dash = 0; Dash < 5; ++Dash)
                 {
                     const double Offset = Centre + (Dash - 2) * PlotSpacing * .16;
-                    GroundStrip(Markings,Frame,V,Offset,PlotSpacing * .10,26,21,true);
-                    GroundStrip(Markings,Frame,Offset,V,PlotSpacing * .10,26,21,false);
+                    GroundStrip(Markings,Frame,V,Offset,PlotSpacing * .10,26,PaintHeight,true,PaintThickness);
+                    GroundStrip(Markings,Frame,Offset,V,PlotSpacing * .10,26,PaintHeight,false,PaintThickness);
                 }
             else
             {
-                GroundStrip(Markings,Frame,V,Centre,PlotSpacing * .70,22,21,true);
-                GroundStrip(Markings,Frame,Centre,V,PlotSpacing * .70,22,21,false);
+                GroundStrip(Markings,Frame,V,Centre,PlotSpacing * .70,22,PaintHeight,true,PaintThickness);
+                GroundStrip(Markings,Frame,Centre,V,PlotSpacing * .70,22,PaintHeight,false,PaintThickness);
             }
         }
     }
@@ -1366,8 +1469,8 @@ void AVoyagerSettlement::BuildDetails(int32 Key)
                 {
                     const double Lateral = (Bar - 2) * Road.CarriagewayCm * .18;
                     // Bars run with the traffic they interrupt, across the avenue's width.
-                    GroundStrip(Markings,Frame,V + Lateral,Stop,300,BarWidth,21,true);
-                    GroundStrip(Markings,Frame,Stop,V + Lateral,300,BarWidth,21,false);
+                    GroundStrip(Markings,Frame,V + Lateral,Stop,300,BarWidth,PaintHeight,true,PaintThickness);
+                    GroundStrip(Markings,Frame,Stop,V + Lateral,300,BarWidth,PaintHeight,false,PaintThickness);
                 }
             }
         }

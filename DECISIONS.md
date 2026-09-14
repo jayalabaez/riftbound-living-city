@@ -1040,3 +1040,71 @@ resident addresses. Generated roles drive civic authorization, displayed shop pr
 phone building names, occupations and upper-floor furnishings. Native tests check 2,700
 legacy plots and confirm the home planet actually uses the new zoning. This narrows the
 initial city-form proposal; geometry and road improvements still apply generally.
+
+## D-040 — City geometry follows the terrain it stands on — 2026-09-14
+
+**Problem.** Settlement sites away from the polar landing clearing sit on unflattened
+terrain, and a site can carry a 13% grade. Three pieces of city geometry assumed flat
+ground, and the city-form change exposed all three. Regression gates on system 1, planet 1,
+site 1 failed as a result.
+
+- The planned door approach, 2.6–8.2 m from the facade, replaced a ramp that used to run to
+  the street centreline. The foundation stands on its highest apron corner, so a downhill
+  entrance could sit 4.9 m above a 5.6 m run. The seed-1 walkthrough could not climb it, and
+  a sweep found 442 of 3,600 entrances steeper than 30 degrees.
+- Roads and sidewalks were laid as single block-long boxes tangent to the sphere at their
+  centre. On a slope their ends floated or buried by metres; captures show stair-stepped
+  sidewalk slabs, and both carry collision.
+- Decorative bridges ran cell centre to cell centre at 8.5 m, through the first-floor rooms
+  of both buildings they joined. With plot setback and jitter, one crossed a stair landing.
+
+**Choice.** Keep the foundation rule; terrain must never rise through a floor. Search the
+approach outward: a ramp at 26.6 degrees or less inside the sidewalk, and only where that
+cannot fit, steps of at most 35 degrees toward the centreline. Steeper than 20 degrees is
+drawn as level treads over the ramp's continuous collider, the way interior stairs already
+work. `Riftbound.Voyager.CityPlan.EntranceRampGrade` sweeps every entrance on seeds 1, 42,
+9001 and the home world; the worst is 34.6 degrees. Each road, sidewalk, pad and paint strip
+is now a plane through the ground at its four edge midpoints. Over one block the terrain
+field is linear to well under a centimetre, so neighbours meet at one height without adding
+instances. Lane paint sits 3 cm proud of the carriageway instead of 11. Skybridges now span
+only the street between two facing walls, flush with the second-storey slab.
+
+**Tradeoffs.** On a real hillside a flight of steps can cross the sidewalk and reach the
+carriageway, which the old ramp always did. The steps are presentation over a sloped
+collider, not individual collision treads. The building audit now reports the building,
+level and blocking component of a geometry failure instead of only that one occurred.
+
+## D-041 — Facades show a building's use; wall finishes balance per site — 2026-09-14
+
+**Problem.** Facade modules followed the district alone. Established planets keep the
+archived `Index % 6` role at every index (D-039), so a market could wear a row-house stoop
+and a clinic a party wall. Even with home-world zoning, all ten cafes landed in the housing
+ring with row-house fronts. Every building also shared one wall colour.
+
+**Choice.** `FacadeFor(Role, District)`: cafes and markets get shopfronts, workshops sheds,
+clinics and security buildings the civic module. Homes get terraces, except on the commercial
+spine and in the civic core, where they stand over shops. Six muted wall finishes (limestone,
+pale concrete, clay brick, ochre, blue-grey, off-white) come from a short list per module.
+Each module cycles its list in plot order from a seed-chosen start. Independent random picks
+let one colour cover 29 of 60 plots in the 6,045-site sweep; cycling holds the worst case to
+15, every site uses all six, and same-kind neighbours differ. The presenter creates one wall
+component per finish actually used, so the room material needs no per-instance data and no
+binary asset changes. Roles, building indices and archive hashes are untouched.
+
+## D-042 — Glass allows identification only at close range — 2026-09-14
+
+**Problem.** Witnesses, guards, officers, drones and patrol craft each carried a copy of one
+sightline loop that treated glass as fully transparent at any range. The crime audit's
+shelter check failed because a security guard 132 m away saw the player through a rear
+ground-floor window. The old layout had avoided that line only by chance. A later fixture
+stage had been passing because a citizen could see into the same shelter the earlier stage
+proves opaque.
+
+**Choice.** `AVoyagerLaw::HasSightline` is the single rule. Opaque geometry always blocks,
+and glass passes a sightline only when the observer is within `window_sight_range_cm`
+(3,000, reviewed in `police.json`). The escalation fixture now reports from the open plaza
+with an explicit patrol witness instead of relying on that leak.
+
+**Tradeoffs.** A suspect standing at a window can still be identified from across a narrow
+street; hiding deeper inside, or from anyone farther away, now works. The range is one
+number, not a lighting, reflection or glazing-type model.

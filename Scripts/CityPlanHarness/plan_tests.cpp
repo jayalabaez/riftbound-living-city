@@ -218,11 +218,22 @@ int main()
                 // 3. Usable interior: the stair core needs real width and depth.
                 Check(P.WidthCm >= 1400.0 && P.DepthCm >= 1400.0,"footprint large enough for a stair core",Detail);
                 Check(P.Storeys >= MinStoreys && P.Storeys <= MaxStoreys,"storey clamp",Detail);
+                Check(P.Role == 0 || P.Role == 2 ? P.Facade == EFacade::Shopfront :
+                      P.Role == 1 || P.Role == 5 ? P.Facade == EFacade::Civic :
+                      P.Role == 3 ? P.Facade == EFacade::Shed :
+                      P.Facade == EFacade::RowHouse || P.Facade == EFacade::Shopfront,"facade shows the building's use",Detail);
+                Check(P.WallFinish >= 0 && P.WallFinish < WallFinishCount,"wall finish in range",Detail);
+                Check(P.Facade != EFacade::Shed || (P.WallFinish != 0 && P.WallFinish != 5),"sheds are never limestone or off-white",Detail);
+                Check(P.Facade != EFacade::Civic || P.WallFinish == 0 || P.WallFinish == 1 || P.WallFinish == 5,"public buildings are stone, concrete or off-white",Detail);
 
                 // 4. The entrance approach stays off the carriageway.
                 const double FaceToStreet = Front - (P.HalfYCm - OffsetY) + DoorApronCm;
                 Check(P.ApproachCm <= FaceToStreet + 1e-6,"door approach stays off the carriageway",Detail);
                 Check(P.ApproachCm > 225.0,"door approach reaches past the threshold",Detail);
+                // The presenter lengthens a sloped approach up to the kerb, never past it.
+                const double Kerb = (OffsetY - P.HalfYCm) + HalfCellCm - RoadFormFor(P.Row,Form).CarriagewayCm * .5;
+                Check(std::fabs(P.KerbCm - Kerb) <= .01,"kerb limit is the entrance carriageway edge",Detail);
+                Check(P.KerbCm >= P.ApproachCm + 400.0,"a lengthened approach has room before the kerb",Detail);
             }
         }
     }
@@ -257,19 +268,30 @@ int main()
     {
         std::printf("MassingSpread\n");
         double WorstSigma = 1e9, WorstSpan = 1e9;
+        int32 WorstCommonest = 0, FewestFinishes = WallFinishCount;
         for (const FSite& S : Sites)
         {
             int32 Roles[PlotCount];
             AssignRoles(S.Seed,Roles);
             double Mean = 0, MinWidth = 1e9, MaxWidth = 0;
             int32 Storeys[PlotCount];
+            int32 Finishes[WallFinishCount] = {};
             for (int32 I = 0; I < PlotCount; ++I)
             {
                 FPlot P; BuildPlot(I,S.Seed,Form,Roles,P);
                 Storeys[I] = P.Storeys; Mean += P.Storeys;
                 MinWidth = FMath::Min(MinWidth,P.WidthCm);
                 MaxWidth = FMath::Max(MaxWidth,P.WidthCm);
+                ++Finishes[P.WallFinish];
             }
+            int32 DistinctFinishes = 0, CommonestFinish = 0;
+            for (int32 Count : Finishes) { DistinctFinishes += Count > 0; CommonestFinish = FMath::Max(CommonestFinish,Count); }
+            WorstCommonest = FMath::Max(WorstCommonest,CommonestFinish);
+            FewestFinishes = FMath::Min(FewestFinishes,DistinctFinishes);
+            std::snprintf(Detail,sizeof Detail,"system=%d planet=%d site=%d distinct=%d commonest=%d",
+                S.System,S.Planet,S.Site,DistinctFinishes,CommonestFinish);
+            Check(DistinctFinishes >= 5,"at least five wall finishes per site",Detail);
+            Check(CommonestFinish <= PlotCount * 30 / 100,"no wall finish covers more than 30% of a site",Detail);
             Mean /= PlotCount;
             double Variance = 0;
             for (int32 I = 0; I < PlotCount; ++I) Variance += (Storeys[I] - Mean) * (Storeys[I] - Mean);
@@ -282,6 +304,8 @@ int main()
             Check(MaxWidth - MinWidth >= 900.0,"footprint widths vary across the city",Detail);
         }
         std::printf("  worst sigma %.2f, worst width span %.0f cm\n",WorstSigma,WorstSpan);
+        std::printf("  fewest wall finishes on a site %d, most plots sharing one finish %d of %d\n",
+            FewestFinishes,WorstCommonest,PlotCount);
     }
 
     // --- Skyline reads as a commercial spine, not a uniform field ------------------------

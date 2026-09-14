@@ -3,5 +3,6 @@
   "officer_shot_interval_seconds": 1.8,
   "initial_warning_seconds": 4,
   "drone_damage": 6,
-  "drone_shot_interval_seconds": 1.6
+  "drone_shot_interval_seconds": 1.6,
+  "window_sight_range_cm": 3000
 }

@@ -23,7 +23,28 @@
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 
+namespace
+{
+    // Reviewed default, overridden by police.json. Shared by every world in the process,
+    // as the file is, so the static sightline rule needs no actor lookup per trace.
+    float WindowSightRange=3000.f;
+}
 int32 AVoyagerLaw::StarsForHeat(float H) { return H>=330?5:H>=210?4:H>=120?3:H>=60?2:H>0?1:0; }
+bool AVoyagerLaw::HasSightline(const UWorld* World,const FVector& Eye,const APawn* Target,const AActor* Observer)
+{
+    if(!World||!Target)return false;
+    const FVector View=Target->GetPawnViewLocation();
+    const bool bCloseEnoughThroughGlass=FVector::DistSquared(Eye,View)<=FMath::Square(double(WindowSightRange));
+    FHitResult Hit;FCollisionQueryParams Query(SCENE_QUERY_STAT(LawSightline),false,Observer);Query.AddIgnoredActor(Target);
+    for(int32 Pane=0;Pane<16;++Pane)
+    {
+        if(!World->LineTraceSingleByChannel(Hit,Eye,View,ECC_Visibility,Query))return true;
+        const UPrimitiveComponent* Component=Hit.GetComponent();
+        if(!bCloseEnoughThroughGlass||!Component||!Component->ComponentHasTag(TEXT("VoyagerGlass")))return false;
+        Query.AddIgnoredComponent(Component);
+    }
+    return false;
+}
 AVoyagerLaw::AVoyagerLaw() { PrimaryActorTick.bCanEverTick=true;PrimaryActorTick.TickInterval=.2f;bReplicates=true;bAlwaysRelevant=true; }
 void AVoyagerLaw::BeginPlay()
 {
@@ -33,6 +54,7 @@ void AVoyagerLaw::BeginPlay()
         auto Read=[&](const TCHAR* Key,float& Value,float Low,float High){double N;if(Data->TryGetNumberField(Key,N)&&FMath::IsFinite(N))Value=FMath::Clamp(float(N),Low,High);};
         Read(TEXT("officer_damage"),OfficerDamage,1,25);Read(TEXT("officer_shot_interval_seconds"),OfficerShotInterval,.5f,5);
         Read(TEXT("initial_warning_seconds"),InitialWarning,2,12);Read(TEXT("drone_damage"),DroneShotDamage,1,20);Read(TEXT("drone_shot_interval_seconds"),DroneInterval,.7f,5);
+        Read(TEXT("window_sight_range_cm"),WindowSightRange,0,20000);
     }
 }
 void AVoyagerLaw::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -50,14 +72,7 @@ void AVoyagerLaw::ReportCrime(AController* C,const FVector& Position,int32 Sever
         if(!Observer)return false;
         const FVector Eye=Observer->GetActorLocation()+Voyager::SurfaceNormal(State->SystemSeed,Voyager::NearestPlanet(State->SystemSeed,Position),Position)*155.f;
         if(FVector::DistSquared(Eye,Suspect->GetPawnViewLocation())>FMath::Square(125000.))return false;
-        FHitResult Hit;FCollisionQueryParams Query(SCENE_QUERY_STAT(CityCrimeWitness),false,Observer);Query.AddIgnoredActor(Suspect);
-        for(int32 Pane=0;Pane<16;++Pane)
-        {
-            if(!GetWorld()->LineTraceSingleByChannel(Hit,Eye,Suspect->GetPawnViewLocation(),ECC_Visibility,Query))return true;
-            auto Component=Hit.GetComponent();if(!Component||!Component->ComponentHasTag(TEXT("VoyagerGlass")))return false;
-            Query.AddIgnoredComponent(Component);
-        }
-        return false;
+        return HasSightline(GetWorld(),Eye,Suspect,Observer);
     };
     // An injured citizen or patrol can supply its own observed report. Otherwise a
     // live witness must see the suspect; opaque geometry blocks identification.
@@ -162,15 +177,7 @@ bool AVoyagerPatrolShip::CanSee(APawn* Target) const
 {
     if(!Target)return false;const double Range=Cast<AVoyagerShip>(Target)?180000.:85000.;
     if(FVector::DistSquared(GetActorLocation(),Target->GetActorLocation())>FMath::Square(Range))return false;
-    FHitResult Hit;FCollisionQueryParams Q(SCENE_QUERY_STAT(PatrolSensor),false,this);Q.AddIgnoredActor(Target);
-    for(int32 Pane=0;Pane<16;++Pane)
-    {
-        if(!GetWorld()->LineTraceSingleByChannel(Hit,GetActorLocation(),Target->GetPawnViewLocation(),ECC_Visibility,Q))return true;
-        auto Component=Hit.GetComponent();
-        if(!Component||!Component->ComponentHasTag(TEXT("VoyagerGlass")))return false;
-        Q.AddIgnoredComponent(Component);
-    }
-    return false;
+    return AVoyagerLaw::HasSightline(GetWorld(),GetActorLocation(),Target,this);
 }
 void AVoyagerPatrolShip::Tick(float D)
 {

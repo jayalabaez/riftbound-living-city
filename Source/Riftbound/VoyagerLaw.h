@@ -60,6 +60,11 @@ public:
     float DroneDamage() const { return DroneShotDamage; }
     float DroneShotInterval() const { return DroneInterval; }
     float WarningTime() const { return InitialWarning; }
+    /** The one sightline rule for witnesses, guards, officers, drones and patrol craft.
+     * Opaque geometry always blocks. Glass lets an observer identify a suspect only from
+     * within `window_sight_range_cm`: nobody picks a face out of a room through a window
+     * from a street a hundred metres away. */
+    static bool HasSightline(const UWorld* World,const FVector& Eye,const APawn* Target,const AActor* Observer);
 private:
     TMap<TWeakObjectPtr<AController>,float> GroundDispatch;
     TMap<TWeakObjectPtr<AVoyagerCitizen>,float> GuardShots;

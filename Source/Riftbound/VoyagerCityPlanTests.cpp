@@ -154,9 +154,19 @@ bool FVoyagerCityPlanPlacement::RunTest(const FString& Parameters)
                 Plot.WidthCm >= 1400.0 && Plot.DepthCm >= 1400.0);
             TestTrue(*FString::Printf(TEXT("Storey clamp: %s"),*What),
                 Plot.Storeys >= MinStoreys && Plot.Storeys <= MaxStoreys);
+            const bool bShop = Plot.Role == 0 || Plot.Role == 2, bPublic = Plot.Role == 1 || Plot.Role == 5;
+            TestTrue(*FString::Printf(TEXT("The facade shows the building's use: %s role=%d facade=%d"),*What,Plot.Role,int32(Plot.Facade)),
+                bShop ? Plot.Facade == EFacade::Shopfront :
+                bPublic ? Plot.Facade == EFacade::Civic :
+                Plot.Role == 3 ? Plot.Facade == EFacade::Shed :
+                Plot.Facade == EFacade::RowHouse || Plot.Facade == EFacade::Shopfront);
             TestTrue(*FString::Printf(TEXT("The entrance approach reaches past the threshold and stays off the carriageway: %s"),*What),
                 Plot.ApproachCm > 225.0 &&
                 Plot.ApproachCm <= Front - (Plot.HalfYCm - OffsetY) + DoorApronCm + UE_DOUBLE_KINDA_SMALL_NUMBER);
+            TestTrue(*FString::Printf(TEXT("The kerb limit is the entrance carriageway edge: %s"),*What),
+                FMath::IsNearlyEqual(Plot.KerbCm,(OffsetY - Plot.HalfYCm) + HalfCellCm - RoadFormFor(Plot.Row,Form).CarriagewayCm * .5,.01));
+            TestTrue(*FString::Printf(TEXT("A lengthened approach has room before the kerb: %s"),*What),
+                Plot.KerbCm >= Plot.ApproachCm + 400.0);
 
             Mean += Plot.Storeys;
             MinWidth = FMath::Min(MinWidth,Plot.WidthCm);
@@ -184,6 +194,59 @@ bool FVoyagerCityPlanPlacement::RunTest(const FString& Parameters)
         TestTrue(*FString::Printf(TEXT("The commercial spine stands above the housing ring (%.1f vs %.1f): %s"),
             CommercialStoreys,ResidentialStoreys,*Where),CommercialStoreys >= ResidentialStoreys + 4.0);
     }
+    return true;
+}
+
+/** Entrances stay walkable on real terrain. The ramp runs from the foundation apron edge
+ * down to the approach point, and the foundation stands on the highest apron corner; a
+ * short planned approach on a slope turned that ramp into a wall the player could not
+ * climb. Every building on every fixture planet, plus the home world, is swept. */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVoyagerCityEntranceGrade,
+    "Riftbound.Voyager.CityPlan.EntranceRampGrade",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FVoyagerCityEntranceGrade::RunTest(const FString& Parameters)
+{
+    // A plain ramp is held under 26.6 degrees; a hillside flight of steps under 35. The
+    // character walks 44.8, so the half degree here only absorbs radial measurement.
+    const double MaxDegrees = FMath::RadiansToDegrees(FMath::Atan(MaxEntranceStepGrade)) + .5;
+    double WorstDegrees = 0;
+    FString Worst;
+    int32 Entrances = 0, Steep = 0, Stepped = 0, PlannedTooSteep = 0;
+    const FCityForm& Form = DefaultForm();
+    for (int32 System : {1,42,9001,Voyager::HomeSystem})
+        for (int32 Planet = 0; Planet < Voyager::PlanetCount; ++Planet)
+            for (int32 Site = 0; Site < AVoyagerSettlement::SitesPerPlanet; ++Site)
+                for (int32 Index = 0; Index < AVoyagerSettlement::BuildingCount(); ++Index)
+                {
+                    FVoyagerBuildingInfo B;
+                    if (!TestTrue(TEXT("Every building resolves"),AVoyagerSettlement::GetBuildingInfo(System,Planet,Site,Index,B))) return false;
+                    const FVector Ramp = B.DoorThreshold - B.DoorOutside;
+                    const double Rise = FMath::Abs(FVector::DotProduct(Ramp,B.Up));
+                    const double Run = FVector::VectorPlaneProject(Ramp,B.Up).Size();
+                    const double Degrees = FMath::RadiansToDegrees(FMath::Atan2(Rise,Run));
+                    const FString What = FString::Printf(TEXT("system=%d planet=%d site=%d building=%d rise=%.0f run=%.0f (%.1f deg)"),
+                        System,Planet,Site,Index,Rise,Run,Degrees);
+                    TestTrue(*FString::Printf(TEXT("Approach lies beyond the foundation apron: %s"),*What),Run >= 30.0);
+                    TestTrue(*FString::Printf(TEXT("Entrance ramp is walkable: %s"),*What),Degrees <= MaxDegrees);
+                    ++Entrances;
+                    Steep += Degrees > 20.0;
+                    Stepped += Rise > Run * EntranceStepGrade;
+                    if (Degrees > WorstDegrees) { WorstDegrees = Degrees; Worst = What; }
+
+                    // Evidence only: the same ramp ending at the unextended planned approach.
+                    FPlot Plot;
+                    if (BuildPlot(Index,TestSiteSeed(System,Planet,Site),Form,nullptr,Plot))
+                    {
+                        const FVector Planned = Voyager::SurfacePoint(System,Planet,
+                            (B.Floor - B.Right * (B.Depth * .5 + Plot.ApproachCm) - Voyager::PlanetCenter(System,Planet)).GetSafeNormal(),20);
+                        const FVector PlannedRamp = B.DoorThreshold - Planned;
+                        PlannedTooSteep += FMath::RadiansToDegrees(FMath::Atan2(FMath::Abs(FVector::DotProduct(PlannedRamp,B.Up)),
+                            FVector::VectorPlaneProject(PlannedRamp,B.Up).Size())) > MaxDegrees;
+                    }
+                }
+    AddInfo(FString::Printf(TEXT("%d entrances, %d steeper than 20 degrees, %d drawn as steps, %d would exceed %.1f degrees at the planned approach, worst %s"),
+        Entrances,Steep,Stepped,PlannedTooSteep,MaxDegrees,*Worst));
     return true;
 }
 
