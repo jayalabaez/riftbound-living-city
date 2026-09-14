@@ -292,9 +292,10 @@ void AVoyagerLaw::DispatchGround(AController* C,int32 Stars,float Now)
     if(Best<FMath::Square(130000.))
     {
         double StreetDistance=TNumericLimits<double>::Max();
-        for(int32 Y=0;Y<9;++Y)for(int32 X=0;X<9;++X)
+        for(int32 Node=0;Node<AVoyagerSettlement::StreetNodeCount();++Node)
         {
-            const FVector Point=AVoyagerSettlement::StreetPoint(State->SystemSeed,Planet,Site,X,Y,Vehicle?110:10);
+            FVector Point;
+            if(!AVoyagerSettlement::GetStreetNode(State->SystemSeed,Planet,Site,Node,Point,Vehicle?110:10))continue;
             const double Distance=FVector::DistSquared(Point,Pawn->GetActorLocation());
             if(Distance>FMath::Square(Vehicle?10000.:4500.)&&Distance<StreetDistance){StreetDistance=Distance;Spawn=Point;}
         }

@@ -9,7 +9,7 @@ The test uses Voyager-Automation-CityLife and hashes both normal expedition save
 Only processes started by this script are stopped. No build or asset changes occur.
 #>
 [CmdletBinding()]
-param([switch]$Render,[switch]$Packaged,[switch]$Network,[ValidateRange(240,480)][int]$TimeoutSeconds=300)
+param([switch]$Render,[switch]$Packaged,[switch]$Network,[ValidateRange(1,2147483647)][int]$Seed=1,[ValidateRange(240,480)][int]$TimeoutSeconds=300)
 $ErrorActionPreference='Stop'
 $projectRoot=[IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
 $variant=$(if($Packaged){'Packaged'}else{'Editor'})+$(if($Network){'Network'}else{'Solo'})+$(if($Render){'Rendered'}else{'Headless'})
@@ -38,6 +38,7 @@ function Get-ExpeditionHashes {
 $map='/Game/Maps/Forest?game=/Script/Riftbound.VoyagerGameMode'
 if($Network){$map+='?listen'}
 $common=@('-game','-nosound','-unattended','-NoSplash','-NoScreenMessages','-NoVoyagerLocalAI','-VoyagerCityLifeAudit','-VoyagerCityVisit','-ExecCmds="t.MaxFPS 60"')
+$common+="-VoyagerAuditSeed=$Seed"
 $arguments=@(('"'+(Join-Path $projectRoot 'Riftbound.uproject')+'"'),$map)+$common+@('-port=7795',('-abslog="'+$logPath+'"'),('-VoyagerCityLifeOutput="'+$runDirectory+'"'))
 if($Packaged){$arguments=$arguments[1..($arguments.Length-1)]}
 if($Render){$arguments+=@('-windowed','-ResX=1280','-ResY=720','-VoyagerCityLifeCapture')}else{$arguments+='-NullRHI'}

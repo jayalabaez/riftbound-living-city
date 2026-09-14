@@ -4,6 +4,8 @@ An original procedural space-adventure prototype in Unreal Engine 5.8.2. Explore
 
 **[Build from source](BUILDING.md)** using Git LFS and Unreal Engine 5.8. This project also contains the separate **[Living City](LIVINGCITY.md)** simulation mode.
 
+**[Play Voyager Home.cmd](Play%20Voyager%20Home.cmd)** visits **Asterion Prime**, the new city-covered home world, preserving your expedition cargo and archives. Explore the detailed capital and fly above an original procedural skyline. **M** opens the local street map; above the atmosphere it becomes a rotatable **3D system map**. **Home** returns to Asterion from space. New expeditions start there. See [home-world controls, scope and validation](docs/phases/VOYAGER_HOME_WORLD.md).
+
 Version **0.9.2** improves landing safety, graphics presets, exposure, furniture alignment, usable supply models and structural destruction. Chairs face their tables; workstation screens face the user, with keyboards and mice supported by the desk. Seven original supply models connect to existing inventory actions, and deterministic support failure drives a bounded pool of native Chaos debris. The [world audit](docs/VOYAGER_WORLD_AUDIT.md) records the remaining realism work; [production validation](docs/phases/VOYAGER_PRODUCTION.md) contains build, multiplayer, save, screenshot and full-resolution benchmark evidence. Jail remains removed.
 
 **Double-click [Play Voyager.cmd](Play%20Voyager.cmd), [Play Riftbound.cmd](Play%20Riftbound.cmd), or the VOYAGER desktop shortcut.** The launcher uses the standalone Windows build when available, otherwise the compiled game through the installed Unreal Engine.

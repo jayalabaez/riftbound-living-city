@@ -6,6 +6,7 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "Misc/CommandLine.h"
 
 // Explicit automation fixtures relocate the camera between test cases. Normal
@@ -16,6 +17,10 @@ void AVoyagerController::RunCityAudit(float DeltaSeconds)
     auto* Explorer=Cast<AVoyagerCharacter>(GetPawn());
     auto* State=GetWorld()->GetGameState<AVoyagerState>();
     if(!Explorer||!State)return;
+    if(TestStage==24)bCityAuditSawIndoor=false;
+    if(TestStage>=25&&TestStage<=29)
+        for(TActorIterator<AVoyagerCitizen> It(GetWorld());It;++It)
+            if(It->PlanetIndex()==1&&It->SiteIndex()==1&&It->IsIndoors())bCityAuditSawIndoor=true;
     const double Elapsed=TestTime-StageStarted;
     auto Advance=[this](){++TestStage;StageStarted=TestTime;};
     auto Fail=[this](const TCHAR* Why)
@@ -32,10 +37,10 @@ void AVoyagerController::RunCityAudit(float DeltaSeconds)
         Explorer->GetCharacterMovement()->SetMovementMode(bWalking?MOVE_Falling:MOVE_Flying);
         SetControlRotation(Facing);
     };
-    auto Walk=[&](FVector Target,FVector Up)
+    auto Walk=[&](FVector Target,FVector Up,double StopDistance=65)
     {
         const FVector Offset=FVector::VectorPlaneProject(Target-Explorer->GetActorLocation(),Up);
-        if(Offset.Size()>65)Explorer->AddMovementInput(Offset.GetSafeNormal(),1);
+        if(Offset.Size()>StopDistance)Explorer->AddMovementInput(Offset.GetSafeNormal(),1);
         return Offset.Size();
     };
 
@@ -43,7 +48,9 @@ void AVoyagerController::RunCityAudit(float DeltaSeconds)
     if(TestStage<28)
     {
         const int32 Case=TestStage/4,Phase=TestStage%4;
-        const int32 Planet=Case==6?1:0,Site=Case==6?1:0,Index=Case==6?4:Case;
+        const int32 Planet=Case==6?1:0,Site=Case==6?1:0;
+        int32 Index=INDEX_NONE;
+        for(int32 I=0;I<AVoyagerSettlement::BuildingCount();++I){FVoyagerBuildingInfo Candidate;if(AVoyagerSettlement::GetBuildingInfo(State->SystemSeed,Planet,Site,I,Candidate)&&Candidate.Role==(Case==6?4:Case)){Index=I;break;}}
         FVoyagerBuildingInfo B;
         if(!AVoyagerSettlement::GetBuildingInfo(State->SystemSeed,Planet,Site,Index,B))
         {Fail(TEXT("BUILDING_DESCRIPTION"));return;}
@@ -75,25 +82,30 @@ void AVoyagerController::RunCityAudit(float DeltaSeconds)
         {
             if(Case==4&&CityAuditStep>0)
             {
-                const FVector StairFoot=B.Floor+B.Forward*(B.Width*.5-150)+B.Right*(B.Depth*.5-980);
-                const FVector Gallery=B.Floor+B.Forward*(B.Width*.5-150)+B.Right*(B.Depth*.5-230);
-                const FVector Goal=CityAuditStep==1||CityAuditStep==3?StairFoot:CityAuditStep==2?Gallery:B.InteriorPoint;
-                const double Remaining=Walk(Goal+B.Up*90,B.Up);
-                if(Elapsed>12){Fail(TEXT("MEZZANINE_STAIRS_BLOCKED"));return;}
-                if(Remaining<85)
+                TArray<FVector> Stairs;
+                if(!AVoyagerSettlement::GetStairRoute(State->SystemSeed,Planet,Site,Index,0,Stairs)||Stairs.Num()!=4){Fail(TEXT("STAIR_ROUTE_MISSING"));return;}
+                // Cross behind the open door leaves, then approach the stair mouth
+                // along its own lane. Cutting laterally at Y+140 hits an open leaf.
+                const FVector Front=B.Floor+B.Right*(-B.Depth*.5+270);
+                const FVector Approach=Front+B.Forward*(B.Width*.5-480);
+                const TArray<FVector> Route{Front,Approach,Stairs[0],Stairs[1],Stairs[2],Stairs[3],Stairs[2],Stairs[1],Stairs[0],Approach,Front,B.InteriorPoint};
+                const FVector Goal=Route[CityAuditStep-1];
+                const double Remaining=Walk(Goal+B.Up*90,B.Up,15);
+                if(Elapsed>12){UE_LOG(LogTemp,Error,TEXT("VOYAGER CITY STAIR step=%d player=%s goal=%s"),CityAuditStep,*Explorer->GetActorLocation().ToString(),*Goal.ToString());Fail(TEXT("CONNECTED_STAIRS_BLOCKED"));return;}
+                if(Remaining<25)
                 {
-                    if(CityAuditStep==2)
+                    if(CityAuditStep==6)
                     {
                         const double Height=FVector::DotProduct(Explorer->GetActorLocation()-B.Floor,B.Up);
-                        if(Height<300||!Explorer->GetCharacterMovement()->IsMovingOnGround())
-                        {Fail(TEXT("MEZZANINE_NOT_REACHED"));return;}
-                        UE_LOG(LogTemp,Display,TEXT("VOYAGER CITY AUDIT PASS MEZZANINE_STAIRS capsule_height_cm=%.1f"),Height);
+                        if(Height<B.FloorHeight+60||!Explorer->GetCharacterMovement()->IsMovingOnGround())
+                        {Fail(TEXT("UPPER_FLOOR_NOT_REACHED"));return;}
+                        UE_LOG(LogTemp,Display,TEXT("VOYAGER CITY AUDIT PASS CONNECTED_STAIRS capsule_height_cm=%.1f"),Height);
                         SetControlRotation(FRotationMatrix::MakeFromXZ((-B.Forward-B.Right*.45-B.Up*.25).GetSafeNormal(),B.Up).Rotator());
                         Capture();
                     }
                     Explorer->GetCharacterMovement()->StopMovementImmediately();
                     ++CityAuditStep;StageStarted=TestTime;
-                    if(CityAuditStep>4)Advance();
+                    if(CityAuditStep>Route.Num())Advance();
                 }
                 return;
             }
@@ -115,7 +127,13 @@ void AVoyagerController::RunCityAudit(float DeltaSeconds)
         {
             if(Elapsed<1.0)return;
             const double Distance=Walk(B.DoorOutside+B.Up*90,B.Up);
-            if(Elapsed>12){Fail(TEXT("EXIT_CORRIDOR_BLOCKED"));return;}
+            if(Elapsed>12){
+                FHitResult Hit;FCollisionQueryParams Query(SCENE_QUERY_STAT(VoyagerExitAudit),false,Explorer);
+                GetWorld()->SweepSingleByChannel(Hit,Explorer->GetActorLocation()+B.Up*5,B.DoorOutside+B.Up*115,Explorer->GetActorQuat(),ECC_Pawn,
+                    FCollisionShape::MakeCapsule(34,88),Query);
+                UE_LOG(LogTemp,Error,TEXT("VOYAGER CITY EXIT player=%s target=%s building=%d actor=%s component=%s item=%d impact=%s"),*Explorer->GetActorLocation().ToString(),*B.DoorOutside.ToString(),Index,*GetNameSafe(Hit.GetActor()),*GetNameSafe(Hit.GetComponent()),Hit.Item,*Hit.ImpactPoint.ToString());
+                UE_LOG(LogTemp,Error,TEXT("VOYAGER CITY EXIT local=%s width=%.2f depth=%.2f normal=%s penetration=%d"),*B.Rotation.UnrotateVector(Explorer->GetActorLocation()-B.Floor).ToString(),B.Width,B.Depth,*Hit.Normal.ToString(),Hit.bStartPenetrating);
+                Capture();Fail(TEXT("EXIT_CORRIDOR_BLOCKED"));return;}
             if(Distance<100)
             {
                 if(AVoyagerSettlement::FindBuildingAt(State->SystemSeed,Planet,Site,Explorer->GetActorLocation())==Index)
@@ -144,12 +162,14 @@ void AVoyagerController::RunCityAudit(float DeltaSeconds)
                 if(Citizen->IsIndoors())++Indoors;
                 Roles.Add(Citizen->RoleName());
             }
-        if(Moving<4||Roles.Num()<4||Indoors<1)
+        // Observe indoor occupancy throughout the remote visit. A single snapshot
+        // can catch all residents commuting across the expanded streets.
+        if(Moving<4||Roles.Num()<4||!bCityAuditSawIndoor)
         {
             UE_LOG(LogTemp,Error,TEXT("VOYAGER CITY AUDIT POPULATION moving=%d roles=%d indoors=%d"),Moving,Roles.Num(),Indoors);
             Fail(TEXT("CITIZEN_ROUTINES"));return;
         }
-        UE_LOG(LogTemp,Display,TEXT("VOYAGER CITY AUDIT PASS CITIZEN_ROUTINES citizens=%d moving=%d indoors=%d roles=%d"),LifeAuditPositions.Num(),Moving,Indoors,Roles.Num());
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER CITY AUDIT PASS CITIZEN_ROUTINES citizens=%d moving=%d indoors=%d roles=%d observed_indoor=%d"),LifeAuditPositions.Num(),Moving,Indoors,Roles.Num(),bCityAuditSawIndoor);
         LifeAuditPositions.Empty();Advance();return;
     }
     if(TestStage==30)

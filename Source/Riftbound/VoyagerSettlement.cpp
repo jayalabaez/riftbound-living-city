@@ -1,5 +1,6 @@
 #include "VoyagerSettlement.h"
 #include "VoyagerData.h"
+#include "VoyagerCityPlan.h"
 #include "VoyagerGameMode.h"
 #include "VoyagerDestruction.h"
 #include "VoyagerFurnitureLayout.h"
@@ -13,6 +14,10 @@
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "Misc/CommandLine.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "Serialization/JsonReader.h"
+#include "Serialization/JsonSerializer.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectGlobals.h"
 
@@ -32,19 +37,81 @@ namespace
     constexpr double DetailExit = 240000.0;
     constexpr double CollisionEnter = 110000.0;
     constexpr double CollisionExit = 150000.0;
-    constexpr double CityHalfWidth = 20500.0;
-    constexpr double PlotSpacing = 4500.0;
-    constexpr double RoadWidth = 900.0;
-    constexpr double RoomHeight = 480.0;
+    // Grid extent and room height come from the shared plan so the layout rules and this
+    // presenter cannot drift apart. Road widths are per class and live in the plan form.
+    constexpr double CityHalfWidth = VoyagerCityPlan::CityHalfWidthCm;
+    constexpr double PlotSpacing = VoyagerCityPlan::PlotSpacingCm;
+    constexpr double RoomHeight = VoyagerCityPlan::RoomHeightCm;
     constexpr double DoorWidth = 420.0;
     constexpr double DoorHeight = 340.0;
     constexpr double StairRun = 540.0, StairLanding = 200.0;
 
-    FString BuildingName(int32 Index)
+    FString BuildingName(int32 Index, int32 Role, VoyagerCityPlan::EDistrict District)
     {
-        static const TCHAR* Names[] = {TEXT("HORIZON CAFE"),TEXT("FRONTIER CLINIC"),TEXT("ORBITAL MARKET"),
-            TEXT("SHIPWRIGHT WORKSHOP"),TEXT("EXPLORER RESIDENCES"),TEXT("CIVIC SECURITY")};
-        return FString::Printf(TEXT("%s  %02d"),Names[Index % 6],Index + 1);
+        return FString::Printf(TEXT("%s  %02d"),VoyagerCityPlan::RoleName(Role,District),Index + 1);
+    }
+    /** The site's single random stream, unchanged from the original settlement seed. */
+    uint32 SiteSeed(int32 System, int32 Planet, int32 Site)
+    {
+        return Voyager::Hash(uint32(Voyager::PlanetSeed(System,Planet)) ^ uint32(Site + 1) * 73856093u);
+    }
+    /** Reviewed road and district dimensions. Values outside the built-in bounds are
+     * clamped; an unreadable file leaves the reviewed defaults in place and says so. */
+    const VoyagerCityPlan::FCityForm& CityForm()
+    {
+        static const VoyagerCityPlan::FCityForm Value = []
+        {
+            VoyagerCityPlan::FCityForm Form = VoyagerCityPlan::DefaultForm();
+            FString Text; TSharedPtr<FJsonObject> Json;
+            if (!FFileHelper::LoadFileToString(Text,*(FPaths::ProjectContentDir()/TEXT("CityData/city_form.json"))) ||
+                !FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text),Json) || !Json.IsValid())
+            {
+                UE_LOG(LogTemp,Warning,TEXT("VOYAGER CITY FORM using reviewed defaults: city_form.json unavailable"));
+                return Form;
+            }
+            auto Read=[&](const FString& Key,double& V,double Low,double High)
+            {double N;if(Json->TryGetNumberField(Key,N)&&FMath::IsFinite(N))V=FMath::Clamp(N,Low,High);};
+            auto Road=[&](const FString& Prefix,VoyagerCityPlan::FRoadForm& R)
+            {
+                Read(Prefix+TEXT("_carriageway_cm"),R.CarriagewayCm,420.0,1600.0);
+                Read(Prefix+TEXT("_sidewalk_cm"),R.SidewalkCm,80.0,400.0);
+                Read(Prefix+TEXT("_curb_cm"),R.CurbHeightCm,0.0,30.0);
+            };
+            Road(TEXT("road_primary"),Form.Roads[0]);
+            Road(TEXT("road_secondary"),Form.Roads[1]);
+            Road(TEXT("road_local"),Form.Roads[2]);
+            auto District=[&](const FString& Prefix,VoyagerCityPlan::FDistrictForm& D)
+            {
+                Read(Prefix+TEXT("_min_width_cm"),D.MinWidthCm,1400.0,3400.0);
+                Read(Prefix+TEXT("_max_width_cm"),D.MaxWidthCm,1400.0,3400.0);
+                Read(Prefix+TEXT("_min_depth_cm"),D.MinDepthCm,1400.0,3400.0);
+                Read(Prefix+TEXT("_max_depth_cm"),D.MaxDepthCm,1400.0,3400.0);
+                Read(Prefix+TEXT("_min_height_cm"),D.MinHeightCm,1050.0,8640.0);
+                Read(Prefix+TEXT("_max_height_cm"),D.MaxHeightCm,1050.0,8640.0);
+                Read(Prefix+TEXT("_setback_cm"),D.SetbackCm,0.0,900.0);
+                // A reversed band is a data mistake, not a licence to generate nothing.
+                D.MaxWidthCm=FMath::Max(D.MinWidthCm,D.MaxWidthCm);
+                D.MaxDepthCm=FMath::Max(D.MinDepthCm,D.MaxDepthCm);
+                D.MaxHeightCm=FMath::Max(D.MinHeightCm,D.MaxHeightCm);
+            };
+            District(TEXT("civic"),Form.Districts[0]);
+            District(TEXT("commercial"),Form.Districts[1]);
+            District(TEXT("mixeduse"),Form.Districts[2]);
+            District(TEXT("residential"),Form.Districts[3]);
+            District(TEXT("industrial"),Form.Districts[4]);
+            // The right of way must leave a buildable plot between two bounding streets.
+            for (VoyagerCityPlan::FRoadForm& R : Form.Roads)
+            {
+                const double Budget = VoyagerCityPlan::HalfCellCm - VoyagerCityPlan::PlotMarginCm
+                    - VoyagerCityPlan::DoorApronCm - 700.0;
+                if (R.HalfFootprintCm() <= Budget) continue;
+                const double Scale = Budget / R.HalfFootprintCm();
+                R.CarriagewayCm *= Scale; R.SidewalkCm *= Scale;
+                UE_LOG(LogTemp,Warning,TEXT("VOYAGER CITY FORM road right of way clamped to the block budget"));
+            }
+            return Form;
+        }();
+        return Value;
     }
 
     struct FCityPalette
@@ -97,29 +164,61 @@ namespace
     {
         double X, Y, Width, Depth, Height;
         int32 Style, Column, Row;
+        int32 Role = 0, Storeys = VoyagerCityPlan::MinStoreys;
+        double Yaw = 0, Approach = 300;
+        VoyagerCityPlan::EDistrict District = VoyagerCityPlan::EDistrict::Civic;
+        VoyagerCityPlan::EFacade Facade = VoyagerCityPlan::EFacade::Civic;
     };
-    int32 Storeys(const FBuilding& B) { return FMath::Clamp(FMath::CeilToInt(B.Height / RoomHeight),3,18); }
+    int32 Storeys(const FBuilding& B) { return B.Storeys; }
+    FBuilding FromPlot(const VoyagerCityPlan::FPlot& P)
+    {
+        FBuilding B{};
+        B.X = P.CentreXCm; B.Y = P.CentreYCm;
+        B.Width = P.WidthCm; B.Depth = P.DepthCm; B.Height = P.HeightCm;
+        B.Style = P.Style; B.Column = P.Column; B.Row = P.Row;
+        B.Role = P.Role; B.Storeys = P.Storeys;
+        B.Yaw = P.YawRadians; B.Approach = P.ApproachCm;
+        B.District = P.District; B.Facade = P.Facade;
+        return B;
+    }
+    void SettlementRoles(int32 System,int32 Planet,uint32 Seed,int32* Roles)
+    {
+        // Existing city archives hash building kinds. Keep their role/index contract;
+        // apply the new zoning only to the additive, reserved home destination.
+        if(Voyager::IsCityPlanet(System,Planet))VoyagerCityPlan::AssignRoles(Seed,Roles);
+        else for(int32 Index=0;Index<VoyagerCityPlan::PlotCount;++Index)Roles[Index]=Index%6;
+    }
+    /** One plot without building the whole site. Used on the hot lookup paths. */
+    bool SinglePlot(int32 System, int32 Planet, int32 Site, int32 Index, FBuilding& Out)
+    {
+        const uint32 Seed = SiteSeed(System,Planet,Site);
+        int32 Roles[VoyagerCityPlan::PlotCount];
+        SettlementRoles(System,Planet,Seed,Roles);
+        VoyagerCityPlan::FPlot Plot;
+        if (!VoyagerCityPlan::BuildPlot(Index,Seed,CityForm(),Roles,Plot)) return false;
+        Out = FromPlot(Plot);
+        return true;
+    }
     double StairMinX(const FBuilding& B) { return B.Width * .5 - 600; }
     double StairMaxX(const FBuilding& B) { return B.Width * .5 - 60; }
-    double StairStartY(const FBuilding& B) { return -B.Depth * .5 + 260; }
+    // Leave a full capsule-width cross aisle behind the 182 cm open door leaves.
+    double StairStartY(const FBuilding& B) { return -B.Depth * .5 + 360; }
     double StairEndY(const FBuilding& B) { return StairStartY(B) + StairRun + StairLanding; }
+    /** Districts, roles, footprints and massing all come from the shared plan. Index order
+     * is unchanged — building indices are save data for persisted structural damage. */
     TArray<FBuilding> BuildingPlan(int32 System, int32 Planet, int32 Site)
     {
         TArray<FBuilding> Result;
-        FRandomStream Random{int32(Voyager::Hash(uint32(Voyager::PlanetSeed(System,Planet)) ^ uint32(Site + 1) * 73856093u))};
-        for (int32 Y = 0; Y < 8; ++Y)
-            for (int32 X = 0; X < 8; ++X)
-            {
-                // A ninety-metre central civic square and landing plaza remain open.
-                if ((X == 3 || X == 4) && (Y == 3 || Y == 4)) continue;
-                const double PX = (X - 3.5) * PlotSpacing, PY = (Y - 3.5) * PlotSpacing;
-                const double Center = 1.0 - FMath::Clamp(FMath::Sqrt(PX*PX + PY*PY) / 23000.0,0.0,1.0);
-                double Height = Random.FRandRange(600.f,2450.f) + Center * Center * 6700.0;
-                if ((X == 2 && Y == 3) || (X == 5 && Y == 4)) Height = 7200;
-                Height = FMath::Max(Height,1050.0);
-                Result.Add({PX,PY,Random.FRandRange(2100.f,3200.f),Random.FRandRange(2100.f,3150.f),Height,
-                    Random.RandRange(0,3),X,Y});
-            }
+        Result.Reserve(VoyagerCityPlan::PlotCount);
+        const uint32 Seed = SiteSeed(System,Planet,Site);
+        const VoyagerCityPlan::FCityForm& Form = CityForm();
+        int32 Roles[VoyagerCityPlan::PlotCount];
+        SettlementRoles(System,Planet,Seed,Roles);
+        for (int32 Index = 0; Index < VoyagerCityPlan::PlotCount; ++Index)
+        {
+            VoyagerCityPlan::FPlot Plot;
+            if (VoyagerCityPlan::BuildPlot(Index,Seed,Form,Roles,Plot)) Result.Add(FromPlot(Plot));
+        }
         return Result;
     }
     struct FBuildingBase
@@ -134,7 +233,9 @@ namespace
         FBuildingBase Base;
         Base.Up = Frame.Direction(B.X,B.Y);
         Base.Ground = Frame.Ground(B.X,B.Y);
-        Base.Rotation = Frame.Rotation(B.X,B.Y);
+        // The plot yaw is applied in the building's own tangent frame, so a facade can
+        // step off the street line without leaving its grid cell.
+        Base.Rotation = Frame.Rotation(B.X,B.Y) * FQuat(FVector::UpVector,B.Yaw);
         double Low = 0, High = 0;
         for (int32 Corner = 0; Corner < 4; ++Corner)
         {
@@ -218,10 +319,11 @@ namespace
         }
     }
     void GroundStrip(UInstancedStaticMeshComponent* Mesh, const FCityFrame& Frame,
-        double X, double Y, double Length, double Width, double Height, bool bAlongY)
+        double X, double Y, double Length, double Width, double Height, bool bAlongY,
+        double Thickness = 16)
     {
         const FQuat Rotation = Frame.Rotation(X,Y) * FRotator(0,bAlongY ? 90.f : 0.f,0).Quaternion();
-        Add(Mesh,Frame.Ground(X,Y,Height),FVector(Length,Width,16),Rotation);
+        Add(Mesh,Frame.Ground(X,Y,Height),FVector(Length,Width,Thickness),Rotation);
     }
     void Label(AActor* Owner, FVoyagerSettlementRecord& Record, const FString& Name,
         const FString& Message, FVector Position, FQuat Rotation, float Size, FColor Color)
@@ -320,6 +422,7 @@ FVector AVoyagerSettlement::SiteDirection(int32 System, int32 Planet, int32 Site
 }
 FString AVoyagerSettlement::SiteName(int32 System, int32 Planet, int32 Site)
 {
+    if(Voyager::IsCityPlanet(System,Planet)){static const TCHAR* Districts[]={TEXT("Asterion Capital"),TEXT("Meridian Port"),TEXT("Helix Commons")};return Districts[FMath::Clamp(Site,0,2)];}
     static const TCHAR* Names[] = {TEXT("Verdant Exchange"),TEXT("Sundial Port"),TEXT("Boreal Reach"),TEXT("Cinder Foundry"),TEXT("Amethyst Haven")};
     const FString Base = Names[Voyager::Biome(System,Planet)];
     return Site == 0 ? Base : FString::Printf(TEXT("%s %02d"),*Base,Site + 1);
@@ -342,17 +445,22 @@ bool AVoyagerSettlement::IsWithinSite(int32 System, int32 Planet, FVector UnitDi
 }
 bool AVoyagerSettlement::GetBuildingInfo(int32 System, int32 Planet, int32 Site, int32 Index, FVoyagerBuildingInfo& Out)
 {
+    static_assert(VoyagerCityPlan::PlotCount == 60,"BuildingCount() and the city plan must agree");
     if (Planet < 0 || Planet >= Voyager::PlanetCount || Site < 0 || Site >= SitesPerPlanet || Index < 0 || Index >= BuildingCount()) return false;
     const FCityFrame Frame = CityFrame(System,Planet,Site);
-    const TArray<FBuilding> Plan = BuildingPlan(System,Planet,Site);
-    const FBuilding& B = Plan[Index];
+    FBuilding B;
+    if (!SinglePlot(System,Planet,Site,Index,B)) return false;
     const FBuildingBase Base = Foundation(Frame,B);
-    Out.Index = Index; Out.Role = Index % 6; Out.Name = BuildingName(Index);
+    Out.Index = Index; Out.Role = B.Role; Out.Name = BuildingName(Index,B.Role,B.District);
     Out.Floor = Base.Floor(); Out.Up = Base.Up; Out.Rotation = Base.Rotation;
     Out.Forward = Base.Rotation.GetAxisX(); Out.Right = Base.Rotation.GetAxisY();
     Out.Width = B.Width; Out.Depth = B.Depth;
     Out.FloorCount = Storeys(B); Out.FloorHeight = RoomHeight; Out.Height = Out.FloorCount * RoomHeight;
-    Out.DoorOutside = Frame.Ground(B.X,(B.Row - 4) * PlotSpacing,20);
+    // The approach point sits on the entrance apron in front of the door, never on a
+    // carriageway, and follows the plot yaw instead of the raw grid axis.
+    Out.DoorOutside = Voyager::SurfacePoint(System,Planet,
+        (Base.Floor() - Base.Rotation.GetAxisY() * (B.Depth * .5 + B.Approach)
+            - Voyager::PlanetCenter(System,Planet)).GetSafeNormal(),20);
     Out.DoorThreshold = Out.Floor - Out.Right * (B.Depth * .5 + 225) + Out.Up * 2;
     Out.DoorInside = Out.Floor - Out.Right * (B.Depth * .5 - 180) + Out.Up * 2;
     Out.InteriorPoint = Out.Floor + Out.Up * 2;
@@ -369,7 +477,7 @@ bool AVoyagerSettlement::GetStairRoute(int32 System,int32 Planet,int32 Site,int3
 {
     Out.Reset(); FVoyagerBuildingInfo B;
     if(!GetBuildingInfo(System,Planet,Site,Index,B)||LowerFloor<0||LowerFloor>=B.FloorCount)return false;
-    const double A=B.Width*.5-480,C=B.Width*.5-200,Y=-B.Depth*.5+260,Z=LowerFloor*RoomHeight;
+    const double A=B.Width*.5-480,C=B.Width*.5-200,Y=-B.Depth*.5+360,Z=LowerFloor*RoomHeight;
     auto Point=[&](double X,double LY,double LZ){return B.Floor+B.Forward*X+B.Right*LY+B.Up*(LZ+2);};
     Out.Add(Point(A,Y-120,Z));
     Out.Add(Point(A,Y+StairRun+100,Z+RoomHeight*.5));
@@ -379,8 +487,47 @@ bool AVoyagerSettlement::GetStairRoute(int32 System,int32 Planet,int32 Site,int3
 }
 FVector AVoyagerSettlement::StreetPoint(int32 System, int32 Planet, int32 Site, int32 GridX, int32 GridY, double Clearance)
 {
-    return CityFrame(System,Planet,Site).Ground((FMath::Clamp(GridX,0,8) - 4) * PlotSpacing,
-        (FMath::Clamp(GridY,0,8) - 4) * PlotSpacing,20 + Clearance);
+    return CityFrame(System,Planet,Site).Ground((FMath::Clamp(GridX,0,StreetSpan - 1) - 4) * PlotSpacing,
+        (FMath::Clamp(GridY,0,StreetSpan - 1) - 4) * PlotSpacing,20 + Clearance);
+}
+bool AVoyagerSettlement::StreetNodeAxes(int32 Node, int32& AxisX, int32& AxisY)
+{
+    static_assert(StreetNodes == VoyagerCityPlan::StreetNodeCount,"street graph and city plan must agree");
+    if (Node < 0 || Node >= StreetNodes) return false;
+    AxisX = Node % StreetSpan; AxisY = Node / StreetSpan;
+    return true;
+}
+int32 AVoyagerSettlement::StreetNodeAt(int32 AxisX, int32 AxisY)
+{
+    if (AxisX < 0 || AxisX >= StreetSpan || AxisY < 0 || AxisY >= StreetSpan) return INDEX_NONE;
+    return AxisY * StreetSpan + AxisX;
+}
+bool AVoyagerSettlement::GetStreetNode(int32 System, int32 Planet, int32 Site, int32 Node, FVector& Out, double Clearance)
+{
+    int32 AxisX = 0, AxisY = 0;
+    if (!StreetNodeAxes(Node,AxisX,AxisY)) return false;
+    Out = StreetPoint(System,Planet,Site,AxisX,AxisY,Clearance);
+    return true;
+}
+int32 AVoyagerSettlement::GetStreetLinks(int32 Node, TArray<int32, TInlineAllocator<4>>& Out)
+{
+    Out.Reset();
+    int32 AxisX = 0, AxisY = 0;
+    if (!StreetNodeAxes(Node,AxisX,AxisY)) return 0;
+    if (AxisX > 0) Out.Add(Node - 1);
+    if (AxisX < StreetSpan - 1) Out.Add(Node + 1);
+    if (AxisY > 0) Out.Add(Node - StreetSpan);
+    if (AxisY < StreetSpan - 1) Out.Add(Node + StreetSpan);
+    return Out.Num();
+}
+bool AVoyagerSettlement::BuildingFrontageNodes(int32 Building, int32& NodeA, int32& NodeB)
+{
+    int32 Column = 0, Row = 0;
+    if (!VoyagerCityPlan::PlotCellOf(Building,Column,Row)) return false;
+    // The entrance faces the street on the low side of the cell's row axis.
+    NodeA = StreetNodeAt(Column,Row);
+    NodeB = StreetNodeAt(Column + 1,Row);
+    return NodeA != INDEX_NONE && NodeB != INDEX_NONE;
 }
 int32 AVoyagerSettlement::FindBuildingAt(int32 System, int32 Planet, int32 Site, FVector Position)
 {
@@ -388,18 +535,16 @@ int32 AVoyagerSettlement::FindBuildingAt(int32 System, int32 Planet, int32 Site,
     const FVector Delta = Position - Frame.Origin;
     const int32 Column = FMath::FloorToInt(FVector::DotProduct(Delta,Frame.Forward) / PlotSpacing + 4);
     const int32 Row = FMath::FloorToInt(FVector::DotProduct(Delta,Frame.Right) / PlotSpacing + 4);
-    if (Column < 0 || Column >= 8 || Row < 0 || Row >= 8 || ((Column == 3 || Column == 4) && (Row == 3 || Row == 4))) return INDEX_NONE;
-    const TArray<FBuilding> Plan = BuildingPlan(System,Planet,Site);
-    for (int32 Index = 0; Index < Plan.Num(); ++Index)
-    {
-        const FBuilding& B = Plan[Index];
-        if (B.Column != Column || B.Row != Row) continue;
-        const FBuildingBase Base = Foundation(Frame,B);
-        const FVector Local = Base.Rotation.UnrotateVector(Position - Base.Floor());
-        return FMath::Abs(Local.X) < B.Width * .5 - 20 && FMath::Abs(Local.Y) < B.Depth * .5 - 20 &&
-            Local.Z > -20 && Local.Z < Storeys(B)*RoomHeight ? Index : INDEX_NONE;
-    }
-    return INDEX_NONE;
+    // Every plot is contained in its own cell by construction, so one cell lookup and one
+    // local bounds test still resolve a position. `VoyagerCityPlanTests` enforces that.
+    const int32 Index = VoyagerCityPlan::PlotIndexAt(Column,Row);
+    if (Index == INDEX_NONE) return INDEX_NONE;
+    FBuilding B;
+    if (!SinglePlot(System,Planet,Site,Index,B)) return INDEX_NONE;
+    const FBuildingBase Base = Foundation(Frame,B);
+    const FVector Local = Base.Rotation.UnrotateVector(Position - Base.Floor());
+    return FMath::Abs(Local.X) < B.Width * .5 - 20 && FMath::Abs(Local.Y) < B.Depth * .5 - 20 &&
+        Local.Z > -20 && Local.Z < Storeys(B)*RoomHeight ? Index : INDEX_NONE;
 }
 int32 AVoyagerSettlement::ActiveBuildingCount() const
 {
@@ -576,6 +721,9 @@ void AVoyagerSettlement::BuildCity(int32 Key)
     auto* Base = Instances(this,City,false,Name + TEXT("Foundations"),TEXT("Cube"),Frame.Origin,Colors.Base,false,false,true);
     auto* Roofs = Instances(this,City,false,Name + TEXT("RoofCaps"),TEXT("Cube"),Frame.Origin,Colors.Roof,false,false,true);
     auto* Roads = Instances(this,City,false,Name + TEXT("Roads"),TEXT("Cube"),Frame.Origin,Colors.Road,false,false,true);
+    const FLinearColor WalkTint(FMath::Min(1.f,Colors.Base.R * 1.7f + .07f),
+        FMath::Min(1.f,Colors.Base.G * 1.7f + .07f),FMath::Min(1.f,Colors.Base.B * 1.7f + .07f));
+    auto* Walks = Instances(this,City,false,Name + TEXT("Sidewalks"),TEXT("Cube"),Frame.Origin,WalkTint,false,false,true);
     auto* Plazas = Instances(this,City,false,Name + TEXT("Plazas"),TEXT("Cylinder"),Frame.Origin,Colors.Base,false,false,true);
     auto* Silhouette = Instances(this,City,false,Name + TEXT("SpireTops"),TEXT("Cylinder"),Frame.Origin,Colors.Secondary,false,false);
     auto* Beacons = Instances(this,City,false,Name + TEXT("RoofBeacons"),TEXT("Sphere"),Frame.Origin,Colors.Glow,true);
@@ -610,6 +758,18 @@ void AVoyagerSettlement::BuildCity(int32 Key)
         const int32 FloorCount=Storeys(B);
         const double BuildingHeight=FloorCount*RoomHeight;
         const double SX0=StairMinX(B),SX1=StairMaxX(B),SY0=StairStartY(B),SY1=StairEndY(B);
+        // Facade module and per-building trim. The module follows the district; the trim
+        // keeps two neighbours of the same district from being the same building twice.
+        const VoyagerCityPlan::EFacade Facade=B.Facade;
+        const double BaySpacing=
+            Facade==VoyagerCityPlan::EFacade::Shopfront?340.0:
+            Facade==VoyagerCityPlan::EFacade::RowHouse ?560.0:
+            Facade==VoyagerCityPlan::EFacade::Shed     ?820.0:440.0;
+        const uint32 Trim=Voyager::Hash(uint32(Voyager::PlanetSeed(BuiltSystem,Planet))
+            ^uint32(Site*7717+Index*104729)^0x5bf03635u);
+        const double BeltHeight=54.0+double(Trim%5)*13.0;
+        const double BeltDepth=18.0+double((Trim>>4)%4)*6.0;
+        const bool bParapet=Facade==VoyagerCityPlan::EFacade::RowHouse||Facade==VoyagerCityPlan::EFacade::Civic;
         auto Segment=[&](UInstancedStaticMeshComponent* Mesh,FVector A,FVector C,double Width,double Thickness)
         {
             A=Floor+F.Rotation.RotateVector(A);C=Floor+F.Rotation.RotateVector(C);
@@ -636,7 +796,7 @@ void AVoyagerSettlement::BuildCity(int32 Key)
                 Part(Glass,215,FVector(Span-24,8,186));
                 Part(WindowFrames,120,FVector(Span+10,52,16));
                 Part(WindowFrames,310,FVector(Span+10,52,16));
-                const int32 Bays=FMath::Max(2,FMath::RoundToInt(Span/440));
+                const int32 Bays=FMath::Max(2,FMath::RoundToInt(Span/BaySpacing));
                 for(int32 Post=0;Post<=Bays;++Post)
                 {
                     const double Axis=Center-Span*.5+Span*Post/Bays;
@@ -665,11 +825,61 @@ void AVoyagerSettlement::BuildCity(int32 Key)
             // filling the actual rooms with a second opaque building volume.
             for(int32 Side:{-1,1})
             {
-                Place(B.Style&1?Upper:Hull,0,Side*(B.Depth*.5+24),Z+RoomHeight-64,FVector(B.Width+90,26,72));
-                Place(B.Style&1?Upper:Hull,Side*(B.Width*.5+24),0,Z+RoomHeight-64,FVector(26,B.Depth+90,72));
+                Place(B.Style&1?Upper:Hull,0,Side*(B.Depth*.5+BeltDepth),Z+RoomHeight-10-BeltHeight*.5,FVector(B.Width+90,BeltDepth+8,BeltHeight));
+                Place(B.Style&1?Upper:Hull,Side*(B.Width*.5+BeltDepth),0,Z+RoomHeight-10-BeltHeight*.5,FVector(BeltDepth+8,B.Depth+90,BeltHeight));
             }
-            for(int32 Corner=0;Corner<4;++Corner)
-                Place(Upper,(Corner&1?1:-1)*(B.Width*.5+10),(Corner&2?1:-1)*(B.Depth*.5+10),Z+RoomHeight*.5,FVector(68,68,RoomHeight));
+            switch(Facade)
+            {
+            case VoyagerCityPlan::EFacade::RowHouse:
+                // A narrow street face reads as a terrace with party-wall edges, not
+                // as a small tower with four corner columns.
+                for(int32 Side:{-1,1})
+                    Place(Upper,Side*(B.Width*.5+10),-B.Depth*.5-6,Z+RoomHeight*.5,FVector(58,46,RoomHeight));
+                break;
+            case VoyagerCityPlan::EFacade::Shed:
+                for(int32 Side:{-1,1})
+                    Place(Hull,Side*(B.Width*.5+16),0,Z+RoomHeight*.5,FVector(34,B.Depth*.5,RoomHeight-28));
+                break;
+            default:
+                for(int32 Corner=0;Corner<4;++Corner)
+                    Place(Upper,(Corner&1?1:-1)*(B.Width*.5+10),(Corner&2?1:-1)*(B.Depth*.5+10),Z+RoomHeight*.5,FVector(68,68,RoomHeight));
+                break;
+            }
+            if(Level==0)
+            {
+                // Ground floor. All of it sits outside the wall plane, so the walkable
+                // room, the doorway and the stair core are untouched.
+                switch(Facade)
+                {
+                case VoyagerCityPlan::EFacade::Shopfront:
+                    Place(Roofs,0,-B.Depth*.5-96,DoorHeight+38,FVector(FMath::Min(B.Width-140,1600.0),196,22));
+                    Place(Upper,0,-B.Depth*.5-16,DoorHeight+128,FVector(B.Width-170,28,98));
+                    break;
+                case VoyagerCityPlan::EFacade::RowHouse:
+                    // A raised 46 cm inner stoop was enterable from the outer step
+                    // but exceeded the 45 cm character step limit when exiting.
+                    // Keep the porch flush with the actual interior floor datum.
+                    Place(Base,0,-B.Depth*.5-118,-9.5,FVector(DoorWidth+230,236,20));
+                    Place(Base,0,-B.Depth*.5-64,-5,FVector(DoorWidth+150,128,12));
+                    break;
+                case VoyagerCityPlan::EFacade::Shed:
+                {
+                    // A loading bay well clear of the four-metre doorway.
+                    const double DockX=B.Width*.5-330;
+                    Place(Upper,DockX,-B.Depth*.5-12,178,FVector(520,24,344));
+                    Place(Base,DockX,-B.Depth*.5-148,46,FVector(566,280,92));
+                    break;
+                }
+                default:
+                    for(int32 Post=-2;Post<=2;++Post)
+                    {
+                        if(Post==0)continue;
+                        Place(Upper,Post*(B.Width*.20),-B.Depth*.5-92,RoomHeight*.5,FVector(72,72,RoomHeight-44));
+                    }
+                    Place(Roofs,0,-B.Depth*.5-92,RoomHeight-28,FVector(B.Width+50,196,58));
+                    break;
+                }
+            }
             // Twelve physical-looking treads per flight share a continuous
             // static ramp collider. Ordinary walking is smooth and network
             // bases stay deterministic while physics bodies remain bounded.
@@ -706,7 +916,7 @@ void AVoyagerSettlement::BuildCity(int32 Key)
         const FQuat RampRotation = FRotationMatrix::MakeFromXZ(RampDirection.GetSafeNormal(),F.Up).ToQuat();
         Add(Floors,(Info.DoorThreshold + Info.DoorOutside) * .5 - RampRotation.GetAxisZ() * 10,
             FVector(RampDirection.Size() + 12,DoorWidth + 130,20),RampRotation);
-        if (Index % 10 == 4 && Index % 6 != 2)
+        if (Index % 10 == 4 && B.Role != 2)
         {
             // A rear gallery uses ordinary twenty-centimetre steps and stays out
             // of the door-to-service corridor. Its balcony is part of this room.
@@ -728,6 +938,12 @@ void AVoyagerSettlement::BuildCity(int32 Key)
             Place(Roofs,Side*B.Width*.5,0,BuildingHeight+55,FVector(35,B.Depth+35,110));
             Place(Roofs,0,Side*B.Depth*.5,BuildingHeight+55,FVector(B.Width+35,35,110));
         }
+        if(bParapet)
+            for(int32 Side:{-1,1})
+            {
+                Place(Upper,Side*(B.Width*.5+8),0,BuildingHeight+168,FVector(42,B.Depth+52,116));
+                Place(Upper,0,Side*(B.Depth*.5+8),BuildingHeight+168,FVector(B.Width+52,42,116));
+            }
         if (B.Height > 4000)
         {
             const double AntennaHeight = B.Style == 0 ? 1100 : 650;
@@ -736,16 +952,65 @@ void AVoyagerSettlement::BuildCity(int32 Key)
         }
     }
     // Roads follow sampled radial ground; no giant flat foundation hides the planet.
-    for (int32 Road = 0; Road <= 8; ++Road)
+    // Three classes share one instanced component: a central avenue each way, two
+    // arterials, and local streets between them. Carriageways stop at each crossing,
+    // which is paved once, and the raised sidewalks meet in square corner pads.
     {
-        const double Axis = (Road - 4) * PlotSpacing;
-        for (int32 Segment = 0; Segment < 24; ++Segment)
-            GroundStrip(Roads,Frame,Axis,-17250 + Segment * 1500,1510,RoadWidth,10,true);
-        for (int32 Gap = 0; Gap < 8; ++Gap)
-            GroundStrip(Roads,Frame,-15750 + Gap * PlotSpacing,Axis,PlotSpacing - RoadWidth,RoadWidth,10,false);
+        const VoyagerCityPlan::FCityForm& Form = CityForm();
+        auto Carriageway = [&](int32 Axis){ return VoyagerCityPlan::RoadFormFor(Axis,Form).CarriagewayCm; };
+        auto RightOfWay = [&](int32 Axis){ return VoyagerCityPlan::RoadHalfFootprintCm(Axis,Form); };
+        for (int32 Axis = 0; Axis < VoyagerCityPlan::StreetAxes; ++Axis)
+        {
+            const VoyagerCityPlan::FRoadForm& Road = VoyagerCityPlan::RoadFormFor(Axis,Form);
+            const double V = (Axis - 4) * PlotSpacing;
+            for (int32 Along = 1; Along >= 0; --Along)
+            {
+                const bool bAlongY = Along != 0;
+                for (int32 Cell = 0; Cell < VoyagerCityPlan::GridSize; ++Cell)
+                {
+                    const double LowLane = Carriageway(Cell) * .5, HighLane = Carriageway(Cell + 1) * .5;
+                    const double LaneCentre = (Cell - 3.5) * PlotSpacing + (LowLane - HighLane) * .5;
+                    const double LaneLength = PlotSpacing - LowLane - HighLane;
+                    GroundStrip(Roads,Frame,bAlongY ? V : LaneCentre,bAlongY ? LaneCentre : V,
+                        LaneLength,Road.CarriagewayCm,10,bAlongY);
+
+                    const double LowWalk = RightOfWay(Cell), HighWalk = RightOfWay(Cell + 1);
+                    const double WalkCentre = (Cell - 3.5) * PlotSpacing + (LowWalk - HighWalk) * .5;
+                    const double WalkLength = PlotSpacing - LowWalk - HighWalk;
+                    if (WalkLength <= 0) continue;
+                    for (int32 Side : {-1,1})
+                    {
+                        const double Offset = Side * (Road.CarriagewayCm + Road.SidewalkCm) * .5;
+                        GroundStrip(Walks,Frame,bAlongY ? V + Offset : WalkCentre,
+                            bAlongY ? WalkCentre : V + Offset,WalkLength,Road.SidewalkCm,
+                            10 + Road.CurbHeightCm,bAlongY,16 + Road.CurbHeightCm * 2);
+                    }
+                }
+            }
+        }
+        for (int32 Down = 0; Down < VoyagerCityPlan::StreetAxes; ++Down)
+            for (int32 Across = 0; Across < VoyagerCityPlan::StreetAxes; ++Across)
+            {
+                const VoyagerCityPlan::FRoadForm& Column = VoyagerCityPlan::RoadFormFor(Down,Form);
+                const VoyagerCityPlan::FRoadForm& RowRoad = VoyagerCityPlan::RoadFormFor(Across,Form);
+                const double X = (Down - 4) * PlotSpacing, Y = (Across - 4) * PlotSpacing;
+                Add(Roads,Frame.Ground(X,Y,10),
+                    FVector(Column.CarriagewayCm,RowRoad.CarriagewayCm,16),Frame.Rotation(X,Y));
+                const double Curb = FMath::Max(Column.CurbHeightCm,RowRoad.CurbHeightCm);
+                for (int32 Corner = 0; Corner < 4; ++Corner)
+                {
+                    const double CX = X + (Corner & 1 ? 1 : -1) * (Column.CarriagewayCm + Column.SidewalkCm) * .5;
+                    const double CY = Y + (Corner & 2 ? 1 : -1) * (RowRoad.CarriagewayCm + RowRoad.SidewalkCm) * .5;
+                    Add(Walks,Frame.Ground(CX,CY,10 + Curb),
+                        FVector(Column.SidewalkCm,RowRoad.SidewalkCm,16 + Curb * 2),Frame.Rotation(CX,CY));
+                }
+            }
     }
-    Add(Plazas,Frame.Ground(0,0,1),FVector(7200,7200,22),Frame.Rotation(0,0));
-    Add(Plazas,Frame.Ground(0,0,15),FVector(5300,5300,20),Frame.Rotation(0,0));
+    // The civic square is two cells across; the plaza rings track it rather than a
+    // constant that silently stops matching when the block size changes.
+    const double Square = PlotSpacing * 2.0;
+    Add(Plazas,Frame.Ground(0,0,1),FVector(Square * .80,Square * .80,22),Frame.Rotation(0,0));
+    Add(Plazas,Frame.Ground(0,0,15),FVector(Square * .59,Square * .59,20),Frame.Rotation(0,0));
     // A few bridges form a readable urban silhouette without filling the civic square.
     for (int32 Row : {1,6})
         for (int32 Pair : {1,5})
@@ -809,11 +1074,11 @@ void AVoyagerSettlement::BuildDetails(int32 Key)
         if (GetNetMode() != NM_DedicatedServer)
         {
             const FQuat TextRotation = Voyager::TangentRotation(F.Up,-Y).Quaternion();
-            Label(this,City,Name + FString::Printf(TEXT("Address%d"),BuildingIndex),BuildingName(BuildingIndex),
+            Label(this,City,Name + FString::Printf(TEXT("Address%d"),BuildingIndex),BuildingName(BuildingIndex,B.Role,B.District),
                 Floor - Y * (B.Depth * .5 + 64) + F.Up * 425,TextRotation,48,FColor(234,226,206));
             static const TCHAR* Services[] = {TEXT("COFFEE / A PLACE TO REST"),TEXT("MEDICAL ASSISTANCE"),TEXT("SUPPLIES / LOCAL TRADE"),
                 TEXT("MAINTENANCE / ENGINEERING"),TEXT("WELCOME HOME, EXPLORER"),TEXT("OPERATIONS / COMMUNITY SAFETY")};
-            Label(this,City,Name + FString::Printf(TEXT("RoomSign%d"),BuildingIndex),Services[BuildingIndex % 6],
+            Label(this,City,Name + FString::Printf(TEXT("RoomSign%d"),BuildingIndex),Services[FMath::Clamp(B.Role,0,5)],
                 Floor + Y * (B.Depth * .5 - 32) + F.Up * 390,TextRotation,42,FColor(55,68,65));
         }
         auto IntersectsStairClearance=[&](double LX,double LY,FVector Size)
@@ -899,7 +1164,8 @@ void AVoyagerSettlement::BuildDetails(int32 Key)
             }
         };
         const double SideX = B.Width * .28, RearY = B.Depth * .28;
-        switch (BuildingIndex % 6)
+        // Furnishings follow the building's role, which the district now decides.
+        switch (FMath::Clamp(B.Role,0,5))
         {
         case 0: // Cafe: working counter, individual tables, seating, crockery.
             Place(Wood,-B.Width * .5 + 170,0,53,FVector(190,B.Depth * .65,106));
@@ -1005,7 +1271,7 @@ void AVoyagerSettlement::BuildDetails(int32 Key)
             const double Z=Level*RoomHeight;
             auto UpperPlace=[&](UInstancedStaticMeshComponent* Mesh,double LX,double LY,double LZ,FVector Size)
             {Add(Mesh,Floor+X*LX+Y*LY+F.Up*(Z+LZ),Size,F.Rotation);};
-            const int32 RoomRole=BuildingIndex%6;
+            const int32 RoomRole=B.Role;
             for(int32 Side:{-1,1})
             {
                 const double LX=Side*B.Width*.26,LY=B.Depth*.24;
@@ -1041,31 +1307,85 @@ void AVoyagerSettlement::BuildDetails(int32 Key)
     if (bFurnitureAudit && FurnitureFailures==0)
         UE_LOG(LogTemp,Display,TEXT("VOYAGER FURNITURE AUDIT PASS seed=%d planet=%d site=%d buildings=%d assemblies=%d parts=%d orientation=1 support=1 circulation=1 radial_instances=1"),
             BuiltSystem,Planet,Site,Plan.Num(),FurnitureAssemblies,FurnitureParts);
-    for (int32 XIndex = 0; XIndex <= 8; ++XIndex)
-        for (int32 YIndex = 0; YIndex <= 8; ++YIndex)
+    const VoyagerCityPlan::FCityForm& Form = CityForm();
+    // Street furniture stands on the sidewalk corner pad rather than a fixed offset that
+    // now lands on a carriageway of one class and on a plot of another.
+    for (int32 XIndex = 0; XIndex < VoyagerCityPlan::StreetAxes; ++XIndex)
+        for (int32 YIndex = 0; YIndex < VoyagerCityPlan::StreetAxes; ++YIndex)
         {
-            const double X = (XIndex - 4) * PlotSpacing + 540, Y = (YIndex - 4) * PlotSpacing + 540;
-            const FVector Up = Frame.Direction(X,Y);
+            const VoyagerCityPlan::FRoadForm& Column = VoyagerCityPlan::RoadFormFor(XIndex,Form);
+            const VoyagerCityPlan::FRoadForm& RowRoad = VoyagerCityPlan::RoadFormFor(YIndex,Form);
+            const double X = (XIndex - 4) * PlotSpacing + (Column.CarriagewayCm + Column.SidewalkCm) * .5;
+            const double Y = (YIndex - 4) * PlotSpacing + (RowRoad.CarriagewayCm + RowRoad.SidewalkCm) * .5;
             const FQuat Rotation = Frame.Rotation(X,Y);
-            Add(Pipes,Frame.Ground(X,Y,350),FVector(28,28,700),Rotation);
-            Add(Lamps,Frame.Ground(X,Y,725),FVector(100,100,65),Rotation);
-            City.StreetLightPositions.Add(Frame.Ground(X,Y,725));
+            const double Kerb = FMath::Max(Column.CurbHeightCm,RowRoad.CurbHeightCm);
+            Add(Pipes,Frame.Ground(X,Y,350 + Kerb),FVector(28,28,700),Rotation);
+            Add(Lamps,Frame.Ground(X,Y,725 + Kerb),FVector(100,100,65),Rotation);
+            City.StreetLightPositions.Add(Frame.Ground(X,Y,725 + Kerb));
             if (XIndex == 4 || YIndex == 4)
-                Add(Signs,Frame.Ground(X,Y,470),FVector(12,300,105),Rotation);
+                Add(Signs,Frame.Ground(X,Y,470 + Kerb),FVector(12,300,105),Rotation);
         }
+    // Lane discipline reads the hierarchy back to the player: dashes on the avenue, a
+    // single centre line on the arterials, nothing at all on a local street.
+    for (int32 Axis = 0; Axis < VoyagerCityPlan::StreetAxes; ++Axis)
+    {
+        const VoyagerCityPlan::FRoadForm& Road = VoyagerCityPlan::RoadFormFor(Axis,Form);
+        if (!Road.bCentreLine) continue;
+        const double V = (Axis - 4) * PlotSpacing;
+        for (int32 Cell = 0; Cell < VoyagerCityPlan::GridSize; ++Cell)
+        {
+            const double Centre = (Cell - 3.5) * PlotSpacing;
+            if (Road.bLaneDashes)
+                for (int32 Dash = 0; Dash < 5; ++Dash)
+                {
+                    const double Offset = Centre + (Dash - 2) * PlotSpacing * .16;
+                    GroundStrip(Markings,Frame,V,Offset,PlotSpacing * .10,26,21,true);
+                    GroundStrip(Markings,Frame,Offset,V,PlotSpacing * .10,26,21,false);
+                }
+            else
+            {
+                GroundStrip(Markings,Frame,V,Centre,PlotSpacing * .70,22,21,true);
+                GroundStrip(Markings,Frame,Centre,V,PlotSpacing * .70,22,21,false);
+            }
+        }
+    }
+    // Crosswalks only where the avenue is crossed, set back from the paved intersection.
+    for (int32 Axis = 0; Axis < VoyagerCityPlan::StreetAxes; ++Axis)
+    {
+        const VoyagerCityPlan::FRoadForm& Road = VoyagerCityPlan::RoadFormFor(Axis,Form);
+        if (!Road.bCrosswalks || VoyagerCityPlan::RoadClassFor(Axis) != VoyagerCityPlan::ERoadClass::Primary) continue;
+        const double V = (Axis - 4) * PlotSpacing, BarWidth = Road.CarriagewayCm * .11;
+        for (int32 Crossing = 0; Crossing < VoyagerCityPlan::StreetAxes; ++Crossing)
+        {
+            const VoyagerCityPlan::FRoadForm& Cross = VoyagerCityPlan::RoadFormFor(Crossing,Form);
+            const double C = (Crossing - 4) * PlotSpacing;
+            for (int32 Side : {-1,1})
+            {
+                const double Stop = C + Side * (Cross.CarriagewayCm * .5 + 240);
+                for (int32 Bar = 0; Bar < 5; ++Bar)
+                {
+                    const double Lateral = (Bar - 2) * Road.CarriagewayCm * .18;
+                    // Bars run with the traffic they interrupt, across the avenue's width.
+                    GroundStrip(Markings,Frame,V + Lateral,Stop,300,BarWidth,21,true);
+                    GroundStrip(Markings,Frame,Stop,V + Lateral,300,BarWidth,21,false);
+                }
+            }
+        }
+    }
+    const double Square = PlotSpacing * 2.0;
     for (int32 I = 0; I < 24; ++I)
     {
         const double A = I * UE_TWO_PI / 24.0;
-        const double X = FMath::Cos(A) * 2440, Y = FMath::Sin(A) * 2440;
+        const double X = FMath::Cos(A) * Square * .271, Y = FMath::Sin(A) * Square * .271;
         Add(Signs,Frame.Ground(X,Y,31),FVector(280,30,5),Frame.Rotation(X,Y) * FRotator(0,float(FMath::RadiansToDegrees(A) + 90),0).Quaternion());
     }
     // Large H and approach chevrons identify a usable central landing plaza from flight.
-    Add(Markings,Frame.Ground(-700,0,33),FVector(150,2000,4),Frame.Rotation(-700,0));
-    Add(Markings,Frame.Ground(700,0,33),FVector(150,2000,4),Frame.Rotation(700,0));
-    Add(Markings,Frame.Ground(0,0,34),FVector(1400,150,4),Frame.Rotation(0,0));
+    Add(Markings,Frame.Ground(-Square * .078,0,33),FVector(150,Square * .222,4),Frame.Rotation(-Square * .078,0));
+    Add(Markings,Frame.Ground(Square * .078,0,33),FVector(150,Square * .222,4),Frame.Rotation(Square * .078,0));
+    Add(Markings,Frame.Ground(0,0,34),FVector(Square * .156,150,4),Frame.Rotation(0,0));
     for (int32 I = 0; I < 9; ++I)
     {
-        const double Y = -15750 + I * 1800;
+        const double Y = -Square * 1.75 + I * Square * .2;
         GroundStrip(Markings,Frame,0,Y,420,45,21,true);
     }
     for (int32 I = 0; I < (GetNetMode() == NM_DedicatedServer ? 0 : 8); ++I)

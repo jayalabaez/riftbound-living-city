@@ -96,6 +96,7 @@ public:
     void LandOnPlanet(AController* Pilot,int32 Planet);
     void WarpToPlanet(AController* Pilot,int32 Planet);
     void NextSystem(AController* Pilot);
+    void ReturnHome(AController* Pilot);
     void RecoverShip(AVoyagerShip* Ship);
     void RecoverExplorer(AVoyagerCharacter* Explorer);
     bool SaveExpedition(bool bImmediate=false,AVoyagerCityLife* SaveSource=nullptr);

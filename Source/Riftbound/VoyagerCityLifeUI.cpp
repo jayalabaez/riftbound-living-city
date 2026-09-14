@@ -57,8 +57,8 @@ void AVoyagerController::CloseCityPhone()
     FlushPressedKeys();
 }
 
-void AVoyagerController::CityPhonePreviousPage(){if(bCityPhoneVisible&&!bBackpackVisible)CityPhonePage=(CityPhonePage+4)%5;}
-void AVoyagerController::CityPhoneNextPage(){if(bCityPhoneVisible&&!bBackpackVisible)CityPhonePage=(CityPhonePage+1)%5;}
+void AVoyagerController::CityPhonePreviousPage(){if(bNavigationOpen)MapYaw=FMath::Fmod(MapYaw-10.f,360.f);else if(bCityPhoneVisible&&!bBackpackVisible)CityPhonePage=(CityPhonePage+4)%5;}
+void AVoyagerController::CityPhoneNextPage(){if(bNavigationOpen)MapYaw=FMath::Fmod(MapYaw+10.f,360.f);else if(bCityPhoneVisible&&!bBackpackVisible)CityPhonePage=(CityPhonePage+1)%5;}
 void AVoyagerController::CityPhoneFour(){CityPhoneAction(4);}
 void AVoyagerController::CityPhoneFive(){CityPhoneAction(5);}
 void AVoyagerController::CityPhoneSix(){CityPhoneAction(6);}

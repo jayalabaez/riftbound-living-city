@@ -922,3 +922,121 @@ Debris ignores pawn/dynamic and visibility collision, cannot change saved damage
 and clients present server poses without running their own rubble collision.
 No paid plugin or new engine framework is required. Existing cuboid fragments are
 the fallback presentation; this is not a Voronoi fracture implementation.
+
+## D-035 — City zoning derives from district; role counts stay fixed — 2026-09-14
+
+`GetBuildingInfo` set `Role = Index % 6`, so every block held one of everything and no
+citizen had a reason to cross the city. Roles now come from `VoyagerCityPlan::AssignRoles`:
+Chebyshev rings around the civic square give five districts, each district has a role wish
+list, and districts are served in a fixed priority so the outer ring keeps its homes and
+the core keeps its civic buildings.
+
+The ten-per-role budget is unchanged and enforced by test on every seed. `VoyagerCityLife`
+turns roles into `lc::PlanetaryBuildingKind`, so the role census is the city's housing and
+job supply and feeds I4, I10 and I11. Moving a role is a layout change; changing how many
+exist is an economy change that needs its own conservation and starvation runs. Rebalancing
+the mix toward a realistic residential majority is deliberately left to that later slice.
+
+Role placement reaches the pure core, so the generated city archive differs from the same
+seed under the old rule: citizens are housed and employed in different buildings. This is a
+world-generation change and needs an expedition save schema bump with regeneration of the
+city archive on load of an older schema, not a per-citizen address migration. Building
+indices do not move, so persisted structural damage records stay valid.
+
+## D-036 — The 8x8 cell lattice and 81-node street graph are kept this phase — 2026-09-14
+
+An organic street network was considered and rejected for this slice. Building indices are
+save data for structural damage (`VoyagerDestruction`), and two routers hardcoded the
+lattice: `VoyagerCitizen::BuildNavigation` built `N = Y*9 + X` directly and
+`VoyagerPolice` walked it with `%9`. Regenerating the plot graph would have invalidated
+every saved damage record and broken pursuit routing without failing a test.
+
+Instead `AVoyagerSettlement` now owns the graph — `StreetNodeCount`, `StreetNodeAxes`,
+`StreetNodeAt`, `GetStreetNode`, `GetStreetLinks`, `BuildingFrontageNodes` — and both
+routers consume it. Behaviour is identical while the graph is a grid, proven by a test that
+compares the link set against the original lattice node by node. The cost is that the plan
+is still a lattice underneath; the benefit is that a later street network changes the
+generator and these six functions rather than every consumer.
+
+Plot spacing moved from 45 m to 52 m and the site half width with it, because a 45 m block
+cannot carry a carriageway, two sidewalks, a foundation apron and a door approach at once.
+Grid topology, index order and the 81 nodes are unchanged.
+
+## D-037 — Road hierarchy is instanced ground geometry, not a new subsystem — 2026-09-14
+
+Every axis drew an identical 9 m strip with no curb, sidewalk or marking. Roads now have
+three classes: one primary avenue each way through the civic square, two secondary
+arterials, six local streets. Each class carries its own carriageway width, sidewalk,
+curb height and markings, all through the existing instanced components plus one new
+sidewalk component. Carriageways stop at each crossing, which is paved once; raised
+sidewalks meet in square corner pads, computed so segments abut exactly rather than
+overlapping and z-fighting. Street furniture stands on the corner pad.
+
+Measured cost is about +889 instances per site — roughly +549 core road, +292 markings,
++48 net facade — inside one component each, against the +2,500 budget this phase set.
+There is no intersection, signal or right-of-way logic here; that belongs with traffic.
+Pedestrians still walk the carriageway centreline: sidewalk-accurate walking needs
+edge-based paths rather than node-based ones, and is deferred rather than faked.
+
+## D-038 — Plot placement is bounded so `FindBuildingAt` stays a cell lookup — 2026-09-14
+
+Massing, setback, jitter and yaw all vary by district now, which is what breaks the
+repeated-tower read. All of it is bounded so every footprint — and the 225 cm foundation
+apron the presenter draws around it — stays strictly inside its own grid cell.
+`FindBuildingAt` resolves a world position to a cell before testing local bounds, and
+weapon hits, destruction targets and interaction all go through it, so a containment
+failure would be a gameplay bug rather than a visual one.
+
+The placement window is asymmetric: the entrance side also reserves a door apron, so the
+approach point and every ground-floor facade element sit off the carriageway. Dimensions
+are clamped to the window before placement and repaired deterministically if a configured
+right of way ever leaves no buildable block; a plot that shrinks below a usable stair core
+fails the plan test loudly instead of generating an unreachable interior.
+
+District height bands are biased — the commercial spine leans tall, the housing ring leans
+low — because uniform draws inside each band still produced sites where the skyline
+flattened into an even field. A 6,045-site sweep put the worst storey-count standard
+deviation at 2.60; with uniform draws it was 1.98, below the 2.0 floor the test asserts.
+
+## D-039 — Additive city home world and contextual navigation — 2026-09-14
+
+**Problem.** The player needs a stable city-world home and navigation that remains useful
+from a street to interplanetary flight. Replacing an existing planet would reroll old saves;
+spawning an actor for every building would exceed the frame and memory budgets.
+
+**Choice.** Reserve system 700001 / planet 0 for original Asterion Prime. Existing saves
+keep their destination; new expeditions begin here and an explicit launcher/Home jump can
+visit it. Keep the existing five-planet, radial terrain, city economy and shared jump paths.
+A cube-addressed terrain material presents continuous urban coverage, with bounded close
+and coarse instanced exterior cells. Detailed settlements retain all authoritative services,
+residents, destruction and archives. Physics collision is close-range; distant geometry is
+presentation only. No population state is invented for decorative towers.
+
+The map projects real streets/footprints in the local tangent frame, and actual world-space
+planet centers/radii through a rotatable perspective camera in space. Navigation uses
+60 km outward / 55 km inward hysteresis, not a fictitious zero-gravity boundary. It issues
+existing validated authority travel commands and owns/relinquishes pawn input explicitly.
+
+**Tradeoffs and fallback.** Exterior towers are not individually enterable/destructible;
+coarse district massing is approximate. Limit the presenter to 48 cells, four instanced
+components each, two installs per update and four observed players. Skyline textures and
+terrain provide fallback beyond geometry range. Optional home assets fall back to existing
+materials if missing; cook includes /Game/Urban explicitly. Mid-range hardware and
+four-player streaming stress remain separate qualification tasks.
+
+**Integration repair.** The incoming city-form row-house stoop stood 46 cm above the room,
+while the ordinary character step limit is 45 cm. Walking in via its outer step succeeded
+but walking out failed. Keep the porch at the floor datum instead of increasing movement
+limits. City walkthroughs now resolve roles through generated data and use the connected
+stair-route API, avoiding old role/index and mezzanine-index assumptions.
+The stair core also starts 1 m farther behind the facade, leaving a capsule-width
+cross aisle behind open door leaves. The walkthrough walks up and back down both
+flights using ordinary movement, with precise corner waypoints.
+
+**Archive compatibility.** A role census is insufficient: core delta archives hash each
+building's kind at its index. Restrict the new role assignment to Asterion Prime and retain
+the original assignments on all other planets. This avoids wiping cities or rewriting
+resident addresses. Generated roles drive civic authorization, displayed shop prices,
+phone building names, occupations and upper-floor furnishings. Native tests check 2,700
+legacy plots and confirm the home planet actually uses the new zoning. This narrows the
+initial city-form proposal; geometry and road improvements still apply generally.

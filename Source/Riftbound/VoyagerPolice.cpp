@@ -132,11 +132,29 @@ void AVoyagerPoliceUnit::MoveToward(const FVector& Target,float D)
         const FVector SitePoint=Voyager::SurfacePoint(State->SystemSeed,Planet,AVoyagerSettlement::SiteDirection(State->SystemSeed,Planet,Site));
         if(FVector::DistSquared(SitePoint,Target)<FMath::Square(125000.))
         {
-            auto Nearest=[&](FVector At){int32 Best=0;double Distance=TNumericLimits<double>::Max();for(int32 Y=0;Y<9;++Y)for(int32 X=0;X<9;++X){const double Dist=FVector::DistSquared(AVoyagerSettlement::StreetPoint(State->SystemSeed,Planet,Site,X,Y),At);if(Dist<Distance){Distance=Dist;Best=Y*9+X;}}return Best;};
-            int32 Current=Nearest(GetActorLocation()),End=Nearest(Target);
-            StreetPath.Add(AVoyagerSettlement::StreetPoint(State->SystemSeed,Planet,Site,Current%9,Current/9,bVehicle?110:10));
-            while(Current%9!=End%9){Current+=Current%9<End%9?1:-1;StreetPath.Add(AVoyagerSettlement::StreetPoint(State->SystemSeed,Planet,Site,Current%9,Current/9,bVehicle?110:10));}
-            while(Current/9!=End/9){Current+=Current/9<End/9?9:-9;StreetPath.Add(AVoyagerSettlement::StreetPoint(State->SystemSeed,Planet,Site,Current%9,Current/9,bVehicle?110:10));}
+            // Route over the settlement's street graph rather than modular arithmetic on
+            // an assumed lattice width. Behaviour is unchanged while the graph is a grid.
+            const double Clearance=bVehicle?110.:10.;
+            auto NodePoint=[&](int32 Node,FVector& Out){return AVoyagerSettlement::GetStreetNode(State->SystemSeed,Planet,Site,Node,Out,Clearance);};
+            auto Nearest=[&](FVector At)
+            {
+                int32 Best=0;double Distance=TNumericLimits<double>::Max();
+                for(int32 Node=0;Node<AVoyagerSettlement::StreetNodeCount();++Node)
+                {
+                    FVector Point;
+                    if(!AVoyagerSettlement::GetStreetNode(State->SystemSeed,Planet,Site,Node,Point))continue;
+                    const double Dist=FVector::DistSquared(Point,At);
+                    if(Dist<Distance){Distance=Dist;Best=Node;}
+                }
+                return Best;
+            };
+            int32 CurrentX=0,CurrentY=0,EndX=0,EndY=0;
+            AVoyagerSettlement::StreetNodeAxes(Nearest(GetActorLocation()),CurrentX,CurrentY);
+            AVoyagerSettlement::StreetNodeAxes(Nearest(Target),EndX,EndY);
+            auto Push=[&](){FVector Point;if(NodePoint(AVoyagerSettlement::StreetNodeAt(CurrentX,CurrentY),Point))StreetPath.Add(Point);};
+            Push();
+            while(CurrentX!=EndX){CurrentX+=CurrentX<EndX?1:-1;Push();}
+            while(CurrentY!=EndY){CurrentY+=CurrentY<EndY?1:-1;Push();}
             const int32 Building=AVoyagerSettlement::FindBuildingAt(State->SystemSeed,Planet,Site,Target);FVoyagerBuildingInfo Info;
             if(Building>=0&&AVoyagerSettlement::GetBuildingInfo(State->SystemSeed,Planet,Site,Building,Info))
             {

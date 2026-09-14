@@ -1,5 +1,13 @@
 # Voyager production audit
 
+**2026-09-14 city-world integration:** original Asterion Prime adds bounded spherical
+urban coverage and surface/3D navigation. The starting capital and seed-42 city walkthroughs,
+home economy/archive audit, native layout tests and two-process city replication pass.
+Porch exit and stair access defects were fixed. Established planets retain archived building
+roles; only the new home world uses district reassignment. See
+[VOYAGER_HOME_WORLD](phases/VOYAGER_HOME_WORLD.md) for measured rendering evidence and
+the explicit distinction between detailed settlements and exterior skyline towers.
+
 Audit opened 2026-09-13 against `432724f31e295a0b048243ddc25c129025ed655e`,
 Unreal 5.8.2, branch `codex/public-release`. This is the first deliverable of the owner's
 master production brief. It is a source audit with identified runtime evidence, not a

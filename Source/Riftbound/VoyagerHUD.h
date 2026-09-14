@@ -11,6 +11,14 @@ class RIFTBOUND_API AVoyagerHUD : public AHUD
 public:
     virtual void DrawHUD() override;
 private:
+    void DrawNavigation(class AVoyagerController* Controller);
+    bool bMapSpace=false;
+    int32 MapModeSystem=INDEX_NONE;
+    double NextMapSample=0;
+    int32 MapSystem=INDEX_NONE,MapPlanet=INDEX_NONE,MapSite=INDEX_NONE;
+    struct FMapBuilding{FVector Corners[4];FVector Door;int32 Role=0;};
+    TArray<FMapBuilding> MapBuildings;
+    TArray<FMapBuilding> MapUrbanBuildings;
     void DrawCityPhone(class AVoyagerController* Controller);
     void DrawBackpack(class AVoyagerController* Controller);
     void DrawCityGuide(class AVoyagerController* Controller);

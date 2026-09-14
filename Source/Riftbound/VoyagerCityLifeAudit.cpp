@@ -167,6 +167,19 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
         if(V.SystemPopulation!=54000||V.Population!=3600||V.CityKey<0||V.CityKey>=15||V.HomeName.IsEmpty()||V.WorkName.IsEmpty())
         {Fail(TEXT("CITY_SNAPSHOT_INVALID"));return;}
         Run->InitialSystem=State->SystemSeed;Run->Planet=V.CityKey/3;Run->Site=V.CityKey%3;
+        // District zoning changes plot roles. Resolve actual services instead of
+        // assuming the old repeating role/index pattern (2 market, 3 work, 5 civic).
+        Run->Market=Run->Employer=Run->Civic=INDEX_NONE;
+        for(int32 Index=0;Index<AVoyagerSettlement::BuildingCount();++Index)
+        {
+            FVoyagerBuildingInfo Info;
+            if(!AVoyagerSettlement::GetBuildingInfo(Run->InitialSystem,Run->Planet,Run->Site,Index,Info))continue;
+            if(Info.Role==2&&Run->Market==INDEX_NONE)Run->Market=Index;
+            if(Info.Role==3&&Run->Employer==INDEX_NONE)Run->Employer=Index;
+            if(Info.Role==5&&Run->Civic==INDEX_NONE)Run->Civic=Index;
+        }
+        if(Run->Market==INDEX_NONE||Run->Employer==INDEX_NONE||Run->Civic==INDEX_NONE)
+        {Fail(TEXT("CITY_SERVICE_FIXTURE_MISSING"));return;}
         int64 Total=0;
         if(!City->AuditConservation(Total,Run->IssuedMoney)||Total!=Run->IssuedMoney){Fail(TEXT("INITIAL_MONEY_NOT_CONSERVED"));return;}
         Pass(TEXT("INITIAL_MONEY_CONSERVED"));

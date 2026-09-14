@@ -347,11 +347,22 @@ void AVoyagerController::UpdateRotation(float D)
     Forward=FQuat(Right,-FMath::DegreesToRadians(PitchDelta)).RotateVector(Forward);
     const FRotator View=FRotationMatrix::MakeFromXZ(Forward,Up).Rotator();SetControlRotation(View);Explorer->FaceRotation(View,D);
 }
-void AVoyagerController::EndPlay(const EEndPlayReason::Type R){UVoyagerLocalAI::CancelConversation(this);CloseCityPhone();HideMenu();Super::EndPlay(R);}
+void AVoyagerController::EndPlay(const EEndPlayReason::Type R){UVoyagerLocalAI::CancelConversation(this);CloseNavigation();CloseCityPhone();HideMenu();Super::EndPlay(R);}
 void AVoyagerController::SetupInputComponent()
 {
     Super::SetupInputComponent();InputComponent->BindAction("Menu",IE_Pressed,this,&AVoyagerController::ToggleMenu);InputComponent->BindAction("Save",IE_Pressed,this,&AVoyagerController::SaveInput);InputComponent->BindAction("Upgrade",IE_Pressed,this,&AVoyagerController::UpgradeInput);
     InputComponent->BindKey(EKeys::P,IE_Pressed,this,&AVoyagerController::ToggleCityPhone);
+    InputComponent->BindKey(EKeys::M,IE_Pressed,this,&AVoyagerController::ToggleNavigation);
+    InputComponent->BindKey(EKeys::Up,IE_Pressed,this,&AVoyagerController::MapUp);
+    InputComponent->BindKey(EKeys::Down,IE_Pressed,this,&AVoyagerController::MapDown);
+    InputComponent->BindKey(EKeys::Equals,IE_Pressed,this,&AVoyagerController::MapZoomIn);
+    InputComponent->BindKey(EKeys::Hyphen,IE_Pressed,this,&AVoyagerController::MapZoomOut);
+    InputComponent->BindKey(EKeys::MouseScrollUp,IE_Pressed,this,&AVoyagerController::MapZoomIn);
+    InputComponent->BindKey(EKeys::MouseScrollDown,IE_Pressed,this,&AVoyagerController::MapZoomOut);
+    InputComponent->BindKey(EKeys::LeftBracket,IE_Pressed,this,&AVoyagerController::MapPreviousTarget);
+    InputComponent->BindKey(EKeys::RightBracket,IE_Pressed,this,&AVoyagerController::MapNextTarget);
+    InputComponent->BindKey(EKeys::Enter,IE_Pressed,this,&AVoyagerController::MapTravel);
+    InputComponent->BindKey(EKeys::Home,IE_Pressed,this,&AVoyagerController::MapHome);
     InputComponent->BindKey(EKeys::I,IE_Pressed,this,&AVoyagerController::ToggleBackpack);
     InputComponent->BindKey(EKeys::R,IE_Pressed,this,&AVoyagerController::ServerReload);
     InputComponent->BindKey(EKeys::N,IE_Pressed,this,&AVoyagerController::CycleCityGuide);
@@ -396,7 +407,7 @@ void AVoyagerController::SaveInput(){ServerSave();}
 void AVoyagerController::UpgradeInput(){if(!bCityPhoneVisible)ServerUpgrade();}
 void AVoyagerController::ServerSave_Implementation(){if(auto GM=GetWorld()->GetAuthGameMode<AVoyagerGameMode>())Notify(GM->SaveExpedition(true)?TEXT("Expedition saved. Continue from this planet next time."):TEXT("The expedition could not be saved. Please try again."));}
 void AVoyagerController::ServerUpgrade_Implementation(){if(auto GM=GetWorld()->GetAuthGameMode<AVoyagerGameMode>())GM->UpgradeShip(this);}
-void AVoyagerController::ToggleMenu(){if(bCityPhoneVisible){CloseCityPhone();return;}if(bMenuVisible)HideMenu();else ShowMenu();}
+void AVoyagerController::ToggleMenu(){if(bNavigationOpen){CloseNavigation();return;}if(bCityPhoneVisible){CloseCityPhone();return;}if(bMenuVisible)HideMenu();else ShowMenu();}
 void AVoyagerController::HideMenu()
 {
     if(MenuWidget.IsValid()&&GEngine&&GEngine->GameViewport)GEngine->GameViewport->RemoveViewportWidgetContent(MenuWidget.ToSharedRef());
@@ -432,6 +443,7 @@ void AVoyagerController::Tick(float D)
     if(HasAuthority()&&ReloadRemaining>0)
     {ReloadRemaining=FMath::Max(0.f,ReloadRemaining-D);if(ReloadRemaining==0)if(auto PS=GetPlayerState<AVoyagerPlayerState>())Magazine=FMath::Min(24,PS->ItemCount(EVoyagerItem::EnergyCell));}
     if(bCityPhoneVisible&&(GetPawn()!=CityPhonePawn.Get()||!GetPawn()))CloseCityPhone();
+    if(bNavigationOpen&&(GetPawn()!=NavigationPawn.Get()||!GetPawn()))CloseNavigation();
     ConversationTime=FMath::Max(0.f,ConversationTime-D);
     if(ConversationTime>0&&(!ConversationTarget.IsValid()||!ConversationTarget->IsAlive()||!Cast<AVoyagerCharacter>(GetPawn())||
         FVector::DistSquared(GetPawn()->GetActorLocation(),ConversationTarget->GetActorLocation())>500.0*500.0))CloseConversation();

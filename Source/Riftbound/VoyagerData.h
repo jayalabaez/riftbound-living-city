@@ -3,17 +3,23 @@
 
 namespace Voyager
 {
+    // Reserved destination: additive to existing expeditions, never rerolls their worlds.
+    constexpr int32 HomeSystem=700001;
+    constexpr int32 HomePlanet=0;
+    inline bool IsCityPlanet(int32 System,int32 Planet){return System==HomeSystem&&Planet==HomePlanet;}
     inline uint32 Hash(uint32 Value){Value^=Value>>16;Value*=0x7feb352d;Value^=Value>>15;Value*=0x846ca68b;return Value^(Value>>16);}
     inline int32 PlanetSeed(int32 System,int32 Planet){return int32(Hash(uint32(System)*7919u+uint32(Planet)*104729u+4829u)&0x7fffffff);}
     // Each system contains all five climate families while the seed rotates their order.
     inline int32 Biome(int32 System,int32 Planet){return (PlanetSeed(System,0)%5+Planet)%5;}
     inline FString SystemName(int32 System)
     {
+        if(System==HomeSystem)return TEXT("ASTERION / HOME SYSTEM");
         static const TCHAR* Names[]={TEXT("LYRA"),TEXT("VESPER"),TEXT("ORION"),TEXT("KESTREL"),TEXT("NACRE"),TEXT("SOLACE"),TEXT("EMBER"),TEXT("AEGIS")};
         return FString::Printf(TEXT("%s-%05d"),Names[Hash(System)%8],System);
     }
     inline FString PlanetName(int32 System,int32 Planet)
     {
+        if(IsCityPlanet(System,Planet))return TEXT("Asterion Prime");
         static const TCHAR* Names[]={TEXT("Aurelia"),TEXT("Nivalis"),TEXT("Cinder"),TEXT("Viridia"),TEXT("Amethyst"),TEXT("Ilyra"),TEXT("Oceara"),TEXT("Solene"),TEXT("Veyra"),TEXT("Talos"),TEXT("Eos"),TEXT("Nyx")};
         return FString::Printf(TEXT("%s %c"),Names[uint32(PlanetSeed(System,Planet))%12],TCHAR('b'+Planet));
     }
@@ -40,6 +46,7 @@ namespace Voyager
     {return (Position-PlanetCenter(System,Index)).GetSafeNormal(UE_SMALL_NUMBER,FVector::UpVector);}
     inline double TerrainHeight(int32 System,int32 Index,FVector Direction)
     {
+        if(IsCityPlanet(System,Index))return 0.0; // continuous engineered spherical datum
         Direction=Direction.GetSafeNormal(UE_SMALL_NUMBER,FVector::UpVector);
         const uint32 Seed=uint32(PlanetSeed(System,Index));
         const FVector Offset(double(Seed%997)*.117,double(Hash(Seed)%991)*.131,double(Hash(Seed+37)%983)*.109);

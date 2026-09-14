@@ -92,6 +92,14 @@ public:
     bool bMenuVisible=false;
     bool bCityPhoneVisible=false;
     bool bBackpackVisible=false;
+    bool bNavigationOpen=false;
+    float MapYaw=35.f,MapPitch=35.f,MapZoom=1.f;
+    int32 MapTarget=0;
+    void ToggleNavigation();
+    void CloseNavigation();
+    void MapUp();void MapDown();void MapZoomIn();void MapZoomOut();
+    void MapNextTarget();void MapPreviousTarget();void MapTravel();void MapHome();
+    UFUNCTION(Server,Reliable) void ServerMapTravel(int32 Planet,bool Home);
     int32 CityPhonePage=0;
     int32 CityGuideTarget=1;
     UPROPERTY() FVoyagerCityLifeView CityLifeView;
@@ -131,6 +139,7 @@ private:
     void CityPhoneEight();
     void CloseCityPhone();
     TWeakObjectPtr<APawn> CityPhonePawn;
+    TWeakObjectPtr<APawn> NavigationPawn;
     float LastSurvivalAction=-10.f;
     float TestTime=0;
     float StageStarted=0;
@@ -154,4 +163,5 @@ private:
     TMap<TWeakObjectPtr<AActor>,FVector> LifeAuditPositions;
     TWeakObjectPtr<AVoyagerCitizen> CityAuditCitizen;
     int32 CityAuditStep=0;
+    bool bCityAuditSawIndoor=false;
 };

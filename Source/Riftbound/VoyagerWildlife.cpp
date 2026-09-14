@@ -506,6 +506,7 @@ void AVoyagerWildlifeManager::Tick(float DeltaSeconds)
     {
         const auto Controller=It->Get();APawn* Pawn=Controller?Controller->GetPawn():nullptr;if(!Pawn)continue;
         const int32 Planet=Voyager::NearestPlanet(ActiveSystem,Pawn->GetActorLocation());
+        if(Voyager::IsCityPlanet(ActiveSystem,Planet))continue;
         const double Altitude=Voyager::SurfaceAltitude(ActiveSystem,Planet,Pawn->GetActorLocation());
         if(Altitude<25000.0&&Altitude>-1000.0){Explorers.Add(Pawn);Planets.Add(Planet);}
     }

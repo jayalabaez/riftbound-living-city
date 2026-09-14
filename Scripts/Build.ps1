@@ -36,3 +36,8 @@ foreach ($assetPass in @('ships','characters','building_materials','cosmos','sec
     if ($assetReport.status -ne 'success') { throw "Asset report failed: $assetPass" }
 }
 Write-Host 'Riftbound is ready. Double-click Play Riftbound.cmd.'
+$urbanScript=Join-Path $PSScriptRoot 'bootstrap_voyager_urban.py'
+& (Join-Path $engineRoot 'Engine\Binaries\Win64\UnrealEditor-Cmd.exe') $project -unattended '-NullRHI' "-ExecutePythonScript=$urbanScript" -NoSplash
+if($LASTEXITCODE -ne 0){throw 'Urban material generation failed.'}
+$urbanReport=Get-Content -LiteralPath (Join-Path $projectRoot 'Saved/VoyagerUrbanMaterialsReport.json') -Raw | ConvertFrom-Json
+if($urbanReport.status -ne 'success'){throw 'Urban material report failed.'}

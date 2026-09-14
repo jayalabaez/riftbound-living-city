@@ -19,14 +19,15 @@ namespace
     enum ECitizenActivity : uint8 { Commute,Work,Eat,Rest,Patrol,Social,Investigate,Shelter,Talk,Shop,Medical };
     // Snapshot values at the Unreal boundary; utility scoring remains in the core.
     enum ECityLifeActivity : int32 { LifeHome,LifeWorking,LifeShopping,LifeResting,LifeSocializing,LifeSeekingCare,LifeDead };
-    constexpr int32 StreetNodes=81;
+    constexpr int32 StreetNodes=AVoyagerSettlement::StreetNodes;
     constexpr int32 NodesPerBuilding=4; // Street, ramp lip, inside doorway, room center.
     int32 BuildingNode(int32 Building,int32 Offset=3) { return StreetNodes+Building*NodesPerBuilding+Offset; }
     bool IsStreetNode(int32 Node) { return Node<StreetNodes||(Node-StreetNodes)%NodesPerBuilding==0; }
-    int32 RoleForWorkplace(int32 Workplace,int32 Ordinal)
+    int32 RoleForWorkplace(int32 System,int32 Planet,int32 Site,int32 Workplace,int32 Ordinal)
     {
-        if(Workplace<0)return 0;
-        switch(Workplace%6)
+        FVoyagerBuildingInfo Info;
+        if(!AVoyagerSettlement::GetBuildingInfo(System,Planet,Site,Workplace,Info))return 0;
+        switch(Info.Role)
         {
             case 1:return 3; // Clinic.
             case 2:return Ordinal%2==0?2:5; // Market counter or deliveries.
@@ -77,7 +78,7 @@ void AVoyagerCitizen::InitializeCitizen(int32 System,int32 Planet,int32 Site,int
     FVoyagerCitizenLifeView Life;
     if(CityLife.IsValid()&&CityLife->GetCitizen(System,Planet,Site,Ordinal,Life)&&Life.bReady)
     {
-        Identity.Home=Life.Home;Identity.Workplace=Life.Workplace;Identity.Role=RoleForWorkplace(Life.Workplace,Ordinal);Health=Life.bAlive?float(Life.Health):0.f;
+        Identity.Home=Life.Home;Identity.Workplace=Life.Workplace;Identity.Role=RoleForWorkplace(System,Planet,Site,Life.Workplace,Ordinal);Health=Life.bAlive?float(Life.Health):0.f;
         bCityLifeBound=true;CityLife->SetEmbodied(System,Planet,Site,Ordinal,true);
     }
     Identity.bInitialized=true;BuildNavigation();CurrentNode=FMath::Clamp(StartNode,0,Navigation.Num()-1);
@@ -143,7 +144,8 @@ FString AVoyagerCitizen::DisplayName() const
 FString AVoyagerCitizen::RoleName() const
 {
     static const TCHAR* Roles[]={TEXT("Resident"),TEXT("Engineer"),TEXT("Trader"),TEXT("Medic"),TEXT("City guard"),TEXT("Courier")};
-    if(Identity.Role==0&&Identity.Workplace>=0&&Identity.Workplace%6==0)return TEXT("Cafe worker");
+    FVoyagerBuildingInfo Workplace;
+    if(Identity.Role==0&&AVoyagerSettlement::GetBuildingInfo(Identity.System,Identity.Planet,Identity.Site,Identity.Workplace,Workplace)&&Workplace.Role==0)return TEXT("Cafe worker");
     return Roles[FMath::Clamp(Identity.Role,0,5)];
 }
 
@@ -169,25 +171,26 @@ void AVoyagerCitizen::BuildNavigation()
 {
     Navigation.SetNum(StreetNodes+AVoyagerSettlement::BuildingCount()*NodesPerBuilding);
     auto Connect=[this](int32 A,int32 B){Navigation[A].Links.AddUnique(B);Navigation[B].Links.AddUnique(A);};
-    for(int32 Y=0;Y<9;++Y)for(int32 X=0;X<9;++X)
+    // The street topology comes from the settlement, not from arithmetic on an assumed
+    // nine-wide lattice. Each undirected edge is added once, from the higher node.
+    for(int32 Node=0;Node<StreetNodes;++Node)
     {
-        const int32 N=Y*9+X;Navigation[N].Position=AVoyagerSettlement::StreetPoint(Identity.System,Identity.Planet,Identity.Site,X,Y,0.0);
-        if(X>0)Connect(N,N-1);if(Y>0)Connect(N,N-9);
+        AVoyagerSettlement::GetStreetNode(Identity.System,Identity.Planet,Identity.Site,Node,Navigation[Node].Position,0.0);
+        TArray<int32,TInlineAllocator<4>> Links;
+        AVoyagerSettlement::GetStreetLinks(Node,Links);
+        for(int32 Link:Links)if(Link<Node)Connect(Node,Link);
     }
-    int32 Building=0;
-    for(int32 Y=0;Y<8;++Y)for(int32 X=0;X<8;++X)
+    for(int32 Building=0;Building<AVoyagerSettlement::BuildingCount();++Building)
     {
-        if((X==3||X==4)&&(Y==3||Y==4))continue;
         FVoyagerBuildingInfo Info;
-        if(AVoyagerSettlement::GetBuildingInfo(Identity.System,Identity.Planet,Identity.Site,Building,Info))
-        {
-            const int32 N=BuildingNode(Building,0);
-            Navigation[N].Position=Info.DoorOutside;Navigation[N+1].Position=Info.DoorThreshold;
-            Navigation[N+2].Position=Info.DoorInside;
-            Navigation[N+3].Position=Info.InteriorPoint+Info.Forward*double((Identity.Ordinal%5-2)*55)+Info.Right*double(((Identity.Ordinal/5)%5-2)*55);
-            Connect(N,Y*9+X);Connect(N,Y*9+X+1);Connect(N,N+1);Connect(N+1,N+2);Connect(N+2,N+3);
-        }
-        ++Building;
+        int32 FrontageA=INDEX_NONE,FrontageB=INDEX_NONE;
+        if(!AVoyagerSettlement::GetBuildingInfo(Identity.System,Identity.Planet,Identity.Site,Building,Info))continue;
+        if(!AVoyagerSettlement::BuildingFrontageNodes(Building,FrontageA,FrontageB))continue;
+        const int32 N=BuildingNode(Building,0);
+        Navigation[N].Position=Info.DoorOutside;Navigation[N+1].Position=Info.DoorThreshold;
+        Navigation[N+2].Position=Info.DoorInside;
+        Navigation[N+3].Position=Info.InteriorPoint+Info.Forward*double((Identity.Ordinal%5-2)*55)+Info.Right*double(((Identity.Ordinal/5)%5-2)*55);
+        Connect(N,FrontageA);Connect(N,FrontageB);Connect(N,N+1);Connect(N+1,N+2);Connect(N+2,N+3);
     }
 }
 
@@ -285,7 +288,7 @@ void AVoyagerCitizen::RefreshCityLife()
     if(!CityLife->GetCitizen(Identity.System,Identity.Planet,Identity.Site,Identity.Ordinal,Life)||!Life.bReady)return;
     bool Changed=Identity.Home!=Life.Home||Identity.Workplace!=Life.Workplace;
     Identity.Home=Life.Home;Identity.Workplace=Life.Workplace;
-    const int32 Occupation=RoleForWorkplace(Life.Workplace,Identity.Ordinal);
+    const int32 Occupation=RoleForWorkplace(Identity.System,Identity.Planet,Identity.Site,Life.Workplace,Identity.Ordinal);
     if(Identity.Role!=Occupation){Identity.Role=Occupation;Changed=true;if(HasActorBegunPlay())BuildVisuals();}
     int32 NextHealth=Life.bAlive?FMath::Clamp(Life.Health,0,100):0;
     // The worker snapshot may precede the damage command by one publish. Never
@@ -643,8 +646,10 @@ bool AVoyagerCitizenManager::SpawnCitizen(int32 Planet,int32 Site)
         }
     }
     FRandomStream Seed(int32(Voyager::Hash(uint32(Voyager::PlanetSeed(ActiveSystem,Planet))^uint32(Site*7717+Ordinal*104729+5371))&0x7fffffff));
-    int32 StartNode=Seed.RandRange(1,7)+Seed.RandRange(1,7)*9;
-    FVector Position=AVoyagerSettlement::StreetPoint(ActiveSystem,Planet,Site,StartNode%9,StartNode/9,0.f);
+    int32 StartNode=AVoyagerSettlement::StreetNodeAt(Seed.RandRange(1,AVoyagerSettlement::StreetSpan-2),
+        Seed.RandRange(1,AVoyagerSettlement::StreetSpan-2));
+    FVector Position;
+    if(!AVoyagerSettlement::GetStreetNode(ActiveSystem,Planet,Site,StartNode,Position,0.f))return false;
     // Start the first regulars at actual storefronts instead of hiding everyone
     // deep inside a residence as the city first streams in.
     if(Ordinal<6)

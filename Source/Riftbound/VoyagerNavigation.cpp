@@ -1,0 +1,159 @@
+#include "VoyagerHUD.h"
+#include "VoyagerCharacter.h"
+#include "VoyagerShip.h"
+#include "VoyagerGameMode.h"
+#include "VoyagerSettlement.h"
+#include "VoyagerUrbanLayout.h"
+#include "VoyagerEcumenopolis.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Engine/Canvas.h"
+#include "Engine/Engine.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "CanvasItem.h"
+#include "Components/InputComponent.h"
+
+void AVoyagerController::ToggleNavigation()
+{
+    if(bNavigationOpen){CloseNavigation();return;}
+    if(!IsLocalController()||bMenuVisible||!GetPawn())return;
+    CloseConversation();NavigationPawn=GetPawn();
+    if(UInputComponent* Input=GetPawn()->InputComponent)
+    {
+        for(int32 I=0;I<Input->GetNumActionBindings();++I){const auto& B=Input->GetActionBinding(I);if(B.KeyEvent==IE_Released)B.ActionDelegate.Execute(EKeys::Invalid);}
+        for(auto& Axis:Input->AxisBindings)Axis.AxisDelegate.Execute(0.f);
+    }
+    FlushPressedKeys();bNavigationOpen=true;bMenuVisible=true;GetPawn()->DisableInput(this);SetIgnoreMoveInput(true);SetIgnoreLookInput(true);
+    if(auto* Ship=Cast<AVoyagerShip>(GetPawn()))MapTarget=Ship->TargetPlanet;
+}
+void AVoyagerController::CloseNavigation()
+{
+    if(!bNavigationOpen)return;
+    if(NavigationPawn.IsValid()&&NavigationPawn.Get()==GetPawn())NavigationPawn->EnableInput(this);
+    NavigationPawn.Reset();bNavigationOpen=false;bMenuVisible=false;SetIgnoreMoveInput(false);SetIgnoreLookInput(false);FlushPressedKeys();
+}
+void AVoyagerController::MapUp(){if(bNavigationOpen)MapPitch=FMath::Clamp(MapPitch+8.f,-65.f,75.f);}
+void AVoyagerController::MapDown(){if(bNavigationOpen)MapPitch=FMath::Clamp(MapPitch-8.f,-65.f,75.f);}
+void AVoyagerController::MapZoomIn(){if(bNavigationOpen)MapZoom=FMath::Clamp(MapZoom*1.2f,.4f,2.f);}
+void AVoyagerController::MapZoomOut(){if(bNavigationOpen)MapZoom=FMath::Clamp(MapZoom/1.2f,.4f,2.f);}
+void AVoyagerController::MapNextTarget(){if(bNavigationOpen)MapTarget=(MapTarget+1)%Voyager::PlanetCount;}
+void AVoyagerController::MapPreviousTarget(){if(bNavigationOpen)MapTarget=(MapTarget+Voyager::PlanetCount-1)%Voyager::PlanetCount;}
+void AVoyagerController::MapTravel(){if(bNavigationOpen){const int32 Target=MapTarget;CloseNavigation();ServerMapTravel(Target,false);}}
+void AVoyagerController::MapHome(){if(bNavigationOpen)CloseNavigation();if(!bMenuVisible)ServerMapTravel(Voyager::HomePlanet,true);}
+void AVoyagerController::ServerMapTravel_Implementation(int32 Planet,bool Home)
+{
+    auto* GM=GetWorld()->GetAuthGameMode<AVoyagerGameMode>();if(!GM||Planet<0||Planet>=Voyager::PlanetCount)return;
+    if(Home)GM->ReturnHome(this);else GM->WarpToPlanet(this,Planet);
+}
+
+void AVoyagerHUD::DrawNavigation(AVoyagerController* PC)
+{
+    const auto* State=GetWorld()->GetGameState<AVoyagerState>();APawn* Pawn=PC->GetPawn();if(!Canvas||!State||!Pawn||State->bTransitioning||PC->bCityPhoneVisible)return;
+    const bool Full=PC->bNavigationOpen;if(PC->bMenuVisible&&!Full)return;
+    const float Scale=FMath::Min(Canvas->SizeX/1600.f,Canvas->SizeY/900.f);
+    const FVector Position=Pawn->GetActorLocation();const int32 Planet=Voyager::NearestPlanet(State->SystemSeed,Position);
+    const double Altitude=Voyager::SurfaceAltitude(State->SystemSeed,Planet,Position);
+    if(MapModeSystem!=State->SystemSeed){bMapSpace=Altitude>=Voyager::AtmosphereHeight;MapModeSystem=State->SystemSeed;}
+    bMapSpace=VoyagerUrban::SpaceMap(bMapSpace,Altitude);
+    const float X=Full?70*Scale:30*Scale,Y=Full?65*Scale:400*Scale;
+    const float W=Full?Canvas->SizeX-140*Scale:260*Scale,H=Full?Canvas->SizeY-130*Scale:215*Scale;
+    const FVector2D C(X+W*.5f,Y+H*.5f+8*Scale);
+    const FLinearColor Ink(.014f,.022f,.036f,Full?1.f:.97f),Muted(.44f,.59f,.64f),White(.90f,.94f,.94f),Cyan(.3f,.86f,1),Gold(1,.72f,.32f);
+    DrawRect(Ink,X,Y,W,H);
+    auto Label=[&](FString T,float A,float B,float Size,FLinearColor Color){DrawText(T,Color,A,B,GEngine->GetSmallFont(),Size*Scale);};
+    auto Inside=[&](FVector2D P){return P.X>X+10*Scale&&P.X<X+W-10*Scale&&P.Y>Y+34*Scale&&P.Y<Y+H-30*Scale;};
+    // Liang-Barsky clipping keeps every street and footprint inside its map panel.
+    auto Line=[&](FVector2D A,FVector2D B,FLinearColor Color,float Width=1.f)
+    {
+        const FVector2D D=B-A;double T0=0,T1=1;
+        const double P[]={-D.X,D.X,-D.Y,D.Y},Q[]={A.X-(X+10*Scale),X+W-10*Scale-A.X,A.Y-(Y+34*Scale),Y+H-30*Scale-A.Y};
+        for(int I=0;I<4;++I){if(FMath::Abs(P[I])<1e-9){if(Q[I]<0)return;}else{double R=Q[I]/P[I];if(P[I]<0)T0=FMath::Max(T0,R);else T1=FMath::Min(T1,R);if(T0>T1)return;}}
+        A+=D*T0;B=A+D*(T1-T0);DrawLine(A.X,A.Y,B.X,B.Y,Color,Width*Scale);
+    };
+    auto Disc=[&](FVector2D P,float R,FLinearColor Color)
+    {
+        if(!Inside(P)||R<=0)return;
+        for(int32 I=0;I<24;++I){const double A=I*UE_TWO_PI/24,B=(I+1)*UE_TWO_PI/24;
+            FCanvasTriangleItem Tri(P,P+FVector2D(FMath::Cos(A),FMath::Sin(A))*R,P+FVector2D(FMath::Cos(B),FMath::Sin(B))*R,GWhiteTexture);Tri.SetColor(Color);Canvas->DrawItem(Tri);}
+    };
+    Label(bMapSpace?TEXT("SYSTEM NAVIGATION / 3D"):TEXT("SURFACE NAVIGATION"),X+14*Scale,Y+10*Scale,Full?1.5f:1.f,Cyan);
+    if(!bMapSpace)
+    {
+        int32 Site=0;double Best=DBL_MAX;
+        for(int32 I=0;I<AVoyagerSettlement::SitesPerPlanet;++I){double D=FVector::DistSquared(Position,Voyager::SurfacePoint(State->SystemSeed,Planet,AVoyagerSettlement::SiteDirection(State->SystemSeed,Planet,I)));if(D<Best){Best=D;Site=I;}}
+        const FVector Up=Voyager::SurfaceNormal(State->SystemSeed,Planet,Position);const FRotator Frame=Voyager::TangentRotation(Up);
+        const FVector North=Frame.Vector(),East=FRotationMatrix(Frame).GetScaledAxis(EAxis::Y);
+        const double Range=((Full?45000.:35000.)+FMath::Clamp(Altitude*.15,0.,1500000.))/PC->MapZoom;
+        const double Pixels=FMath::Min(W,H-70*Scale)*.5f/Range;
+        auto Point=[&](FVector P){return C+VoyagerUrban::LocalMap(P,Position,East,North,Pixels);};
+        if(MapSystem!=State->SystemSeed||MapPlanet!=Planet||MapSite!=Site||GetWorld()->TimeSeconds>=NextMapSample)
+        {
+            MapSystem=State->SystemSeed;MapPlanet=Planet;MapSite=Site;NextMapSample=GetWorld()->TimeSeconds+1;MapBuildings.Reset();MapUrbanBuildings.Reset();
+            if(Best<FMath::Square(300000.))for(int32 I=0;I<AVoyagerSettlement::BuildingCount();++I)
+            {FVoyagerBuildingInfo B;if(!AVoyagerSettlement::GetBuildingInfo(MapSystem,Planet,Site,I,B))continue;FMapBuilding M;M.Role=B.Role;M.Door=B.DoorOutside;
+                M.Corners[0]=B.Floor-B.Forward*B.Width*.5f-B.Right*B.Depth*.5f;M.Corners[1]=B.Floor+B.Forward*B.Width*.5f-B.Right*B.Depth*.5f;
+                M.Corners[2]=B.Floor+B.Forward*B.Width*.5f+B.Right*B.Depth*.5f;M.Corners[3]=B.Floor-B.Forward*B.Width*.5f+B.Right*B.Depth*.5f;MapBuildings.Add(M);}
+            if(Voyager::IsCityPlanet(MapSystem,Planet))for(TActorIterator<AVoyagerEcumenopolis> It(GetWorld());It;++It)
+            {
+                TArray<UInstancedStaticMeshComponent*> Meshes;It->GetComponents(Meshes);
+                for(auto* Mesh:Meshes)if(Mesh->GetCollisionEnabled()!=ECollisionEnabled::NoCollision)for(int32 I=0;I<Mesh->GetInstanceCount();++I)
+                {
+                    FTransform T;Mesh->GetInstanceTransform(I,T,true);const FVector Center=T.GetLocation();
+                    if(FVector::DistSquared(Center,Position)>FMath::Square(Range*1.7+60000))continue;
+                    FMapBuilding B;B.Door=Center;B.Role=-1;const FVector A=T.GetRotation().GetAxisX()*T.GetScale3D().X*50,BV=T.GetRotation().GetAxisY()*T.GetScale3D().Y*50;
+                    B.Corners[0]=Center-A-BV;B.Corners[1]=Center+A-BV;B.Corners[2]=Center+A+BV;B.Corners[3]=Center-A+BV;MapUrbanBuildings.Add(B);
+                }
+                MapUrbanBuildings.Sort([&](const FMapBuilding& A,const FMapBuilding& B){return FVector::DistSquared(A.Door,Position)<FVector::DistSquared(B.Door,Position);});
+                if(MapUrbanBuildings.Num()>512)MapUrbanBuildings.SetNum(512);
+            }
+        }
+        if(Voyager::IsCityPlanet(State->SystemSeed,Planet))
+        {
+            int32 Face;double U,V;VoyagerUrban::Address(Up,Face,U,V);constexpr int32 Count=1<<(VoyagerUrban::FineLevel+3);
+            const int32 GX=FMath::FloorToInt((U+1)*.5f*Count),GY=FMath::FloorToInt((V+1)*.5f*Count);
+            auto Grid=[&](int32 A,int32 B){return Point(Voyager::SurfacePoint(State->SystemSeed,Planet,VoyagerUrban::Direction(Face,-1+A*2./Count,-1+B*2./Count)));};
+            for(int32 I=-18;I<=18;++I){Line(Grid(GX+I,GY-18),Grid(GX+I,GY+18),FLinearColor(.08f,.12f,.16f));Line(Grid(GX-18,GY+I),Grid(GX+18,GY+I),FLinearColor(.08f,.12f,.16f));}
+        }
+        if(Best<FMath::Square(300000.))
+        {
+            for(int32 I=0;I<AVoyagerSettlement::StreetSpan;++I)
+            {Line(Point(AVoyagerSettlement::StreetPoint(State->SystemSeed,Planet,Site,I,0)),Point(AVoyagerSettlement::StreetPoint(State->SystemSeed,Planet,Site,I,8)),FLinearColor(.30f,.34f,.36f),Full?5:2);
+                Line(Point(AVoyagerSettlement::StreetPoint(State->SystemSeed,Planet,Site,0,I)),Point(AVoyagerSettlement::StreetPoint(State->SystemSeed,Planet,Site,8,I)),FLinearColor(.30f,.34f,.36f),Full?5:2);}
+            static const FLinearColor Colors[]={FLinearColor(.30f,.60f,.61f),FLinearColor(.83f,.65f,.36f),FLinearColor(.58f,.50f,.70f),FLinearColor(.80f,.42f,.37f),FLinearColor(.38f,.67f,.48f),FLinearColor(.40f,.54f,.76f)};
+            for(const auto& B:MapBuildings){for(int I=0;I<4;++I)Line(Point(B.Corners[I]),Point(B.Corners[(I+1)%4]),Colors[FMath::Clamp(B.Role,0,5)],Full?3:1);if(Full)Disc(Point(B.Door),2*Scale,Gold);}
+        }
+        for(const auto& B:MapUrbanBuildings)for(int I=0;I<4;++I)Line(Point(B.Corners[I]),Point(B.Corners[(I+1)%4]),FLinearColor(.25f,.34f,.40f),Full?2:1);
+        for(int32 I=0;I<3;++I)
+        {const FVector2D P=Point(Voyager::SurfacePoint(State->SystemSeed,Planet,AVoyagerSettlement::SiteDirection(State->SystemSeed,Planet,I)));if(Inside(P)){Disc(P,5*Scale,Gold);if(Full)Label(I==0&&Voyager::IsCityPlanet(State->SystemSeed,Planet)?TEXT("HOME / CAPITAL PLAZA"):AVoyagerSettlement::SiteName(State->SystemSeed,Planet,I),P.X+9*Scale,P.Y-25*Scale,1.1f,Gold);}}
+        for(TActorIterator<AVoyagerShip> It(GetWorld());It;++It)if(It->GetOwner()==PC){const auto P=Point(It->GetActorLocation());Disc(P,4*Scale,Cyan);if(Full&&Inside(P))Label(TEXT("YOUR SHIP"),P.X+7*Scale,P.Y+6*Scale,1.f,Cyan);}
+        const FVector Heading=Pawn->GetActorForwardVector();FVector2D Tip(FVector::DotProduct(Heading,East),-FVector::DotProduct(Heading,North));Tip.Normalize();const FVector2D Side(-Tip.Y,Tip.X);
+        Line(C+Tip*10*Scale,C-Tip*6*Scale+Side*6*Scale,White,2);Line(C+Tip*10*Scale,C-Tip*6*Scale-Side*6*Scale,White,2);
+        Label(TEXT("N"),C.X,Y+38*Scale,1.f,White);
+        Label(FString::Printf(TEXT("%s   /   %.0f m"),*Voyager::PlanetName(State->SystemSeed,Planet),Range/100),X+14*Scale,Y+H-24*Scale,1.f,Muted);
+    }
+    else
+    {
+        FVector Center=FVector::ZeroVector;for(int32 I=0;I<5;++I)Center+=Voyager::PlanetCenter(State->SystemSeed,I);Center/=5;
+        const FRotator Rotation(PC->MapPitch,PC->MapYaw,0);const FVector Back=Rotation.Vector(),Right=FRotationMatrix(Rotation).GetScaledAxis(EAxis::Y),Up=FRotationMatrix(Rotation).GetScaledAxis(EAxis::Z);
+        const double Distance=24000.*Voyager::CentimetersPerKm/PC->MapZoom;const double Focal=FMath::Min(W,H)*1.15f;
+        auto Project=[&](FVector P){const FVector D=P-Center;const double Z=FMath::Max(Distance-FVector::DotProduct(D,Back),Distance*.08f);return C+FVector2D(FVector::DotProduct(D,Right),-FVector::DotProduct(D,Up))*(Focal/Z);};
+        TArray<int32> Order{0,1,2,3,4};Order.Sort([&](int32 A,int32 B){return FVector::DotProduct(Voyager::PlanetCenter(State->SystemSeed,A)-Center,Back)<FVector::DotProduct(Voyager::PlanetCenter(State->SystemSeed,B)-Center,Back);});
+        for(int32 I:Order)
+        {
+            const FVector World=Voyager::PlanetCenter(State->SystemSeed,I);const FVector2D P=Project(World);
+            const float R=FMath::Max(2.,Voyager::PlanetRadius(State->SystemSeed,I)*Focal/FMath::Max(Distance-FVector::DotProduct(World-Center,Back),Distance*.08f));
+            const FLinearColor Color=Voyager::IsCityPlanet(State->SystemSeed,I)?Gold:Voyager::BiomeColor(Voyager::Biome(State->SystemSeed,I));
+            Disc(P,R,Color*.30f);Disc(P-FVector2D(R*.18f,R*.12f),R*.70f,Color*.60f);
+            for(int Ring=0;Ring<3;++Ring)for(int J=0;J<24;++J)
+            {const double A=J*UE_TWO_PI/24,B=(J+1)*UE_TWO_PI/24;const double Flat=Ring==0?1:.3f;
+                const FVector2D A2(FMath::Cos(A)*R,FMath::Sin(A)*R*Flat),B2(FMath::Cos(B)*R,FMath::Sin(B)*R*Flat);
+                Line(P+(Ring==2?FVector2D(A2.Y,A2.X):A2),P+(Ring==2?FVector2D(B2.Y,B2.X):B2),I==PC->MapTarget?Cyan:Color*.8f);}
+            if(Full&&Inside(P))Label(FString::Printf(TEXT("[%d] %s"),I+1,*Voyager::PlanetName(State->SystemSeed,I)),P.X+R+6*Scale,P.Y,1.2f,I==PC->MapTarget?Cyan:White);
+        }
+        const FVector2D Player=Project(Position);Line(Player,Project(Voyager::PlanetCenter(State->SystemSeed,PC->MapTarget)),FLinearColor(.2f,.7f,.85f,.45f),1);Disc(Player,4*Scale,White);
+        if(Full&&Inside(Player))Label(TEXT("YOU"),Player.X+6*Scale,Player.Y-16*Scale,1.f,White);
+        Label(Full?TEXT("ARROWS rotate   +/- zoom   [ ] select   ENTER cruise   HOME return to Asterion"):TEXT("M EXPAND / HOME RETURN"),X+14*Scale,Y+H-24*Scale,1.f,Muted);
+    }
+    if(Full)Label(TEXT("M / ESC CLOSE   /   LIVE MAP - WORLD CONTINUES"),X+W-440*Scale,Y+12*Scale,1.f,Muted);
+    else Label(TEXT("M"),X+W-24*Scale,Y+10*Scale,1.f,White);
+}

@@ -70,6 +70,18 @@ public:
     static bool GetStairRoute(int32 System, int32 Planet, int32 Site, int32 Index, int32 LowerFloor, TArray<FVector>& Out);
     static int32 BuildingCount() { return 60; }
     static FVector StreetPoint(int32 System, int32 Planet, int32 Site, int32 GridX, int32 GridY, double Clearance = 0);
+    /** Street graph. Citizen navigation and security routing go through these instead of
+     * assuming a nine-by-nine lattice, so a future street network only has to change the
+     * generator and these four functions. */
+    static constexpr int32 StreetSpan = 9;
+    static constexpr int32 StreetNodes = StreetSpan * StreetSpan;
+    static int32 StreetNodeCount() { return StreetNodes; }
+    static bool StreetNodeAxes(int32 Node, int32& AxisX, int32& AxisY);
+    static int32 StreetNodeAt(int32 AxisX, int32 AxisY);
+    static bool GetStreetNode(int32 System, int32 Planet, int32 Site, int32 Node, FVector& Out, double Clearance = 0);
+    static int32 GetStreetLinks(int32 Node, TArray<int32, TInlineAllocator<4>>& Out);
+    /** The two street nodes at the ends of the block edge a building's door faces. */
+    static bool BuildingFrontageNodes(int32 Building, int32& NodeA, int32& NodeB);
     static int32 FindBuildingAt(int32 System, int32 Planet, int32 Site, FVector Position);
     int32 ActiveCityCount() const { return Cities.Num(); }
     int32 ActiveBuildingCount() const;

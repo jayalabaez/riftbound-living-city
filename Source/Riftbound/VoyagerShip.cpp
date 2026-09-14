@@ -7,6 +7,7 @@
 #include "VoyagerGameMode.h"
 #include "VoyagerWorld.h"
 #include "VoyagerSettlement.h"
+#include "VoyagerEcumenopolis.h"
 #include "VoyagerCitizen.h"
 #include "VoyagerData.h"
 #include "RiftCharacter.h"
@@ -114,13 +115,14 @@ namespace
         for(TActorIterator<AActor> It(World);It;++It)
         {
             if(const auto City=Cast<AVoyagerSettlement>(*It))bHasCity|=City->ActiveCityCount()>0;
+            else if(const auto Urban=Cast<AVoyagerEcumenopolis>(*It))bHasCity|=Urban->ActiveCellCount()>0;
             else Query.AddIgnoredActor(*It);
         }
         if(!bHasCity)return Desired;
         FCollisionObjectQueryParams Objects;Objects.AddObjectTypesToQuery(ECC_WorldStatic);
         FHitResult Hit;
         if(!World->SweepSingleByObjectType(Hit,Start,Desired,FQuat::Identity,Objects,
-            FCollisionShape::MakeSphere(110.f),Query)||!Cast<AVoyagerSettlement>(Hit.GetActor()))return Desired;
+            FCollisionShape::MakeSphere(110.f),Query)||(!Cast<AVoyagerSettlement>(Hit.GetActor())&&!Cast<AVoyagerEcumenopolis>(Hit.GetActor())))return Desired;
         const FVector Normal=Hit.Normal.GetSafeNormal();
         // A ship inside newly streamed geometry can still move outward; do not
         // teleport it to a recovery location or pin it by an initial overlap.
@@ -376,7 +378,7 @@ void AVoyagerShip::SimulateMove(const FVoyagerFlightMove& Move,bool bPermitTrave
     bool bContact=false;
     FVector Position=ConstrainFlightSegment(State->SystemSeed,Start,Start+Velocity*D,bContact);
     bool bCityContact=false;FVector CityNormal;
-    if(Altitude<25000.0||Voyager::SurfaceAltitude(State->SystemSeed,Planet,Position)<25000.0)
+    if(Altitude<60000.0||Voyager::SurfaceAltitude(State->SystemSeed,Planet,Position)<60000.0)
         Position=ConstrainSettlementSegment(GetWorld(),this,Start,Position,bCityContact,CityNormal);
     FlightVelocity=(Position-Start)/D;
     SetActorLocation(Position,false);

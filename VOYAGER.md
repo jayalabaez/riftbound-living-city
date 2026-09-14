@@ -175,3 +175,13 @@ Version 0.4.0 previously passed 21 solo checks, 24 host/client checks, three dis
 `VoyagerShip` uses client prediction with authoritative input replay and reconciliation; weapons, resources, travel, rewards and upgrades are resolved by the server. `VoyagerGameMode` coordinates the shared expedition and save file. `VoyagerCharacter` and `VoyagerHUD` provide walking, extraction, scanning, menus, navigation and flight telemetry.
 
 This remains a prototype with natural ground assets, clothed skeletal residents and procedural buildings and animals. Shops, persistent accounts and medicine consumption are implemented; staffed clinical treatment, base building and crafting are not. Resource deposits can refresh when their scene is regenerated; mined terrain is not permanently deformed. See the integration checklist for the precise implemented slice of the larger Living City brief.
+
+## Asterion home world and navigation
+
+Use **Play Voyager Home.cmd** to visit Asterion Prime with your current cargo and archives.
+New expeditions begin there. The city-covered exterior surrounds three detailed service
+settlements. **M** opens a local street map on a planet and a perspective 3D system map in
+space. Use **arrows** to rotate the system view, **+/-** or the wheel to zoom, **[ / ]** to
+select a world and **Enter** to request cruise. **Home** requests a return to Asterion from
+space. Surface flight itself remains continuous. See
+[home-world scope and validation](docs/phases/VOYAGER_HOME_WORLD.md).

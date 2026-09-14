@@ -37,12 +37,14 @@ void Place(UWorld* W,AVoyagerController* PC,AVoyagerCharacter* Pawn,int32 Scene)
     else if(Scene==1)At=AVoyagerSettlement::StreetPoint(S,P,0,4,3,120);
     else if(Scene==2){FVoyagerBuildingInfo Info;AVoyagerSettlement::GetBuildingInfo(S,P,0,0,Info);At=Info.InteriorPoint+Voyager::SurfaceNormal(S,P,Info.InteriorPoint)*110;}
     else {At=Voyager::SurfacePoint(S,P,FVector::UpVector,9000000);Forward=FVector(1,0,-.65).GetSafeNormal();}
+    const bool Home=Voyager::IsCityPlanet(S,P);
+    if(Home&&Scene==0){At=Voyager::SurfacePoint(S,P,AVoyagerSettlement::SiteDirection(S,P),75000);Forward=FVector(1,.5,-.2).GetSafeNormal();}
     Up=Voyager::SurfaceNormal(S,P,At);const auto Facing=Voyager::TangentRotation(Up,Forward);
     Pawn->GetCharacterMovement()->StopMovementImmediately();Pawn->GetCharacterMovement()->SetGravityDirection(-Up);
-    Pawn->GetCharacterMovement()->SetMovementMode(Scene==3?MOVE_Flying:MOVE_Falling);
-    Run->Camera=Scene==3?Forward.Rotation():Facing;
+    Pawn->GetCharacterMovement()->SetMovementMode(Scene==3||(Home&&Scene==0)?MOVE_Flying:MOVE_Falling);
+    Run->Camera=Scene==3||(Home&&Scene==0)?Forward.Rotation():Facing;
     PC->SetIgnoreLookInput(true);PC->SetIgnoreMoveInput(true);
-    if(PC->GetHUD())PC->GetHUD()->bShowHUD=false;
+    if(PC->GetHUD())PC->GetHUD()->bShowHUD=Home; // home measurements include the live minimap
     Pawn->SetActorLocationAndRotation(At,Facing,false,nullptr,ETeleportType::TeleportPhysics);PC->SetControlRotation(Run->Camera);
 }
 void FinishScene(UWorld* W,AVoyagerController* PC) {

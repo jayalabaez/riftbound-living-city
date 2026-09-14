@@ -1,0 +1,71 @@
+#include "VoyagerEcumenopolis.h"
+#include "VoyagerUrbanLayout.h"
+#include "VoyagerCharacter.h"
+#include "VoyagerGameMode.h"
+#include "VoyagerShip.h"
+#include "VoyagerSettlement.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "Engine/World.h"
+#include "Engine/GameViewportClient.h"
+#include "EngineUtils.h"
+#include "Kismet/GameplayStatics.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Paths.h"
+#include "HAL/PlatformTime.h"
+#include "HAL/PlatformMisc.h"
+
+namespace VoyagerHomeAudit
+{
+int32 Stage=0,Checks=0;double Start=0,At=0;bool Done=false;
+void Fail(const TCHAR* Name){Done=true;UE_LOG(LogTemp,Error,TEXT("VOYAGER HOME FAIL %s"),Name);FPlatformMisc::RequestExit(false);}
+void Pass(const TCHAR* Name){++Checks;UE_LOG(LogTemp,Display,TEXT("VOYAGER HOME PASS %s"),Name);}
+void Capture(const TCHAR* Name){if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerCapture")))FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/TEXT("HomeAudit")/(FString(Name)+TEXT(".png")),false,false);}
+void Tick(UWorld* W,ELevelTick,float)
+{
+    if(Done||!FParse::Param(FCommandLine::Get(),TEXT("VoyagerHomeAudit"))||!W||!W->IsGameWorld()||W->GetNetMode()!=NM_Standalone)return;
+    if(W->TimeSeconds<12)return;
+    const double Now=FPlatformTime::Seconds();if(Start==0)Start=At=Now;if(Now-Start>100){Fail(TEXT("TIMEOUT"));return;}
+    auto* PC=Cast<AVoyagerController>(W->GetFirstPlayerController());auto* GM=W->GetAuthGameMode<AVoyagerGameMode>();auto* State=W->GetGameState<AVoyagerState>();if(!PC||!GM||!State||!PC->GetPawn())return;
+    if(Stage==0)
+    {
+        if(!Voyager::IsCityPlanet(State->SystemSeed,State->PlanetIndex)){Fail(TEXT("HOME_DESTINATION"));return;}Pass(TEXT("HOME_DESTINATION"));
+        AVoyagerEcumenopolis* City=nullptr;for(TActorIterator<AVoyagerEcumenopolis> It(W);It;++It){City=*It;break;}
+        if(!City||City->ActiveCellCount()<=0||City->ActiveCellCount()>48||City->InstanceCount()<200){Fail(TEXT("BOUNDED_URBAN_STREAM"));return;}
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER HOME COUNTS cells=%d instances=%d"),City->ActiveCellCount(),City->InstanceCount());Pass(TEXT("BOUNDED_URBAN_STREAM"));
+        TArray<UInstancedStaticMeshComponent*> Meshes;City->GetComponents(Meshes);bool HitCity=false;
+        for(auto* M:Meshes)if(M->GetCollisionEnabled()!=ECollisionEnabled::NoCollision&&M->GetInstanceCount()>0)
+        {FTransform T;M->GetInstanceTransform(0,T,true);FVector Up=Voyager::SurfaceNormal(State->SystemSeed,0,T.GetLocation());FHitResult Hit;
+            if(W->LineTraceSingleByChannel(Hit,T.GetLocation()+Up*100000,T.GetLocation(),ECC_Visibility)&&Hit.GetActor()==City){HitCity=true;break;}}
+        if(!HitCity){Fail(TEXT("URBAN_COLLISION"));return;}Pass(TEXT("URBAN_COLLISION"));
+        GM->ReturnHome(PC);if(State->bTransitioning){Fail(TEXT("ON_FOOT_HOME_GATE"));return;}Pass(TEXT("ON_FOOT_HOME_GATE"));
+        PC->ToggleNavigation();if(!PC->bNavigationOpen||!PC->IsMoveInputIgnored()){Fail(TEXT("MAP_INPUT_OWNERSHIP"));return;}Pass(TEXT("MAP_INPUT_OWNERSHIP"));
+        Capture(TEXT("SurfaceMap"));Stage=1;At=Now;return;
+    }
+    if(Now-At<3)return;
+    if(Stage==1)
+    {
+        PC->CloseNavigation();if(PC->bNavigationOpen||PC->IsMoveInputIgnored()){Fail(TEXT("MAP_INPUT_RELEASE"));return;}Pass(TEXT("MAP_INPUT_RELEASE"));
+        auto* Ship=GM->ShipFor(PC);APawn* Old=PC->GetPawn();PC->Possess(Ship);if(Old!=Ship)Old->Destroy();
+        const FVector Up=AVoyagerSettlement::SiteDirection(State->SystemSeed,0);Ship->ResetFlight(Voyager::SurfacePoint(State->SystemSeed,0,Up,75000),FRotator(-15,28,0),false);
+        Stage=2;At=Now;return;
+    }
+    if(Stage==2){Capture(TEXT("CitySkyline"));Stage=3;At=Now;return;}
+    if(Stage==3)
+    {
+        auto* Ship=Cast<AVoyagerShip>(PC->GetPawn());Ship->ResetFlight(Voyager::SurfacePoint(State->SystemSeed,0,FVector::UpVector,9000000),FRotator(-35,20,0),false);
+        Stage=4;At=Now;return;
+    }
+    if(Stage==4){PC->ToggleNavigation();PC->MapNextTarget();const float Yaw=PC->MapYaw;PC->CityPhoneNextPage();if(PC->MapTarget!=1||PC->MapYaw==Yaw){Fail(TEXT("SYSTEM_MAP_CONTROLS"));return;}Pass(TEXT("SYSTEM_MAP_CONTROLS"));Capture(TEXT("SystemMap"));Stage=5;At=Now;return;}
+    if(Stage==5){PC->CloseNavigation();Capture(TEXT("UrbanOrbit"));Stage=6;At=Now;return;}
+    if(Stage==6){GM->NextSystem(PC);if(!State->bTransitioning){Fail(TEXT("DEPART_HOME"));return;}Stage=7;At=Now;return;}
+    if(Stage==7){if(State->bTransitioning)return;if(State->SystemSeed!=Voyager::HomeSystem+1){Fail(TEXT("DEPART_ARRIVAL"));return;}Pass(TEXT("DEPART_HOME"));GM->ReturnHome(PC);Stage=8;At=Now;return;}
+    if(Stage==8)
+    {
+        if(State->bTransitioning)return;if(State->SystemSeed!=Voyager::HomeSystem||State->PlanetIndex!=0){Fail(TEXT("RETURN_HOME"));return;}Pass(TEXT("RETURN_HOME"));
+        GM->SaveExpedition(true);auto* Save=Cast<UVoyagerSave>(UGameplayStatics::LoadGameFromSlot(TEXT("Voyager-Automation-Home"),0));
+        if(!Save||Save->SystemSeed!=Voyager::HomeSystem||Save->PlanetIndex!=0){Fail(TEXT("HOME_SAVE_ROUND_TRIP"));return;}Pass(TEXT("HOME_SAVE_ROUND_TRIP"));
+        Done=true;UE_LOG(LogTemp,Display,TEXT("VOYAGER HOME COMPLETE checks=%d seconds=%.2f"),Checks,Now-Start);FPlatformMisc::RequestExit(false);
+    }
+}
+struct FRegistration{FDelegateHandle Handle;FRegistration(){Handle=FWorldDelegates::OnWorldPostActorTick.AddStatic(&Tick);}~FRegistration(){FWorldDelegates::OnWorldPostActorTick.Remove(Handle);}} Registration;
+}

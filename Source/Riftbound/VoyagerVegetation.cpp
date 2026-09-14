@@ -83,6 +83,7 @@ namespace
     void NearbyCells(int32 System,FVector View,int32 Level,double Range,TMap<uint64,double>& Out)
     {
         const int32 Planet=Voyager::NearestPlanet(System,View);
+        if(Voyager::IsCityPlanet(System,Planet))return;
         const double Radius=Voyager::PlanetRadius(System,Planet);
         const FVector Up=Voyager::SurfaceNormal(System,Planet,View);
         const int32 Face=DominantFace(Up),Count=1<<Level;

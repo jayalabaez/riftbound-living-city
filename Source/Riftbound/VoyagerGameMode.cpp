@@ -22,7 +22,7 @@ namespace
 {
     bool IsVoyagerTest()
     {
-        static const TCHAR* Flags[]={TEXT("VoyagerSafetyAudit"),TEXT("VoyagerBenchmark"),TEXT("VoyagerPoliceAudit"),TEXT("VoyagerHuntAudit"),TEXT("VoyagerCosmosAudit"),TEXT("VoyagerDestructionAudit"),TEXT("VoyagerSurvivalAudit"),
+        static const TCHAR* Flags[]={TEXT("VoyagerHomeAudit"),TEXT("VoyagerSafetyAudit"),TEXT("VoyagerBenchmark"),TEXT("VoyagerPoliceAudit"),TEXT("VoyagerHuntAudit"),TEXT("VoyagerCosmosAudit"),TEXT("VoyagerDestructionAudit"),TEXT("VoyagerSurvivalAudit"),
             TEXT("VoyagerCityLifeAudit"),TEXT("VoyagerCrimeAudit"),TEXT("VoyagerBuildingAudit"),TEXT("VoyagerRealismAudit"),TEXT("VoyagerAITest"),TEXT("LivingCityIsolationAudit"),
             TEXT("VoyagerCityNetAudit"),TEXT("VoyagerCityAudit"),TEXT("VoyagerLifeAudit"),TEXT("VoyagerTest"),TEXT("VoyagerNetTest"),TEXT("VoyagerSurfaceAudit")};
         for(const TCHAR* Flag:Flags)if(FParse::Param(FCommandLine::Get(),Flag))return true;
@@ -30,12 +30,14 @@ namespace
     }
     int32 ArrivalPlanet(int32 System,int32 SavedPlanet)
     {
+        if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerHomeBase")))return Voyager::HomePlanet;
         if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerNatureVisit")))
             for(int32 Planet=0;Planet<5;++Planet)if(Voyager::Biome(System,Planet)==0)return Planet;
         return SavedPlanet;
     }
     FString SaveSlot()
     {
+        if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerHomeAudit")))return TEXT("Voyager-Automation-Home");
         if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerSafetyAudit")))return TEXT("Voyager-Automation-Safety");
         if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerBenchmark")))return TEXT("Voyager-Automation-Benchmark");
         static const TCHAR* NewAudits[]={TEXT("Police"),TEXT("Hunt"),TEXT("Cosmos"),TEXT("Destruction"),TEXT("Survival"),TEXT("CityLife"),TEXT("Surface")};
@@ -100,6 +102,7 @@ void AVoyagerGameMode::BeginPlay()
         int32 AuditSeed=1;if(FParse::Value(FCommandLine::Get(),TEXT("VoyagerAuditSeed="),AuditSeed))State->SystemSeed=FMath::Max(1,AuditSeed);
     }
     if(LoadedSave&&State){State->SystemSeed=FMath::Max(1,LoadedSave->SystemSeed);State->PlanetIndex=FMath::Clamp(LoadedSave->PlanetIndex,0,4);CapturedBuildingDamage=LoadedSave->BuildingDamage;}
+    if(State&&((!LoadedSave&&!IsVoyagerTest())||FParse::Param(FCommandLine::Get(),TEXT("VoyagerHomeBase")))){State->SystemSeed=Voyager::HomeSystem;State->PlanetIndex=Voyager::HomePlanet;State->Mode=0;}
     if(State)State->PlanetIndex=ValidSavedCustody(LoadedSave)?LoadedSave->JailPlanet:ArrivalPlanet(State->SystemSeed,State->PlanetIndex);
     WorldBuilder=GetWorld()->SpawnActor<AVoyagerWorld>(FVector::ZeroVector,FRotator::ZeroRotator);
     GetWorld()->SpawnActor<AVoyagerLaw>();
@@ -126,6 +129,7 @@ AActor* AVoyagerGameMode::ChoosePlayerStart_Implementation(AController* Player)
 {
     int32 System=LoadedSave?FMath::Max(1,LoadedSave->SystemSeed):1;
     if(IsVoyagerTest()){int32 AuditSeed=1;if(FParse::Value(FCommandLine::Get(),TEXT("VoyagerAuditSeed="),AuditSeed))System=FMath::Max(1,AuditSeed);}
+    if((!LoadedSave&&!IsVoyagerTest())||FParse::Param(FCommandLine::Get(),TEXT("VoyagerHomeBase")))System=Voyager::HomeSystem;
     const int32 Planet=ValidSavedCustody(LoadedSave)?LoadedSave->JailPlanet:ArrivalPlanet(System,LoadedSave?FMath::Clamp(LoadedSave->PlanetIndex,0,4):0);
     if(Starts.IsEmpty())for(int32 I=0;I<4;++I)
     {
@@ -162,7 +166,7 @@ void AVoyagerGameMode::PostLogin(APlayerController* NewPlayer)
         }
         else if(State&&PC->GetPawn())
         {
-            if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerCityVisit")))
+            if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerCityVisit"))||Voyager::IsCityPlanet(State->SystemSeed,State->PlanetIndex))
             {
                 FVoyagerBuildingInfo Arrival;
                 if(AVoyagerSettlement::GetBuildingInfo(State->SystemSeed,State->PlanetIndex,0,8,Arrival))
@@ -254,6 +258,14 @@ void AVoyagerGameMode::NextSystem(AController* Pilot)
     if(Ship->SurfaceAltitude()<Voyager::AtmosphereHeight){Tell(Pilot,TEXT("Reach space above 60 km before jumping to another star."));return;}
     const int32 Next=State->SystemSeed==MAX_int32?1:State->SystemSeed+1;
     BeginTravel(1,Next,0,FString::Printf(TEXT("HYPERSPACE / %s"),*Voyager::SystemName(Next)),3.f);
+}
+void AVoyagerGameMode::ReturnHome(AController* Pilot)
+{
+    auto* State=GetGameState<AVoyagerState>();auto* Ship=Cast<AVoyagerShip>(Pilot?Pilot->GetPawn():nullptr);
+    if(!State||State->bTransitioning||!Ship){Tell(Pilot,TEXT("Board your ship and reach space to return home."));return;}
+    if(Ship->SurfaceAltitude()<Voyager::AtmosphereHeight){Tell(Pilot,TEXT("Climb above 60 km before jumping home."));return;}
+    if(State->SystemSeed==Voyager::HomeSystem){WarpToPlanet(Pilot,Voyager::HomePlanet);return;}
+    BeginTravel(1,Voyager::HomeSystem,Voyager::HomePlanet,TEXT("HOMEBOUND / ASTERION PRIME"),3.f);
 }
 void AVoyagerGameMode::FinishTravel()
 {

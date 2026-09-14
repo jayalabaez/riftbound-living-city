@@ -10,6 +10,7 @@
 param(
     [switch]$Packaged,
     [switch]$Benchmark,
+    [switch]$HomeBase,
     [ValidateRange(0,2)][int]$Quality=2,
     [int[]]$Seeds = @(1,42,9001),
     [ValidateRange(90,300)][int]$TimeoutSeconds = 180
@@ -38,6 +39,7 @@ function ReadLog([string]$path) {
 }
 $before=@(SaveHashes);$failure=$null;$runs=@();$owned=$null
 if($Benchmark -and !$PSBoundParameters.ContainsKey('Seeds')){$Seeds=@(42)}
+if($HomeBase){$Seeds=@(700001)}
 try {
     foreach($seed in $Seeds) {
         if($seed -lt 1){throw 'Seeds must be positive.'}
@@ -47,6 +49,7 @@ try {
             '-game','-nosound','-unattended','-NoSplash','-NoScreenMessages','-NoVoyagerLocalAI','-VoyagerNatureVisit',
             "-VoyagerAuditSeed=$seed",('-abslog="'+$log+'"'),'-ExecCmds="t.MaxFPS 60"')
         if($Packaged){$arguments=$arguments[1..($arguments.Length-1)]}
+        if($HomeBase){$arguments+='-VoyagerHomeBase'}
         if($Benchmark){$arguments+=@('-VoyagerBenchmark',"-VoyagerQuality=$Quality",'-windowed','-ResX=1920','-ResY=1080',('-VoyagerBenchmarkOutput="'+$sceneFolder+'"'))}
         else{$arguments+=@('-VoyagerSafetyAudit','-NullRHI')}
         $owned=Start-Process -FilePath $exe -ArgumentList $arguments -WorkingDirectory $root -WindowStyle Hidden -PassThru

@@ -2,6 +2,7 @@
 #include "VoyagerData.h"
 #include "VoyagerGameMode.h"
 #include "VoyagerSettlement.h"
+#include "VoyagerEcumenopolis.h"
 #include "VoyagerWildlife.h"
 #include "VoyagerCitizen.h"
 #include "VoyagerVegetation.h"
@@ -267,6 +268,7 @@ void AVoyagerWorld::BeginPlay()
     Super::BeginPlay(); RebuildNow();
     Vegetation=GetWorld()->SpawnActor<AVoyagerVegetation>(FVector::ZeroVector,FRotator::ZeroRotator);
     Cosmos=GetWorld()->SpawnActor<AVoyagerCosmos>(FVector::ZeroVector,FRotator::ZeroRotator);
+    GetWorld()->SpawnActor<AVoyagerEcumenopolis>();
     if(HasAuthority())
     {
         FActorSpawnParameters Params;Params.Owner=this;
@@ -327,7 +329,9 @@ void AVoyagerWorld::RebuildNow()
     for (int32 P = 0; P < Voyager::PlanetCount; ++P)
     {
         const FLinearColor Tint = Voyager::BiomeColor(Voyager::Biome(BuiltSystem, P));
-        UMaterialInstanceDynamic* Material = Surface ? UMaterialInstanceDynamic::Create(Surface, this) : RiftVisual::Material(this, Tint * .72f);
+        UMaterialInterface* PlanetSurface=Surface;
+        if(Voyager::IsCityPlanet(BuiltSystem,P))if(auto* Urban=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Urban/M_UrbanPlanet.M_UrbanPlanet")))PlanetSurface=Urban;
+        UMaterialInstanceDynamic* Material = PlanetSurface ? UMaterialInstanceDynamic::Create(PlanetSurface, this) : RiftVisual::Material(this, Tint * .72f);
         const FVector Center = Voyager::PlanetCenter(BuiltSystem, P);
         const uint32 Seed = uint32(Voyager::PlanetSeed(BuiltSystem, P));
         Material->SetVectorParameterValue(TEXT("Tint"), Tint * .67f);
@@ -763,7 +767,7 @@ void AVoyagerWorld::BuildBackdrop()
         // It sits 450m below nominal terrain, below the settlement clearings.
         // Frozen worlds retain ice terrain; only temperate biomes have open water.
         const int32 Climate=Voyager::Biome(BuiltSystem,P);
-        if(OceanBase&&(Climate==0||Climate==4))
+        if(OceanBase&&!Voyager::IsCityPlanet(BuiltSystem,P)&&(Climate==0||Climate==4))
         {
             auto* Ocean=Component<UProceduralMeshComponent>(this,FString::Printf(TEXT("PlanetaryOcean%d"),P),SceneComponents);
             Ocean->SetRelativeLocation(Voyager::PlanetCenter(BuiltSystem,P));Ocean->SetMobility(EComponentMobility::Static);
@@ -798,6 +802,7 @@ void AVoyagerWorld::StreamDetails(bool bSynchronous)
     for (FVector View : Views)
     {
         const int32 P = Voyager::NearestPlanet(BuiltSystem, View);
+        if(Voyager::IsCityPlanet(BuiltSystem,P))continue;
         if (Voyager::SurfaceAltitude(BuiltSystem, P, View) > 35000.0) continue;
         const FVector Up = Voyager::SurfaceNormal(BuiltSystem, P, View);
         const int32 Face = DominantFace(Up), Count = 1 << DetailLevel;
