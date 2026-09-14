@@ -81,9 +81,11 @@ bool Resolved(const FHitResult& Hit,int32 Building)
 int32 BreachCount(const FVoyagerBuildingDamage* Entry){return Entry?Entry->Breaches.Num()/4:0;}
 void LogCost(const TCHAR* Event,const AVoyagerDestruction* Damage,const AVoyagerSettlement* City,double MaxPresentMs=-1)
 {
-    UE_LOG(LogTemp,Display,TEXT("VOYAGER DESTRUCTION AUDIT COST event=%s present_ms=%.3f max_present_ms=%.3f emit_ms=%.3f chunks=%d collapse_bodies=%d fragments=%d visible_pieces=%d"),
+    const auto& Stats=City->LastPresentStats();
+    UE_LOG(LogTemp,Display,TEXT("VOYAGER DESTRUCTION AUDIT COST event=%s present_ms=%.3f max_present_ms=%.3f emit_ms=%.3f chunks=%d collapse_bodies=%d fragments=%d visible_pieces=%d measure_ms=%.3f create_ms=%.3f created=%d rebuild_ms=%.3f rebuilt=%d clear_ms=%.3f piece_loop_ms=%.3f"),
         Event,Damage->LastPresentMilliseconds(),MaxPresentMs<0?Damage->LastPresentMilliseconds():MaxPresentMs,Damage->LastEmitMilliseconds(),
-        Damage->LastFragmentChunks(),Damage->LastCollapseBodies(),City->FragmentCount(0,0,0),City->VisiblePieceCount(0,0,0));
+        Damage->LastFragmentChunks(),Damage->LastCollapseBodies(),City->FragmentCount(0,0,0),City->VisiblePieceCount(0,0,0),
+        Stats.MeasureMs,Stats.CreateMs,Stats.Created,Stats.RebuildMs,Stats.PiecesRebuilt,Stats.ClearMs,Stats.PieceLoopMs);
 }
 bool CheckDebrisMaterials(UWorld* World,bool NeedConcrete)
 {
@@ -253,6 +255,10 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
         {Fail(TEXT("REAL_UPPER_WALL_TRACE"));return;}Pass(TEXT("REAL_TRACE_RESOLVES_UPPER_WALL"));
         if(!Damage->DamageHit(Run->GlassHit,34,nullptr)){Fail(TEXT("GLASS_DAMAGE_PATH"));return;}
         LogCost(TEXT("glass_hit"),Damage,City);
+        // The city's first damage also lists and measures that building's pieces and creates its first
+        // fragment component; it too must fit the frame's 5.6 ms spike headroom.
+        if(Damage->LastPresentMilliseconds()+Damage->LastEmitMilliseconds()>5.6){Fail(TEXT("FIRST_HIT_COST"));return;}
+        Pass(TEXT("FIRST_HIT_IN_A_CITY_WITHIN_FRAME_HEADROOM"));
         if(Damage->LastFragmentChunks()<1){Fail(TEXT("GLASS_SHARDS_FROM_PANE"));return;}Pass(TEXT("GLASS_SHARDS_COME_FROM_THE_BROKEN_PANE"));
         for(TActorIterator<AVoyagerDebris> It(World);It;++It)if(It->Body&&It->Body->IsSimulatingPhysics())Run->DebrisPositions.Add(*It,It->GetActorLocation());
         if(Run->DebrisPositions.IsEmpty()){Fail(TEXT("NATIVE_CHAOS_BODY"));return;}Pass(TEXT("NATIVE_CHAOS_BODIES_SIMULATE"));
@@ -428,7 +434,9 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
         int32 Matching=0;
         for(const auto& D:Run->Saved->BuildingDamage)
             if(D.Matches(Run->System,0,0,0)&&D.Integrity==450&&D.CollapsedFromFloor==0&&Entry&&D.Breaches==Entry->Breaches&&!D.Breaches.IsEmpty())++Matching;
-        if(Matching!=1||Run->Saved->Version!=AVoyagerDestruction::LocalOpeningSaveVersion){Fail(TEXT("DAMAGE_SAVE_CONTENTS"));return;}
+        // The marker must come back from the file itself, not from the class default.
+        if(Matching!=1||Run->Saved->WrittenSchema!=UVoyagerSave::CurrentSchema||Run->Saved->Schema()<AVoyagerDestruction::LocalOpeningSaveVersion)
+        {Fail(TEXT("DAMAGE_SAVE_CONTENTS"));return;}
         Pass(TEXT("BUILDING_DAMAGE_AND_OPENINGS_WRITTEN_TO_DISK"));
         auto Empty=NewObject<UVoyagerSave>();Damage->RestoreFrom(Empty);Next(Now,13);return;
     }
@@ -537,20 +545,32 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
         if(Damage->FindDamage(Run->System,0,0,10)||!Damage->FindDamage(Run->System,0,0,0))
         {Fail(TEXT("INVALID_OPENING_SAVE_ACCEPTED"));return;}
         Pass(TEXT("MALFORMED_OPENING_DELTA_REJECTED"));
-        // A schema 5 record: aggregate integrity then removed a third of the building.
+        // A schema 5 file: no schema marker and no openings. Aggregate integrity then removed a third of the building.
         FVoyagerBuildingDamage Old;Old.System=Run->System;Old.Building=10;Old.Integrity=600;Old.BrokenGlassFloors=4u;
-        auto Legacy=NewObject<UVoyagerSave>();Legacy->Version=5;Legacy->BuildingDamage.Add(Old);
+        auto Legacy=NewObject<UVoyagerSave>();Legacy->BuildingDamage.Add(Old);
         Damage->RestoreFrom(Legacy);const auto* OldRestored=Damage->FindDamage(Run->System,0,0,10);
         const int32 LegacyFloors=FMath::Max(1,Run->SupportBuilding.FloorCount*2/3);
         if(!OldRestored||!OldRestored->SupportDamage.IsEmpty()||!OldRestored->Breaches.IsEmpty()||OldRestored->Integrity!=600||OldRestored->BrokenGlassFloors!=4u||
             OldRestored->CollapsedFromFloor!=LegacyFloors||AVoyagerDestruction::SurvivingFloors(OldRestored,Run->SupportBuilding.FloorCount)!=LegacyFloors)
         {Fail(TEXT("LEGACY_SUPPORT_MIGRATION"));return;}
         Pass(TEXT("LEGACY_INTEGRITY_AND_GLASS_SAVE_PRESERVED"));
-        auto CurrentSchema=NewObject<UVoyagerSave>();CurrentSchema->BuildingDamage.Add(Old);
+        auto CurrentSchema=NewObject<UVoyagerSave>();CurrentSchema->WrittenSchema=UVoyagerSave::CurrentSchema;CurrentSchema->BuildingDamage.Add(Old);
         Damage->RestoreFrom(CurrentSchema);const auto* Unfolded=Damage->FindDamage(Run->System,0,0,10);
         if(!Unfolded||AVoyagerDestruction::SurvivingFloors(Unfolded,Run->SupportBuilding.FloorCount)!=Run->SupportBuilding.FloorCount)
         {Fail(TEXT("CURRENT_SCHEMA_INTEGRITY_COLLAPSE"));return;}
         Pass(TEXT("CURRENT_SCHEMA_INTEGRITY_DOES_NOT_REMOVE_STOREYS"));
+        {
+            // A file from before the schema marker, written by schema 6: blasts loaded supports, the
+            // fall released every opening and integrity reads empty. Its storeys must not be folded away.
+            const int32 Floors=Run->SupportBuilding.FloorCount;
+            FVoyagerBuildingDamage Blasted=Old;Blasted.Integrity=0;Blasted.BrokenGlassFloors=0;Blasted.CollapsedFromFloor=Floors-1;
+            Blasted.SupportDamage.Init(5000,72);
+            auto Unmarked=NewObject<UVoyagerSave>();Unmarked->BuildingDamage.Add(Blasted);
+            Damage->RestoreFrom(Unmarked);const auto* Kept=Damage->FindDamage(Run->System,0,0,10);
+            if(!Kept||Kept->SupportDamage.Num()!=72||AVoyagerDestruction::SurvivingFloors(Kept,Floors)!=Floors-1)
+            {Fail(TEXT("UNMARKED_SUPPORT_RECORD_LOST_STOREYS"));return;}
+            Pass(TEXT("UNMARKED_SUPPORT_RECORD_KEEPS_ITS_STOREYS"));
+        }
         Damage->RestoreFrom(Run->SupportSaved.Get());Next(Now,20);return;
     }
     case 20:

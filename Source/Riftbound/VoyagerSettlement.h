@@ -82,6 +82,9 @@ struct FVoyagerBreachView
 struct FVoyagerChunkRequest
 {
     int32 CityKey=INDEX_NONE,Building=INDEX_NONE,Budget=0;
+    /** Where the damage landed and how far its opening reaches; nearby pieces update first. */
+    FVector Impact=FVector::ZeroVector;
+    double ImpactRadius=0;
     TArray<FVoyagerFragmentChunk> Chunks;
 };
 
@@ -143,9 +146,20 @@ struct FVoyagerSettlementRecord
     TArray<FVoyagerDoor> Doors;
     TArray<int32> ActiveDoors;
     int32 DamageRevision=0;
-    /** Breakable pieces per building, rebuilt when the piece list changes length. */
+    /** Breakable pieces per building, listed and measured on its first damage; all lists reset
+     * when the piece list changes length. */
     TArray<TArray<FVoyagerBreakablePiece>> BreakablePieces;
+    TBitArray<> BreakableBuilt;
     int32 BreakableFor=INDEX_NONE;
+    /** Every piece index per building, so presentation visits only changed buildings. */
+    TArray<TArray<int32>> BuildingPieces;
+    int32 BuildingPiecesFor=INDEX_NONE;
+    /** Per building: opening hashes last presented, to find which openings are fresh. */
+    TArray<TArray<uint32>> PresentedOpenings;
+    /** Fragment rebuilds deferred past the immediate budget: (building, breakable list index). */
+    TArray<FIntPoint> PendingRebuilds;
+    TSet<int64> PendingKeys;
+    int32 PendingCursor=0;
     /** Per building: the damage key last presented, so unchanged buildings are skipped. */
     TArray<uint32> PresentedDamage;
     TMap<int32,FVoyagerPieceFragments> Fragments;
@@ -212,6 +226,10 @@ public:
     /** Presents replicated damage now instead of on the next quarter-second update. With a
      * request, the authority also collects chunks the newest damage knocked loose. */
     void ApplyDestruction(FVoyagerChunkRequest* Request=nullptr);
+    /** What the last presentation did, for performance audits. */
+    struct FPresentStats { double PieceLoopMs=0, BreachMs=0, RebuildMs=0, ClearMs=0, MeasureMs=0, CreateMs=0; int32 PiecesTested=0, PiecesRebuilt=0, Cells=0, Buildings=0, FragmentsCleared=0, Created=0; };
+    const FPresentStats& LastPresentStats() const { return PresentStats; }
+    int32 PendingRebuildCount() const { int32 Count=0; for (const auto& Pair : Cities) Count += Pair.Value.PendingRebuilds.Num() - Pair.Value.PendingCursor; return Count; }
     /** Wall finish and slab colours of a planned building, for collapse presentation. */
     static bool GetBuildingSurfaces(int32 System, int32 Planet, int32 Site, int32 Index, FLinearColor& Wall, FLinearColor& Slab);
     /** 0 closed to 1 fully open; negative when the settlement or its door is not built here. */
@@ -224,14 +242,16 @@ private:
     void BuildDetails(int32 Key);
     void RemoveDetails(FVoyagerSettlementRecord& City);
     void UpdateInteriorLights();
+    void ProcessPendingRebuilds(double BudgetMs);
     void PresentBreaches(FVoyagerSettlementRecord& City, int32 CityKey, int32 Building, const FVoyagerBuildingDamage* Record,
-        FVoyagerChunkRequest* Request, TSet<UInstancedStaticMeshComponent*>& Dirty);
+        FVoyagerChunkRequest* Request);
     void RebuildFragments(FVoyagerSettlementRecord& City, const FVoyagerBreakablePiece& Box, TConstArrayView<FVoyagerBreachView> Breaches,
-        uint32 Signature, FVoyagerChunkRequest* Request, TSet<UInstancedStaticMeshComponent*>& Dirty);
+        uint32 Signature, FVoyagerChunkRequest* Request);
     UInstancedStaticMeshComponent* FragmentMesh(FVoyagerSettlementRecord& City, int32 Building, UInstancedStaticMeshComponent* Source);
     void SelectActiveDoors();
     void AnimateDoors(float DeltaSeconds);
     float SlowUpdateIn = 0;
+    FPresentStats PresentStats;
     void RemoveCity(int32 Key);
     void ClearAll();
     UPROPERTY() TMap<int32, FVoyagerSettlementRecord> Cities;

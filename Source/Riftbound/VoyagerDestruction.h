@@ -144,7 +144,7 @@ public:
     UFUNCTION(NetMulticast,Unreliable) void ImpactEffect(FVector Center,bool bGlass);
 private:
     bool CommitDamage(int32 System,int32 Planet,int32 Site,int32 Building,const FVoyagerBuildingInfo& Info,const lc::BuildingStructure& Structure,
-        int32 FloorsBefore,FVector Impact,AController* DamageInstigator,int32 ChunkBudget,bool bGlass,bool bBlast);
+        int32 FloorsBefore,FVector Impact,float OpeningRadius,AController* DamageInstigator,int32 ChunkBudget,bool bGlass,bool bBlast);
     AVoyagerDebris* AcquireDebris(FVector At);
     UFUNCTION() void OnRep_DamageRevision();
     UPROPERTY(Replicated) TArray<FVoyagerBuildingDamage> Current;

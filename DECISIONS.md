@@ -1262,8 +1262,10 @@ level of detail, and Chaos only for relevant debris.
 
 **Choice.**
 
-- *Pure rule.* 256 openings, 1,024 u16 fields, which stays inside Unreal's 2,048-element
-  replicated array limit. A full record replaces its two closest same-kind openings with
+- *Pure rule.* 256 openings, 1,024 u16 fields (2 KB saved; about 4 KB on the wire, where each
+  array element carries a handle). The 2,048-element replicated array limit first cited here is
+  an unused legacy default. What binds is Unreal 5.8.2's 64 KB cap on one actor update
+  (`net.MaxConstructedPartialBunchSizeBytes`, `DataChannel.cpp`), which is still open (below). A full record replaces its two closest same-kind openings with
   the smallest sphere holding both, so nothing ever opened is restored, then takes the hit.
   A hit that can widen nothing opens a small opening where it landed, unless it is at the
   centre of a full-size opening where nothing is left. Glass widens the same way. Ruins
@@ -1281,27 +1283,83 @@ level of detail, and Chaos only for relevant debris.
   280 structure damage. The ship bolt has a 1.1 s cooldown, a 15 m radius and 650 damage,
   and fires only in flight. Explosions wake and shove nearby rubble.
 - *Jetpack.* A `UCharacterMovementComponent` subclass sends held jump in a compressed
-  saved-move flag and restores fuel on replay. The authority therefore simulates the thrust
-  the owning client predicted, instead of correcting it. Thrust opposes the current radial
-  gravity.
+  saved-move flag. Fuel is captured in `SetInitialPosition` and rewound in `CombineWith`. The
+  engine rewinds a combined move to the pending move's start, so without that rewind every
+  combined move burned its first part twice; at about 1 kHz a client emptied its tank roughly
+  ten times too fast. A correction's move response carries the authority's fuel, which becomes
+  the first replayed move's start. A replay carries fuel forward like location, and records it
+  on each move. Live jetpack input survives a replay. The authority therefore simulates the
+  thrust the owning client predicted, and a tank that drifts is set right with the position.
+  Thrust opposes the current radial gravity.
 - *Physics LOD.* Rubble is fully simulated within 30 m of a player and settles after 4 s out
   to 120 m. Beyond that, bodies under 200 kg are released after 2 s and not spawned past
   250 m. Tuning lives in `destruction.json` and `explorer_gear.json`.
 
+- *Presentation budget.* Only buildings whose opening content changed are visited, and a
+  building's breakable pieces are listed and measured on its own first damage. Every machine
+  ranks pieces by distance to the openings its record did not have before, so all rebuild the
+  same pieces first. Pieces within 2.1 m of a fresh opening's centre (1.5 m of its edge when
+  it is under 60 cm) rebuild at once, others for up to 2 ms, and the rest queue at 2 ms per
+  frame. A dedicated server ticks every
+  frame at 4 ms until its queue is empty, because its collision decides traces and movement.
+  Only the authority knows the impact, so only it throws chunks, from pieces beside it.
+  Instance edits mark just the changed render instances dirty; no component scene proxy is
+  rebuilt. Hidden instances take a near-zero scale in place, so the engine releases their
+  collision body instead of moving it 10 km down and rebuilding its shape at a 0.001 scale.
+  That cut clearing 1,880 fragments when four storeys fell from 7.7 ms to within a 4.5 ms
+  hit. When a heavily broken wall coarsens its grid, chunks come only from cells actually
+  drawn open, so no body starts inside a remainder box.
+- *Save schema marker.* `UVoyagerSave::Version` was never written to disk. Save serialization
+  skips properties equal to the class default, so every file read back as the running build's
+  version and the schema 5 integrity fold could not run for a real save. `StartSave` now writes
+  a zero-default `WrittenSchema`. An unmarked file cannot say which schema wrote it, so the fold
+  is decided per record. Only records with neither support loads nor openings are folded. The
+  schema 5 impact rule already lowered the ceiling of every record it loaded, and schema 6 blasts
+  load supports unless nothing stands.
+
 **Tradeoffs.** A merged opening removes the gap between two openings as well, so heavy fire
 leaves rounder holes than the shots themselves. Whole-piece breaks drop a table or door
-leaf as one box. Presenting a hit costs 2.5–4.4 ms, up from 1.2–1.9 ms, because far more
-pieces now break. That was measured in the editor on the RX 7900 XT, and the first hit on a
-building includes measuring its pieces. The blaster self-damages inside its radius. Bolts
+leaf as one box. A queued piece keeps its previous remainder for a few frames under
+sustained fire. The time budget depends on each machine's speed, so a slower client can
+briefly lag the server on a distant rim. An unmarked schema 6 record would still be folded
+once in one rare case: blasts beyond structural reach lowered its integrity, then a wall-loss
+collapse released every one of its openings. The blaster self-damages inside its radius. Bolts
 are swept, not Chaos rigid bodies. A straight bolt needs no solver, and the destruction is
 what Chaos animates. Geometry Collections were not adopted: these buildings are runtime
 instances with no authored fracture assets.
 
-**Verification status.** Pure tests and CI pass. The engine destruction audit ran through
-wall-loss and ground-blast collapse on this code before a fixture defect, since corrected,
-stopped it at the debris-pool check. Smart App Control then refused
-`UnrealEditor-LivingCitySim.dll` on every relink, which blocked editor runs, cooking and
-packaging (D-014). The gear audit and packaged runs are pending that block.
+**Verification status (2026-09-14, Windows security settings unchanged).** Quick CI is green
+with 225/225 pure tests. The destruction audit passed headless (50 checks), rendered (55),
+networked (64) and packaged (50). The gear audit passed headless (22), rendered (25),
+networked (31), packaged (22) and packaged networked (31).
+
+- *Sustained fire.* 876 of 876 hits on one building were accepted. The 256-opening record
+  filled, the fallen foundation kept taking hits, and deferred rebuilds drained. Counting
+  presentation plus emission, an ordinary hit cost at most 3.2 ms packaged (4.2 ms rendered in
+  the editor), and a hit that also brought storeys down cost at most 5.9 ms.
+- *Destruction audit, packaged.* The city's first hit cost 1.3 ms plus 0.5 ms of emission,
+  down from 3.2 ms before per-building listing. Collapses cost 2.0–2.1 ms plus 1.1–1.3 ms.
+- *Jetpack prediction.* The networked peer's predicted fuel matched its thrust. When the host
+  drained that explorer's server tank at takeoff, the peer's tank read empty within 0.25 s.
+  An uncapped headless peer runs its world clock ahead of the wall clock, because each frame
+  is clamped to the engine's 0.5 ms minimum, so the fuel check measures world time.
+- *Captures.* Rendered captures were inspected after the scene-proxy rebuilds were removed.
+
+Smart App Control blocks (D-014) cleared before these runs.
+
+**Adversarial review before commit.** Four reviewers and two skeptics per finding confirmed 11
+defects in the qualification diff. Ten are fixed above: machine-dependent rebuild ranking and
+the dedicated server's quarter-second drain; chunks spawning inside coarsened remainder boxes;
+redundant scene-proxy rebuilds; fuel never corrected, replays discarding fuel, and replays
+overwriting live jetpack input; the openings-based schema heuristic, which could remove storeys
+from an unmarked D-046/D-047 save; and a budget check that skipped the first hit and emission.
+
+**Still open: replication size.** `AVoyagerDestruction` replicates every damage record of the
+active system in one actor update. About fifteen buildings shot to 256 openings exceed the
+64 KB update cap, and a joining client would then receive no destruction state at all. The
+network audits damage only a few buildings. Fix next: shard records across separately
+replicated actors with a bounded payload each, and add an audit that saturates enough buildings
+before a peer joins.
 
 ## D-048 — Volumetric destructible planets — **OPEN, owner decision required** — 2026-09-14
 

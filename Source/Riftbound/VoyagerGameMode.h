@@ -60,7 +60,13 @@ class RIFTBOUND_API UVoyagerSave : public USaveGame
     GENERATED_BODY()
 public:
     // 6: building damage stores local breaches; integrity no longer removes whole storeys.
-    UPROPERTY() int32 Version=6;
+    static constexpr int32 CurrentSchema=6;
+    // Save serialization skips properties equal to the class default, so a schema field with a
+    // default never reaches disk; StartSave writes this one. 0 marks a file from before the marker.
+    UPROPERTY() int32 WrittenSchema=0;
+    /** Files written before the marker cannot tell schema 5 from 6 apart; readers decide per record. */
+    bool IsUnmarked() const{return WrittenSchema<=0;}
+    int32 Schema() const{return IsUnmarked()?5:WrittenSchema;}
     UPROPERTY() TArray<int32> Items=VoyagerItems::StartingInventory();
     UPROPERTY() TArray<FVoyagerBuildingDamage> BuildingDamage;
     UPROPERTY() float JailSeconds=0;

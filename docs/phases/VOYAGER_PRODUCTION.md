@@ -270,7 +270,7 @@ Smart App Control twice refused unchanged or rebuilt editor DLLs during this wor
 openings are measured on the perimeter rectangle, with no interior load path; fallen
 sections are bounded boxes that expire; residents' routes do not avoid holes.
 
-## No damage ceiling, blasters and jetpack — 2026-09-14 (engine qualification pending)
+## No damage ceiling, blasters and jetpack — 2026-09-14
 
 Implemented under D-047. Each building stores 256 openings; a full record merges its two
 closest openings instead of refusing hits. Every building component breaks, including ruined
@@ -279,13 +279,61 @@ flies a network-predicted jetpack. Debris uses physics level of detail by player
 `Scripts/Test-VoyagerGear.ps1` covers the jetpack, both blasters and several hundred traced
 hits on one building, and adds a remote jetpack and replicated damage with `-Network`.
 
-Verified so far: the pure CI gate is green with 225/225 tests, cross-process determinism
-and replay. Editor and game code compile without warnings. An editor destruction run on
-this code reached wall-loss and ground-blast collapse, and its presentation cost 2.5–4.4 ms
-per hit. A fixture defect stopped it at the debris-pool check; the check now counts
-generations instead of displacement.
+Evidence, all on 2026-09-14 with Windows security settings unchanged:
 
-**Not yet verified:** the full destruction audit, the gear audit, network runs and a
-package. Smart App Control refused `UnrealEditor-LivingCitySim.dll` on every relink, which
-blocks editor runs and cooking (D-014 update). Rerun both scripts, headless, `-Render` and
-`-Network`, then package, before treating this as qualified.
+- Quick CI gate green in 37.5 s: purity clean, 225/225 pure tests, cross-process determinism,
+  and 40-checkpoint replay with no divergence. Editor and game targets compile without
+  warnings; cooking finished with zero errors and warnings (package 160.8 s).
+- `Test-VoyagerDestruction.ps1` passed headless (50 checks, 46.2 s), rendered (55, 48.9 s),
+  networked (64, 57.1 s) and packaged (50, 49.2 s).
+- `Test-VoyagerGear.ps1` passed headless (22, 36.2 s), rendered (25, 38.3 s), networked
+  (31, 49.0 s), packaged (22, 29.2 s) and packaged networked (31, 41.3 s). Normal expedition
+  saves were unchanged in every run.
+- The jetpack lifted the explorer 16.7–16.9 m and landed; the tank refilled on the ground, and
+  an empty tank only jumps. The listen server simulated a remote explorer's thrust, observing a
+  rise from 109 to 421–429 cm. The client's predicted fuel matched its thrust. When the host
+  drained that explorer's server tank at takeoff, the client's tank read empty within 0.25 s.
+- Sustained fire: 1,105 traced shots at one building; all 876 hits that reached it were
+  accepted, including 50 on its fallen foundation. The opening record saturated at 256, and
+  deferred rebuilds drained.
+- Packaged per-hit cost (presentation plus emission) on the RX 7900 XT:
+  - an ordinary sustained-fire hit, at most 3.2 ms;
+  - a hit that also brings storeys down, at most 5.9 ms;
+  - the first hit in a city, 1.3 ms plus 0.5 ms;
+  - collapse events, 2.0–2.1 ms plus 1.1–1.3 ms.
+
+  Before instances released their bodies on hiding, clearing the fallen storeys' fragments
+  alone took 7.7 ms. Before per-building piece listing, the first hit took 3.2 ms of
+  presentation.
+- Inspected rendered captures after removing scene-proxy rebuilds: an explorer airborne over a
+  street, a ragged ground-floor hole into a furnished room, a ship-bolt roof breach with slabs
+  thrown, a local facade opening, upper storeys pancaking and a rubble pile.
+
+Defects found and fixed during qualification and an adversarial review (11 confirmed findings):
+
+- **Jetpack fuel.**
+  - Move combining burned fuel twice. Fuel is now captured in `SetInitialPosition` and rewound
+    in `CombineWith`.
+  - Corrections never carried fuel, so a drifted tank lasted until it refilled. They now carry
+    the server's fuel.
+  - Replays discarded fuel; they now chain it.
+  - Replays overwrote live jetpack input; that input is now preserved.
+- **Saves.** `UVoyagerSave::Version` never reached disk, because defaults are not serialized,
+  so the D-046 legacy fold could not run. A written `WrittenSchema` marker replaces it. The fold
+  for unmarked files is now per record: a first, openings-based heuristic could have removed
+  storeys from real D-046/D-047 saves.
+- **Rebuild ranking.** Deferred rebuilds were ranked differently on the server and on clients,
+  and a dedicated server drained its queue only every quarter second. Ranking now uses
+  replicated openings only, and the server drains every frame while jobs are pending.
+- **Debris.** Chunks could spawn inside coarsened remainder boxes. They now come from the mask
+  that is actually drawn.
+- **Render cost.** Presentation rebuilt whole scene proxies of city-wide components. Instance
+  edits now update only the changed instances.
+- **Audits.** The budget check skipped the city's first hit and emission, and the remote-jetpack
+  check lost its evidence when the peer left. Both are fixed.
+
+**Open:** all damage records replicate in one actor update. About fifteen buildings at 256
+openings exceed Unreal's 64 KB update cap, and a joining client would receive no destruction
+state (D-047). Remaining limits: queued rebuilds show a piece's previous remainder for a few
+frames under sustained fire; bolts are swept traces, not rigid bodies; the fuel checks measure
+an uncapped headless peer's thrust in world time, because the engine clamps its frames to 0.5 ms.

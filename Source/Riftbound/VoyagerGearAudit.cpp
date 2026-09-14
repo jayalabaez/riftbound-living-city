@@ -27,11 +27,18 @@ struct FRun
     TWeakObjectPtr<AVoyagerBlasterBolt> Bolt;
     // Other explorers: altitude when the server first simulated their thrust, and their highest since.
     TMap<TWeakObjectPtr<AVoyagerCharacter>,FVector2d> RemoteRange;
+    // Recorded when seen: the peer finishes first and leaves, which destroys its explorer here.
+    bool bRemoteRise=false;
+    // Flights each other explorer has started from the ground; the second has its server tank drained.
+    TMap<TWeakObjectPtr<AVoyagerCharacter>,int32> RemoteFlights;
+    TSet<TWeakObjectPtr<AVoyagerCharacter>> RemoteGrounded;
+    bool bSawBolt=false;
     TArray<FVector> ShotStarts,ShotEnds;
     FVector Up=FVector::UpVector;
     double Started=0,StageStarted=0,NextPoll=0,StartAltitude=0,PeakAltitude=0,MaxPresentMs=0;
     int32 Stage=0,Checks=0,System=1,Sidearm=INDEX_NONE,ShipTarget=INDEX_NONE,Sustained=INDEX_NONE;
-    int32 Cells=0,Shot=0,Accepted=0,Rejected=0,MaxOpenings=0,AcceptedOnRuin=0;
+    int32 Cells=0,Shot=0,Accepted=0,Rejected=0,MaxOpenings=0,AcceptedOnRuin=0,SlowHits=0,CollapseHits=0;
+    double WorstNonCollapseMs=0,JumpWorldSeconds=0;
     float Fuel=0;
     bool Finished=false;
 };
@@ -108,8 +115,24 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
         {
             if(It->IsLocallyControlled()||!It->GetVoyagerMovement())continue;
             const double A=Altitude(*It);
-            if(FVector2d* Range=Run->RemoteRange.Find(*It))Range->Y=FMath::Max(Range->Y,A);
+            if(FVector2d* Range=Run->RemoteRange.Find(*It))
+            {
+                Range->Y=FMath::Max(Range->Y,A);
+                if(!Run->bRemoteRise&&Range->Y-Range->X>=300)
+                {
+                    Run->bRemoteRise=true;
+                    UE_LOG(LogTemp,Display,TEXT("VOYAGER GEAR AUDIT REMOTE_RISE from_cm=%.0f to_cm=%.0f server_fuel=%.2f"),Range->X,Range->Y,It->GetVoyagerMovement()->GetJetpackFuel());
+                }
+            }
             else if(It->GetVoyagerMovement()->IsJetpackThrusting())Run->RemoteRange.Add(*It,FVector2d(A,A));
+            auto* Remote=It->GetVoyagerMovement();
+            if(Remote->IsMovingOnGround())Run->RemoteGrounded.Add(*It);
+            else if(Remote->IsJetpackThrusting()&&Run->RemoteGrounded.Remove(*It)>0&&++Run->RemoteFlights.FindOrAdd(*It)==2)
+            {
+                // The authority's tank empties mid-flight; the owner must be told, not keep predicting thrust.
+                Remote->JetpackFuel=0.f;
+                UE_LOG(LogTemp,Display,TEXT("VOYAGER GEAR AUDIT DRAINED_REMOTE_FUEL altitude_cm=%.0f"),A);
+            }
         }
     if(Now<Run->NextPoll)return;Run->NextPoll=Now+(Run->Stage==13?0.:.25);
     if(!Run->City.IsValid())for(TActorIterator<AVoyagerSettlement> It(World);It;++It)if(It->VisiblePieceCount(0,0,0)>0){Run->City=*It;break;}
@@ -120,22 +143,50 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
     if(World->GetNetMode()==NM_Client)
     {
         if(!Explorer||!Movement)return;
+        // The host's bolts fly briefly, possibly while this peer is still flying.
+        if(!Run->bSawBolt)for(TActorIterator<AVoyagerBlasterBolt> It(World);It;++It){Run->bSawBolt=true;break;}
         switch(Run->Stage)
         {
         case 0:
             if(Elapsed<4.0||!Movement->IsMovingOnGround())return;
-            Run->StartAltitude=Altitude(Explorer);Movement->SetJetpackInput(true);Explorer->Jump();Next(Now,1);return;
+            Run->StartAltitude=Altitude(Explorer);Run->JumpWorldSeconds=World->GetTimeSeconds();
+            Movement->SetJetpackInput(true);Explorer->Jump();Next(Now,1);return;
         case 1:
             Run->PeakAltitude=FMath::Max(Run->PeakAltitude,Altitude(Explorer));
             if(Elapsed<1.6)return;
             Movement->SetJetpackInput(false);Explorer->StopJumping();
             if(Run->PeakAltitude-Run->StartAltitude<400){Fail(TEXT("REMOTE_JETPACK_LIFT"));return;}
-            Pass(TEXT("REMOTE_JETPACK_LIFTS_THE_EXPLORER"));Next(Now,2);return;
+            Pass(TEXT("REMOTE_JETPACK_LIFTS_THE_EXPLORER"));
+            {
+                // Thrust began no earlier than the jump, so prediction cannot have burned more than this.
+                // Fuel burns per simulated second: an uncapped headless peer clamps each frame to the
+                // engine's minimum frame time, so its world clock can run ahead of the wall clock.
+                const double Thrust=World->GetTimeSeconds()-Run->JumpWorldSeconds;
+                const float Least=1.f-float(Thrust)/VoyagerGear::Settings().Jetpack.Seconds-.05f;
+                UE_LOG(LogTemp,Display,TEXT("VOYAGER GEAR AUDIT REMOTE_FUEL predicted=%.2f least=%.2f world_thrust_seconds=%.2f wall_seconds=%.2f"),
+                    Movement->GetJetpackFuel(),Least,Thrust,Elapsed);
+                if(Movement->GetJetpackFuel()<Least){Fail(TEXT("REMOTE_JETPACK_PREDICTION_OVERBURNS_FUEL"));return;}
+                Pass(TEXT("REMOTE_JETPACK_FUEL_MATCHES_ITS_THRUST"));
+            }
+            Next(Now,2);return;
         case 2:
             if(!Movement->IsMovingOnGround()){if(Elapsed>8.0)Fail(TEXT("REMOTE_JETPACK_LANDING"));return;}
-            Pass(TEXT("REMOTE_JETPACK_RETURNS_TO_GROUND"));Next(Now,3);return;
+            Pass(TEXT("REMOTE_JETPACK_RETURNS_TO_GROUND"));Next(Now,20);return;
+        case 20:
+            // A second flight on a full tank; the host drains this explorer's server tank as it starts.
+            if(Elapsed<.5||!Movement->IsMovingOnGround()||Movement->GetJetpackFuel()<.99f){if(Elapsed>12.0)Fail(TEXT("REMOTE_JETPACK_RECHARGE"));return;}
+            Movement->SetJetpackInput(true);Explorer->Jump();Next(Now,21);return;
+        case 21:
+            UE_LOG(LogTemp,Display,TEXT("VOYAGER GEAR AUDIT REMOTE_SECOND_FLIGHT fuel=%.2f altitude_cm=%.0f wall_seconds=%.2f"),Movement->GetJetpackFuel(),Altitude(Explorer),Elapsed);
+            // Predicting alone would still hold about 1 - 3/4 of the tank after three seconds.
+            if(Movement->GetJetpackFuel()>.05f){if(Elapsed>3.0){Movement->SetJetpackInput(false);Explorer->StopJumping();Fail(TEXT("REMOTE_JETPACK_IGNORES_AUTHORITY_FUEL"));}return;}
+            Movement->SetJetpackInput(false);Explorer->StopJumping();
+            Pass(TEXT("REMOTE_JETPACK_TAKES_THE_AUTHORITY_FUEL"));Next(Now,22);return;
+        case 22:
+            if(!Movement->IsMovingOnGround()){if(Elapsed>8.0)Fail(TEXT("REMOTE_JETPACK_SECOND_LANDING"));return;}
+            Next(Now,3);return;
         case 3:
-            for(TActorIterator<AVoyagerBlasterBolt> It(World);It;++It){Pass(TEXT("REMOTE_BLASTER_BOLT_REPLICATES"));Next(Now,4);return;}
+            if(Run->bSawBolt){Pass(TEXT("REMOTE_BLASTER_BOLT_REPLICATES"));Next(Now,4);return;}
             if(Elapsed>90.0)Fail(TEXT("REMOTE_BOLT_MISSING"));
             return;
         case 4:
@@ -252,16 +303,18 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
         Ship->ServerBlast();
         if(BoltFrom(World,Ship)){Fail(TEXT("SHIP_BLASTER_WHILE_LANDED"));return;}
         Pass(TEXT("SHIP_BLASTER_REQUIRES_FLIGHT"));
+        // Hover over the target's roof, nose down: neighbouring buildings cannot stand in the line of fire.
         FVoyagerBuildingInfo B;AVoyagerSettlement::GetBuildingInfo(Run->System,0,0,Run->ShipTarget,B);
-        const FVector Face=B.Floor-B.Forward*(B.Width*.5)+B.Up*FMath::Min(B.Height*.4,1500.);
-        const FVector Hover=Face-B.Forward*2400+B.Up*500;
-        Ship->ResetFlight(Hover,FRotationMatrix::MakeFromXZ((Face-Hover).GetSafeNormal(),B.Up).Rotator(),false);
+        const FVector Hover=B.Floor+B.Up*(B.Height+2500);
+        Ship->ResetFlight(Hover,FRotationMatrix::MakeFromXZ(-B.Up,B.Forward).Rotator(),false);
         Next(Now,11);return;
     }
     case 11:
     {
         if(Elapsed<.5)return;
         auto* Ship=GM->ShipFor(PC);if(!Ship||Ship->bLanded){Fail(TEXT("SHIP_FLIGHT_FIXTURE"));return;}
+        FVoyagerBuildingInfo B;AVoyagerSettlement::GetBuildingInfo(Run->System,0,0,Run->ShipTarget,B);
+        if(FVector::DotProduct(Ship->GetActorForwardVector(),-B.Up)<.95){Fail(TEXT("SHIP_FLIGHT_FIXTURE_ORIENTATION"));return;}
         Ship->ServerBlast();
         auto* Bolt=BoltFrom(World,Ship);if(!Bolt||!Bolt->IsShipBolt()){Fail(TEXT("SHIP_BOLT_LAUNCH"));return;}
         Pass(TEXT("SHIP_BLASTER_LAUNCHES_A_HEAVY_BOLT"));Next(Now,12);return;
@@ -288,9 +341,21 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
             if(!World->LineTraceSingleByChannel(Hit,Run->ShotStarts[Run->Shot],Run->ShotEnds[Run->Shot],ECC_Visibility,Query))continue;
             if(!City->ResolveBuildingHit(Hit,S,P,C,Building)||Building!=Run->Sustained)continue;
             const bool bRuin=AVoyagerDestruction::SurvivingFloors(Damage->FindDamage(Run->System,0,0,Run->Sustained),B.FloorCount)==0;
+            const int32 OpeningsBefore=[&]{const auto* E=Damage->FindDamage(Run->System,0,0,Run->Sustained);return E?E->Breaches.Num()/4:0;}();
             if(Damage->DamageHit(Hit,80,nullptr))
             {
-                ++Run->Accepted;Run->AcceptedOnRuin+=bRuin?1:0;Run->MaxPresentMs=FMath::Max(Run->MaxPresentMs,Damage->LastPresentMilliseconds());
+                ++Run->Accepted;Run->AcceptedOnRuin+=bRuin?1:0;
+                // A hit's game-thread cost: presenting its openings, then emitting its bodies.
+                const double Ms=Damage->LastPresentMilliseconds()+Damage->LastEmitMilliseconds();Run->MaxPresentMs=FMath::Max(Run->MaxPresentMs,Ms);
+                if(Damage->LastCollapseBodies()>0)++Run->CollapseHits;else Run->WorstNonCollapseMs=FMath::Max(Run->WorstNonCollapseMs,Ms);
+                if(Ms>5.6)
+                {
+                    ++Run->SlowHits;
+                    const auto& Stats=City->LastPresentStats();
+                    UE_LOG(LogTemp,Display,TEXT("VOYAGER GEAR AUDIT SLOW HIT shot=%d present_ms=%.3f emit_ms=%.3f openings_before=%d collapse_bodies=%d chunks=%d piece_loop_ms=%.3f breach_ms=%.3f rebuild_ms=%.3f clear_ms=%.3f cleared=%d tested=%d rebuilt=%d cells=%d"),
+                        Run->Shot,Damage->LastPresentMilliseconds(),Damage->LastEmitMilliseconds(),OpeningsBefore,Damage->LastCollapseBodies(),Damage->LastFragmentChunks(),
+                        Stats.PieceLoopMs,Stats.BreachMs,Stats.RebuildMs,Stats.ClearMs,Stats.FragmentsCleared,Stats.PiecesTested,Stats.PiecesRebuilt,Stats.Cells);
+                }
             }
             else
             {
@@ -301,25 +366,35 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
         }
         if(Run->Shot<Run->ShotStarts.Num())return;
         const auto* Entry=Damage->FindDamage(Run->System,0,0,Run->Sustained);
-        UE_LOG(LogTemp,Display,TEXT("VOYAGER GEAR AUDIT SUSTAINED shots=%d accepted=%d rejected=%d on_ruin=%d max_openings=%d standing=%d max_present_ms=%.3f"),
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER GEAR AUDIT SUSTAINED shots=%d accepted=%d rejected=%d on_ruin=%d max_openings=%d standing=%d max_hit_ms=%.3f worst_without_collapse_ms=%.3f slow_hits=%d collapse_hits=%d"),
             Run->ShotStarts.Num(),Run->Accepted,Run->Rejected,Run->AcceptedOnRuin,Run->MaxOpenings,
-            AVoyagerDestruction::SurvivingFloors(Entry,B.FloorCount),Run->MaxPresentMs);
+            AVoyagerDestruction::SurvivingFloors(Entry,B.FloorCount),Run->MaxPresentMs,Run->WorstNonCollapseMs,Run->SlowHits,Run->CollapseHits);
         if(Run->Accepted<300||Run->Rejected>0){Fail(TEXT("SUSTAINED_FIRE_REFUSED"));return;}
         Pass(TEXT("SUSTAINED_FIRE_NEVER_STOPS_AFFECTING_A_BUILDING"));
         if(Run->MaxOpenings<256){Fail(TEXT("OPENING_RECORD_NOT_SATURATED"));return;}
         Pass(TEXT("FULL_OPENING_RECORD_STILL_TAKES_HITS"));
         if(Run->AcceptedOnRuin<1||AVoyagerDestruction::SurvivingFloors(Entry,B.FloorCount)!=0){Fail(TEXT("RUIN_DESTRUCTIBLE"));return;}
         Pass(TEXT("FALLEN_BUILDING_FOUNDATION_STAYS_DESTRUCTIBLE"));
+        // Each hit, presentation plus emission, stays inside the frame's 5.6 ms spike headroom (CLAUDE.md
+        // section 4); a hit that also brings storeys down clears their fragments and may take a little
+        // more. The fixture fires many hits per frame to finish quickly, so this is per hit, not per
+        // frame; queued rebuilds have their own 2 ms slice.
+        if(Run->WorstNonCollapseMs>5.6||Run->MaxPresentMs>8.0){Fail(TEXT("SUSTAINED_HIT_COST"));return;}
+        Pass(TEXT("SUSTAINED_FIRE_EACH_HIT_WITHIN_FRAME_HEADROOM"));
         Next(Now,14);return;
     }
     case 14:
     {
+        if(City->PendingRebuildCount()>0){if(Elapsed>10.0)Fail(TEXT("DEFERRED_REBUILDS_DO_NOT_DRAIN"));return;}
+        if(Run->Stage==14&&Elapsed<.5)return;
+        Pass(TEXT("DEFERRED_REBUILDS_DRAIN"));Next(Now,15);return;
+    }
+    case 15:
+    {
         if(Elapsed<.5)return;
         if(World->GetNetMode()==NM_ListenServer)
         {
-            bool bSeen=false;
-            for(const auto& Pair:Run->RemoteRange)if(Pair.Key.IsValid()&&Pair.Value.Y-Pair.Value.X>=300)bSeen=true;
-            if(!bSeen){if(Elapsed>30.0)Fail(TEXT("REMOTE_JETPACK_NOT_SIMULATED_BY_SERVER"));return;}
+            if(!Run->bRemoteRise){if(Elapsed>30.0)Fail(TEXT("REMOTE_JETPACK_NOT_SIMULATED_BY_SERVER"));return;}
             Pass(TEXT("SERVER_SIMULATES_REMOTE_JETPACK"));
         }
         Run->Finished=true;

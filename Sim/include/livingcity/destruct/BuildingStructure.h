@@ -16,7 +16,7 @@ constexpr u32 StructureGlassMask = (1u << StructureMaxFloors) - 1u;
 // Breaches are local openings: spheres in the building's own frame, in centimetres. X runs
 // across the width, Y across the depth, Z up from the ground-floor datum. The host packs
 // each into four u16 save fields: x, y, z (two's complement) and radius with a glass flag.
-// 256 openings keep a record inside Unreal's replicated-array limit (2,048 elements). A full
+// 256 openings bound a record at 1,024 fields (2 KB saved, about 4 KB replicated). A full
 // record merges its two closest openings instead of refusing the next hit, so a building
 // can always be shot further, down to its foundation.
 constexpr i32 StructureMaxBreaches = 256;

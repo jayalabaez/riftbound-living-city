@@ -147,7 +147,7 @@ void AVoyagerGameMode::PostLogin(APlayerController* NewPlayer)
         if(bRestoreHost)
         {
             PS->Minerals=FMath::Clamp(LoadedSave->Minerals,0,100000000);PS->PirateKills=FMath::Max(0,LoadedSave->PirateKills);PS->Upgrades=FMath::Clamp(LoadedSave->Upgrades,0,5);
-            PS->Visited=LoadedSave->Visited;PS->Discoveries=PS->Visited.Num();PS->Items=SafeInventory(LoadedSave->Items,LoadedSave->Version<4);bLoadedHost=true;
+            PS->Visited=LoadedSave->Visited;PS->Discoveries=PS->Visited.Num();PS->Items=SafeInventory(LoadedSave->Items,LoadedSave->Schema()<4);bLoadedHost=true;
             CapturedJailSeconds=ValidSavedCustody(LoadedSave)?LoadedSave->JailSeconds:0;
             CapturedJailSystem=0;CapturedJailPlanet=0;CapturedJailSite=0;
             PS->ForceNetUpdate();
@@ -376,6 +376,7 @@ bool AVoyagerGameMode::StartSave(bool bWaitForCommands,AVoyagerCityLife* SaveSou
     }
     if(!HostProgress&&!bHaveCapturedHost)return false;
     auto Save=Cast<UVoyagerSave>(UGameplayStatics::CreateSaveGameObject(UVoyagerSave::StaticClass()));if(!Save)return false;
+    Save->WrittenSchema=UVoyagerSave::CurrentSchema;
     TUniqueFunction<TArray<FVoyagerCityArchive>()> Encode;
     if(auto CityLife=SaveSource?SaveSource:AVoyagerCityLife::Find(GetWorld()))
     {

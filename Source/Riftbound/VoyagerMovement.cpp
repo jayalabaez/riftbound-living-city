@@ -27,19 +27,35 @@ namespace
         {
             Super::SetMoveFor(Character, InDeltaTime, NewAccel, ClientData);
             if (const auto* Movement = Cast<UVoyagerMovementComponent>(Character->GetCharacterMovement()))
-            {
                 bSavedJetpack = Movement->bWantsJetpack;
+        }
+        virtual void SetInitialPosition(ACharacter* Character) override
+        {
+            Super::SetInitialPosition(Character);
+            // Start state: the engine calls this for a new move and again after combining one.
+            if (const auto* Movement = Cast<UVoyagerMovementComponent>(Character->GetCharacterMovement()))
                 SavedFuel = Movement->JetpackFuel;
-            }
+        }
+        virtual void CombineWith(const FSavedMove_Character* OldMove, ACharacter* Character, APlayerController* PC, const FVector& OldStartLocation) override
+        {
+            Super::CombineWith(OldMove, Character, PC, OldStartLocation);
+            // The engine rewinds the pawn to the pending move's start and replays both moves as one;
+            // fuel rewinds with it, or every combined move would burn (or recharge) its first part twice.
+            if (auto* Movement = Cast<UVoyagerMovementComponent>(Character->GetCharacterMovement()))
+                Movement->JetpackFuel = static_cast<const FSavedMove_Voyager*>(OldMove)->SavedFuel;
         }
         virtual void PrepMoveFor(ACharacter* Character) override
         {
             Super::PrepMoveFor(Character);
-            // Replaying a move after a correction starts from the fuel it originally had.
             if (auto* Movement = Cast<UVoyagerMovementComponent>(Character->GetCharacterMovement()))
             {
                 Movement->bWantsJetpack = bSavedJetpack;
-                Movement->JetpackFuel = SavedFuel;
+                // A replay starts from the first unacknowledged move's fuel (the authority's, when the
+                // correction carried it) and carries the result forward, like location and velocity,
+                // recording it so a later correction replays the corrected history.
+                const FNetworkPredictionData_Client_Character* ClientData = Movement->GetPredictionData_Client_Character();
+                if (!ClientData || ClientData->SavedMoves.IsEmpty() || ClientData->SavedMoves[0].Get() == this) Movement->JetpackFuel = SavedFuel;
+                else SavedFuel = Movement->JetpackFuel;
             }
         }
     };
@@ -51,6 +67,52 @@ namespace
             : FNetworkPredictionData_Client_Character(Movement) {}
         virtual FSavedMovePtr AllocateNewMove() override { return FSavedMovePtr(new FSavedMove_Voyager()); }
     };
+}
+
+void FVoyagerMoveResponse::ServerFillResponseData(const UCharacterMovementComponent& Movement, const FClientAdjustment& PendingAdjustment)
+{
+    FCharacterMoveResponseDataContainer::ServerFillResponseData(Movement, PendingAdjustment);
+    const auto* Voyager = Cast<const UVoyagerMovementComponent>(&Movement);
+    bHasFuel = IsCorrection() && Voyager;
+    if (bHasFuel) Fuel = uint16(FMath::RoundToInt(FMath::Clamp(Voyager->JetpackFuel, 0.f, 1.f) * MAX_uint16));
+}
+
+bool FVoyagerMoveResponse::Serialize(UCharacterMovementComponent& Movement, FArchive& Ar, UPackageMap* PackageMap)
+{
+    if (!FCharacterMoveResponseDataContainer::Serialize(Movement, Ar, PackageMap)) return false;
+    if (IsCorrection())
+    {
+        Ar << Fuel;
+        if (Ar.IsLoading()) bHasFuel = !Ar.IsError();
+    }
+    return !Ar.IsError();
+}
+
+UVoyagerMovementComponent::UVoyagerMovementComponent()
+{
+    SetMoveResponseDataContainer(MoveResponse);
+}
+
+bool UVoyagerMovementComponent::ClientUpdatePositionAfterServerUpdate()
+{
+    // Replayed moves set the input they recorded; a press or release made this frame must survive.
+    const bool bRealJetpack = bWantsJetpack;
+    const bool bResult = Super::ClientUpdatePositionAfterServerUpdate();
+    bWantsJetpack = bRealJetpack;
+    return bResult;
+}
+
+void UVoyagerMovementComponent::OnClientCorrectionReceived(FNetworkPredictionData_Client_Character& ClientData, float TimeStamp, FVector NewLocation, FVector NewVelocity,
+    FMovementBaseInterfaceData* NewMovementBaseInterfaceData, FName NewBaseBoneName, bool bHasBase, bool bBaseRelativePosition, uint8 ServerMovementMode,
+    FVector ServerGravityDirection)
+{
+    Super::OnClientCorrectionReceived(ClientData, TimeStamp, NewLocation, NewVelocity, NewMovementBaseInterfaceData, NewBaseBoneName, bHasBase, bBaseRelativePosition,
+        ServerMovementMode, ServerGravityDirection);
+    // Acknowledged moves are already gone: the authority's fuel is where the first unacknowledged move starts.
+    if (!MoveResponse.bHasFuel) return;
+    MoveResponse.bHasFuel = false;
+    JetpackFuel = float(MoveResponse.Fuel) / float(MAX_uint16);
+    if (!ClientData.SavedMoves.IsEmpty()) static_cast<FSavedMove_Voyager*>(ClientData.SavedMoves[0].Get())->SavedFuel = JetpackFuel;
 }
 
 void UVoyagerMovementComponent::UpdateFromCompressedFlags(uint8 Flags)

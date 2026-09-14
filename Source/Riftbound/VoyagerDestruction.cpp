@@ -336,7 +336,8 @@ bool AVoyagerDestruction::DamageBuilding(int32 S,int32 P,int32 C,int32 B,float A
     const FIntVector At=LocalCm(Info.Rotation.UnrotateVector(Impact-Info.Floor));
     const int32 Radius=bGlass?Settings().GlassBreachRadius:FMath::RoundToInt(Settings().ImpactBreachBase+FMath::Min(Amount,1200.f)*Settings().ImpactBreachPerDamage);
     if(!lc::ApplyBreach(Structure,ShapeOf(Info),At.X,At.Y,At.Z,FMath::Max(1,Radius),bGlass?lc::BreachKind::Glass:lc::BreachKind::Structure,Settings().Structure))return false;
-    return CommitDamage(S,P,C,B,Info,Structure,Before,Impact,DamageInstigator,bGlass?Settings().GlassChunks:Settings().ImpactChunks,bGlass,false);
+    return CommitDamage(S,P,C,B,Info,Structure,Before,Impact,float(FMath::Min(Radius,Settings().Structure.breachMaxRadiusCm)),DamageInstigator,
+        bGlass?Settings().GlassChunks:Settings().ImpactChunks,bGlass,false);
 }
 bool AVoyagerDestruction::BlastBuilding(int32 S,int32 P,int32 C,int32 B,float Amount,FVector Centre,float Radius,AController* DamageInstigator,float BreachRadius)
 {
@@ -360,10 +361,11 @@ bool AVoyagerDestruction::BlastBuilding(int32 S,int32 P,int32 C,int32 B,float Am
     Blast.breachRadiusCm=BreachRadius>=1.f?FMath::Clamp(FMath::RoundToInt(BreachRadius),1,lc::StructureBreachRadiusLimitCm):Settings().BlastBreachRadius;
     Blast.damage=FMath::Max(1,FMath::RoundToInt(FMath::Min(Amount,1200.f)*100.f));
     if(!lc::ApplyBlast(Structure,ShapeOf(Info),Blast,Settings().Structure))return false;
-    return CommitDamage(S,P,C,B,Info,Structure,Before,Info.Floor+Info.Rotation.RotateVector(Surface),DamageInstigator,Settings().BlastChunks,false,true);
+    return CommitDamage(S,P,C,B,Info,Structure,Before,Info.Floor+Info.Rotation.RotateVector(Surface),float(Blast.breachRadiusCm),DamageInstigator,
+        Settings().BlastChunks,false,true);
 }
 bool AVoyagerDestruction::CommitDamage(int32 S,int32 P,int32 C,int32 B,const FVoyagerBuildingInfo& Info,const lc::BuildingStructure& Structure,
-    int32 Before,FVector Impact,AController* DamageInstigator,int32 ChunkBudget,bool bGlass,bool bBlast)
+    int32 Before,FVector Impact,float OpeningRadius,AController* DamageInstigator,int32 ChunkBudget,bool bGlass,bool bBlast)
 {
     auto Entry=Current.FindByPredicate([&](const auto& Item){return Item.Matches(S,P,C,B);});
     if(!Entry)
@@ -376,6 +378,7 @@ bool AVoyagerDestruction::CommitDamage(int32 S,int32 P,int32 C,int32 B,const FVo
     // Present first: fallen storeys and opened cells lose their collision before any body
     // spawns where they stood.
     FVoyagerChunkRequest Request;Request.CityKey=P*AVoyagerSettlement::SitesPerPlanet+C;Request.Building=B;Request.Budget=ChunkBudget;
+    Request.Impact=Impact;Request.ImpactRadius=OpeningRadius;
     const double PresentStarted=FPlatformTime::Seconds();
     for(TActorIterator<AVoyagerSettlement> It(GetWorld());It;++It)It->ApplyDestruction(&Request);
     const double EmitStarted=FPlatformTime::Seconds();LastPresentMs=(EmitStarted-PresentStarted)*1000.0;
@@ -553,15 +556,18 @@ void AVoyagerDestruction::RestoreFrom(const UVoyagerSave* Save)
     Current.Reset();Archived.Reset();ActiveSystem=INDEX_NONE;
     for(AVoyagerDebris* Piece:Debris)if(IsValid(Piece))Piece->Destroy();Debris.Reset();
     TSet<uint64> Seen;int32 Rejected=0,Folded=0;
-    // Before local openings, aggregate integrity removed whole thirds of a building. Fold
-    // that ceiling in once so an old ruin neither repairs nor falls further on load.
-    const bool bLegacyIntegrity=Save&&Save->Version<LocalOpeningSaveVersion;
+    // Before local openings, aggregate integrity removed whole thirds of a building. Fold that
+    // ceiling in once so an old ruin neither repairs nor falls further on load. Only records with
+    // neither support loads nor openings can need it: the schema 5 impact rule already lowered the
+    // ceiling of every record it loaded, and schema 6 blasts load supports unless nothing stands.
+    // An unmarked file cannot say which schema wrote it, so the test is per record.
+    const bool bMaybeLegacy=Save&&Save->Schema()<LocalOpeningSaveVersion;
     if(Save)for(const auto& Entry:Save->BuildingDamage)
     {
         if(Archived.Num()>=MaxSavedDamageRecords||!ValidDamage(Entry)){++Rejected;continue;}
         const uint64 Key=DamageKey(Entry);if(Seen.Contains(Key)){++Rejected;continue;}
         FVoyagerBuildingDamage Restored=Entry;
-        if(bLegacyIntegrity)
+        if(bMaybeLegacy&&Entry.SupportDamage.IsEmpty()&&Entry.Breaches.IsEmpty())
         {
             FVoyagerBuildingInfo Info;lc::BuildingStructure State;
             if(!AVoyagerSettlement::GetBuildingInfo(Entry.System,Entry.Planet,Entry.Site,Entry.Building,Info)||!ReadStructure(Entry,State)){++Rejected;continue;}
@@ -572,6 +578,6 @@ void AVoyagerDestruction::RestoreFrom(const UVoyagerSave* Save)
         Seen.Add(Key);Archived.Add(MoveTemp(Restored));
     }
     if(Rejected>0)UE_LOG(LogTemp,Warning,TEXT("VOYAGER DESTRUCTION RESTORE rejected=%d invalid, duplicate or over-budget records"),Rejected);
-    if(Folded>0)UE_LOG(LogTemp,Display,TEXT("VOYAGER DESTRUCTION RESTORE folded_legacy_integrity=%d save_version=%d"),Folded,Save->Version);
+    if(Folded>0)UE_LOG(LogTemp,Display,TEXT("VOYAGER DESTRUCTION RESTORE folded_legacy_integrity=%d save_version=%d"),Folded,Save->Schema());
     Tick(0);
 }
