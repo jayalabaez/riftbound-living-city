@@ -7,7 +7,9 @@
 #include "VoyagerCitizen.h"
 #include "VoyagerVegetation.h"
 #include "VoyagerCosmos.h"
+#include "VoyagerDestruction.h"
 #include "RiftVisual.h"
+#include "livingcity/world/Breakage.h"
 #include "ProceduralMeshComponent.h"
 #include "Async/Async.h"
 #include "Components/DirectionalLightComponent.h"
@@ -385,6 +387,7 @@ void AVoyagerWorld::ClearScene()
     DetailCells.GetKeys(Keys);
     for (uint64 K : Keys) RemoveDetailCell(K);
     Dispose(this, SceneComponents);
+    Landmarks.Empty();
     GroundMaterials.Empty();
     Atmosphere = nullptr; Skylight = nullptr; Clouds=nullptr;CloudMaterial=nullptr;
     AtmosphereShells.Empty();CloudShells.Empty(); StarFields.Empty();
@@ -943,34 +946,133 @@ void AVoyagerWorld::BuildLandmarks()
         };
         const FLinearColor Metal(.12f, .19f, .23f), Light(.2f, .85f, 1.f), Stone(.31f, .33f, .3f);
         const FString Prefix = FString::Printf(TEXT("Planet%d_"), P);
-        Part(this, SceneComponents, Prefix + TEXT("LandingPad"), TEXT("Cylinder"), GroundAt(400, 0, -16),
-            FVector(12.f, 12.f, .3f), Metal);
+        // Every part is a whole-instance breakable (D-050); the pad and archive break as pieces.
+        auto Landmark = [&](const FString& Name, UStaticMeshComponent* Mesh, FVector Location, FVector Scale, FRotator Rotation, FLinearColor Tint, bool bGlow, uint8 Visual)
+        { RecordLandmark(P, Name, Mesh, INDEX_NONE, Location, Rotation.Quaternion(), Scale * 100.0, Tint, bGlow, Visual); };
+        const FRotator PadRotation = FRotator::ZeroRotator;
+        Landmark(Prefix + TEXT("LandingPad"), Part(this, SceneComponents, Prefix + TEXT("LandingPad"), TEXT("Cylinder"), GroundAt(400, 0, -16),
+            FVector(12.f, 12.f, .3f), Metal), GroundAt(400, 0, -16), FVector(12.f, 12.f, .3f), PadRotation, Metal, false, 7);
         auto* Markers = Instances(this, SceneComponents, Prefix + TEXT("LandingLights"), TEXT("Cube"), Light,
             Voyager::SurfacePoint(BuiltSystem, P, FVector::UpVector), true);
         for (int32 I = 0; I < 12; ++I)
         {
             const double A = I * UE_TWO_PI / 12.0;
-            Instance(Markers, GroundAt(400 + FMath::Cos(A) * 570, FMath::Sin(A) * 570, 4) - Markers->GetComponentLocation(),
-                FVector(.8f, .15f, .055f), FRotator(0, float(FMath::RadiansToDegrees(A) + 90), 0));
+            const FVector At = GroundAt(400 + FMath::Cos(A) * 570, FMath::Sin(A) * 570, 4);
+            const FRotator Rotation(0, float(FMath::RadiansToDegrees(A) + 90), 0);
+            Instance(Markers, At - Markers->GetComponentLocation(), FVector(.8f, .15f, .055f), Rotation);
+            RecordLandmark(P, Prefix + TEXT("LandingLights"), Markers, I, At, Rotation.Quaternion(), FVector(80, 15, 5.5), Light, true, 0);
         }
         const FVector Ruin = GroundAt(2100, 900, 0);
         const FVector Up = Voyager::SurfaceNormal(BuiltSystem, P, Ruin);
         const FQuat Frame = Voyager::TangentRotation(Up).Quaternion();
-        Part(this, SceneComponents, Prefix + TEXT("ArchiveBase"), TEXT("Cylinder"), Ruin + Up * 8,
-            FVector(9.f, 9.f, .16f), Stone, false, Frame.Rotator(), true);
+        Landmark(Prefix + TEXT("ArchiveBase"), Part(this, SceneComponents, Prefix + TEXT("ArchiveBase"), TEXT("Cylinder"), Ruin + Up * 8,
+            FVector(9.f, 9.f, .16f), Stone, false, Frame.Rotator(), true), Ruin + Up * 8, FVector(9.f, 9.f, .16f), Frame.Rotator(), Stone, false, 7);
         for (int32 I = 0; I < 4; ++I)
         {
             const double A = I * UE_HALF_PI;
             const FVector Offset = Frame.RotateVector(FVector(FMath::Cos(A) * 280, FMath::Sin(A) * 280, 0));
-            Part(this, SceneComponents, Prefix + FString::Printf(TEXT("ArchivePillar%d"), I), TEXT("Cube"),
-                Ruin + Offset + Up * 220, FVector(.95f, .95f, 4.4f), Stone, false, Frame.Rotator(), true);
-            Part(this, SceneComponents, Prefix + FString::Printf(TEXT("ArchiveRune%d"), I), TEXT("Cube"),
-                Ruin + Offset + Up * 235 - Frame.GetAxisY() * 49, FVector(.23f, .05f, 1.9f), Light, true, Frame.Rotator());
+            const FString Pillar = Prefix + FString::Printf(TEXT("ArchivePillar%d"), I), Rune = Prefix + FString::Printf(TEXT("ArchiveRune%d"), I);
+            Landmark(Pillar, Part(this, SceneComponents, Pillar, TEXT("Cube"), Ruin + Offset + Up * 220, FVector(.95f, .95f, 4.4f), Stone, false, Frame.Rotator(), true),
+                Ruin + Offset + Up * 220, FVector(.95f, .95f, 4.4f), Frame.Rotator(), Stone, false, 0);
+            Landmark(Rune, Part(this, SceneComponents, Rune, TEXT("Cube"), Ruin + Offset + Up * 235 - Frame.GetAxisY() * 49, FVector(.23f, .05f, 1.9f), Light, true, Frame.Rotator()),
+                Ruin + Offset + Up * 235 - Frame.GetAxisY() * 49, FVector(.23f, .05f, 1.9f), Frame.Rotator(), Light, true, 0);
         }
-        Part(this, SceneComponents, Prefix + TEXT("ArchiveCore"), TEXT("Sphere"), Ruin + Up * 205, FVector(1.45f), Light, true);
-        Part(this, SceneComponents, Prefix + TEXT("ArchiveCanopy"), TEXT("Cube"), Ruin + Up * 445,
-            FVector(6.9f, 6.9f, .4f), Stone, false, Frame.Rotator(), true);
+        Landmark(Prefix + TEXT("ArchiveCore"), Part(this, SceneComponents, Prefix + TEXT("ArchiveCore"), TEXT("Sphere"), Ruin + Up * 205, FVector(1.45f), Light, true),
+            Ruin + Up * 205, FVector(1.45f), FRotator::ZeroRotator, Light, true, 8);
+        Landmark(Prefix + TEXT("ArchiveCanopy"), Part(this, SceneComponents, Prefix + TEXT("ArchiveCanopy"), TEXT("Cube"), Ruin + Up * 445,
+            FVector(6.9f, 6.9f, .4f), Stone, false, Frame.Rotator(), true), Ruin + Up * 445, FVector(6.9f, 6.9f, .4f), Frame.Rotator(), Stone, false, 0);
     }
+    if (const auto* Breakage = AVoyagerBreakage::Find(GetWorld()))
+        for (FVoyagerLandmark& Landmark : Landmarks)
+            if (Breakage->IsBroken(BuiltSystem, Landmark.Planet, uint8(lc::BreakKind::Landmark), Landmark.Key)) HideLandmark(Landmark);
+}
+void AVoyagerWorld::RecordLandmark(int32 Planet,const FString& Name,UPrimitiveComponent* Mesh,int32 Instance,const FVector& Position,const FQuat& Rotation,const FVector& SizeCm,FLinearColor Tint,bool bGlow,uint8 Visual)
+{
+    FVoyagerLandmark& Landmark = Landmarks.AddDefaulted_GetRef();
+    Landmark.Key = (uint64(uint32(Planet)) << 48) | (uint64(FCrc::StrCrc32(*Name)) << 8) | uint64(uint32(Instance + 1) & 0xff);
+    Landmark.Planet = Planet; Landmark.Mesh = Mesh; Landmark.Instance = Instance; Landmark.Position = Position; Landmark.Rotation = Rotation;
+    Landmark.SizeCm = SizeCm; Landmark.Tint = Tint; Landmark.bGlow = bGlow; Landmark.Visual = Visual;
+}
+void AVoyagerWorld::HideLandmark(FVoyagerLandmark& Landmark)
+{
+    if (Landmark.bHidden) return; Landmark.bHidden = true;
+    auto* Mesh = Landmark.Mesh.Get(); if (!Mesh) return;
+    if (auto* Instances = Cast<UInstancedStaticMeshComponent>(Mesh))
+    {
+        FTransform Original;
+        if (Landmark.Instance >= 0 && Instances->GetInstanceTransform(Landmark.Instance, Original, false))
+            Instances->UpdateInstanceTransform(Landmark.Instance, FTransform(Original.GetRotation(), Original.GetLocation(), FVector(.001)), false, true, true);
+        return;
+    }
+    Mesh->SetVisibility(false, true); Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+}
+bool AVoyagerWorld::LandmarkTarget(const FVoyagerLandmark& Landmark,FVoyagerBreakTarget& Out) const
+{
+    if (Landmark.bHidden) return false;
+    Out = FVoyagerBreakTarget();
+    Out.Planet = Landmark.Planet; Out.Kind = uint8(lc::BreakKind::Landmark); Out.Key = Landmark.Key;
+    Out.Position = Landmark.Position; Out.Rotation = Landmark.Rotation; Out.Up = Voyager::SurfaceNormal(BuiltSystem, Landmark.Planet, Landmark.Position);
+    Out.SizeCm = Landmark.SizeCm; Out.ThresholdSizeCm = FMath::RoundToInt(Landmark.SizeCm.GetAbsMax()); Out.Tint = Landmark.Tint; Out.bGlow = Landmark.bGlow;
+    Out.Material = Landmark.bGlow ? uint8(EVoyagerDebrisMaterial::Metal) : uint8(EVoyagerDebrisMaterial::Concrete); Out.VisualMesh = Landmark.Visual;
+    // Slabs shatter; pillars and lights are thrown whole.
+    Out.Pieces = Landmark.SizeCm.GetAbsMax() > 600 ? 6 : 1;
+    return true;
+}
+void AVoyagerWorld::CollectBreakables(int32 Planet,const FVector& Centre,double Reach,TArray<FVoyagerBreakTarget>& Out)
+{
+    for (const FVoyagerLandmark& Landmark : Landmarks)
+    {
+        if (Landmark.Planet != Planet || FVector::DistSquared(Landmark.Position, Centre) > FMath::Square(Reach + Landmark.SizeCm.GetAbsMax() * .5)) continue;
+        FVoyagerBreakTarget Target; if (LandmarkTarget(Landmark, Target)) Out.Add(Target);
+    }
+}
+bool AVoyagerWorld::ResolveBreakableHit(const FHitResult& Hit,FVoyagerBreakTarget& Out)
+{
+    if (Hit.GetActor() != this) return false;
+    for (const FVoyagerLandmark& Landmark : Landmarks)
+        if (Landmark.Mesh.Get() == Hit.GetComponent() && (Landmark.Instance == INDEX_NONE || Landmark.Instance == Hit.Item)) return LandmarkTarget(Landmark, Out);
+    return false;
+}
+void AVoyagerWorld::PresentBroken(int32 Planet,uint8 Kind,uint64 Key,bool bFresh)
+{
+    if (Kind != uint8(lc::BreakKind::Landmark)) return;
+    for (FVoyagerLandmark& Landmark : Landmarks) if (Landmark.Planet == Planet && Landmark.Key == Key) { HideLandmark(Landmark); return; }
+}
+bool AVoyagerWorld::FindNearestLandmark(const FVector& From,double Range,FVoyagerBreakTarget& Out,bool bCollidableOnly) const
+{
+    double Best = Range * Range; bool bFound = false;
+    for (const FVoyagerLandmark& Landmark : Landmarks)
+    {
+        const double Distance = FVector::DistSquared(Landmark.Position, From); if (Landmark.bHidden || Distance >= Best) continue;
+        if (bCollidableOnly && !IsLandmarkCollisionEnabled(Landmark.Key)) continue;
+        FVoyagerBreakTarget Target; if (!LandmarkTarget(Landmark, Target)) continue;
+        Best = Distance; Out = Target; bFound = true;
+    }
+    return bFound;
+}
+bool AVoyagerWorld::IsLandmarkHidden(uint64 Key) const
+{
+    for (const FVoyagerLandmark& Landmark : Landmarks) if (Landmark.Key == Key) return Landmark.bHidden;
+    return false;
+}
+int32 AVoyagerWorld::HiddenLandmarkCount() const
+{
+    int32 Count = 0; for (const FVoyagerLandmark& Landmark : Landmarks) if (Landmark.bHidden) ++Count; return Count;
+}
+bool AVoyagerWorld::IsLandmarkCollisionEnabled(uint64 Key) const
+{
+    for (const FVoyagerLandmark& Landmark : Landmarks)
+    {
+        if (Landmark.Key != Key) continue;
+        const auto* Mesh = Landmark.Mesh.Get(); if (!Mesh) return false;
+        if (const auto* Instances = Cast<UInstancedStaticMeshComponent>(Mesh))
+        {
+            FTransform Current;
+            return Instances->IsCollisionEnabled() && Landmark.Instance >= 0 && Instances->GetInstanceTransform(Landmark.Instance, Current, false) && Current.GetScale3D().X >= .01;
+        }
+        return Mesh->IsCollisionEnabled();
+    }
+    return false;
 }
 
 AVoyagerResource::AVoyagerResource()

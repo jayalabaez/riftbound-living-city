@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "VoyagerBreakage.h"
 #include "VoyagerSettlement.generated.h"
 
 class UActorComponent;
@@ -114,6 +115,31 @@ struct FVoyagerDoor
     bool bDrawn=false;
 };
 
+/** A street fixture that breaks whole (D-050): a lamp with its post, a street sign blade with
+ * its lettering, or a plaza navigation light. Keyed by site, kind and ordinal. */
+struct FVoyagerFixture
+{
+    uint8 Kind=0;                              // 0 lamp, 1 street sign, 2 navigation light
+    int32 Ordinal=0;
+    TArray<TPair<TWeakObjectPtr<UInstancedStaticMeshComponent>,int32>> Parts;
+    TArray<TWeakObjectPtr<USceneComponent>> Labels;
+    FVector Position=FVector::ZeroVector;      // body centre
+    FQuat Rotation=FQuat::Identity;
+    FVector SizeCm=FVector(100);
+    FLinearColor Tint=FLinearColor::White;
+    int32 LightIndex=INDEX_NONE;               // street light this lamp feeds
+    bool bGlow=false, bHidden=false;
+    uint8 Visual=0;
+};
+/** The rubble a collapsed building leaves: a deterministic heap of concrete boxes with
+ * collision, presented after the falling sections have had time to land. */
+struct FVoyagerRubblePile
+{
+    int32 FallenFloors=0, Wanted=0;
+    double Due=0;
+    TArray<int32> Instances;
+};
+
 /** Positions are in the same double-precision planetary frame as the terrain. */
 struct FVoyagerBuildingInfo
 {
@@ -164,13 +190,20 @@ struct FVoyagerSettlementRecord
     TArray<uint32> PresentedDamage;
     TMap<int32,FVoyagerPieceFragments> Fragments;
     TArray<FVoyagerFragmentMesh> FragmentMeshes;
+    /** Street fixtures of the built details, and which lamps are broken. */
+    TArray<FVoyagerFixture> Fixtures;
+    TBitArray<> BrokenLamps;
+    /** Rubble per building and the standing floors last presented, to time new piles. */
+    UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> RubbleMesh;
+    TMap<int32,FVoyagerRubblePile> Rubble;
+    TArray<int32> PresentedStanding;
     bool bCollisionActive = false;
     int32 Buildings = 0;
 };
 
 /** Deterministic settlements share the planets' actual spherical world coordinates. */
 UCLASS()
-class RIFTBOUND_API AVoyagerSettlement : public AActor
+class RIFTBOUND_API AVoyagerSettlement : public AActor, public IVoyagerBreakableSource
 {
     GENERATED_BODY()
 public:
@@ -235,6 +268,18 @@ public:
     /** 0 closed to 1 fully open; negative when the settlement or its door is not built here. */
     float DoorOpenness(int32 Planet,int32 Site,int32 Building) const;
     static constexpr int32 SitesPerPlanet = 3;
+    // IVoyagerBreakableSource: street fixtures.
+    virtual void CollectBreakables(int32 Planet,const FVector& Centre,double Reach,TArray<FVoyagerBreakTarget>& Out) override;
+    virtual bool ResolveBreakableHit(const FHitResult& Hit,FVoyagerBreakTarget& Out) override;
+    virtual void PresentBroken(int32 Planet,uint8 Kind,uint64 Key,bool bFresh) override;
+    static uint64 FixtureKey(int32 Site,uint8 Kind,int32 Ordinal){return (uint64(uint32(Site))<<48)|(uint64(Kind)<<40)|uint64(uint32(Ordinal));}
+    /** Audits: the nearest unbroken fixture of a kind within Range of From. */
+    bool FindNearestFixture(uint8 Kind,const FVector& From,double Range,FVoyagerBreakTarget& Out) const;
+    bool IsFixtureHidden(int32 Planet,uint64 Key) const;
+    /** Rubble boxes standing in for one building's fallen storeys. */
+    int32 RubbleInstanceCount(int32 Planet,int32 Site,int32 Building) const;
+    /** Audits: present every pending rubble pile now instead of after the settling delay. */
+    void PresentRubbleNow();
 
 private:
     void Refresh();
@@ -250,6 +295,9 @@ private:
     UInstancedStaticMeshComponent* FragmentMesh(FVoyagerSettlementRecord& City, int32 Building, UInstancedStaticMeshComponent* Source);
     void SelectActiveDoors();
     void AnimateDoors(float DeltaSeconds);
+    void PresentRubble(double Now);
+    void HideFixture(FVoyagerSettlementRecord& City,FVoyagerFixture& Fixture);
+    bool FixtureTarget(int32 Planet,int32 Site,const FVoyagerFixture& Fixture,FVoyagerBreakTarget& Out) const;
     float SlowUpdateIn = 0;
     FPresentStats PresentStats;
     void RemoveCity(int32 Key);

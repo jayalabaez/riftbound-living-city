@@ -29,7 +29,7 @@
 - A per-frame planner commits whole column generations in bounded groups. Commit means flipping filters to Block, hiding the replaced patch and retiring old chunks.
 - Any wall between two columns whose presented generations disagree is closed by a small **seal** component. So is any wall facing a covered column that is not presented.
 
-**Replication and saves.** Records replicate through dormant, distance-relevant actors, one per record cell. They save as packed `VEX1` archives under save schema 7.
+**Replication and saves.** Records replicate through dormant, distance-relevant actors, one per record cell. They save as packed `VEX1` archives under save schema 8 (schema 7 is D-050 breakage).
 
 **Queries.** Gameplay ground queries read either the snapshot each machine's collision was built from, or the authoritative records.
 
@@ -58,7 +58,7 @@ A1 has one decision record (D-049), one qualification pass, and one closing comm
 **In A1:**
 - **Core:** pure `world/Excavation.h` with 20 tests, plus a `groundIntact` landing observation with 1 test.
 - **Mesher:** a standalone header plus its harness.
-- **Records:** subsystem, cell actors, schema-7 save, protection and JSON tunables.
+- **Records:** subsystem, cell actors, schema-8 save, protection and JSON tunables.
 - **Patches:** forced-patch support, with async cooking for forced nodes only.
 - **Presenter:** coverage, chunks, inert cooking, the commit planner, seals, and caps for listen and dedicated servers.
 - **Safety and consumers:** rescue, client movement hold, debris, bolt origin, landing, police, drones, wildlife, interest gates, vegetation, crystals, HUD, enclosure lighting, ocean hide and a local headlamp.
@@ -776,16 +776,16 @@ The budget is 50,000 B/s per client (`GameNetworkManager.cpp:144`, `DefaultEngin
 | Join, typical | Tens of cells, a few hundred bytes each: well under 1 s |
 | Join, worst case (every cell within 450 m saturated) | About 52 cells â‰ˆ 0.36 MB (7 s) at a face centre; about 248 cells â‰ˆ 1.7 MB (35 s) at a cube corner, nearest first |
 
-### 5.5 Save schema 7
+### 5.5 Save schema 8
 
 **Schema.**
-- `UVoyagerSave::CurrentSchema = 7` (`VoyagerGameMode.h:63`), with the comment "7: planetary excavation archives".
+- `UVoyagerSave::CurrentSchema = 8` (`VoyagerGameMode.h`), with the comment "8: planetary excavation archives". Schema 7 was taken by D-050 (broken world instances and scorches) on 2026-09-16.
 - The zero-default `WrittenSchema` is already written by `StartSave` (`VoyagerGameMode.cpp:379`).
 
 **New field.**
 - `USTRUCT() struct FVoyagerExcavationArchive { UPROPERTY() int32 System=0; UPROPERTY() FString Packed; }` goes in the lean header `VoyagerExcavation.h`, included by `VoyagerGameMode.h`.
 - `UPROPERTY() TArray<FVoyagerExcavationArchive> ExcavationArchives;` sits after `CityArchives` (`:76`).
-- An absent field means no excavations, so schema â‰¤ 6 files load with none.
+- An absent field means no excavations, so schema ≤ 7 files load with none.
 - The `LocalOpeningSaveVersion = 6` gate (`VoyagerDestruction.h:114`) is untouched.
 
 **`VEX1` payload.** 8-byte header (`'VEX1'`, u32 format 1). Then `i32 system`, `u32 cellCount`, `u32 primitiveCount`, `u64 terrainSignature`, `u32 crc32`. Then per cell: `u32 key`, `u32 revision`, `u16 count`, and `i32 Ã— 5Â·count`.
@@ -1022,7 +1022,7 @@ Each step builds, passes Quick CI and the audits it names, and is committed with
    - the JSON loader with clamps (pattern: `VoyagerGear.cpp:17-54`).
 3. **`VoyagerSettlement.h/.cpp`:** add static `SiteProtectionDistanceCm` and `SiteFootprintMinGroundCm` next to `IsWithinSite` (`.cpp:1154-1169`).
 4. **`VoyagerWorld.h/.cpp`:** add `AVoyagerResource::Undermine()` (declaration at `.h:107-128`, body modelled on `.cpp:990-1000`).
-5. **`VoyagerGameMode.h`:** `CurrentSchema = 7` (`:63`); `ExcavationArchives` after `:76`; `SaveEncoding` becomes `TFuture<FVoyagerEncodedSave>` (`:123`); `CapturedExcavation` after `:135`; include `VoyagerExcavation.h`.
+5. **`VoyagerGameMode.h`:** `CurrentSchema = 8`; `ExcavationArchives` after `:76`; `SaveEncoding` becomes `TFuture<FVoyagerEncodedSave>` (`:123`); `CapturedExcavation` after `:135`; include `VoyagerExcavation.h`.
 6. **`VoyagerGameMode.cpp`:**
    - restore before `:107` and seed the capture at `:104`;
    - capture after `:389-390`; wrap the encode at `:412`; consume both payloads at `:421`;
@@ -1368,7 +1368,7 @@ I checked every claim below against the working tree at `d8a591c`, which is clea
 
    The new always-relevant, bounded 2 Hz shard design is a direct precedent. D-049 should explain why cells use dormant distance-relevant actors instead.
 
-2. **Downgrade loses digs.** A pre-schema-7 build loading a schema-7 file skips `ExcavationArchives`, and its next save drops them silently. At minimum, add a guard now that refuses to save when `WrittenSchema > CurrentSchema`, so schema 8+ is protected.
+2. **Downgrade loses digs.** A pre-schema-8 build loading a schema-8 file skips `ExcavationArchives`, and its next save drops them silently. At minimum, add a guard now that refuses to save when `WrittenSchema > CurrentSchema`, so schema 9+ is protected.
 
 3. **Protection retune erases digs.** "Restore drops protection violators" deletes digs after a site retune, which contradicts the "a bad file never erases digs" rule. Keep them opaque or skip presenting them instead.
 

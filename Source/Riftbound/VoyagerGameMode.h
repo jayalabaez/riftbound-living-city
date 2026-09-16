@@ -8,6 +8,7 @@
 #include "VoyagerCityLife.h"
 #include "VoyagerItems.h"
 #include "VoyagerDestruction.h"
+#include "VoyagerBreakage.h"
 #include "VoyagerGameMode.generated.h"
 class AVoyagerCharacter;
 class AVoyagerShip;
@@ -60,7 +61,8 @@ class RIFTBOUND_API UVoyagerSave : public USaveGame
     GENERATED_BODY()
 public:
     // 6: building damage stores local breaches; integrity no longer removes whole storeys.
-    static constexpr int32 CurrentSchema=6;
+    // 7: broken world instances (trees, boulders, shrubs, street fixtures, landmarks) and scorches.
+    static constexpr int32 CurrentSchema=7;
     // Save serialization skips properties equal to the class default, so a schema field with a
     // default never reaches disk; StartSave writes this one. 0 marks a file from before the marker.
     UPROPERTY() int32 WrittenSchema=0;
@@ -69,6 +71,7 @@ public:
     int32 Schema() const{return IsUnmarked()?5:WrittenSchema;}
     UPROPERTY() TArray<int32> Items=VoyagerItems::StartingInventory();
     UPROPERTY() TArray<FVoyagerBuildingDamage> BuildingDamage;
+    UPROPERTY() TArray<FVoyagerBrokenRecord> Broken;
     UPROPERTY() float JailSeconds=0;
     UPROPERTY() int32 JailSystem=0;
     UPROPERTY() int32 JailPlanet=0;
@@ -133,6 +136,7 @@ private:
     TArray<int64> CapturedVisited;
     TArray<int32> CapturedItems=VoyagerItems::StartingInventory();
     TArray<FVoyagerBuildingDamage> CapturedBuildingDamage;
+    TArray<FVoyagerBrokenRecord> CapturedBroken;
     float CapturedJailSeconds=0;
     int32 CapturedJailSystem=0,CapturedJailPlanet=0,CapturedJailSite=0;
     bool bPendingCustodyRestore=false;

@@ -2,19 +2,30 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "VoyagerBreakage.h"
 #include "VoyagerVegetation.generated.h"
 
 class UStaticMesh;
 class UHierarchicalInstancedStaticMeshComponent;
 class UCapsuleComponent;
 class UMaterialInstanceDynamic;
+class UInstancedStaticMeshComponent;
 
 USTRUCT()
 struct FVoyagerVegetationCell
 {
     GENERATED_BODY()
     UPROPERTY() TArray<TObjectPtr<UHierarchicalInstancedStaticMeshComponent>> Components;
-    int32 Instances=0, Trees=0, Grass=0;
+    /** Felled trunks lying where broken trees stood, one component per tree species. */
+    UPROPERTY() TArray<TObjectPtr<UHierarchicalInstancedStaticMeshComponent>> FallenTrunks;
+    /** Burnt ground discs at this canopy cell's scorches. */
+    UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> ScorchMarks;
+    /** Per component, the placement id and world position of each instance, so a broken key or a
+     * scorch can find what it hides without regenerating the cell. */
+    TArray<TArray<uint64>> InstanceIds;
+    TArray<TArray<FVector>> InstancePositions;
+    TSet<uint64> Fallen;
+    int32 Instances=0, Trees=0, Grass=0, Hidden=0;
     bool bVisible=true;
 };
 
@@ -28,9 +39,11 @@ struct FVoyagerNaturePlacement
     FVector Scale=FVector::OneVector;
 };
 
-/** Local decoration with bounded deterministic collision mirrors on each peer. */
+/** Local decoration with bounded deterministic collision mirrors on each peer. Trees, boulders
+ * and shrubs break whole (D-050): a broken placement is never drawn or given a trunk again, a
+ * felled tree leaves its trunk lying on the ground, and blasts burn ground cover in scorches. */
 UCLASS()
-class RIFTBOUND_API AVoyagerVegetation : public AActor
+class RIFTBOUND_API AVoyagerVegetation : public AActor, public IVoyagerBreakableSource
 {
     GENERATED_BODY()
 public:
@@ -44,8 +57,32 @@ public:
     int32 ActiveTreeCount() const;
     int32 ActiveGrassCount() const;
     int32 ActiveCollisionCount() const { return TrunkBodies.Num(); }
+    int32 HiddenInstanceCount() const;
+    int32 FallenTrunkCount() const;
+    int32 ScorchMarkCount() const;
+    // IVoyagerBreakableSource
+    virtual void CollectBreakables(int32 Planet,const FVector& Centre,double Reach,TArray<FVoyagerBreakTarget>& Out) override;
+    virtual bool ResolveBreakableHit(const FHitResult& Hit,FVoyagerBreakTarget& Out) override;
+    virtual void PresentBroken(int32 Planet,uint8 Kind,uint64 Key,bool bFresh) override;
+    virtual void PresentScorch(int32 Planet,const FVector& Centre,double Radius,bool bFresh) override;
+    /** Audits: the nearest unbroken placement of a kind (lc::BreakKind) within Range, as a target. */
+    bool FindNearestBreakable(uint8 Kind,const FVector& From,double Range,FVoyagerBreakTarget& Out);
+    /** Audits: whether a placement's instance is hidden in a built cell. */
+    bool IsInstanceHidden(uint64 Key) const;
+    bool HasTrunk(uint64 Key) const { return TrunkBodies.Contains(Key); }
+    /** Audits: lay every due felled trunk now instead of after the debris lifetime. */
+    void LayFallenTrunksNow();
+    /** Ground-cover instances within Radius of Centre in built cells (hidden or not). */
+    int32 CountGroundCoverWithin(const FVector& Centre,double Radius,bool bHiddenOnly) const;
 
 private:
+    bool MakeTarget(const FVoyagerNaturePlacement& Placement,int32 Planet,FVoyagerBreakTarget& Out) const;
+    bool IsBrokenPlacement(int32 Planet,const FVoyagerNaturePlacement& Placement) const;
+    void HideInstance(uint64 Key);
+    void LayFallenTrunk(uint64 Key);
+    void AddScorchMark(uint64 CanopyKey,const FVector& Centre,double Radius);
+    UPROPERTY() TMap<uint64,double> FallenDue;
+    UPROPERTY() TSet<uint64> Laid;
     UPROPERTY() TArray<TObjectPtr<UStaticMesh>> NatureMeshes;
     UPROPERTY() TMap<int32,TObjectPtr<UMaterialInstanceDynamic>> MaterialVariants;
     UPROPERTY() TMap<uint64,FVoyagerVegetationCell> Cells;

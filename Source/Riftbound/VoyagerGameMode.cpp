@@ -24,7 +24,7 @@ namespace
     {
         static const TCHAR* Flags[]={TEXT("VoyagerHomeAudit"),TEXT("VoyagerSafetyAudit"),TEXT("VoyagerBenchmark"),TEXT("VoyagerPoliceAudit"),TEXT("VoyagerHuntAudit"),TEXT("VoyagerCosmosAudit"),TEXT("VoyagerDestructionAudit"),TEXT("VoyagerSurvivalAudit"),
             TEXT("VoyagerCityLifeAudit"),TEXT("VoyagerCrimeAudit"),TEXT("VoyagerBuildingAudit"),TEXT("VoyagerRealismAudit"),TEXT("VoyagerAITest"),TEXT("LivingCityIsolationAudit"),
-            TEXT("VoyagerCityNetAudit"),TEXT("VoyagerCityAudit"),TEXT("VoyagerLifeAudit"),TEXT("VoyagerTest"),TEXT("VoyagerNetTest"),TEXT("VoyagerSurfaceAudit"),TEXT("VoyagerGearAudit"),TEXT("VoyagerReplicationAudit"),TEXT("VoyagerExcavationAudit")};
+            TEXT("VoyagerCityNetAudit"),TEXT("VoyagerCityAudit"),TEXT("VoyagerLifeAudit"),TEXT("VoyagerTest"),TEXT("VoyagerNetTest"),TEXT("VoyagerSurfaceAudit"),TEXT("VoyagerGearAudit"),TEXT("VoyagerReplicationAudit"),TEXT("VoyagerExcavationAudit"),TEXT("VoyagerBreakageAudit")};
         for(const TCHAR* Flag:Flags)if(FParse::Param(FCommandLine::Get(),Flag))return true;
         return false;
     }
@@ -40,7 +40,7 @@ namespace
         if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerHomeAudit")))return TEXT("Voyager-Automation-Home");
         if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerSafetyAudit")))return TEXT("Voyager-Automation-Safety");
         if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerBenchmark")))return TEXT("Voyager-Automation-Benchmark");
-        static const TCHAR* NewAudits[]={TEXT("Police"),TEXT("Hunt"),TEXT("Cosmos"),TEXT("Destruction"),TEXT("Survival"),TEXT("CityLife"),TEXT("Surface"),TEXT("Gear"),TEXT("Replication"),TEXT("Excavation")};
+        static const TCHAR* NewAudits[]={TEXT("Police"),TEXT("Hunt"),TEXT("Cosmos"),TEXT("Destruction"),TEXT("Survival"),TEXT("CityLife"),TEXT("Surface"),TEXT("Gear"),TEXT("Replication"),TEXT("Excavation"),TEXT("Breakage")};
         for(const TCHAR* Audit:NewAudits)if(FParse::Param(FCommandLine::Get(),*FString::Printf(TEXT("Voyager%sAudit"),Audit)))return FString::Printf(TEXT("Voyager-Automation-%s"),Audit);
         if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerNetTest")))return TEXT("Voyager-Automation-Network");
         return IsVoyagerTest()?TEXT("Voyager-Automation"):TEXT("Voyager-Expedition");
@@ -101,12 +101,13 @@ void AVoyagerGameMode::BeginPlay()
     if(State&&IsVoyagerTest()){
         int32 AuditSeed=1;if(FParse::Value(FCommandLine::Get(),TEXT("VoyagerAuditSeed="),AuditSeed))State->SystemSeed=FMath::Max(1,AuditSeed);
     }
-    if(LoadedSave&&State){State->SystemSeed=FMath::Max(1,LoadedSave->SystemSeed);State->PlanetIndex=FMath::Clamp(LoadedSave->PlanetIndex,0,4);CapturedBuildingDamage=LoadedSave->BuildingDamage;}
+    if(LoadedSave&&State){State->SystemSeed=FMath::Max(1,LoadedSave->SystemSeed);State->PlanetIndex=FMath::Clamp(LoadedSave->PlanetIndex,0,4);CapturedBuildingDamage=LoadedSave->BuildingDamage;CapturedBroken=LoadedSave->Broken;}
     if(State&&((!LoadedSave&&!IsVoyagerTest())||FParse::Param(FCommandLine::Get(),TEXT("VoyagerHomeBase")))){State->SystemSeed=Voyager::HomeSystem;State->PlanetIndex=Voyager::HomePlanet;State->Mode=0;}
     if(State)State->PlanetIndex=ValidSavedCustody(LoadedSave)?LoadedSave->JailPlanet:ArrivalPlanet(State->SystemSeed,State->PlanetIndex);
     WorldBuilder=GetWorld()->SpawnActor<AVoyagerWorld>(FVector::ZeroVector,FRotator::ZeroRotator);
     GetWorld()->SpawnActor<AVoyagerLaw>();
     if(auto Destruction=GetWorld()->SpawnActor<AVoyagerDestruction>())Destruction->RestoreFrom(LoadedSave);
+    if(auto Breakage=GetWorld()->SpawnActor<AVoyagerBreakage>())Breakage->RestoreFrom(LoadedSave);
     if(auto CityLife=GetWorld()->SpawnActor<AVoyagerCityLife>())CityLife->RestoreFrom(LoadedSave);
     UE_LOG(LogTemp,Display,TEXT("VOYAGER READY system=%d planet=%d mode=%d"),State->SystemSeed,State->PlanetIndex,State->Mode);
 }
@@ -388,6 +389,8 @@ bool AVoyagerGameMode::StartSave(bool bWaitForCommands,AVoyagerCityLife* SaveSou
     Save->SystemSeed=State->SystemSeed;Save->PlanetIndex=State->PlanetIndex;
     if(auto Destruction=AVoyagerDestruction::Find(GetWorld())){Destruction->SaveTo(Save);CapturedBuildingDamage=Save->BuildingDamage;}
     else Save->BuildingDamage=CapturedBuildingDamage;
+    if(auto Breakage=AVoyagerBreakage::Find(GetWorld())){Breakage->SaveTo(Save);CapturedBroken=Save->Broken;}
+    else Save->Broken=CapturedBroken;
     if(HostProgress)
     {
         CapturedMinerals=HostProgress->Minerals;CapturedPirateKills=HostProgress->PirateKills;

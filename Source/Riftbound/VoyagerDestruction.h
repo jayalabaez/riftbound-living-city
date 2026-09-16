@@ -8,7 +8,7 @@ class UInstancedStaticMeshComponent;
 class UMaterialInstanceDynamic;
 class UPhysicalMaterial;
 struct FVoyagerBuildingInfo;
-namespace lc { struct BuildingStructure; }
+namespace lc { struct BuildingStructure; struct BreakLimits; }
 
 USTRUCT()
 struct FVoyagerBuildingDamage
@@ -54,6 +54,27 @@ private:
     UFUNCTION() void OnRep_Records();
 };
 
+/** What a debris body is made of, for mass and contact response. */
+enum class EVoyagerDebrisMaterial : uint8 { Concrete=0, Glass=1, Wood=2, Metal=3 };
+/** What a debris body looks like: its own scaled cube, or a mesh riding on the cube body. */
+enum class EVoyagerDebrisVisual : uint8 { Body=0, Broadleaf=1, Conifer=2, DryShrub=3, Grass=4, Fern=5, Boulder=6, Cylinder=7, Sphere=8, Cone=9 };
+/** Everything the debris pool needs to start one body. */
+struct FVoyagerDebrisSpec
+{
+    FTransform World;                          // the body's box, scale in metres of the unit cube
+    FLinearColor Tint=FLinearColor(.35f,.34f,.31f);
+    FVector Impulse=FVector::ZeroVector;       // momentum, kg cm/s
+    FVector Velocity=FVector::ZeroVector;      // added directly, cm/s
+    FVector AngularDegrees=FVector(35,65,20);  // in the body frame
+    int32 System=1,Planet=0;
+    EVoyagerDebrisMaterial Material=EVoyagerDebrisMaterial::Concrete;
+    uint8 SurfaceType=255;                     // room material, 255 plain
+    EVoyagerDebrisVisual Visual=EVoyagerDebrisVisual::Body;
+    FVector VisualScale=FVector::OneVector;
+    float VisualOffsetCm=0;                    // visual origin along the body's Z from its centre
+    bool bGlow=false;
+};
+
 /** One kind of explosion: demolition charge, sidearm blaster bolt or ship blaster bolt. */
 struct FVoyagerBlastProfile
 {
@@ -72,20 +93,27 @@ class RIFTBOUND_API AVoyagerDebris : public AActor
 public:
     AVoyagerDebris();
     virtual void BeginPlay() override;
-    /** Impulse is momentum in kg cm/s; Velocity is added directly, for pieces that should drift
-     * the same regardless of mass. SurfaceType selects the room material (255 = plain). */
-    void InitializePiece(const FTransform& Transform,FLinearColor Color,FVector Impulse,int32 System,int32 Planet,bool bGlass=false,
-        uint8 Surface=255,FVector Velocity=FVector::ZeroVector);
+    /** Starts or restarts this body from a spec. Impulse is momentum in kg cm/s; Velocity is
+     * added directly, for pieces that should drift the same regardless of mass. */
+    void InitializePiece(const FVoyagerDebrisSpec& Spec);
     virtual void Tick(float D) override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Body;
+    /** The mesh riding on the body when it is not a plain cube: a felled tree, a lamp globe. */
+    UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Visual;
+    EVoyagerDebrisVisual VisualKind() const{return EVoyagerDebrisVisual(VisualMesh);}
+    EVoyagerDebrisMaterial MaterialKind() const{return EVoyagerDebrisMaterial(BodyMaterial);}
 private:
     UPROPERTY(ReplicatedUsing=OnRep_Position) FVector Position=FVector::ZeroVector;
     UPROPERTY(Replicated) FQuat Rotation=FQuat::Identity;
     UPROPERTY(ReplicatedUsing=OnRep_Appearance) FVector Scale=FVector::OneVector;
     UPROPERTY(ReplicatedUsing=OnRep_Appearance) FLinearColor Tint=FLinearColor(.3f,.31f,.3f);
-    UPROPERTY(ReplicatedUsing=OnRep_Appearance) bool bGlassPiece=false;
+    UPROPERTY(ReplicatedUsing=OnRep_Appearance) uint8 BodyMaterial=0;
     UPROPERTY(ReplicatedUsing=OnRep_Appearance) uint8 SurfaceType=255;
+    UPROPERTY(ReplicatedUsing=OnRep_Appearance) uint8 VisualMesh=0;
+    UPROPERTY(ReplicatedUsing=OnRep_Appearance) FVector VisualScale=FVector::OneVector;
+    UPROPERTY(ReplicatedUsing=OnRep_Appearance) float VisualOffsetCm=0;
+    UPROPERTY(ReplicatedUsing=OnRep_Appearance) bool bGlowPiece=false;
     UPROPERTY(ReplicatedUsing=OnRep_Recycled) uint16 PieceSerial=0;
     UPROPERTY() TObjectPtr<UPhysicalMaterial> ContactMaterial;
     UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> SurfaceMaterial;
@@ -161,6 +189,17 @@ public:
     static double NearestPlayerDistance(const UWorld* World,const FVector& At);
     void EmitDebris(FVector Center,FVector Up,int32 System,int32 Planet,int32 Count,bool bGlass=false);
     void EmitFragment(const FTransform& World,FLinearColor Color,FVector Impulse,FVector Velocity,int32 System,int32 Planet,bool bGlass,uint8 SurfaceType);
+    /** Starts one body from a spec, recycling the pool's oldest at its cap. Small bodies far from
+     * every player are not spawned. Returns false when nothing spawned. */
+    bool EmitBody(const FVoyagerDebrisSpec& Spec);
+    /** Reviewed tuning shared with breakage and rubble presentation (destruction.json). */
+    static int32 MaxDebrisBodies();
+    static float DebrisLifetimeSeconds();
+    static float RubbleDelaySeconds();
+    static int32 RubbleMaxBoxes();
+    static float ScorchReachFraction();
+    static float StructuralReachFraction();
+    static const lc::BreakLimits& BreakLimits();
     /** Fallen storeys come down as wall panels and slab sections. Returns bodies emitted. */
     int32 EmitCollapse(const FVoyagerBuildingInfo& Info,int32 System,int32 Planet,int32 Site,int32 Building,int32 FromFloor,int32 ToFloor);
     void SaveTo(UVoyagerSave* Save) const;

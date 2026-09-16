@@ -2,8 +2,12 @@
 #include "VoyagerData.h"
 #include "VoyagerGameMode.h"
 #include "VoyagerSettlement.h"
+#include "VoyagerDestruction.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
+#include "RiftVisual.h"
+#include "livingcity/world/Breakage.h"
 #include "Components/SceneComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
@@ -25,6 +29,23 @@ namespace
     // two humid climate families. No ocean surface or planet radius is changed.
     constexpr double WetBasinLevel=-25000.;
     constexpr uint64 CoordinateMask=(1ull<<18)-1;
+    /** Canopy placement ids carry their cell in the high bits (GeneratePlacements). */
+    constexpr int32 CanopyIdShift=9;
+    /** Hides an instance in place: the engine draws nothing at this scale. */
+    const FTransform HiddenInstanceTransform(FQuat::Identity,FVector::ZeroVector,FVector(.001));
+    lc::BreakKind BreakKindOf(int32 Mesh)
+    {
+        return Mesh==Broadleaf||Mesh==Conifer?lc::BreakKind::Tree:Mesh==Boulder?lc::BreakKind::Boulder:lc::BreakKind::Shrub;
+    }
+    bool IsKeyedBreakable(int32 Mesh,bool bGround){return !bGround&&(Mesh==Broadleaf||Mesh==Conifer||Mesh==Boulder||Mesh==DryShrub);}
+    /** The trunk's physical proxy, shared with BuildTrunk: height and radius in centimetres. */
+    void TrunkProxy(const FVoyagerNaturePlacement& P,float& Height,float& Radius)
+    {
+        const bool bRock=P.Mesh==Boulder;
+        Height=(bRock?180.f:P.Mesh==Conifer?760.f:P.Mesh==DryShrub?150.f:470.f)*float(P.Scale.Z);
+        const float RawRadius=(bRock?105.f:P.Mesh==Conifer?24.f:P.Mesh==DryShrub?60.f:27.f)*float(FMath::Max(P.Scale.X,P.Scale.Y));
+        Radius=FMath::Min(RawRadius,Height*.5f);
+    }
 
     uint64 CellKey(int32 Planet,int32 Face,int32 Level,int32 X,int32 Y)
     { return uint64(Y)|(uint64(X)<<18)|(uint64(Level)<<36)|(uint64(Face)<<41)|(uint64(Planet)<<44); }
@@ -127,6 +148,33 @@ AVoyagerVegetation::AVoyagerVegetation()
     SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("NaturalVegetationRoot")));
     GetRootComponent()->SetMobility(EComponentMobility::Static);
     Tags.Add(TEXT("VoyagerNaturalVegetation"));
+}
+bool AVoyagerVegetation::IsBrokenPlacement(int32 Planet,const FVoyagerNaturePlacement& Placement) const
+{
+    const auto* Breakage=AVoyagerBreakage::Find(GetWorld());if(!Breakage)return false;
+    return Breakage->IsBroken(BuiltSystem,Planet,uint8(BreakKindOf(Placement.Mesh)),Placement.Id);
+}
+bool AVoyagerVegetation::MakeTarget(const FVoyagerNaturePlacement& P,int32 Planet,FVoyagerBreakTarget& Out) const
+{
+    float Height=0,Radius=0;TrunkProxy(P,Height,Radius);
+    const FVector Up=P.Rotation.GetAxisZ();
+    Out=FVoyagerBreakTarget();
+    Out.Planet=Planet;Out.Kind=uint8(BreakKindOf(P.Mesh));Out.Key=P.Id;Out.Rotation=P.Rotation;Out.Up=Up;
+    Out.VisualMesh=uint8(P.Mesh+1);Out.VisualScale=P.Scale;
+    if(P.Mesh==Boulder)
+    {
+        // A boulder is a rock roughly as wide as its collision capsule; it shatters into stone.
+        const float Extent=Radius*2.f;
+        Out.Position=P.Position+Up*(Height*.5);Out.SizeCm=FVector(Extent,Extent,Height);Out.ThresholdSizeCm=FMath::RoundToInt(FMath::Max(Extent,Height));
+        static const FLinearColor RockTints[]={FLinearColor(.44f,.45f,.42f),FLinearColor(.55f,.42f,.30f),FLinearColor(.50f,.53f,.56f),FLinearColor(.30f,.26f,.24f),FLinearColor(.46f,.40f,.52f)};
+        Out.Tint=RockTints[FMath::Clamp(Voyager::Biome(BuiltSystem,Planet),0,4)];
+        Out.Material=uint8(EVoyagerDebrisMaterial::Concrete);Out.VisualMesh=0;Out.Pieces=5;return true;
+    }
+    // Trees and shrubs topple as one body: a box the trunk's size carrying the whole mesh, whose
+    // origin is at the base, half a height below the box centre.
+    Out.Position=P.Position+Up*(Height*.5);Out.SizeCm=FVector(Radius*2.f,Radius*2.f,Height);Out.ThresholdSizeCm=FMath::RoundToInt(Height);
+    Out.Tint=FLinearColor(.34f,.24f,.14f);Out.Material=uint8(EVoyagerDebrisMaterial::Wood);Out.VisualOffsetCm=-Height*.5f;Out.bTopple=true;
+    return true;
 }
 
 void AVoyagerVegetation::BeginPlay()
@@ -333,13 +381,25 @@ void AVoyagerVegetation::BuildCell(uint64 Key)
     if(Cells.Contains(Key)||Cells.Num()>=MaxCanopyCells+MaxGroundCells||GetNetMode()==NM_DedicatedServer)return;
     const bool bGround=LevelOf(Key)==GroundLevel;
     const TArray<FVoyagerNaturePlacement> Placements=bGround?GeneratePlacements(Key):CoarsePlacements(Key);
-    const FVector Origin=Voyager::SurfacePoint(BuiltSystem,PlanetOf(Key),CellDirection(Key));
+    const int32 Planet=PlanetOf(Key);
+    const FVector Origin=Voyager::SurfacePoint(BuiltSystem,Planet,CellDirection(Key));
     FVoyagerVegetationCell& Cell=Cells.Add(Key);
-    TArray<FTransform> Batches[MeshCount];
+    TArray<FTransform> Batches[MeshCount];TArray<uint64> Ids[MeshCount];TArray<FVector> Positions[MeshCount];
+    const auto* Breakage=AVoyagerBreakage::Find(GetWorld());
+    const FVector PlanetCentre=Voyager::PlanetCenter(BuiltSystem,Planet);
+    TArray<uint64> Felled;
     for(const auto& Placement:Placements)
     {
         if(!NatureMeshes.IsValidIndex(Placement.Mesh)||!NatureMeshes[Placement.Mesh])continue;
+        // What is broken is never drawn again; a felled tree lies where it stood instead.
+        if(Breakage)
+        {
+            if(IsKeyedBreakable(Placement.Mesh,bGround)&&Breakage->IsBroken(BuiltSystem,Planet,uint8(BreakKindOf(Placement.Mesh)),Placement.Id))
+            {if(Placement.Mesh==Broadleaf||Placement.Mesh==Conifer)Felled.Add(Placement.Id);++Cell.Hidden;continue;}
+            if(bGround&&Breakage->IsScorched(BuiltSystem,Planet,Placement.Position-PlanetCentre)){++Cell.Hidden;continue;}
+        }
         Batches[Placement.Mesh].Emplace(Placement.Rotation,Placement.Position-Origin,Placement.Scale);
+        Ids[Placement.Mesh].Add(Placement.Id);Positions[Placement.Mesh].Add(Placement.Position);
         ++Cell.Instances;
         if(Placement.Mesh==Broadleaf||Placement.Mesh==Conifer)++Cell.Trees;
         if(Placement.Mesh==Grass||Placement.Mesh==Fern)++Cell.Grass;
@@ -347,6 +407,7 @@ void AVoyagerVegetation::BuildCell(uint64 Key)
     for(int32 Mesh=0;Mesh<MeshCount;++Mesh)
     {
         if(Batches[Mesh].IsEmpty())continue;
+        Cell.InstanceIds.Add(MoveTemp(Ids[Mesh]));Cell.InstancePositions.Add(MoveTemp(Positions[Mesh]));
         auto* Instances=NewObject<UHierarchicalInstancedStaticMeshComponent>(this);
         AddInstanceComponent(Instances);Instances->SetupAttachment(GetRootComponent());
         Instances->SetRelativeLocation(Origin);Instances->SetMobility(EComponentMobility::Static);
@@ -380,7 +441,226 @@ void AVoyagerVegetation::BuildCell(uint64 Key)
         Instances->BuildTreeIfOutdated(true,true);
         Cell.Components.Add(Instances);
     }
+    // Felled trunks: at once for trees broken before this cell existed, after the debris
+    // lifetime for one broken while its falling body is still in the air.
+    for(const uint64 Id:Felled)
+    {
+        if(const double* Due=FallenDue.Find(Id);Due&&*Due>GetWorld()->GetTimeSeconds())continue;
+        LayFallenTrunk(Id);
+    }
+    if(!bGround&&Breakage)
+    {
+        TArray<lc::Scorch> PlanetScorches;Breakage->GetScorches(BuiltSystem,Planet,PlanetScorches);
+        const double Span=2./double(1<<LevelOf(Key)),Reach=Voyager::PlanetRadius(BuiltSystem,Planet)*Span*.8+lc::BreakageMaxScorchRadiusCm;
+        for(const lc::Scorch& S:PlanetScorches)
+        {
+            const FVector Centre=PlanetCentre+FVector(S.x,S.y,S.z);
+            if(FVector::DistSquared(Centre,Origin)<=Reach*Reach)AddScorchMark(Key,Centre,S.radiusCm);
+        }
+    }
 }
+void AVoyagerVegetation::HideInstance(uint64 Key)
+{
+    FVoyagerVegetationCell* Cell=Cells.Find(Key>>CanopyIdShift);if(!Cell)return;
+    for(int32 Component=0;Component<Cell->Components.Num()&&Component<Cell->InstanceIds.Num();++Component)
+    {
+        const int32 Index=Cell->InstanceIds[Component].IndexOfByKey(Key);if(Index==INDEX_NONE)continue;
+        if(auto* Mesh=Cell->Components[Component].Get())
+        {
+            FTransform Current;
+            if(Mesh->GetInstanceTransform(Index,Current,false)&&Current.GetScale3D().X<.01)return;
+            Mesh->UpdateInstanceTransform(Index,HiddenInstanceTransform,false,true,true);++Cell->Hidden;
+            if(NatureMeshes.IsValidIndex(Conifer)&&(Mesh->GetStaticMesh()==NatureMeshes[Broadleaf]||Mesh->GetStaticMesh()==NatureMeshes[Conifer]))--Cell->Trees;
+        }
+        return;
+    }
+}
+void AVoyagerVegetation::LayFallenTrunk(uint64 Key)
+{
+    const uint64 CellKey=Key>>CanopyIdShift;
+    FVoyagerVegetationCell* Cell=Cells.Find(CellKey);if(!Cell||Cell->Fallen.Contains(Key)||GetNetMode()==NM_DedicatedServer)return;
+    const FVoyagerNaturePlacement* Placement=nullptr;
+    for(const auto& Candidate:CoarsePlacements(CellKey))if(Candidate.Id==Key){Placement=&Candidate;break;}
+    if(!Placement||(Placement->Mesh!=Broadleaf&&Placement->Mesh!=Conifer)||!NatureMeshes.IsValidIndex(Placement->Mesh)||!NatureMeshes[Placement->Mesh])return;
+    if(Cell->FallenTrunks.Num()<MeshCount)Cell->FallenTrunks.SetNum(MeshCount);
+    const int32 Planet=PlanetOf(CellKey);
+    const FVector Origin=Voyager::SurfacePoint(BuiltSystem,Planet,CellDirection(CellKey));
+    UHierarchicalInstancedStaticMeshComponent* Trunks=Cell->FallenTrunks[Placement->Mesh];
+    if(!Trunks)
+    {
+        Trunks=NewObject<UHierarchicalInstancedStaticMeshComponent>(this);
+        AddInstanceComponent(Trunks);Trunks->SetupAttachment(GetRootComponent());
+        Trunks->SetRelativeLocation(Origin);Trunks->SetMobility(EComponentMobility::Static);
+        Trunks->SetStaticMesh(NatureMeshes[Placement->Mesh]);
+        const int32 VariantKey=Voyager::Biome(BuiltSystem,Planet)*MeshCount+Placement->Mesh;
+        if(auto* Material=MaterialVariants.Find(VariantKey))Trunks->SetMaterial(1,Material->Get());
+        Trunks->SetCollisionEnabled(ECollisionEnabled::NoCollision);Trunks->SetGenerateOverlapEvents(false);
+        Trunks->SetCanEverAffectNavigation(false);Trunks->SetCastShadow(true);Trunks->SetCullDistances(44000,75000);
+        Trunks->bAutoRebuildTreeOnInstanceChanges=false;Trunks->RegisterComponent();
+        Cell->FallenTrunks[Placement->Mesh]=Trunks;
+    }
+    // Lying along a heading the key decides, base where the tree stood, trunk on the ground.
+    float Height=0,Radius=0;TrunkProxy(*Placement,Height,Radius);
+    const FVector Up=Placement->Rotation.GetAxisZ();
+    const double Heading=double(Voyager::Hash(uint32(Key)^uint32(Key>>32)^0x71f2a3c5u)%3600)*.1;
+    const FQuat Frame=Voyager::TangentRotation(Up,Placement->Rotation.GetAxisX()).Quaternion()*FRotator(0,float(Heading),0).Quaternion();
+    const FQuat Lying=Frame*FQuat(FVector(0,1,0),UE_HALF_PI);
+    Trunks->AddInstance(FTransform(Lying,Placement->Position+Up*(Radius*.9)-Origin,Placement->Scale),false);
+    Trunks->BuildTreeIfOutdated(true,true);
+    Cell->Fallen.Add(Key);Laid.Add(Key);FallenDue.Remove(Key);
+}
+void AVoyagerVegetation::LayFallenTrunksNow()
+{
+    TArray<uint64> Keys;FallenDue.GetKeys(Keys);
+    for(const uint64 Key:Keys){FallenDue.Remove(Key);LayFallenTrunk(Key);}
+}
+void AVoyagerVegetation::AddScorchMark(uint64 CanopyKey,const FVector& Centre,double Radius)
+{
+    FVoyagerVegetationCell* Cell=Cells.Find(CanopyKey);if(!Cell||GetNetMode()==NM_DedicatedServer)return;
+    const int32 Planet=PlanetOf(CanopyKey);
+    const FVector Origin=Voyager::SurfacePoint(BuiltSystem,Planet,CellDirection(CanopyKey));
+    if(!Cell->ScorchMarks)
+    {
+        auto* Marks=NewObject<UInstancedStaticMeshComponent>(this);
+        AddInstanceComponent(Marks);Marks->SetupAttachment(GetRootComponent());
+        Marks->SetRelativeLocation(Origin);Marks->SetMobility(EComponentMobility::Static);
+        Marks->SetStaticMesh(LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Cylinder.Cylinder")));
+        auto* Material=RiftVisual::Material(this,FLinearColor(.040f,.034f,.028f));Material->SetScalarParameterValue(TEXT("Roughness"),.95f);
+        Marks->SetMaterial(0,Material);
+        Marks->SetCollisionEnabled(ECollisionEnabled::NoCollision);Marks->SetGenerateOverlapEvents(false);
+        Marks->SetCanEverAffectNavigation(false);Marks->SetCastShadow(false);Marks->SetCullDistances(30000,45000);
+        Marks->RegisterComponent();Cell->ScorchMarks=Marks;
+    }
+    // A thin dark disc on the ground under the blast centre, tangent to the surface there.
+    const FVector Up=Voyager::SurfaceNormal(BuiltSystem,Planet,Centre);
+    const FVector Ground=Voyager::SurfacePoint(BuiltSystem,Planet,Up,3.0);
+    const double Diameter=Radius*2.0/100.0;
+    Cell->ScorchMarks->AddInstance(FTransform(Voyager::TangentRotation(Up).Quaternion(),Ground-Origin,FVector(Diameter,Diameter,.06)),false);
+}
+void AVoyagerVegetation::PresentBroken(int32 Planet,uint8 Kind,uint64 Key,bool bFresh)
+{
+    if(Kind>=uint8(lc::BreakKindCount)||Kind==uint8(lc::BreakKind::Fixture)||Kind==uint8(lc::BreakKind::Landmark))return;
+    if(PlanetOf(Key>>CanopyIdShift)!=Planet)return;
+    HideInstance(Key);RemoveTrunk(Key);WantedTrunks.Remove(Key);
+    if(Kind!=uint8(lc::BreakKind::Tree)||Laid.Contains(Key))return;
+    if(bFresh)FallenDue.Add(Key,GetWorld()->GetTimeSeconds()+AVoyagerDestruction::DebrisLifetimeSeconds());
+    else LayFallenTrunk(Key);
+}
+void AVoyagerVegetation::PresentScorch(int32 Planet,const FVector& Centre,double Radius,bool bFresh)
+{
+    const double RadiusSq=Radius*Radius;
+    for(auto& Pair:Cells)
+    {
+        if(PlanetOf(Pair.Key)!=Planet)continue;
+        auto& Cell=Pair.Value;
+        if(LevelOf(Pair.Key)==CanopyLevel)
+        {
+            const FVector Origin=Voyager::SurfacePoint(BuiltSystem,Planet,CellDirection(Pair.Key));
+            const double Span=2./double(1<<CanopyLevel),Reach=Voyager::PlanetRadius(BuiltSystem,Planet)*Span*.8+Radius;
+            if(FVector::DistSquared(Centre,Origin)<=Reach*Reach)AddScorchMark(Pair.Key,Centre,Radius);
+            continue;
+        }
+        // Only ground cells the scorch can reach are scanned instance by instance.
+        {
+            const FVector Origin=Voyager::SurfacePoint(BuiltSystem,Planet,CellDirection(Pair.Key));
+            const double Span=2./double(1<<GroundLevel),Reach=Voyager::PlanetRadius(BuiltSystem,Planet)*Span*.75+Radius;
+            if(FVector::DistSquared(Centre,Origin)>Reach*Reach)continue;
+        }
+        for(int32 Component=0;Component<Cell.Components.Num()&&Component<Cell.InstancePositions.Num();++Component)
+        {
+            auto* Mesh=Cell.Components[Component].Get();if(!Mesh)continue;
+            bool bChanged=false;
+            const TArray<FVector>& Positions=Cell.InstancePositions[Component];
+            for(int32 Index=0;Index<Positions.Num();++Index)
+            {
+                if(FVector::DistSquared(Positions[Index],Centre)>RadiusSq)continue;
+                FTransform Current;
+                if(Mesh->GetInstanceTransform(Index,Current,false)&&Current.GetScale3D().X<.01)continue;
+                Mesh->UpdateInstanceTransform(Index,HiddenInstanceTransform,false,false,true);++Cell.Hidden;bChanged=true;
+                if(NatureMeshes.IsValidIndex(Fern)&&(Mesh->GetStaticMesh()==NatureMeshes[Grass]||Mesh->GetStaticMesh()==NatureMeshes[Fern]))--Cell.Grass;
+            }
+            if(bChanged){Mesh->MarkRenderStateDirty();Mesh->BuildTreeIfOutdated(true,true);}
+        }
+    }
+}
+void AVoyagerVegetation::CollectBreakables(int32 Planet,const FVector& Centre,double Reach,TArray<FVoyagerBreakTarget>& Out)
+{
+    if(BuiltSystem<1||Voyager::IsCityPlanet(BuiltSystem,Planet)||Voyager::NearestPlanet(BuiltSystem,Centre)!=Planet)return;
+    TMap<uint64,double> Nearby;NearbyCells(BuiltSystem,Centre,CanopyLevel,Reach+1200.,Nearby);
+    for(const auto& Pair:Nearby)
+        for(const auto& Placement:CoarsePlacements(Pair.Key))
+        {
+            if(!IsKeyedBreakable(Placement.Mesh,false)||IsBrokenPlacement(Planet,Placement))continue;
+            float Height=0,Radius=0;TrunkProxy(Placement,Height,Radius);
+            if(FVector::DistSquared(Placement.Position,Centre)>FMath::Square(Reach+Height))continue;
+            FVoyagerBreakTarget Target;if(MakeTarget(Placement,Planet,Target))Out.Add(Target);
+        }
+}
+bool AVoyagerVegetation::ResolveBreakableHit(const FHitResult& Hit,FVoyagerBreakTarget& Out)
+{
+    if(Hit.GetActor()!=this)return false;
+    for(const auto& Pair:TrunkBodies)
+    {
+        if(Pair.Value.Get()!=Hit.GetComponent())continue;
+        const FVoyagerNaturePlacement* Placement=WantedTrunks.Find(Pair.Key);
+        if(!Placement)return false;
+        const int32 Planet=PlanetOf(Pair.Key>>CanopyIdShift);
+        return !IsBrokenPlacement(Planet,*Placement)&&MakeTarget(*Placement,Planet,Out);
+    }
+    return false;
+}
+bool AVoyagerVegetation::FindNearestBreakable(uint8 Kind,const FVector& From,double Range,FVoyagerBreakTarget& Out)
+{
+    if(BuiltSystem<1)return false;
+    const int32 Planet=Voyager::NearestPlanet(BuiltSystem,From);
+    TMap<uint64,double> Nearby;NearbyCells(BuiltSystem,From,CanopyLevel,Range,Nearby);
+    double Best=Range*Range;bool bFound=false;
+    for(const auto& Pair:Nearby)
+        for(const auto& Placement:CoarsePlacements(Pair.Key))
+        {
+            if(!IsKeyedBreakable(Placement.Mesh,false)||uint8(BreakKindOf(Placement.Mesh))!=Kind||IsBrokenPlacement(Planet,Placement))continue;
+            const double Distance=FVector::DistSquared(Placement.Position,From);
+            if(Distance>=Best)continue;
+            FVoyagerBreakTarget Target;if(!MakeTarget(Placement,Planet,Target))continue;
+            Best=Distance;Out=Target;bFound=true;
+        }
+    return bFound;
+}
+bool AVoyagerVegetation::IsInstanceHidden(uint64 Key) const
+{
+    const FVoyagerVegetationCell* Cell=Cells.Find(Key>>CanopyIdShift);if(!Cell)return false;
+    for(int32 Component=0;Component<Cell->Components.Num()&&Component<Cell->InstanceIds.Num();++Component)
+    {
+        const int32 Index=Cell->InstanceIds[Component].IndexOfByKey(Key);if(Index==INDEX_NONE)continue;
+        FTransform Current;const auto* Mesh=Cell->Components[Component].Get();
+        return Mesh&&Mesh->GetInstanceTransform(Index,Current,false)&&Current.GetScale3D().X<.01;
+    }
+    // Not drawn at all: it was already broken when the cell was built.
+    return true;
+}
+int32 AVoyagerVegetation::CountGroundCoverWithin(const FVector& Centre,double Radius,bool bHiddenOnly) const
+{
+    int32 Count=0;const double RadiusSq=Radius*Radius;
+    for(const auto& Pair:Cells)
+    {
+        if(LevelOf(Pair.Key)!=GroundLevel)continue;
+        const auto& Cell=Pair.Value;
+        for(int32 Component=0;Component<Cell.Components.Num()&&Component<Cell.InstancePositions.Num();++Component)
+        {
+            const auto* Mesh=Cell.Components[Component].Get();if(!Mesh)continue;
+            for(int32 Index=0;Index<Cell.InstancePositions[Component].Num();++Index)
+            {
+                if(FVector::DistSquared(Cell.InstancePositions[Component][Index],Centre)>RadiusSq)continue;
+                FTransform Current;const bool bInstanceHidden=Mesh->GetInstanceTransform(Index,Current,false)&&Current.GetScale3D().X<.01;
+                if(!bHiddenOnly||bInstanceHidden)++Count;
+            }
+        }
+    }
+    return Count;
+}
+int32 AVoyagerVegetation::HiddenInstanceCount() const{int32 Total=0;for(const auto& Pair:Cells)Total+=Pair.Value.Hidden;return Total;}
+int32 AVoyagerVegetation::FallenTrunkCount() const{int32 Total=0;for(const auto& Pair:Cells)Total+=Pair.Value.Fallen.Num();return Total;}
+int32 AVoyagerVegetation::ScorchMarkCount() const{int32 Total=0;for(const auto& Pair:Cells)if(Pair.Value.ScorchMarks)Total+=Pair.Value.ScorchMarks->GetInstanceCount();return Total;}
 
 void AVoyagerVegetation::EvaluateCollision(const TArray<FVector>& Views)
 {
@@ -394,9 +674,11 @@ void AVoyagerVegetation::EvaluateCollision(const TArray<FVector>& Views)
         for(const auto& Pair:Nearby)
         {
             CollisionCellKeys.Add(Pair.Key);
+            const int32 Planet=PlanetOf(Pair.Key);
             for(const auto& Placement:CoarsePlacements(Pair.Key))
             {
                 if(Placement.Mesh!=Broadleaf&&Placement.Mesh!=Conifer&&Placement.Mesh!=Boulder)continue;
+                if(IsBrokenPlacement(Planet,Placement))continue;
                 const double Distance=FVector::DistSquared(View,Placement.Position);
                 if(Distance>TrunkRange*TrunkRange)continue;
                 TreeDistance.Add(Placement.Id,Distance);Samples.Add(Placement.Id,Placement);
@@ -426,17 +708,17 @@ void AVoyagerVegetation::BuildTrunk(uint64 Id)
     const auto* Placement=WantedTrunks.Find(Id);if(!Placement)return;
     // Dedicated servers do not load appearance assets. Every peer uses the
     // same small physical obstacle, independent of the visual mesh's active LOD.
-    const bool bRock=Placement->Mesh==Boulder;
-    const float Height=(bRock?180.f:Placement->Mesh==Conifer?760.f:470.f)*float(Placement->Scale.Z);
-    const float RawRadius=(bRock?105.f:Placement->Mesh==Conifer?24.f:27.f)*float(FMath::Max(Placement->Scale.X,Placement->Scale.Y));
-    const float Radius=FMath::Min(RawRadius,Height*.5f);
+    float Height=0,Radius=0;TrunkProxy(*Placement,Height,Radius);
     auto* Capsule=NewObject<UCapsuleComponent>(this);
     AddInstanceComponent(Capsule);Capsule->SetupAttachment(GetRootComponent());
     Capsule->SetMobility(EComponentMobility::Static);
     Capsule->InitCapsuleSize(Radius,Height*.5f);
     Capsule->SetRelativeLocationAndRotation(Placement->Position+Placement->Rotation.GetAxisZ()*Height*.5,Placement->Rotation);
     Capsule->SetCollisionEnabled(ECollisionEnabled::QueryOnly);Capsule->SetCollisionObjectType(ECC_WorldStatic);
+    // Pawns walk into trunks, and shots and bolts hit them: a trunk is something to break and
+    // something to hide behind.
     Capsule->SetCollisionResponseToAllChannels(ECR_Ignore);Capsule->SetCollisionResponseToChannel(ECC_Pawn,ECR_Block);
+    Capsule->SetCollisionResponseToChannel(ECC_Visibility,ECR_Block);
     Capsule->SetGenerateOverlapEvents(false);Capsule->SetCanEverAffectNavigation(false);
     Capsule->CanCharacterStepUpOn=ECB_No;
     Capsule->SetWalkableSlopeOverride(FWalkableSlopeOverride(WalkableSlope_Unwalkable,0.f));
@@ -445,8 +727,16 @@ void AVoyagerVegetation::BuildTrunk(uint64 Id)
 
 void AVoyagerVegetation::RemoveCell(uint64 Key)
 {
-    if(auto* Cell=Cells.Find(Key))for(UHierarchicalInstancedStaticMeshComponent* Component:Cell->Components)
-        if(IsValid(Component)){RemoveInstanceComponent(Component);Component->DestroyComponent();}
+    if(auto* Cell=Cells.Find(Key))
+    {
+        for(UHierarchicalInstancedStaticMeshComponent* Component:Cell->Components)
+            if(IsValid(Component)){RemoveInstanceComponent(Component);Component->DestroyComponent();}
+        for(UHierarchicalInstancedStaticMeshComponent* Component:Cell->FallenTrunks)
+            if(IsValid(Component)){RemoveInstanceComponent(Component);Component->DestroyComponent();}
+        if(IsValid(Cell->ScorchMarks)){RemoveInstanceComponent(Cell->ScorchMarks);Cell->ScorchMarks->DestroyComponent();}
+        // A laid trunk leaves with its cell and is laid again when the cell returns.
+        for(const uint64 Id:Cell->Fallen)Laid.Remove(Id);
+    }
     Cells.Remove(Key);
 }
 void AVoyagerVegetation::RemoveTrunk(uint64 Id)
@@ -460,6 +750,7 @@ void AVoyagerVegetation::ClearAll()
     TArray<uint64> Keys;Cells.GetKeys(Keys);for(uint64 K:Keys)RemoveCell(K);
     TrunkBodies.GetKeys(Keys);for(uint64 K:Keys)RemoveTrunk(K);
     CoarseCache.Reset();WantedTrunks.Reset();DesiredCells.Reset();DesiredTrunks.Reset();WantedCellKeys.Reset();CollisionCellKeys.Reset();
+    FallenDue.Reset();Laid.Reset();
     LastRenderViews.Reset();LastCollisionViews.Reset();
 }
 void AVoyagerVegetation::PruneCache()
@@ -490,6 +781,12 @@ void AVoyagerVegetation::Tick(float DeltaSeconds)
     Created=0;
     for(uint64 Id:DesiredTrunks)if(!TrunkBodies.Contains(Id))
     {BuildTrunk(Id);if(++Created>=12)break;}
+    if(!FallenDue.IsEmpty())
+    {
+        const double Now=GetWorld()->GetTimeSeconds();
+        TArray<uint64> Due;for(const auto& Pair:FallenDue)if(Pair.Value<=Now)Due.Add(Pair.Key);
+        for(const uint64 Id:Due){FallenDue.Remove(Id);LayFallenTrunk(Id);}
+    }
 }
 void AVoyagerVegetation::EndPlay(const EEndPlayReason::Type Reason)
 {ClearAll();Super::EndPlay(Reason);}

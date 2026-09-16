@@ -309,6 +309,12 @@ Living City mode remains available; it does not run behind Voyager.
   No paid Fab plugin or asset was acquired for this pass. Black-hole disk/halo
   presentation is a visual approximation with a gameplay hazard, not general-relativistic
   ray tracing or an astrophysical gravity simulation.
+- The owner's 2026-09-16 instruction is total destruction: everything destroyable, the planet
+  included, with every destruction scale and fidelity problem fixed. D-050 makes trees, boulders,
+  shrubs, ground cover, street fixtures and pole landmarks break whole and stay broken, and gives
+  collapsed buildings a lasting rubble pile; the planet is D-048 A1. Roads, plazas and Asterion
+  Prime's towers do not break yet. Inventory, scale contract and evidence:
+  [VOYAGER_TOTAL_DESTRUCTION.md](docs/phases/VOYAGER_TOTAL_DESTRUCTION.md).
 - Current milestone and verification checklist: [VOYAGER_PRODUCTION.md](docs/phases/VOYAGER_PRODUCTION.md).
   Version 0.9.1 evidence is retained in [VOYAGER_SECURITY.md](docs/phases/VOYAGER_SECURITY.md).
   Version 0.9 evidence is retained in [VOYAGER_FRONTIERS.md](docs/phases/VOYAGER_FRONTIERS.md).

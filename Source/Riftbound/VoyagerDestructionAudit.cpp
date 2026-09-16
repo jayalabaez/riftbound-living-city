@@ -7,6 +7,7 @@
 #include "VoyagerData.h"
 #include "Components/StaticMeshComponent.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
+#include "Engine/OverlapResult.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -43,8 +44,18 @@ TUniquePtr<FRun> Run;
 void Pass(const TCHAR* Name){++Run->Checks;UE_LOG(LogTemp,Display,TEXT("VOYAGER DESTRUCTION AUDIT PASS %s"),Name);}
 void Fail(const TCHAR* Name){Run->Finished=true;UE_LOG(LogTemp,Error,TEXT("VOYAGER DESTRUCTION AUDIT FAIL stage=%d %s"),Run->Stage,Name);FPlatformMisc::RequestExit(false);}
 void Next(double Now,int32 Stage){Run->Stage=Stage;Run->StageStarted=Now;}
+void LogView(const TCHAR* Name,UWorld* World)
+{
+    auto* PC=World->GetFirstPlayerController();APawn* Pawn=PC?PC->GetPawn():nullptr;const auto* State=World->GetGameState<AVoyagerState>();
+    if(!Pawn||!State)return;
+    const FVector L=Pawn->GetActorLocation(),Up=Voyager::SurfaceNormal(State->SystemSeed,Voyager::NearestPlanet(State->SystemSeed,L),L);
+    const FVector View=PC->GetControlRotation().Vector();
+    UE_LOG(LogTemp,Display,TEXT("VOYAGER DESTRUCTION AUDIT VIEW capture=%s altitude_cm=%.1f view_dot_up=%.3f speed=%.1f"),Name,
+        Voyager::SurfaceAltitude(State->SystemSeed,Voyager::NearestPlanet(State->SystemSeed,L),L),FVector::DotProduct(View,Up),Pawn->GetVelocity().Size());
+}
 void Capture(const TCHAR* Name)
 {
+    if(Run&&Run->World.IsValid())LogView(Name,Run->World.Get());
     if(!FParse::Param(FCommandLine::Get(),TEXT("VoyagerDestructionCapture")))return;
     FString Folder;if(!FParse::Value(FCommandLine::Get(),TEXT("VoyagerDestructionOutput="),Folder))Folder=FPaths::ProjectSavedDir()/TEXT("VoyagerDestructionAudit");
     IFileManager::Get().MakeDirectory(*Folder,true);FScreenshotRequest::RequestScreenshot(Folder/(FString(Name)+TEXT(".png")),true,false);
@@ -108,6 +119,8 @@ bool CheckDebrisMaterials(UWorld* World,bool NeedConcrete)
                 Body->GetMass()<8.f||!FMath::IsNearlyEqual(Body->GetLinearDamping(),.28f,.01f))return false;
             ++Concrete;MinimumConcreteMass=FMath::Min(MinimumConcreteMass,Body->GetMass());
         }
+        // Trees and street fixtures near the city break under the same blasts (D-050).
+        else if(FMath::IsNearlyEqual(Material->Density,.62f,.01f)||FMath::IsNearlyEqual(Material->Density,2.7f,.01f)){}
         else return false;
         if(Body->GetCollisionResponseToChannel(ECC_Pawn)!=ECR_Ignore||Body->GetCollisionResponseToChannel(ECC_Visibility)!=ECR_Ignore)return false;
     }
@@ -360,7 +373,7 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
         if(!Entry||Standing!=Run->CollapseFloor||!Entry->SupportDamage.IsEmpty()||Entry->Integrity!=1200)
         {Fail(TEXT("WALL_LOSS_COLLAPSE"));return;}
         Pass(TEXT("WALL_LOSS_COLLAPSES_ONLY_THE_OPENED_STOREY_AND_ABOVE"));
-        if(CollapseBodies<8||Damage->DebrisCount()>96){Fail(TEXT("COLLAPSE_SECTIONS"));return;}
+        if(CollapseBodies<8||Damage->DebrisCount()>AVoyagerDestruction::MaxDebrisBodies()){Fail(TEXT("COLLAPSE_SECTIONS"));return;}
         Pass(TEXT("FALLEN_STOREYS_BECOME_BOUNDED_CHAOS_SECTIONS"));
         Next(Now,8);return;
     }
@@ -385,7 +398,22 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
         Run->AfterFull=City->VisiblePieceCount(0,0,0);
         if(!Entry||Entry->Integrity!=450||AVoyagerDestruction::SurvivingFloors(Entry,B.FloorCount)!=0||Run->AfterFull<=0||Run->AfterFull>=Run->AfterPartial)
         {Fail(TEXT("FINAL_COLLAPSE"));return;}
-        Pass(TEXT("GROUND_BLAST_BRINGS_DOWN_THE_REST"));Pass(TEXT("FULL_COLLAPSE_PERSISTS_FOUNDATION"));Capture(TEXT("Rubble"));
+        Pass(TEXT("GROUND_BLAST_BRINGS_DOWN_THE_REST"));Pass(TEXT("FULL_COLLAPSE_PERSISTS_FOUNDATION"));
+        // The fallen storeys leave a lasting heap with collision where the building stood (D-050).
+        City->PresentRubbleNow();
+        if(City->RubbleInstanceCount(0,0,0)<12){Fail(TEXT("RUBBLE_PILE_MISSING"));return;}
+        {
+            // The heap is seeded, so a single line may pass between boxes; the footprint must hold
+            // rubble collision somewhere, and only the settlement's own components are queried.
+            FCollisionQueryParams Query(SCENE_QUERY_STAT(VoyagerRubbleOverlap),false,Pawn);
+            for(TActorIterator<AActor> It(World);It;++It)if(!Cast<AVoyagerSettlement>(*It))Query.AddIgnoredActor(*It);
+            TArray<FOverlapResult> Overlaps;bool bRubble=false;
+            World->OverlapMultiByChannel(Overlaps,B.Floor+B.Up*160,B.Rotation,ECC_Visibility,FCollisionShape::MakeBox(FVector(B.Width*.5,B.Depth*.5,150)),Query);
+            for(const FOverlapResult& Overlap:Overlaps)if(Overlap.GetComponent()&&Overlap.GetComponent()->GetName().Contains(TEXT("Rubble"))){bRubble=true;break;}
+            if(!bRubble){UE_LOG(LogTemp,Error,TEXT("VOYAGER DESTRUCTION AUDIT rubble overlaps=%d instances=%d"),Overlaps.Num(),City->RubbleInstanceCount(0,0,0));Fail(TEXT("RUBBLE_PILE_COLLISION"));return;}
+        }
+        Pass(TEXT("COLLAPSE_LEAVES_A_RUBBLE_PILE_WITH_COLLISION"));
+        Capture(TEXT("Rubble"));
         Next(Now,10);return;
     }
     case 10:
@@ -393,8 +421,8 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
         // Screenshot requests resolve at end of frame. Keep the visual record of
         // real collapse separate from the synthetic airborne pool stress fixture.
         if(Elapsed<.4)return;
-        Damage->EmitDebris(B.Floor+B.Up*(B.Height+1200),B.Up,Run->System,0,200);
-        if(Damage->DebrisCount()!=96){Fail(TEXT("DEBRIS_BOUND"));return;}
+        Damage->EmitDebris(B.Floor+B.Up*(B.Height+1200),B.Up,Run->System,0,AVoyagerDestruction::MaxDebrisBodies()+104);
+        if(Damage->DebrisCount()!=AVoyagerDestruction::MaxDebrisBodies()){Fail(TEXT("DEBRIS_BOUND"));return;}
         Run->PoolPositions.Reset();for(TActorIterator<AVoyagerDebris> It(World);It;++It)Run->PoolPositions.Add(*It,It->GetActorLocation());
         Next(Now,11);return;
     }
@@ -414,14 +442,14 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
             Serials.Add(*It,SerialProperty->GetPropertyValue_InContainer(*It));
         }
         Damage->EmitDebris(B.Floor,B.Up,Run->System,0,12);
-        if(Damage->DebrisCount()!=96){Fail(TEXT("DEBRIS_BOUND_EXCEEDED"));return;}Pass(TEXT("DEBRIS_HARD_LIMIT_96"));
+        if(Damage->DebrisCount()!=AVoyagerDestruction::MaxDebrisBodies()){Fail(TEXT("DEBRIS_BOUND_EXCEEDED"));return;}Pass(TEXT("DEBRIS_HARD_LIMIT"));
         int32 Reused=0,Existing=0;
         for(TActorIterator<AVoyagerDebris> It(World);It;++It)
         {
             const auto* Old=Serials.Find(*It);if(!Old){Fail(TEXT("DEBRIS_POOL_ALLOCATES_AT_CAP"));return;}
             ++Existing;if(SerialProperty->GetPropertyValue_InContainer(*It)!=*Old)++Reused;
         }
-        if(Existing!=96||Reused!=12)
+        if(Existing!=AVoyagerDestruction::MaxDebrisBodies()||Reused!=12)
         {UE_LOG(LogTemp,Error,TEXT("VOYAGER DESTRUCTION AUDIT pool existing=%d reused=%d"),Existing,Reused);Fail(TEXT("DEBRIS_POOL_DOES_NOT_RECYCLE"));return;}
         Pass(TEXT("CHAOS_POOL_REUSES_BODIES_WITHOUT_ACTOR_GROWTH"));
         PC->ServerSave();Next(Now,12);return;
@@ -485,7 +513,7 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
         const auto Blasted=Damage->FindDamage(Run->System,0,0,1);
         // A contact charge may bring the whole building down, which releases every opening.
         const bool bStillStanding=Blasted&&AVoyagerDestruction::SurvivingFloors(Blasted,Run->Other.FloorCount)>0;
-        if(Run->Charge.IsValid()||!Blasted||Blasted->Integrity!=450.f||(bStillStanding&&BreachCount(Blasted)<1)||Blasted->SupportDamage.IsEmpty()||Damage->DebrisCount()>96)
+        if(Run->Charge.IsValid()||!Blasted||Blasted->Integrity!=450.f||(bStillStanding&&BreachCount(Blasted)<1)||Blasted->SupportDamage.IsEmpty()||Damage->DebrisCount()>AVoyagerDestruction::MaxDebrisBodies())
         {Fail(TEXT("TIMED_CHARGE_STRUCTURAL_DAMAGE"));return;}
         Pass(TEXT("TIMED_CHARGE_EXPLODES_AND_DAMAGES_REAL_BUILDING"));
         Next(Now,17);return;
@@ -624,7 +652,7 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
         // Every storey falls, so every opening is released along with it.
         const auto* Blasted=Damage->FindDamage(Run->System,0,0,10);
         if(!Blasted||Blasted->Integrity!=0||!Blasted->SupportDamage.IsValidIndex(2)||Blasted->SupportDamage[2]<=GroundLoad||BreachCount(Blasted)!=0||
-            AVoyagerDestruction::SurvivingFloors(Blasted,S.FloorCount)!=0||Damage->DebrisCount()>96)
+            AVoyagerDestruction::SurvivingFloors(Blasted,S.FloorCount)!=0||Damage->DebrisCount()>AVoyagerDestruction::MaxDebrisBodies())
         {Fail(TEXT("ABOVE_RUIN_BLAST_MISSES_REMAINING_STRUCTURE"));return;}
         Pass(TEXT("BLAST_ABOVE_RUIN_DAMAGES_REMAINING_SUPPORT"));
         Run->Finished=true;UE_LOG(LogTemp,Display,TEXT("VOYAGER DESTRUCTION AUDIT COMPLETE PASS checks=%d seconds=%.2f"),Run->Checks,Now-Run->Started);FPlatformMisc::RequestExit(false);return;

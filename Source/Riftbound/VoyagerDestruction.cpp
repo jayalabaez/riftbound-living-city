@@ -24,7 +24,10 @@
 #include "Misc/Paths.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
+#include "VoyagerBreakage.h"
+#include "Engine/StaticMesh.h"
 #include "livingcity/destruct/BuildingStructure.h"
+#include "livingcity/world/Breakage.h"
 
 namespace
 {
@@ -38,7 +41,13 @@ namespace
         lc::StructureLimits Structure;
         FDebrisSurface Concrete;
         FDebrisSurface Glass{2500.f,.35f,.18f,.6f,1.2f,380.f};
-        int32 MaxDebris=96;
+        FDebrisSurface Wood{620.f,.6f,.12f,.45f,1.0f,9000.f};
+        FDebrisSurface Metal{2700.f,.5f,.2f,.35f,.8f,6000.f};
+        // Whole-instance breakage (D-050) and the rubble piles collapses leave behind.
+        lc::BreakLimits Break;
+        float RubbleDelay=8.f,ScorchReach=.5f;
+        int32 RubbleBoxes=96;
+        int32 MaxDebris=160;
         float Lifetime=45.f;
         // A projectile opens base + damage * per-damage centimetres; glass clears a pane.
         float ImpactBreachBase=30.f,ImpactBreachPerDamage=.2f;
@@ -70,7 +79,16 @@ namespace
                 ReadInt(TEXT("glass_breach_radius_cm"),S.GlassBreachRadius,30,400);
                 ReadInt(TEXT("blast_breach_radius_cm"),S.BlastBreachRadius,50,1000);
                 Read(TEXT("blast_structural_reach_fraction"),S.BlastStructuralReach,.1f,1.f);
-                ReadInt(TEXT("maximum_debris_bodies"),S.MaxDebris,12,96);
+                ReadInt(TEXT("maximum_debris_bodies"),S.MaxDebris,12,256);
+                static const TCHAR* Kinds[]={TEXT("tree"),TEXT("boulder"),TEXT("shrub"),TEXT("fixture"),TEXT("landmark")};
+                for(int32 Kind=0;Kind<lc::BreakKindCount;++Kind)
+                {
+                    ReadInt(FString(Kinds[Kind])+TEXT("_break_damage"),S.Break.baseDamage[Kind],1,100000);
+                    ReadInt(FString(Kinds[Kind])+TEXT("_break_damage_per_metre"),S.Break.damagePerMetre[Kind],0,100000);
+                }
+                Read(TEXT("rubble_delay_seconds"),S.RubbleDelay,0.f,60.f);
+                ReadInt(TEXT("rubble_max_boxes"),S.RubbleBoxes,8,192);
+                Read(TEXT("scorch_reach_fraction"),S.ScorchReach,.1f,1.f);
                 ReadInt(TEXT("impact_chunk_bodies"),S.ImpactChunks,0,24);
                 ReadInt(TEXT("glass_chunk_bodies"),S.GlassChunks,0,24);
                 ReadInt(TEXT("blast_chunk_bodies"),S.BlastChunks,0,48);
@@ -87,7 +105,7 @@ namespace
                     Read(Prefix+TEXT("_linear_damping"),M.LinearDamping,.05f,3.f);Read(Prefix+TEXT("_angular_damping"),M.AngularDamping,.1f,3.f);
                     Read(Prefix+TEXT("_impulse_kg_cm_s"),M.Impulse,50.f,50000.f);
                 };
-                Surface(TEXT("concrete"),S.Concrete);Surface(TEXT("glass"),S.Glass);
+                Surface(TEXT("concrete"),S.Concrete);Surface(TEXT("glass"),S.Glass);Surface(TEXT("wood"),S.Wood);Surface(TEXT("metal"),S.Metal);
             }
             else UE_LOG(LogTemp,Warning,TEXT("VOYAGER DESTRUCTION using bounded defaults: destruction.json unavailable"));
             return S;
@@ -143,7 +161,42 @@ AVoyagerDebris::AVoyagerDebris()
     Body->SetCollisionResponseToChannel(ECC_Visibility,ECR_Ignore);Body->SetCollisionResponseToChannel(ECC_Camera,ECR_Ignore);
     Body->SetEnableGravity(false);Body->SetCanEverAffectNavigation(false);
     Body->SetLinearDamping(.5f);Body->SetAngularDamping(.8f);Body->BodyInstance.bUseCCD=true;
+    // A mesh riding on the physics cube: the felled tree, the lamp globe. Its scale is its own,
+    // not the cube's, and its origin can sit off the cube's centre (a tree's is at its base).
+    Visual=CreateDefaultSubobject<UStaticMeshComponent>(TEXT("DebrisVisual"));Visual->SetupAttachment(Body);
+    Visual->SetCollisionEnabled(ECollisionEnabled::NoCollision);Visual->SetGenerateOverlapEvents(false);Visual->SetCanEverAffectNavigation(false);
+    Visual->SetUsingAbsoluteScale(true);Visual->SetVisibility(false);
     SetNetCullDistanceSquared(FMath::Square(90000.f));
+}
+namespace
+{
+    UStaticMesh* DebrisVisualMesh(EVoyagerDebrisVisual Visual)
+    {
+        static const TCHAR* Nature[]={TEXT("SM_Broadleaf"),TEXT("SM_Conifer"),TEXT("SM_DryShrub"),TEXT("SM_Grass"),TEXT("SM_Fern"),TEXT("SM_Boulder")};
+        switch(Visual)
+        {
+        case EVoyagerDebrisVisual::Body:return nullptr;
+        case EVoyagerDebrisVisual::Cylinder:return LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+        case EVoyagerDebrisVisual::Sphere:return LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+        case EVoyagerDebrisVisual::Cone:return LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Cone.Cone"));
+        default:
+            {
+                const int32 Index=int32(Visual)-1;
+                if(Index<0||Index>=int32(UE_ARRAY_COUNT(Nature)))return nullptr;
+                return LoadObject<UStaticMesh>(nullptr,*FString::Printf(TEXT("/Game/Nature/Meshes/%s.%s"),Nature[Index],Nature[Index]));
+            }
+        }
+    }
+    const FDebrisSurface& SurfaceFor(EVoyagerDebrisMaterial Material)
+    {
+        switch(Material)
+        {
+        case EVoyagerDebrisMaterial::Glass:return Settings().Glass;
+        case EVoyagerDebrisMaterial::Wood:return Settings().Wood;
+        case EVoyagerDebrisMaterial::Metal:return Settings().Metal;
+        default:return Settings().Concrete;
+        }
+    }
 }
 void AVoyagerDebris::BeginPlay()
 {
@@ -166,6 +219,25 @@ void AVoyagerDebris::OnRep_Recycled()
 void AVoyagerDebris::OnRep_Appearance()
 {
     Body->SetWorldScale3D(Scale);
+    const bool bGlassPiece=BodyMaterial==uint8(EVoyagerDebrisMaterial::Glass);
+    // A riding mesh replaces the cube's own look; the cube still carries the physics.
+    UStaticMesh* Riding=GetNetMode()==NM_DedicatedServer?nullptr:DebrisVisualMesh(EVoyagerDebrisVisual(VisualMesh));
+    if(Visual)
+    {
+        Visual->SetStaticMesh(Riding);
+        Visual->SetVisibility(Riding!=nullptr);
+        Visual->SetWorldScale3D(VisualScale);
+        // A child's relative location is in the cube's scaled frame, so a centimetre offset
+        // along the cube's height divides by that height in metres.
+        Visual->SetRelativeLocation(FVector(0,0,double(VisualOffsetCm)/FMath::Max(Scale.Z,.004)));
+        if(Riding&&VisualMesh>=uint8(EVoyagerDebrisVisual::Cylinder))
+        {
+            if(bGlowPiece){Visual->SetMaterial(0,RiftVisual::Material(this,Tint,true));}
+            else{auto* Plain=RiftVisual::Material(this,Tint);Plain->SetScalarParameterValue(TEXT("Roughness"),.7f);Visual->SetMaterial(0,Plain);}
+        }
+        Visual->SetCastShadow(Riding!=nullptr&&!bGlowPiece);
+    }
+    Body->SetVisibility(Riding==nullptr);
     if(bGlassPiece)
     {
         if(auto* Material=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Materials/M_VoyagerGlass.M_VoyagerGlass")))Body->SetMaterial(0,Material);
@@ -184,17 +256,21 @@ void AVoyagerDebris::OnRep_Appearance()
     {
         auto* Material=RiftVisual::Material(this,Tint);Material->SetScalarParameterValue(TEXT("Roughness"),.88f);Body->SetMaterial(0,Material);
     }
-    Body->SetCastShadow(!bGlassPiece);
+    Body->SetCastShadow(!bGlassPiece&&Riding==nullptr);
 }
-void AVoyagerDebris::InitializePiece(const FTransform& Transform,FLinearColor Color,FVector Impulse,int32 S,int32 P,bool Glass,uint8 Surface,FVector Velocity)
+void AVoyagerDebris::InitializePiece(const FVoyagerDebrisSpec& Spec)
 {
-    if(!HasAuthority()||Transform.ContainsNaN()||Impulse.ContainsNaN()||Velocity.ContainsNaN()||S<1||P<0||P>=Voyager::PlanetCount){Destroy();return;}
+    const FTransform& Transform=Spec.World;const FVector Impulse=Spec.Impulse,Velocity=Spec.Velocity;
+    if(!HasAuthority()||Transform.ContainsNaN()||Impulse.ContainsNaN()||Velocity.ContainsNaN()||Spec.VisualScale.ContainsNaN()||!FMath::IsFinite(Spec.VisualOffsetCm)||
+        Spec.System<1||Spec.Planet<0||Spec.Planet>=Voyager::PlanetCount){Destroy();return;}
+    const bool Glass=Spec.Material==EVoyagerDebrisMaterial::Glass;
     // Recycling resets the body rather than allocating beyond the shared pool cap.
-    Body->SetSimulatePhysics(false);Age=0;System=S;Planet=P;Tint=Color;bGlassPiece=Glass;SurfaceType=Glass?255:Surface;++PieceSerial;
+    Body->SetSimulatePhysics(false);Age=0;System=Spec.System;Planet=Spec.Planet;Tint=Spec.Tint;BodyMaterial=uint8(Spec.Material);SurfaceType=Glass?255:Spec.SurfaceType;++PieceSerial;
+    VisualMesh=uint8(Spec.Visual);VisualScale=Spec.VisualScale.GetAbs().BoundToBox(FVector(.01),FVector(50));VisualOffsetCm=FMath::Clamp(Spec.VisualOffsetCm,-5000.f,5000.f);bGlowPiece=Spec.bGlow;
     Scale=Transform.GetScale3D().GetAbs().BoundToBox(FVector(.004),FVector(20));
     SetActorTransform(FTransform(Transform.GetRotation(),Transform.GetLocation(),Scale),false,nullptr,ETeleportType::TeleportPhysics);
     Position=GetActorLocation();Rotation=GetActorQuat();OnRep_Appearance();
-    const auto& Material=Glass?Settings().Glass:Settings().Concrete;
+    const auto& Material=SurfaceFor(Spec.Material);
     if(!ContactMaterial)ContactMaterial=NewObject<UPhysicalMaterial>(this);
     ContactMaterial->Friction=Material.Friction;ContactMaterial->StaticFriction=Material.Friction;
     ContactMaterial->Restitution=Material.Restitution;ContactMaterial->Density=Material.Density*.001f;
@@ -206,7 +282,7 @@ void AVoyagerDebris::InitializePiece(const FTransform& Transform,FLinearColor Co
     Body->SetPhysicsAngularVelocityInDegrees(FVector::ZeroVector);
     // Impulse is momentum (kg cm/s), so equally pushed large chunks move slower.
     Body->AddImpulse(Impulse.GetClampedToMaxSize(MassKg*2200.f),NAME_None,false);
-    Body->SetPhysicsAngularVelocityInDegrees(Transform.GetRotation().RotateVector(FVector(35,65,20))*(Glass?2.f:.5f));
+    Body->SetPhysicsAngularVelocityInDegrees(Transform.GetRotation().RotateVector(Spec.AngularDegrees.GetClampedToMaxSize(720))*(Glass?2.f:.5f));
     SetLifeSpan(Settings().Lifetime);ForceNetUpdate();
 }
 void AVoyagerDebris::Tick(float D)
@@ -234,7 +310,7 @@ void AVoyagerDebris::Tick(float D)
     {if(!bReceivedPosition||Position.ContainsNaN())return;SetActorLocation(FVector::DistSquared(GetActorLocation(),Position)>1.e10?Position:FMath::VInterpTo(GetActorLocation(),Position,D,18));SetActorRotation(FQuat::Slerp(GetActorQuat(),Rotation,FMath::Clamp(D*18.f,0.f,1.f)));}
 }
 void AVoyagerDebris::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
-{Super::GetLifetimeReplicatedProps(OutLifetimeProps);DOREPLIFETIME(AVoyagerDebris,Position);DOREPLIFETIME(AVoyagerDebris,Rotation);DOREPLIFETIME(AVoyagerDebris,Scale);DOREPLIFETIME(AVoyagerDebris,Tint);DOREPLIFETIME(AVoyagerDebris,bGlassPiece);DOREPLIFETIME(AVoyagerDebris,SurfaceType);DOREPLIFETIME(AVoyagerDebris,PieceSerial);}
+{Super::GetLifetimeReplicatedProps(OutLifetimeProps);DOREPLIFETIME(AVoyagerDebris,Position);DOREPLIFETIME(AVoyagerDebris,Rotation);DOREPLIFETIME(AVoyagerDebris,Scale);DOREPLIFETIME(AVoyagerDebris,Tint);DOREPLIFETIME(AVoyagerDebris,BodyMaterial);DOREPLIFETIME(AVoyagerDebris,SurfaceType);DOREPLIFETIME(AVoyagerDebris,VisualMesh);DOREPLIFETIME(AVoyagerDebris,VisualScale);DOREPLIFETIME(AVoyagerDebris,VisualOffsetCm);DOREPLIFETIME(AVoyagerDebris,bGlowPiece);DOREPLIFETIME(AVoyagerDebris,PieceSerial);}
 
 AVoyagerBlastCloud::AVoyagerBlastCloud()
 {
@@ -506,12 +582,26 @@ AVoyagerDebris* AVoyagerDestruction::AcquireDebris(FVector At)
 }
 void AVoyagerDestruction::EmitFragment(const FTransform& World,FLinearColor Color,FVector Impulse,FVector Velocity,int32 S,int32 P,bool bGlass,uint8 Surface)
 {
-    if(!HasAuthority()||World.ContainsNaN()||S<1||P<0||P>=Voyager::PlanetCount)return;
-    const FVector Scale=World.GetScale3D().GetAbs();
-    const double Kg=Scale.X*Scale.Y*Scale.Z*(bGlass?Settings().Glass.Density:Settings().Concrete.Density);
-    if(Kg<Settings().SmallBodyKg&&NearestPlayerDistance(GetWorld(),World.GetLocation())>Settings().CosmeticRange)return;
-    if(auto* Piece=AcquireDebris(World.GetLocation()))Piece->InitializePiece(World,Color,Impulse,S,P,bGlass,Surface,Velocity);
+    FVoyagerDebrisSpec Spec;Spec.World=World;Spec.Tint=Color;Spec.Impulse=Impulse;Spec.Velocity=Velocity;Spec.System=S;Spec.Planet=P;
+    Spec.Material=bGlass?EVoyagerDebrisMaterial::Glass:EVoyagerDebrisMaterial::Concrete;Spec.SurfaceType=Surface;
+    EmitBody(Spec);
 }
+bool AVoyagerDestruction::EmitBody(const FVoyagerDebrisSpec& Spec)
+{
+    if(!HasAuthority()||Spec.World.ContainsNaN()||Spec.System<1||Spec.Planet<0||Spec.Planet>=Voyager::PlanetCount)return false;
+    const FVector Scale=Spec.World.GetScale3D().GetAbs();
+    const double Kg=Scale.X*Scale.Y*Scale.Z*SurfaceFor(Spec.Material).Density;
+    if(Kg<Settings().SmallBodyKg&&NearestPlayerDistance(GetWorld(),Spec.World.GetLocation())>Settings().CosmeticRange)return false;
+    auto* Piece=AcquireDebris(Spec.World.GetLocation());if(!Piece)return false;
+    Piece->InitializePiece(Spec);return true;
+}
+int32 AVoyagerDestruction::MaxDebrisBodies(){return Settings().MaxDebris;}
+float AVoyagerDestruction::DebrisLifetimeSeconds(){return Settings().Lifetime;}
+float AVoyagerDestruction::RubbleDelaySeconds(){return Settings().RubbleDelay;}
+int32 AVoyagerDestruction::RubbleMaxBoxes(){return Settings().RubbleBoxes;}
+float AVoyagerDestruction::ScorchReachFraction(){return Settings().ScorchReach;}
+float AVoyagerDestruction::StructuralReachFraction(){return Settings().BlastStructuralReach;}
+const lc::BreakLimits& AVoyagerDestruction::BreakLimits(){return Settings().Break;}
 void AVoyagerDestruction::EmitDebris(FVector Center,FVector Up,int32 S,int32 P,int32 Count,bool Glass)
 {
     if(!HasAuthority()||Center.ContainsNaN()||Up.ContainsNaN()||S<1||P<0||P>=Voyager::PlanetCount)return;
@@ -525,7 +615,10 @@ void AVoyagerDestruction::EmitDebris(FVector Center,FVector Up,int32 S,int32 P,i
         const FVector Side=Random.VRand();const float Size=Glass?Random.FRandRange(.12f,.34f):Random.FRandRange(.22f,.72f);
         const FVector Scale=Glass?FVector(Size,Random.FRandRange(.004f,.008f),Size*.65f):FVector(Size,Size*.8f,Size*.45f);
         const FVector Momentum=(Side+Up*.7f).GetSafeNormal()*(Glass?Settings().Glass.Impulse:Settings().Concrete.Impulse)*Random.FRandRange(.65f,1.25f);
-        Piece->InitializePiece(FTransform(Voyager::TangentRotation(Up).Quaternion(),Center+Side*130,Scale),Glass?FLinearColor(.15f,.43f,.5f):FLinearColor(.35f,.34f,.31f),Momentum,S,P,Glass);
+        FVoyagerDebrisSpec Spec;Spec.World=FTransform(Voyager::TangentRotation(Up).Quaternion(),Center+Side*130,Scale);
+        Spec.Tint=Glass?FLinearColor(.15f,.43f,.5f):FLinearColor(.35f,.34f,.31f);Spec.Impulse=Momentum;Spec.System=S;Spec.Planet=P;
+        Spec.Material=Glass?EVoyagerDebrisMaterial::Glass:EVoyagerDebrisMaterial::Concrete;
+        Piece->InitializePiece(Spec);
     }
 }
 int32 AVoyagerDestruction::EmitCollapse(const FVoyagerBuildingInfo& Info,int32 S,int32 P,int32 C,int32 B,int32 FromFloor,int32 ToFloor)
@@ -591,6 +684,8 @@ void AVoyagerDestruction::Explode(FVector Center,AController* DamageInstigator,c
         const double Distance=FVector::Dist(Center,It->GetActorLocation());if(Distance<Radius)
             UGameplayStatics::ApplyDamage(*It,float(Profile.PawnDamage*(1-Distance/Radius)),DamageInstigator,this,nullptr);
     }
+    // Trees, boulders, shrubs, street fixtures and landmarks in reach break; ground cover burns.
+    if(auto* Breakage=AVoyagerBreakage::Find(GetWorld()))Breakage->ApplyBlast(Center,Radius,Profile.StructureDamage,DamageInstigator);
     // Rubble already lying or falling nearby is thrown by the blast, waking resting bodies.
     const float Shove=FMath::Clamp(Profile.StructureDamage*2.f,300.f,2400.f);
     for(AVoyagerDebris* Piece:Debris)

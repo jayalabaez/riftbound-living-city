@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "Async/Future.h"
 #include "GameFramework/Actor.h"
+#include "VoyagerBreakage.h"
 #include "VoyagerWorld.generated.h"
 
 class UActorComponent;
@@ -44,8 +45,23 @@ struct FVoyagerPatchJob
 };
 
 /** Five persistent cube-sphere planets with bounded, asynchronous quadtree LOD. */
+/** A pole landmark part that breaks whole (D-050): the landing pad, its lights, the archive. */
+struct FVoyagerLandmark
+{
+    uint64 Key=0;
+    int32 Planet=0;
+    TWeakObjectPtr<UPrimitiveComponent> Mesh;
+    int32 Instance=INDEX_NONE;
+    FVector Position=FVector::ZeroVector;
+    FQuat Rotation=FQuat::Identity;
+    FVector SizeCm=FVector(100);
+    FLinearColor Tint=FLinearColor::White;
+    bool bGlow=false, bHidden=false;
+    uint8 Visual=0;
+};
+
 UCLASS()
-class RIFTBOUND_API AVoyagerWorld : public AActor
+class RIFTBOUND_API AVoyagerWorld : public AActor, public IVoyagerBreakableSource
 {
     GENERATED_BODY()
 public:
@@ -60,8 +76,22 @@ public:
     const USkyAtmosphereComponent* PhysicalAtmosphere() const { return Atmosphere; }
     bool HasPlanetaryWeather() const { return Clouds && CloudMaterial; }
     void MarkResourceHarvested(uint64 Key);
+    // IVoyagerBreakableSource: landmarks.
+    virtual void CollectBreakables(int32 Planet,const FVector& Centre,double Reach,TArray<FVoyagerBreakTarget>& Out) override;
+    virtual bool ResolveBreakableHit(const FHitResult& Hit,FVoyagerBreakTarget& Out) override;
+    virtual void PresentBroken(int32 Planet,uint8 Kind,uint64 Key,bool bFresh) override;
+    bool FindNearestLandmark(const FVector& From,double Range,FVoyagerBreakTarget& Out,bool bCollidableOnly=false) const;
+    bool IsLandmarkHidden(uint64 Key) const;
+    /** Landmarks of the built planet hidden because their records say they are broken. */
+    int32 HiddenLandmarkCount() const;
+    /** Audits: whether a landmark's own geometry still collides (a hidden instance never does). */
+    bool IsLandmarkCollisionEnabled(uint64 Key) const;
 
 private:
+    void RecordLandmark(int32 Planet,const FString& Name,UPrimitiveComponent* Mesh,int32 Instance,const FVector& Position,const FQuat& Rotation,const FVector& SizeCm,FLinearColor Tint,bool bGlow,uint8 Visual);
+    void HideLandmark(FVoyagerLandmark& Landmark);
+    bool LandmarkTarget(const FVoyagerLandmark& Landmark,FVoyagerBreakTarget& Out) const;
+    TArray<FVoyagerLandmark> Landmarks;
     void ClearScene();
     void BuildLighting();
     void BuildBackdrop();

@@ -28,6 +28,7 @@
 #include "UObject/Package.h"
 #include "UObject/UObjectGlobals.h"
 #include "livingcity/destruct/BuildingStructure.h"
+#include "livingcity/world/Breakage.h"
 
 namespace
 {
@@ -371,7 +372,7 @@ namespace
                 FMath::Abs(FVector::DotProduct(North - South,Basis.GetUnitAxis(EAxis::Y))),Thickness),
             Basis.ToQuat());
     }
-    void Label(AActor* Owner, FVoyagerSettlementRecord& Record, const FString& Name,
+    UTextRenderComponent* Label(AActor* Owner, FVoyagerSettlementRecord& Record, const FString& Name,
         const FString& Message, FVector Position, FQuat Rotation, float Size, FColor Color)
     {
         auto* Text = NewObject<UTextRenderComponent>(Owner,FName(Name));
@@ -389,6 +390,29 @@ namespace
         Text->SetMobility(EComponentMobility::Static);
         Text->RegisterComponent();
         Record.Details.Add(Text);
+        return Text;
+    }
+    /** The heap of boxes a building's fallen storeys leave, in world space, the same on every
+     * machine: seeded by the building and how much of it fell. Volume follows the walls and slabs
+     * that came down, bulked as rubble; boxes crowd the centre and thin out over the spill. */
+    void RubbleBoxes(int32 System,int32 Planet,int32 Site,int32 Building,const FVoyagerBuildingInfo& Info,int32 FallenFloors,TArray<FTransform>& Out)
+    {
+        const double PerimeterM=(Info.Width+Info.Depth)*2.0/100.0,AreaM2=Info.Width*Info.Depth/10000.0,StoreyM=Info.FloorHeight/100.0;
+        const double VolumeM3=FallenFloors*(PerimeterM*StoreyM*.36+AreaM2*.24)*1.6;
+        const int32 Count=FMath::Clamp(FMath::RoundToInt(VolumeM3/1.4),12,AVoyagerDestruction::RubbleMaxBoxes());
+        const double Spill=FMath::Min(250.0+FallenFloors*60.0,800.0);
+        const double HalfW=Info.Width*.5+Spill,HalfD=Info.Depth*.5+Spill;
+        const double PileHeight=FMath::Min(90.0+FallenFloors*55.0,600.0);
+        FRandomStream Random(int32(Voyager::Hash(uint32(Voyager::PlanetSeed(System,Planet))^uint32(Site*7717+Building*104729+FallenFloors*31)^0x2b7e1516u)));
+        for(int32 Index=0;Index<Count;++Index)
+        {
+            const double R=FMath::Sqrt(Random.FRand()),A=Random.FRandRange(0.f,float(UE_TWO_PI));
+            const double X=R*HalfW*FMath::Cos(A),Y=R*HalfD*FMath::Sin(A),H=PileHeight*(1.0-R*R);
+            const FVector Size(Random.FRandRange(60.f,240.f),Random.FRandRange(60.f,240.f),Random.FRandRange(40.f,140.f));
+            const double Z=Random.FRandRange(0.f,float(FMath::Max(H-Size.Z*.5,0.0)))+Size.Z*.3;
+            const FQuat Tilt=FRotator(Random.FRandRange(-14.f,14.f),Random.FRandRange(0.f,360.f),Random.FRandRange(-14.f,14.f)).Quaternion();
+            Out.Add(FTransform(Info.Rotation*Tilt,Info.Floor+Info.Rotation.RotateVector(FVector(X,Y,Z)),Size/100.0));
+        }
     }
 }
 
@@ -416,7 +440,7 @@ void AVoyagerSettlement::Tick(float DeltaSeconds)
     if (SlowUpdateIn <= 0)
     {
         SlowUpdateIn = .25f;
-        Refresh(); ApplyDestruction(); UpdateInteriorLights(); SelectActiveDoors();
+        Refresh(); ApplyDestruction(); PresentRubble(GetWorld()->GetTimeSeconds()); UpdateInteriorLights(); SelectActiveDoors();
     }
     AnimateDoors(DeltaSeconds);
     // Deferred fragment rebuilds: 2 ms a frame. A dedicated server's collision decides traces and
@@ -563,10 +587,28 @@ void AVoyagerSettlement::ApplyDestruction(FVoyagerChunkRequest* Request)
         }
         PresentStats.PieceLoopMs+=(FPlatformTime::Seconds()-LoopStarted)*1000.0;
         const double BreachStarted=FPlatformTime::Seconds();
+        const double Now=GetWorld()->GetTimeSeconds();
+        // The first pass after a build records every building's standing storeys, so damage that
+        // was already there counts as old and only a later fall counts as fresh.
+        if(City.PresentedStanding.Num()!=Count){City.PresentedStanding.SetNum(Count);for(int32 Building=0;Building<Count;++Building)City.PresentedStanding[Building]=Standing[Building];}
         for(const int32 Building:Changed)
         {
             PresentBreaches(City,Pair.Key,Building,Records[Building],Request);
             City.PresentedDamage[Building]=Keys[Building];++PresentStats.Buildings;
+            // A storey that fell just now leaves rubble once its sections have landed; one that
+            // was already down when this city was built, or restored, leaves it at once.
+            const int32 Fallen=City.BuildingInfo[Building].FloorCount-Standing[Building];
+            const int32 Previous=City.PresentedStanding[Building];
+            if(Fallen>0)
+            {
+                FVoyagerRubblePile& Pile=City.Rubble.FindOrAdd(Building);
+                if(Pile.Wanted<Fallen)
+                {
+                    Pile.Wanted=Fallen;
+                    Pile.Due=Previous>Standing[Building]?Now+AVoyagerDestruction::RubbleDelaySeconds():Now;
+                }
+            }
+            City.PresentedStanding[Building]=Standing[Building];
         }
         PresentStats.BreachMs+=(FPlatformTime::Seconds()-BreachStarted)*1000.0;
         const double HideStarted=FPlatformTime::Seconds();
@@ -1421,6 +1463,7 @@ void AVoyagerSettlement::RemoveDetails(FVoyagerSettlementRecord& City)
     City.InteriorLights.Empty();
     City.StreetLights.Empty();
     City.StreetLightPositions.Empty();
+    City.Fixtures.Empty();City.BrokenLamps.Empty();
     Dispose(this,City.Details);
     City.Pieces.RemoveAll([](const auto& Piece){return !Piece.Mesh.IsValid();});
     // Furniture fragments went with the details. Everything is presented again when they return.
@@ -1447,6 +1490,7 @@ void AVoyagerSettlement::UpdateInteriorLights()
         if (!Pair.Value.StreetLights.IsEmpty())
             for (int32 Index = 0; Index < Pair.Value.StreetLightPositions.Num(); ++Index)
             {
+                if (Pair.Value.BrokenLamps.IsValidIndex(Index) && Pair.Value.BrokenLamps[Index]) continue;
                 double Distance = TNumericLimits<double>::Max();
                 for (FVector View : Views) Distance = FMath::Min(Distance,FVector::DistSquared(View,Pair.Value.StreetLightPositions[Index]));
                 if (Distance < FMath::Square(7500.0)) StreetCandidates.Add({Pair.Key,Index,Distance});
@@ -1572,6 +1616,9 @@ void AVoyagerSettlement::BuildCity(int32 Key)
         FMath::Min(1.f,Colors.Base.G * 1.7f + .07f),FMath::Min(1.f,Colors.Base.B * 1.7f + .07f));
     auto* Walks = Instances(this,City,false,Name + TEXT("Sidewalks"),TEXT("Cube"),Frame.Origin,WalkTint,false,false,true);
     auto* Plazas = Instances(this,City,false,Name + TEXT("Plazas"),TEXT("Cylinder"),Frame.Origin,Colors.Base,false,false,true);
+    // Rubble stays where storeys fell: concrete boxes players can climb, added as buildings collapse.
+    City.RubbleMesh = Instances(this,City,false,Name + TEXT("Rubble"),TEXT("Cube"),Frame.Origin,FLinearColor(.50f,.49f,.46f),false,false,true,0);
+    City.Rubble.Empty(); City.PresentedStanding.Empty();
     auto* Silhouette = Instances(this,City,false,Name + TEXT("SpireTops"),TEXT("Cylinder"),Frame.Origin,Colors.Secondary,false,false);
     auto* Beacons = Instances(this,City,false,Name + TEXT("RoofBeacons"),TEXT("Sphere"),Frame.Origin,Colors.Glow,true);
     // One wall component per finish actually used, created on first use. The shared room
@@ -2321,6 +2368,7 @@ void AVoyagerSettlement::BuildDetails(int32 Key)
         UE_LOG(LogTemp,Display,TEXT("VOYAGER FURNITURE AUDIT PASS seed=%d planet=%d site=%d buildings=%d assemblies=%d parts=%d orientation=1 support=1 circulation=1 radial_instances=1"),
             BuiltSystem,Planet,Site,Plan.Num(),FurnitureAssemblies,FurnitureParts);
     const VoyagerCityPlan::FCityForm& Form = CityForm();
+    int32 SignOrdinal = 0;
     // Street furniture stands on the sidewalk corner pad rather than a fixed offset that
     // now lands on a carriageway of one class and on a plot of another.
     for (int32 XIndex = 0; XIndex < VoyagerCityPlan::StreetAxes; ++XIndex)
@@ -2332,9 +2380,16 @@ void AVoyagerSettlement::BuildDetails(int32 Key)
             const double Y = (YIndex - 4) * PlotSpacing + (RowRoad.CarriagewayCm + RowRoad.SidewalkCm) * .5;
             const FQuat Rotation = Frame.Rotation(X,Y);
             const double Kerb = FMath::Max(Column.CurbHeightCm,RowRoad.CurbHeightCm);
-            Add(Pipes,Frame.Ground(X,Y,350 + Kerb),FVector(28,28,700),Rotation);
-            Add(Lamps,Frame.Ground(X,Y,725 + Kerb),FVector(100,100,65),Rotation);
+            const int32 Post = Add(Pipes,Frame.Ground(X,Y,350 + Kerb),FVector(28,28,700),Rotation);
+            const int32 Globe = Add(Lamps,Frame.Ground(X,Y,725 + Kerb),FVector(100,100,65),Rotation);
             City.StreetLightPositions.Add(Frame.Ground(X,Y,725 + Kerb));
+            {
+                FVoyagerFixture& Lamp = City.Fixtures.AddDefaulted_GetRef();
+                Lamp.Kind = 0; Lamp.Ordinal = City.StreetLightPositions.Num() - 1; Lamp.LightIndex = Lamp.Ordinal;
+                Lamp.Parts.Add({Pipes,Post}); Lamp.Parts.Add({Lamps,Globe});
+                Lamp.Position = Frame.Ground(X,Y,380 + Kerb); Lamp.Rotation = Rotation; Lamp.SizeCm = FVector(28,28,760);
+                Lamp.Tint = Colors.Secondary; Lamp.Visual = uint8(EVoyagerDebrisVisual::Cylinder);
+            }
             if (XIndex == 4 || YIndex == 4)
             {
                 // Two blade signs on the avenue corners, each parallel to the street it
@@ -2347,12 +2402,15 @@ void AVoyagerSettlement::BuildDetails(int32 Key)
                     const FQuat BladeRotation = Rotation * FRotator(0,bAlongX ? 0.f : 90.f,0).Quaternion();
                     const FVector Along = BladeRotation.GetAxisX(), Face = BladeRotation.GetAxisY();
                     const FVector At = Frame.Ground(X,Y,560 + Kerb + Blade * 48) + Along * 112;
-                    Add(StreetSigns,At,FVector(200,5,38),BladeRotation);
+                    const int32 BladeInstance = Add(StreetSigns,At,FVector(200,5,38),BladeRotation);
+                    FVoyagerFixture& Sign = City.Fixtures.AddDefaulted_GetRef();
+                    Sign.Kind = 1; Sign.Ordinal = SignOrdinal++; Sign.Parts.Add({StreetSigns,BladeInstance});
+                    Sign.Position = At; Sign.Rotation = BladeRotation; Sign.SizeCm = FVector(200,5,38); Sign.Tint = FLinearColor(.035f,.17f,.10f);
                     if (GetNetMode() == NM_DedicatedServer) continue;
                     const FString Street = FString::Printf(TEXT("%s %s"),VoyagerCityPlan::StreetName(Axis,bAlongX),VoyagerCityPlan::StreetSuffix(Axis));
                     for (int32 Side : {-1,1})
-                        Label(this,City,Name + FString::Printf(TEXT("Street%d_%d_%d_%d"),XIndex,YIndex,Blade,Side),Street,
-                            At + Face * (Side * 4.0),Voyager::TangentRotation(Up,Face * Side).Quaternion(),21,FColor(236,241,232));
+                        Sign.Labels.Add(Label(this,City,Name + FString::Printf(TEXT("Street%d_%d_%d_%d"),XIndex,YIndex,Blade,Side),Street,
+                            At + Face * (Side * 4.0),Voyager::TangentRotation(Up,Face * Side).Quaternion(),21,FColor(236,241,232)));
                 }
             }
         }
@@ -2410,8 +2468,17 @@ void AVoyagerSettlement::BuildDetails(int32 Key)
     {
         const double A = I * UE_TWO_PI / 24.0;
         const double X = FMath::Cos(A) * Square * .271, Y = FMath::Sin(A) * Square * .271;
-        Add(Signs,Frame.Ground(X,Y,31),FVector(280,30,5),Frame.Rotation(X,Y) * FRotator(0,float(FMath::RadiansToDegrees(A) + 90),0).Quaternion());
+        const FQuat LightRotation = Frame.Rotation(X,Y) * FRotator(0,float(FMath::RadiansToDegrees(A) + 90),0).Quaternion();
+        const int32 LightInstance = Add(Signs,Frame.Ground(X,Y,31),FVector(280,30,5),LightRotation);
+        FVoyagerFixture& Light = City.Fixtures.AddDefaulted_GetRef();
+        Light.Kind = 2; Light.Ordinal = I; Light.Parts.Add({Signs,LightInstance});
+        Light.Position = Frame.Ground(X,Y,31); Light.Rotation = LightRotation; Light.SizeCm = FVector(280,30,5); Light.Tint = Colors.Glow; Light.bGlow = true;
     }
+    // Fixtures broken before these details were built stay broken.
+    City.BrokenLamps.Init(false,City.StreetLightPositions.Num());
+    if (const auto* Breakage = AVoyagerBreakage::Find(GetWorld()))
+        for (FVoyagerFixture& Fixture : City.Fixtures)
+            if (Breakage->IsBroken(BuiltSystem,Planet,uint8(lc::BreakKind::Fixture),FixtureKey(Site,Fixture.Kind,Fixture.Ordinal))) HideFixture(City,Fixture);
     // Large H and approach chevrons identify a usable central landing plaza from flight.
     Add(Markings,Frame.Ground(-Square * .078,0,33),FVector(150,Square * .222,4),Frame.Rotation(-Square * .078,0));
     Add(Markings,Frame.Ground(Square * .078,0,33),FVector(150,Square * .222,4),Frame.Rotation(Square * .078,0));
@@ -2453,4 +2520,109 @@ void AVoyagerSettlement::BuildDetails(int32 Key)
         City.Details.Add(Light);
         City.StreetLights.Add(Light);
     }
+}
+
+void AVoyagerSettlement::PresentRubble(double Now)
+{
+    for(auto& Pair:Cities)
+    {
+        auto& City=Pair.Value;auto* Mesh=City.RubbleMesh.Get();if(!Mesh)continue;
+        const int32 Planet=Pair.Key/SitesPerPlanet,Site=Pair.Key%SitesPerPlanet;
+        for(auto& Entry:City.Rubble)
+        {
+            FVoyagerRubblePile& Pile=Entry.Value;
+            if(Pile.Wanted<=Pile.FallenFloors||Pile.Due>Now||!City.BuildingInfo.IsValidIndex(Entry.Key))continue;
+            // A larger fall replaces the pile; the old boxes shrink away in place.
+            const FTransform Hidden=HiddenInstance(FTransform::Identity);
+            for(const int32 Instance:Pile.Instances)Mesh->UpdateInstanceTransform(Instance,Hidden,false,false,true);
+            Pile.Instances.Reset();
+            TArray<FTransform> Boxes;RubbleBoxes(BuiltSystem,Planet,Site,Entry.Key,City.BuildingInfo[Entry.Key],Pile.Wanted,Boxes);
+            for(const FTransform& Box:Boxes)
+                Pile.Instances.Add(Mesh->AddInstance(FTransform(Box.GetRotation(),Box.GetLocation()-Mesh->GetComponentLocation(),Box.GetScale3D()),false));
+            Mesh->MarkRenderStateDirty();
+            Pile.FallenFloors=Pile.Wanted;
+        }
+    }
+}
+void AVoyagerSettlement::PresentRubbleNow()
+{
+    for(auto& Pair:Cities)for(auto& Entry:Pair.Value.Rubble)Entry.Value.Due=0;
+    PresentRubble(GetWorld()->GetTimeSeconds());
+}
+int32 AVoyagerSettlement::RubbleInstanceCount(int32 Planet,int32 Site,int32 Building) const
+{
+    if(const auto* City=Cities.Find(Planet*SitesPerPlanet+Site))if(const auto* Pile=City->Rubble.Find(Building))return Pile->Instances.Num();
+    return 0;
+}
+void AVoyagerSettlement::HideFixture(FVoyagerSettlementRecord& City,FVoyagerFixture& Fixture)
+{
+    if(Fixture.bHidden)return;Fixture.bHidden=true;
+    for(const auto& Part:Fixture.Parts)
+        if(auto* Mesh=Part.Key.Get())
+        {
+            FTransform Original;
+            if(Mesh->GetInstanceTransform(Part.Value,Original,false))Mesh->UpdateInstanceTransform(Part.Value,HiddenInstance(Original),false,true,true);
+        }
+    for(const auto& Label:Fixture.Labels)if(auto* Text=Label.Get())Text->SetVisibility(false);
+    if(Fixture.LightIndex>=0&&City.BrokenLamps.IsValidIndex(Fixture.LightIndex))City.BrokenLamps[Fixture.LightIndex]=true;
+}
+bool AVoyagerSettlement::FixtureTarget(int32 Planet,int32 Site,const FVoyagerFixture& Fixture,FVoyagerBreakTarget& Out) const
+{
+    if(Fixture.bHidden)return false;
+    Out=FVoyagerBreakTarget();
+    Out.Planet=Planet;Out.Kind=uint8(lc::BreakKind::Fixture);Out.Key=FixtureKey(Site,Fixture.Kind,Fixture.Ordinal);
+    Out.Position=Fixture.Position;Out.Rotation=Fixture.Rotation;Out.Up=Fixture.Rotation.GetAxisZ();Out.SizeCm=Fixture.SizeCm;
+    Out.ThresholdSizeCm=FMath::RoundToInt(Fixture.SizeCm.GetAbsMax());Out.Tint=Fixture.Tint;Out.bGlow=Fixture.bGlow;
+    Out.Material=uint8(EVoyagerDebrisMaterial::Metal);Out.VisualMesh=Fixture.Visual;Out.bTopple=Fixture.Kind==0;
+    return true;
+}
+void AVoyagerSettlement::CollectBreakables(int32 Planet,const FVector& Centre,double Reach,TArray<FVoyagerBreakTarget>& Out)
+{
+    for(const auto& Pair:Cities)
+    {
+        if(Pair.Key/SitesPerPlanet!=Planet)continue;
+        const int32 Site=Pair.Key%SitesPerPlanet;
+        for(const FVoyagerFixture& Fixture:Pair.Value.Fixtures)
+        {
+            if(FVector::DistSquared(Fixture.Position,Centre)>FMath::Square(Reach+Fixture.SizeCm.GetAbsMax()))continue;
+            FVoyagerBreakTarget Target;if(FixtureTarget(Planet,Site,Fixture,Target))Out.Add(Target);
+        }
+    }
+}
+bool AVoyagerSettlement::ResolveBreakableHit(const FHitResult& Hit,FVoyagerBreakTarget& Out)
+{
+    if(Hit.GetActor()!=this||Hit.Item==INDEX_NONE)return false;
+    const auto* Mesh=Cast<UInstancedStaticMeshComponent>(Hit.GetComponent());if(!Mesh)return false;
+    for(const auto& Pair:Cities)
+        for(const FVoyagerFixture& Fixture:Pair.Value.Fixtures)
+            for(const auto& Part:Fixture.Parts)
+                if(Part.Key.Get()==Mesh&&Part.Value==Hit.Item)return FixtureTarget(Pair.Key/SitesPerPlanet,Pair.Key%SitesPerPlanet,Fixture,Out);
+    return false;
+}
+void AVoyagerSettlement::PresentBroken(int32 Planet,uint8 Kind,uint64 Key,bool bFresh)
+{
+    if(Kind!=uint8(lc::BreakKind::Fixture))return;
+    const int32 Site=int32((Key>>48)&0xffff);const uint8 FixtureKind=uint8((Key>>40)&0xff);const int32 Ordinal=int32(Key&0xffffffffu);
+    auto* City=Cities.Find(Planet*SitesPerPlanet+Site);if(!City)return;
+    for(FVoyagerFixture& Fixture:City->Fixtures)if(Fixture.Kind==FixtureKind&&Fixture.Ordinal==Ordinal){HideFixture(*City,Fixture);return;}
+}
+bool AVoyagerSettlement::FindNearestFixture(uint8 Kind,const FVector& From,double Range,FVoyagerBreakTarget& Out) const
+{
+    double Best=Range*Range;bool bFound=false;
+    for(const auto& Pair:Cities)
+        for(const FVoyagerFixture& Fixture:Pair.Value.Fixtures)
+        {
+            if(Fixture.Kind!=Kind||Fixture.bHidden)continue;
+            const double Distance=FVector::DistSquared(Fixture.Position,From);if(Distance>=Best)continue;
+            FVoyagerBreakTarget Target;if(!FixtureTarget(Pair.Key/SitesPerPlanet,Pair.Key%SitesPerPlanet,Fixture,Target))continue;
+            Best=Distance;Out=Target;bFound=true;
+        }
+    return bFound;
+}
+bool AVoyagerSettlement::IsFixtureHidden(int32 Planet,uint64 Key) const
+{
+    const int32 Site=int32((Key>>48)&0xffff);const uint8 FixtureKind=uint8((Key>>40)&0xff);const int32 Ordinal=int32(Key&0xffffffffu);
+    const auto* City=Cities.Find(Planet*SitesPerPlanet+Site);if(!City)return false;
+    for(const FVoyagerFixture& Fixture:City->Fixtures)if(Fixture.Kind==FixtureKind&&Fixture.Ordinal==Ordinal)return Fixture.bHidden;
+    return false;
 }

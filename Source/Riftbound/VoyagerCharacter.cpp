@@ -2,6 +2,7 @@
 #include "VoyagerLaw.h"
 #include "VoyagerPolice.h"
 #include "VoyagerDestruction.h"
+#include "VoyagerBreakage.h"
 #include "VoyagerGameMode.h"
 #include "VoyagerShip.h"
 #include "VoyagerWorld.h"
@@ -357,6 +358,8 @@ void AVoyagerCharacter::ServerMine_Implementation(FVector_NetQuantizeNormal Dire
     if(Victim&&(Cast<AVoyagerResource>(Victim)||Cast<AVoyagerCitizen>(Victim)||(bWeaponMode&&(Cast<AVoyagerAnimal>(Victim)||Cast<AVoyagerPoliceUnit>(Victim)||Cast<AVoyagerPatrolShip>(Victim)||Cast<AVoyagerPirate>(Victim)))))
         Success=UGameplayStatics::ApplyPointDamage(Victim,bWeaponMode?34.f:20.f,Direction,Hit,Controller,this,nullptr)>0;
     if(bWeaponMode&&Cast<AVoyagerSettlement>(Victim))if(auto Damage=AVoyagerDestruction::Find(GetWorld()))Success=Damage->DamageHit(Hit,80.f,Controller);
+    // The tool cuts trees and rock; the sidearm knocks down whatever else it lands on.
+    if(bHit&&!Success)if(auto* Breakage=AVoyagerBreakage::Find(GetWorld()))Success=Breakage->DamageHit(Hit,bWeaponMode?34.f:20.f,Controller);
     MiningBeam(bHit?Hit.ImpactPoint:Start+Direction*Range,Success);
 }
 void AVoyagerCharacter::MiningBeam_Implementation(FVector End,bool Success)

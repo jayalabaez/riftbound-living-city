@@ -1438,3 +1438,74 @@ of the best 64. No history tested refused a cut. A cell still over-carves once i
 ×1.4 at 600 craters, ×2 at 3 km of tunnel. The record rule is frozen by a digest anchor, because
 saves restore and continue through it. Smaller record cells or more slots per cell remain the
 lever, and D-049 decides.
+
+## D-050 — Everything else breaks whole and stays broken; collapses leave rubble — 2026-09-16
+
+**Problem.** The owner's instruction: everything is to be destroyable, the planet included, and
+every destruction scale and fidelity problem fixed. After D-046/D-047 buildings broke, and after
+D-048 A1 S1 the terrain had its record rules, but trees, boulders, shrubs, grass, street lamps,
+signs, plaza lights, the landing pad and the archive could not be touched, and a building that
+fell left nothing behind after its Chaos sections expired at 45 s. The debris pool of 96 bodies
+was shared by everything, so a second collapse recycled the first mid-air.
+
+| | Approach | Cost |
+|---|---|---|
+| **A** | **Whole-instance breakage.** Every non-building, non-terrain instance gets a deterministic 64-bit key; a pure rule decides when it breaks; broken keys are sorted records saved and replicated in bounded slices; ground cover burns in scorch discs recorded per blast; presenters hide instances and the debris pool animates the fall. | One new record system, presenters in three actors. No fracture assets. |
+| B | Per-kind bespoke systems (a vegetation damage map, a fixture damage map, a landmark health list) | Three save formats, three replication paths, three audits. |
+| C | Geometry Collections for trees and fixtures | Authored fracture assets the runtime generators do not have; clients would simulate. |
+
+**Choice: A.**
+
+- *Pure rule* (`Sim/include/livingcity/world/Breakage.h`, 8 tests). `BreakThreshold(kind,
+  size)` is a base per kind plus a per-metre term; `BlastDamageAt` is the support rule's
+  quadratic falloff over half the blast radius. Records are strictly ascending key arrays of at
+  most 4,096 per (system, planet, kind, slice), 8 slices per kind, so a busy planet holds 32,768
+  broken instances per kind before a break is refused and logged. Scorches are integer spheres,
+  2,048 per planet; a full record merges its closest pair into their enclosing sphere, trying the
+  64 closest pairs, so nothing burnt is unburnt. Everything is allocation-free over host spans.
+- *Records* (`AVoyagerBreakage`). The authority applies damage, accumulating partial damage per
+  instance for the session only, and on a break inserts the key, publishes that slice through an
+  `AVoyagerBreakageShard` (packed counts and raw values, at most 32 KB), presents the break and
+  emits the body. Saves carry `FVoyagerBrokenRecord`s under **schema 7**; restore validates every
+  record with the pure rules and refuses malformed, duplicate or mis-sliced ones. Clients diff
+  each arriving slice against their copy and present only the keys they had not seen; keys in the
+  first copy of a slice are not "fresh", so a late joiner sees lying trunks at once.
+- *Trees, boulders, shrubs* (`AVoyagerVegetation`). Placement ids are the keys. A broken
+  placement is never drawn or given a trunk again; a felled tree leaves its trunk lying along a
+  heading its key decides, laid after the debris lifetime for a fresh fall and at once otherwise.
+  Trunk capsules now block `ECC_Visibility`, so shots and bolts hit trunks and trunks are cover.
+  The felled tree falls as a wood box the trunk's size carrying the whole tree mesh, toppling
+  away from the blast. A boulder shatters into five stone chunks. Grass, ferns and ground shrubs
+  inside a scorch are hidden, at build and live, and a dark disc marks the ground.
+- *Street fixtures* (`AVoyagerSettlement`). Lamps with their posts, sign blades with their
+  lettering and plaza navigation lights are keyed by site, kind and ordinal. A broken lamp's
+  street light no longer lights.
+- *Landmarks* (`AVoyagerWorld`). The landing pad, its twelve lights and the archive's parts are
+  keyed by planet and name. A broken part is hidden and loses collision; slabs shatter.
+- *Rubble piles.* Every machine builds the same heap for a building's fallen storeys from a
+  seeded rule: volume from the fallen walls and slabs bulked ×1.6, 12–96 concrete boxes with
+  collision, crowded at the centre and spilling 2.5 m plus 0.6 m per storey. It appears 8 s after
+  a fresh collapse, when the falling sections have landed, and at once when restored or joined.
+- *Debris.* Bodies carry an optional riding mesh (a nature mesh or a basic shape) on the physics
+  cube, four materials (concrete, glass, wood, metal), and the pool cap rises from 96 to 160 with
+  the existing physics level of detail.
+
+**Tradeoffs.** Partial damage is session state: a half-cut tree is whole again after a reload.
+Boulder chunks and shrub bodies expire; only trees leave a lasting remnant. Ground cover hides by
+instance position, so a scorch on a slope hides plants by straight-line distance. Roads,
+sidewalks, plazas and skybridges still do not break: they are ground, and craters (A1 S7) are the
+intended way to break ground. Asterion Prime's towers do not break: their parts are 60–420 m tall
+and need a storey model of their own (TD3). Rubble piles are a seeded heap, not where the
+physical sections came to rest, which is what R7 requires: Chaos animates a fall the record
+already decided. Instance keys make a tree that stood on one planet's cell unique, but a planet
+retune that moves placements would leave keys pointing at other trees; records are absolute.
+
+**Fallback.** Absent records load as an intact world. `maximum_debris_bodies` clamps back to 96.
+Every threshold, material, the scorch reach, rubble size and delay are in `destruction.json`.
+
+**Verification status.** Verified 2026-09-16: the breakage audit passed headless, rendered,
+networked, packaged solo and packaged networked; the destruction audit passed packaged with the
+rubble-pile check; Quick CI 255/255. The worst blast, the nine-part archive, costs 4.5 ms in the
+editor and 1.9 ms packaged, almost all of it spawning bodies into a pool that is still filling;
+the gate is the frame's 5.6 ms spike headroom. Evidence, costs and captures:
+`docs/phases/VOYAGER_TOTAL_DESTRUCTION.md`.
