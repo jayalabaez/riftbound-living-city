@@ -13,8 +13,8 @@ excavation until S7, after every safety consumer is excavation-aware (S6).
 |---|---|---|
 | S0 | Measure runtime mesh install, async cook, flips, show and dispose; instrument today's patches | Done: idle editor, rendered and packaged runs, capped and uncapped; constants derived (below) |
 | S1 | Pure core `lc` `world/Excavation.h`: capsules, cells, cut, chain, merge, pack, restore; landing `groundIntact` | Done, with a changed merge rule (below) |
-| S2 | Standalone face-consistent marching-cubes mesher and harness | Not started |
-| S3 | Records subsystem, protection, schema-7 `VEX1` saves, dormant cell actors | Not started |
+| S2 | Standalone face-consistent marching-cubes mesher and harness | Done: 19 checks on the host compiler and as an automation test (below) |
+| S3 | Records subsystem, protection, schema-8 `VEX1` saves (schema 7 is D-050 breakage), dormant cell actors | Not started |
 | S4 | Forced patch chains with async cooking and readiness | Not started |
 | S5 | Voxel presenter, commit planner, wall seals, presented queries | Not started |
 | S6 | Rescue, movement hold, debris, landing, police, drones, wildlife, vegetation, crystals, HUD, lighting, ocean, headlamp | Not started |
@@ -205,3 +205,62 @@ the levers are smaller record cells or more slots per cell, both D-049 decisions
 - Windows Smart App Control twice refused a scratch profiling executable. The scratch
   experiments ran as temporary tests inside the permitted test binary and were removed. No
   security setting was changed.
+
+## S2 — standalone mesher, 2026-09-16
+
+`Source/Riftbound/VoyagerExcavationMesher.h` is the face-consistent marching-cubes mesher of the
+plan's §3.4: a generated 256-case table whose face pairings depend on the face's four corners
+alone, vertices welded by lattice edge at `t = D0 / (D0 − D1)` from the lower-index corner,
+normals from central differences of the density, lattice UVs, octant parts at a triangle cap,
+and the wall seal of §3.5. It is plain C++20 (`<array>`, `<span>`, `<vector>`,
+`<unordered_map>`) with no Unreal type. No Unreal file includes it yet.
+
+The checks live in `Source/Riftbound/VoyagerExcavationMesherChecks.h`, also plain C++20, and run
+two ways from `Scripts/ExcavationMesherHarness/Run.ps1`: on the host compiler in about a second,
+and with `-Automation` as `Riftbound.Voyager.Excavation.Mesher`
+(`Source/Riftbound/VoyagerExcavationTests.cpp`) inside the built editor in about a minute. The
+second path exists because Smart App Control refused the freshly built harness executable on two
+of four attempts today; a build with different content was allowed. Security settings were not
+changed.
+
+### Changes from the plan
+
+- **Slivers are kept.** The mesher as first written dropped triangles with a squared area under
+  4e-8 cm⁴. The manifold check found six open edges in a sphere union: every dropped sliver
+  leaves its three edges unpaired, so the filter opened the mesh. Only exactly degenerate
+  triangles (two equal indices, or an exactly zero cross product) are dropped now. A hole
+  matters to collision; a sliver a few microns wide does not matter to the cooker.
+- **An open-air cell seals nothing around it.** The seal builder dilated a flagged cell before
+  asking whether it was wholly above the surface, so a flagged air cell dragged a straddling
+  neighbour into the seal. The air test now runs before dilation as well as before emission.
+- **The checks header sits beside the mesher, not inside the harness**, so the automation test
+  and the host harness run byte-identical checks.
+
+### Evidence
+
+Host compiler, `/std:c++20 /W4 /WX /O2`, 19 checks, 0 failures; the automation test reports
+the same 19 checks in 0.06 s (`Test Completed. Result={Success}`):
+
+| Check | Result |
+|---|---|
+| `MC_TABLE_FACE_CONSISTENT` | 256 cases × 3 axes × 16 neighbour configurations agree |
+| `MC_LOOPS_CLOSED` | 820 triangles over 256 cases, at most 5 per cell, every crossing edge used |
+| `CLOSED_FIELD_EDGE_MANIFOLD` | 24 spheres in 2×2×2 chunks: 30,752 triangles, 16,178 vertices, 0 open, 0 doubled edges after welding by position |
+| `ANALYTIC_WALL_EQUALS_LATTICE_POLYLINE` | 174 wall vertices, worst 0.000000 cm |
+| `WINDING_FACES_AIR`, `NO_DEGENERATE_TRIANGLES`, `NORMALS_FACE_AIR` | 3,556 heightfield triangles |
+| `ADJACENT_CHUNKS_SHARE_BOUNDARY` | 38 shared wall vertices, bitwise equal |
+| `BITWISE_DETERMINISTIC` | same bytes meshed again and in the other order |
+| `SEAL_COVERS_MASK`, `SEAL_CLIPS_TO_SURFACE` | 8 double-wound quads: the two low cells and their dilation, the air cell skipped, straddling corners clipped |
+| `TRIANGLE_COUNTS_FLAT_CRATER_TUNNEL_SHAFT`, `OCTANT_PARTS_KEEP_TRIANGLES` | see below |
+
+Shapes at 32³ cells of 28 cm (a level-17 column), single-threaded, Release, host compiler:
+
+| Shape | Triangles | Vertices | Mesh ms | Parts at 2,000 |
+|---|---|---|---|---|
+| flat ground | 2,048 | 1,089 | 0.63 | 4 |
+| crater | 3,392 | 1,761 | 0.77 | 4 |
+| tunnel | 3,968 | 2,079 | 0.85–1.24 | 8 |
+| shaft | 3,668 | 1,912 | 0.82 | 8 |
+
+Inside the editor the same shapes meshed in 0.36–0.52 ms. A column of 4,000 triangles meshes in
+about a millisecond on one worker thread, so the S0 install budget, not meshing, bounds S5.
