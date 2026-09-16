@@ -18,7 +18,7 @@ excavation until S7, after every safety consumer is excavation-aware (S6).
 | S4 | Forced patch chains with async cooking and readiness | Done: 4 checks in the excavation audit, regressions unchanged (below) |
 | S5 | Voxel presenter, commit planner, wall seals, presented queries | Done: 15 presenter checks headless, 2 peer checks networked (below) |
 | S6 | Rescue, movement hold, debris, landing, police, drones, wildlife, vegetation, crystals, HUD, lighting, ocean, headlamp | Done: 16 consumer checks headless, peer hold and vegetation checks networked (below); a buried rescue for streamed ground from the surface regression; the packaged benchmark sits within the day's noise and its 5% gate is carried to S8 |
-| S7 | Craters from blasts, the dig tool, charges on terrain | Not started |
+| S7 | Craters from blasts, the dig tool, charges on terrain | Done: 8 checks headless (below); INV-7 retired, player input now cuts; a stale-wall defect in the S5 commit fixed |
 | S8 | Full audit matrix, benchmark, Insights, D-049 | Not started |
 
 ## S0 — measure first
@@ -638,3 +638,87 @@ same afternoon's pre-S6 samples of this build line spanned 1.32–1.50 ms in the
 vegetation placement, which returns at once on an empty registry, and the presenter still idles
 at 0.06 ms. The 5% game-thread gate is therefore **not decidable on this machine today**; it is
 carried as an open item into S8's Insights capture rather than claimed.
+
+## S7 — craters, the tool and charges, 2026-09-16
+
+INV-7 retires here: player input now creates cuts, through three gates and nothing else.
+
+- **Blast craters** (`VoyagerDestruction.cpp`): `Explode` takes the impact normal; when the
+  profile's `CraterRadius` is positive it queues a crater cut whose centre sinks
+  `0.35 R + 10 cm` along that normal, so a blast on open ground bites instead of grazing. Bolts
+  pass their hit normal from `Detonate`; a charge passes its own up vector. Radii are data:
+  `sidearm_blaster_crater_radius_cm` 140 and `ship_blaster_crater_radius_cm` 300 in
+  `explorer_gear.json`, `charge_crater_radius_cm` 440 in `destruction.json`; 0 disables. The
+  `Charge()` profile reads its radius at call time (defined in the .cpp, since the header only
+  forward-declares the destruction actor).
+- **Charges on terrain** (`VoyagerSurvival.cpp`, `AVoyagerController::ChargeTerrainPlacement`):
+  a charge attaches to a terrain patch, a voxel chunk or a seal when the excavation record is
+  readable and the point is not within 25 cm of a protected volume, with at most three armed per
+  explorer; each refusal carries its notice (unreadable record, protected ground, three armed).
+  Buildings keep their own rule.
+- **The dig tool** (`VoyagerCharacter.cpp`, `ServerMine`): with the tool out and no mineral
+  hit, the authoritative field is marched from the eye in 10 cm steps and the first solid point
+  within 4.5 m is the dig face; each server pulse at the same face (within 55 cm, within 0.6 s)
+  adds a third of the work, and the third pulse applies a 110 cm tunnel capsule sunk 42 cm into
+  the face through `CutNow`, so a tool never queues and is capped by its own pulse rate. The
+  outcome is the notice (unreadable, full, protected, depth limit), throttled to one per 2 s.
+  `DigProgressPermille` replicates to the owner only and the HUD reads `DIG n%` under the
+  reticle, or `HOLD LMB / DIG` when facing ground within 4.5 m. The sidearm pulse and the ship
+  laser never dig.
+- **Bursts**: ten charge blasts in one frame queue ten craters and the S3 FIFO drains them at
+  eight a frame with none dropped.
+
+### Changes from the plan
+
+- The plan's `DigProgress` float became a permille `uint16` replicated `COND_OwnerOnly`; the
+  tool's cut is applied with `CutNow` rather than queued, because a pulse already arrives at
+  most three times a second per explorer and the player wants the notice on the pulse that
+  failed, not later.
+- The charge placement helper lives on the controller (the survival actions are controller
+  RPCs in `VoyagerSurvival.cpp`); the plan named a survival class that does not exist.
+- The ship laser cannot dig even though it is a mining beam: `PULSE_AND_LASER_NEVER_CUT` holds
+  the weapon-mode pulse at a wall to the record's primitive count.
+- Fixture: the bore stage resets the rescue baseline after the S6 embedded-rescue check, which
+  a first run tripped on; and the tool starts at the tunnel's real end, found by marching the
+  authoritative field along the tunnel from the fixture's last centre (the S5 continuous dig
+  had already extended the tunnel 27.8 m past it), so the bore continues an existing tunnel
+  rather than opening the surface.
+- **A stale-wall defect in the S5 commit, found by the bore.** With the tool facing the
+  tunnel's old end, the field was open for 4.5 m ahead but a voxel wall blocked the explorer
+  38 cm from the eye. `CommitPreShownGroup` kept every old presented chunk whose key the new
+  generation also carried, and a rebuilt chunk carries the same key as the one it replaces, so
+  each rebuild of a column left the previous mesh visible and blocking: a tunnel dug live
+  accumulated a wall at every earlier face, and the chunk memory estimate counted them (224 MiB
+  for the run). Only a chunk the new generation *reuses* now keeps its mesh; the run's chunk
+  memory fell to 54 MiB with the same 110 chunks. `NO_STALE_VOXEL_CHUNKS`, after the continuous
+  dig settles, traces five 5 m segments along the extension's centreline (no hit) and counts
+  every voxel component that is visible or blocks (110, equal to the presented chunks).
+- **The forced patch allowance rises from 600 to 1,200 nodes.** The S7 fixture's crater field
+  (the crater, the 12 m crater, the shaft, the tunnel and its extension, three bolt and charge
+  craters and the ten-charge burst within 200 m) needed 568 forced nodes and dropped four
+  columns to lids at 600; a fight with the ship blaster makes more craters than that. Resident
+  patches peak at 750 (350 idle) with the whole field forced; the visibility pass, which walks
+  every resident patch, reads 0.65 ms at most.
+
+### Evidence
+
+Headless editor, the S3–S7 run:
+
+| Check | Result |
+|---|---|
+| `SIDEARM_BOLT_DIGS_CRATER` | a sidearm bolt from inside the tunnel at its roof: origin 70 cm from the eye in air, the record gained one primitive (578 → 579) and the ground under the impact is carved |
+| `SHIP_BOLT_DIGS_CRATER` | a ship bolt at open ground carved 3 m under the impact |
+| `CHARGE_ON_TERRAIN_DIGS_CRATER` | a charge on open ground is accepted; the same charge at the protected pole is refused with `PROTECTED GROUND`; the fired charge carved 3 m under its seat |
+| `ARMED_CHARGE_CAP` | three charges armed, the fourth refused with the three-armed notice |
+| `PULSE_AND_LASER_NEVER_CUT` | a weapon-mode pulse at the tunnel wall left the primitive count and the dig count unchanged |
+| `DIG_TOOL_BORES_WALKABLE_TUNNEL` | from the tunnel's real end, 19 pulses at the server's 0.2 s cadence made 6 cuts and the explorer walked 7.0 m of new tunnel in 3.8 s with no rescue |
+| `BURST_OF_TEN_CHARGES_DRAINS` | ten charge blasts in one frame queued ten craters; the FIFO applied all ten within a second and dropped none |
+| `NO_STALE_VOXEL_CHUNKS` | after the continuous dig: five 5 m centreline segments along the 26 m extension hit nothing; 110 voxel components shown or blocking, 110 presented chunks |
+
+The S3–S7 run: **62 audit checks, 69 script checks, in 111 s**; presenter p99 0.56 ms, max
+1.19 ms, 815 installs, 191 commits, 207 seals, 110 chunks at 54 MiB, no cook failure; frame
+median 16.65 ms, max 21.03 ms; 750 resident patches at most. Networked: **81 script checks in 124 s**, host 62 audit checks;
+`NO_STALE_VOXEL_CHUNKS` held on the host (110 of 110) and the peer's hold, vegetation and crater
+checks as at S6; host presenter p99 0.79 ms, max 2.47 ms. Regressions after S7 (blasts and tool
+shots in their fixtures can now cut terrain): gear, destruction, survival, city network and
+breakage audits passed.

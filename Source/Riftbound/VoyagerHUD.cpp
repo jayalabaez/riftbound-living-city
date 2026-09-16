@@ -315,6 +315,12 @@ void AVoyagerHUD::DrawHUD()
                         Center(TEXT("HOLD LMB  /  EXTRACT MINERALS"), CX, CY + 69, .53f, White);
                     }
                 }
+                else if (!Explorer->bWeaponMode && Cast<AVoyagerWorld>(Hit.GetActor()) && Hit.Distance <= 450.f)
+                {
+                    // D-048 A1 S7: the tool bores into the ground it faces within 4.5 m.
+                    if (Explorer->DigProgressPermille > 0) Center(FString::Printf(TEXT("DIG %d%%"), Explorer->DigProgressPermille / 10), CX, CY + 42, .74f, Mint);
+                    else Center(TEXT("HOLD LMB  /  DIG"), CX, CY + 42, .53f, White);
+                }
             }
         }
         if (Explorer->ScanPulse > 0)

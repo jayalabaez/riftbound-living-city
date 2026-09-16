@@ -32,6 +32,14 @@ public:
     UPROPERTY() TObjectPtr<class USpotLightComponent> Headlamp;
     float EmbeddedSince=-1.f;
     int32 Rescues=0;
+    // S7: the tool bores. Work accumulates per pulse at one target and commits a tunnel capsule.
+    UPROPERTY(Replicated) uint16 DigProgressPermille=0;
+    FVector DigTarget=FVector::ZeroVector;
+    float DigWork=0,LastDigTime=-1.f,LastDigNotice=-1.f;
+    int32 DigCuts=0;
+    int32 DigCutCount() const{return DigCuts;}
+    /** Marches the authoritative field from the eye and returns the first solid point within reach. */
+    bool FindDigFace(const FVector& Direction,double ReachCm,FVector& OutFace) const;
     void ToggleWeapon();
     UFUNCTION(Server,Reliable) void ServerToggleWeapon();
     UPROPERTY(ReplicatedUsing=OnRep_HeldSupply) int32 HeldSupply=-1;
@@ -94,6 +102,8 @@ class RIFTBOUND_API AVoyagerController : public APlayerController
 {
     GENERATED_BODY()
 public:
+    /** D-048 A1 S7: may a charge attach to this terrain hit? Reason carries the notice when not. */
+    static bool ChargeTerrainPlacement(UWorld* World,const FHitResult& Hit,AController* Placer,FString& Reason);
     virtual void BeginPlay() override;
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
     virtual void Tick(float DeltaSeconds) override;

@@ -75,6 +75,7 @@ struct FVoyagerDebrisSpec
     bool bGlow=false;
 };
 
+class AVoyagerDestruction;
 /** One kind of explosion: demolition charge, sidearm blaster bolt or ship blaster bolt. */
 struct FVoyagerBlastProfile
 {
@@ -82,7 +83,9 @@ struct FVoyagerBlastProfile
     float StructureDamage=750.f;  // legacy integrity points; supports feel it over half the radius
     float PawnDamage=95.f;
     float BreachRadius=240.f;     // opening at the nearest surface, cm
-    static FVoyagerBlastProfile Charge(){return {};}
+    float CraterRadius=440.f;     // D-048 A1 S7: the crater cut into terrain, cm; 0 disables
+    /** The demolition charge profile; its crater radius is read from destruction.json (defined in the .cpp). */
+    static FVoyagerBlastProfile Charge();
 };
 
 /** Server Chaos rigid body with compact double-precision presentation snapshots. */
@@ -187,7 +190,9 @@ public:
     /** A blast: opens the nearest surviving surface and loads that storey's supports. A ruin's
      * foundation still takes the opening. BreachRadius below 1 uses the charge's. */
     bool BlastBuilding(int32 System,int32 Planet,int32 Site,int32 Building,float Amount,FVector Centre,float Radius,AController* DamageInstigator,float BreachRadius=-1.f);
-    void Explode(FVector Center,AController* DamageInstigator,const FVoyagerBlastProfile& Profile=FVoyagerBlastProfile::Charge());
+    /** ImpactNormal: the surface hit, or zero for the radial up; the crater centre sinks along it. */
+    void Explode(FVector Center,AController* DamageInstigator,const FVoyagerBlastProfile& Profile=FVoyagerBlastProfile::Charge(),const FVector& ImpactNormal=FVector::ZeroVector);
+    static float ChargeCraterRadius();
     /** Distance from a point to the nearest player's pawn, for physics level of detail. */
     static double NearestPlayerDistance(const UWorld* World,const FVector& At);
     void EmitDebris(FVector Center,FVector Up,int32 System,int32 Planet,int32 Count,bool bGlass=false);

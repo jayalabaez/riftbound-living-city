@@ -55,5 +55,6 @@
   "landmark_break_damage_per_metre": 10,
   "rubble_delay_seconds": 8,
   "rubble_max_boxes": 96,
-  "scorch_reach_fraction": 0.5
+  "scorch_reach_fraction": 0.5,
+  "charge_crater_radius_cm": 440
 }

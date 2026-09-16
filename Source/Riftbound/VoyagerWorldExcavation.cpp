@@ -599,11 +599,14 @@ void AVoyagerWorld::CommitPreShownGroup()
     for (uint64 Key : P.PreShownGroup)
     {
         FVoyagerExcavationColumn* C = P.Columns.Find(Key); if (!C) continue;
-        // New chunks block; replaced chunks go inert and hidden, then to disposal.
+        // New chunks block; replaced chunks go inert and hidden, then to disposal. Only a chunk
+        // the new generation reuses keeps its mesh: a rebuilt chunk with the same key replaces
+        // the old mesh, which a first version left visible and blocking (a stale wall at the
+        // face of a tunnel dug live, found by the S7 bore).
         TSet<uint64> Kept;
         for (FVoyagerPendingChunk& Chunk : C->PendingChunks)
         {
-            Kept.Add(Chunk.Key);
+            if (Chunk.bReused) Kept.Add(Chunk.Key);
             if (auto* Mesh = Chunk.Mesh.Get()) { if (!Chunk.bReused) { Mesh->SetCollisionResponseToAllChannels(ECR_Block); ++Flips; } }
         }
         for (auto& Old : C->PresentedChunks)

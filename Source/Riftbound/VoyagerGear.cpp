@@ -19,9 +19,9 @@ const FSettings& Settings()
     static const FSettings Value=[]
     {
         FSettings S;
-        S.Sidearm.Blast.Radius=700.f;S.Sidearm.Blast.StructureDamage=280.f;S.Sidearm.Blast.PawnDamage=45.f;S.Sidearm.Blast.BreachRadius=160.f;
+        S.Sidearm.Blast.Radius=700.f;S.Sidearm.Blast.StructureDamage=280.f;S.Sidearm.Blast.PawnDamage=45.f;S.Sidearm.Blast.BreachRadius=160.f;S.Sidearm.Blast.CraterRadius=140.f;
         S.Ship.Speed=26000.f;S.Ship.Seconds=4.f;S.Ship.SweepRadius=40.f;S.Ship.Cooldown=1.1f;S.Ship.EnergyCells=0;S.Ship.Scale=2.2f;
-        S.Ship.Blast.Radius=1500.f;S.Ship.Blast.StructureDamage=650.f;S.Ship.Blast.PawnDamage=80.f;S.Ship.Blast.BreachRadius=300.f;
+        S.Ship.Blast.Radius=1500.f;S.Ship.Blast.StructureDamage=650.f;S.Ship.Blast.PawnDamage=80.f;S.Ship.Blast.BreachRadius=300.f;S.Ship.Blast.CraterRadius=300.f;
         FString Text;TSharedPtr<FJsonObject> Json;
         if(!FFileHelper::LoadFileToString(Text,*(FPaths::ProjectContentDir()/TEXT("CityData/explorer_gear.json")))||
             !FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Text),Json)||!Json.IsValid())
@@ -41,6 +41,7 @@ const FSettings& Settings()
             Read(Prefix+TEXT("_blast_structure_damage"),B.Blast.StructureDamage,1.f,1200.f);
             Read(Prefix+TEXT("_blast_pawn_damage"),B.Blast.PawnDamage,0.f,500.f);
             Read(Prefix+TEXT("_blast_opening_cm"),B.Blast.BreachRadius,20.f,1000.f);
+            Read(Prefix+TEXT("_crater_radius_cm"),B.Blast.CraterRadius,0.f,2000.f);
         };
         Bolt(TEXT("sidearm_blaster"),S.Sidearm);Bolt(TEXT("ship_blaster"),S.Ship);
         Read(TEXT("jetpack_acceleration_m_s2"),S.Jetpack.Acceleration,10.f,60.f,100.f);
@@ -114,16 +115,16 @@ void AVoyagerBlasterBolt::Tick(float DeltaSeconds)
         if(bHit&&Visual)Visual->SetVisibility(false,true);
         return;
     }
-    if(bHit){Detonate(Hit.ImpactPoint+Hit.ImpactNormal*10.f);return;}
+    if(bHit){Detonate(Hit.ImpactPoint+Hit.ImpactNormal*10.f,Hit.ImpactNormal);return;}
     SetActorLocation(Next);
     if(Age>=Bolt.Seconds)Destroy();
 }
-void AVoyagerBlasterBolt::Detonate(const FVector& At)
+void AVoyagerBlasterBolt::Detonate(const FVector& At,const FVector& Normal)
 {
     bDetonated=true;ImpactPoint=At;SetActorLocation(At);ForceNetUpdate();
     if(Visual)Visual->SetVisibility(false,true);
     for(TActorIterator<AVoyagerCitizenManager> It(GetWorld());It;++It)It->ReportDisturbance(At);
-    if(auto* Destruction=AVoyagerDestruction::Find(GetWorld()))Destruction->Explode(At,InstigatorController.Get(),Tuning().Blast);
+    if(auto* Destruction=AVoyagerDestruction::Find(GetWorld()))Destruction->Explode(At,InstigatorController.Get(),Tuning().Blast,Normal);
     SetLifeSpan(.5f);
 }
 void AVoyagerBlasterBolt::OnRep_Detonated()

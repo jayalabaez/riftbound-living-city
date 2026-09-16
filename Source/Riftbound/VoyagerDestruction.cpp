@@ -1,5 +1,6 @@
 #include "VoyagerDestruction.h"
 #include "VoyagerExcavationField.h"
+#include "VoyagerExcavation.h"
 #include "VoyagerWorld.h"
 #include "VoyagerGameMode.h"
 #include "VoyagerSettlement.h"
@@ -47,7 +48,7 @@ namespace
         FDebrisSurface Metal{2700.f,.5f,.2f,.35f,.8f,6000.f};
         // Whole-instance breakage (D-050) and the rubble piles collapses leave behind.
         lc::BreakLimits Break;
-        float RubbleDelay=8.f,ScorchReach=.5f;
+        float RubbleDelay=8.f,ScorchReach=.5f,ChargeCraterRadius=440.f;
         int32 RubbleBoxes=96;
         int32 MaxDebris=160;
         float Lifetime=45.f;
@@ -91,6 +92,7 @@ namespace
                 Read(TEXT("rubble_delay_seconds"),S.RubbleDelay,0.f,60.f);
                 ReadInt(TEXT("rubble_max_boxes"),S.RubbleBoxes,8,192);
                 Read(TEXT("scorch_reach_fraction"),S.ScorchReach,.1f,1.f);
+                Read(TEXT("charge_crater_radius_cm"),S.ChargeCraterRadius,0.f,2000.f);
                 ReadInt(TEXT("impact_chunk_bodies"),S.ImpactChunks,0,24);
                 ReadInt(TEXT("glass_chunk_bodies"),S.GlassChunks,0,24);
                 ReadInt(TEXT("blast_chunk_bodies"),S.BlastChunks,0,48);
@@ -373,7 +375,7 @@ void AVoyagerDemolitionCharge::BeginPlay()
     {Body->SetVisibility(true);Body->SetRelativeScale3D(FVector(.27,.18,.1));Body->SetMaterial(0,RiftVisual::Material(this,FLinearColor(.07f,.085f,.075f)));}
 }
 void AVoyagerDemolitionCharge::Arm(AController* Controller){InstigatorController=Controller;}
-void AVoyagerDemolitionCharge::Tick(float D){Super::Tick(D);if(HasAuthority()&&(Fuse-=D)<=0){if(auto System=AVoyagerDestruction::Find(GetWorld()))System->Explode(GetActorLocation(),InstigatorController.Get());Destroy();}}
+void AVoyagerDemolitionCharge::Tick(float D){Super::Tick(D);if(HasAuthority()&&(Fuse-=D)<=0){if(auto System=AVoyagerDestruction::Find(GetWorld()))System->Explode(GetActorLocation(),InstigatorController.Get(),FVoyagerBlastProfile::Charge(),GetActorUpVector());Destroy();}}
 
 bool FVoyagerBuildingDamage::NetSerialize(FArchive& Ar,UPackageMap* Map,bool& bOutSuccess)
 {
@@ -624,6 +626,8 @@ float AVoyagerDestruction::RubbleDelaySeconds(){return Settings().RubbleDelay;}
 int32 AVoyagerDestruction::RubbleMaxBoxes(){return Settings().RubbleBoxes;}
 float AVoyagerDestruction::ScorchReachFraction(){return Settings().ScorchReach;}
 float AVoyagerDestruction::StructuralReachFraction(){return Settings().BlastStructuralReach;}
+float AVoyagerDestruction::ChargeCraterRadius(){return Settings().ChargeCraterRadius;}
+FVoyagerBlastProfile FVoyagerBlastProfile::Charge(){FVoyagerBlastProfile P;P.CraterRadius=AVoyagerDestruction::ChargeCraterRadius();return P;}
 const lc::BreakLimits& AVoyagerDestruction::BreakLimits(){return Settings().Break;}
 void AVoyagerDestruction::EmitDebris(FVector Center,FVector Up,int32 S,int32 P,int32 Count,bool Glass)
 {
@@ -687,7 +691,7 @@ int32 AVoyagerDestruction::EmitCollapse(const FVoyagerBuildingInfo& Info,int32 S
     }
     return Emitted;
 }
-void AVoyagerDestruction::Explode(FVector Center,AController* DamageInstigator,const FVoyagerBlastProfile& Profile)
+void AVoyagerDestruction::Explode(FVector Center,AController* DamageInstigator,const FVoyagerBlastProfile& Profile,const FVector& ImpactNormal)
 {
     if(!HasAuthority()||Center.ContainsNaN()||!FMath::IsFinite(Profile.Radius)||Profile.Radius<1)return;
     auto State=GetWorld()->GetGameState<AVoyagerState>();if(!State)return;
@@ -700,6 +704,14 @@ void AVoyagerDestruction::Explode(FVector Center,AController* DamageInstigator,c
         const FVector Nearest(FMath::Clamp(Local.X,-Info.Width*.5,Info.Width*.5),FMath::Clamp(Local.Y,-Info.Depth*.5,Info.Depth*.5),FMath::Clamp(Local.Z,0.,Floors*Info.FloorHeight));
         if(FVector::DistSquared(Local,Nearest)>=FMath::Square(Radius))continue;
         BlastBuilding(State->SystemSeed,P,Site,Building,Profile.StructureDamage,Center,Radius,DamageInstigator,Profile.BreachRadius);
+    }
+    // D-048 A1 S7: the crater. Its centre sinks into the surface along the impact normal, so a
+    // blast on the ground bites; a burst of charges queues and drains at eight cuts a frame.
+    if(Profile.CraterRadius>0)if(auto* Excavation=UVoyagerExcavationSubsystem::Find(GetWorld()))
+    {
+        const FVector N=ImpactNormal.IsNearlyZero()?Voyager::SurfaceNormal(State->SystemSeed,P,Center):ImpactNormal.GetSafeNormal();
+        FVoyagerExcavationCutRequest Cut;Cut.WorldCentre=Center-N*(.35*Profile.CraterRadius+10.0);Cut.RadiusCm=Profile.CraterRadius;Cut.Kind=0;
+        Cut.Source=EVoyagerCutSource::Blast;Cut.Instigator=DamageInstigator;Excavation->QueueCut(Cut);
     }
     for(TActorIterator<AActor> It(GetWorld());It;++It)
     {

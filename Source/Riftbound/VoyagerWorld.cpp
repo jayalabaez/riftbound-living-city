@@ -38,7 +38,7 @@ namespace
     constexpr int32 MaxPatchLevel = 18;
     constexpr int32 TargetPatchNodes = 350;
     constexpr int32 MaxResidentPatches = 2100;   // 30 + 4 x 350 ordinary nodes + 600 forced
-    constexpr int32 MaxForcedPatchNodes = 600;   // D-048 A1 S4
+    constexpr int32 MaxForcedPatchNodes = 1200;  // D-048 A1 S4; raised in S7 (568 nodes for the audit's crater field dropped 4 columns at 600)
     constexpr int32 MaxInFlightCooks = 2;        // S0: two finishing cooks stay under 0.4 ms
     constexpr double InstallBudgetMs = 0.8;      // S0: one 8k or two 4k installs a frame
     constexpr int32 MaxMeshJobs = 4;

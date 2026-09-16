@@ -8,6 +8,7 @@
 #include "VoyagerGameMode.h"
 #include "VoyagerShip.h"
 #include "VoyagerWorld.h"
+#include "VoyagerExcavation.h"
 #include "VoyagerSettlement.h"
 #include "VoyagerWildlife.h"
 #include "VoyagerCitizen.h"
@@ -99,7 +100,8 @@ void AVoyagerCharacter::BeginPlay()
     }
 }
 UVoyagerMovementComponent* AVoyagerCharacter::GetVoyagerMovement() const{return Cast<UVoyagerMovementComponent>(GetCharacterMovement());}
-void AVoyagerCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const{Super::GetLifetimeReplicatedProps(OutLifetimeProps);DOREPLIFETIME(AVoyagerCharacter,Health);DOREPLIFETIME(AVoyagerCharacter,bWeaponMode);DOREPLIFETIME(AVoyagerCharacter,HeldSupply);DOREPLIFETIME_CONDITION(AVoyagerCharacter,bJetpackFlame,COND_SkipOwner);}
+void AVoyagerCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const{Super::GetLifetimeReplicatedProps(OutLifetimeProps);    DOREPLIFETIME_CONDITION(AVoyagerCharacter,DigProgressPermille,COND_OwnerOnly);
+DOREPLIFETIME(AVoyagerCharacter,Health);DOREPLIFETIME(AVoyagerCharacter,bWeaponMode);DOREPLIFETIME(AVoyagerCharacter,HeldSupply);DOREPLIFETIME_CONDITION(AVoyagerCharacter,bJetpackFlame,COND_SkipOwner);}
 bool AVoyagerCharacter::CanAct() const
 {
     if(Health<=0)return false;
@@ -323,6 +325,20 @@ void AVoyagerCharacter::Tick(float D)
         if(auto* Terrain=AVoyagerWorld::Find(GetWorld())){const bool bOn=Terrain->EnclosureFactor()>.3;if(Headlamp->IsVisible()!=bOn)Headlamp->SetVisibility(bOn);}
     }
 }
+bool AVoyagerCharacter::FindDigFace(const FVector& Direction,double ReachCm,FVector& OutFace) const
+{
+    auto State=GetWorld()->GetGameState<AVoyagerState>();auto* Store=UVoyagerExcavationSubsystem::Find(GetWorld());if(!State||!Store)return false;
+    const FVector Eye=GetActorLocation()+GetActorUpVector()*64;const FVector Dir=FVector(Direction).GetSafeNormal();
+    const int32 Planet=Voyager::NearestPlanet(State->SystemSeed,Eye);const FVector Centre=Voyager::PlanetCenter(State->SystemSeed,Planet);
+    for(double D=10.0;D<=ReachCm;D+=10.0)
+    {
+        const FVector P=Eye+Dir*D;const FVector Rel=P-Centre;
+        if(Voyager::SurfaceAltitude(State->SystemSeed,Planet,P)>0)continue;            // air above the surface
+        if(Store->IsCarvedAuthoritative(State->SystemSeed,Planet,Rel))continue;        // already dug
+        OutFace=P;return true;
+    }
+    return false;
+}
 FVector AVoyagerCharacter::BoltLaunchOrigin(UWorld* World,const FVector& Eye,const FVector& Dir,AActor* Ignore)
 {
     FCollisionQueryParams Query(SCENE_QUERY_STAT(VoyagerBoltOrigin),false,Ignore);FHitResult Hit;
@@ -422,7 +438,47 @@ void AVoyagerCharacter::ServerMine_Implementation(FVector_NetQuantizeNormal Dire
     if(bWeaponMode&&Cast<AVoyagerSettlement>(Victim))if(auto Damage=AVoyagerDestruction::Find(GetWorld()))Success=Damage->DamageHit(Hit,80.f,Controller);
     // The tool cuts trees and rock; the sidearm knocks down whatever else it lands on.
     if(bHit&&!Success)if(auto* Breakage=AVoyagerBreakage::Find(GetWorld()))Success=Breakage->DamageHit(Hit,bWeaponMode?34.f:20.f,Controller);
-    MiningBeam(bHit?Hit.ImpactPoint:Start+Direction*Range,Success);
+    // D-048 A1 S7: the tool digs. With nothing, terrain or something far hit, the authoritative
+    // field is marched from the eye; the first solid point within 4.5 m is the dig face.
+    FVector Beam=bHit?Hit.ImpactPoint:Start+Direction*Range;
+    if(!bWeaponMode&&!Success)
+    {
+        const bool bTerrain=bHit&&Cast<AVoyagerWorld>(Victim);
+        const double Reach=bHit&&!bTerrain?FMath::Min(450.0,double(Hit.Distance)):450.0;
+        FVector Face;
+        if((!bHit||bTerrain||Hit.Distance>450.f)&&FindDigFace(Direction,Reach,Face))
+        {
+            const float Now=GetWorld()->TimeSeconds;
+            if(FVector::Dist(Face,DigTarget)>55.0||Now-LastDigTime>.6f){DigTarget=Face;DigWork=0;}
+            DigWork+=20.f;LastDigTime=Now;Success=true;Beam=Face;
+            if(DigWork>=60.f)
+            {
+                DigWork=0;
+                if(auto* Store=UVoyagerExcavationSubsystem::Find(GetWorld()))
+                {
+                    auto State=GetWorld()->GetGameState<AVoyagerState>();
+                    const int32 Planet=State?Voyager::NearestPlanet(State->SystemSeed,Face):0;
+                    const FVector Up=State?Voyager::SurfaceNormal(State->SystemSeed,Planet,Face):GetActorUpVector();
+                    FVoyagerExcavationCutRequest Cut;Cut.WorldCentre=Face-Up*42.0;Cut.RadiusCm=110.0;Cut.Kind=1;Cut.Source=EVoyagerCutSource::Tool;Cut.Instigator=Controller;
+                    FVoyagerExcavationCutOutcome Outcome;
+                    // Applied now rather than queued: at most three cuts a second per explorer, and
+                    // the outcome is the notice.
+                    if(Store->CutNow(Cut,Outcome))++DigCuts;
+                    else if(auto* PC=Cast<AVoyagerController>(Controller))if(Now-LastDigNotice>2.f)
+                    {
+                        LastDigNotice=Now;
+                        if(Outcome.bUnreadable)PC->Notify(TEXT("EXCAVATION RECORD UNREADABLE: this system cannot be dug this session."));
+                        else if(Outcome.bRecordFull)PC->Notify(TEXT("EXCAVATION RECORD FULL: no more can be dug here."));
+                        else if(Outcome.bProtected)PC->Notify(TEXT("PROTECTED GROUND: the tool cannot dig here."));
+                        else if(Outcome.Outcome==4||Outcome.Outcome==3)PC->Notify(TEXT("DEPTH LIMIT: the tool cannot dig deeper here."));
+                    }
+                }
+            }
+            DigProgressPermille=uint16(FMath::Clamp(DigWork/60.f*1000.f,0.f,1000.f));
+        }
+        else if(DigWork>0&&GetWorld()->TimeSeconds-LastDigTime>.6f){DigWork=0;DigProgressPermille=0;}
+    }
+    MiningBeam(Beam,Success);
 }
 void AVoyagerCharacter::MiningBeam_Implementation(FVector End,bool Success)
 {

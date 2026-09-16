@@ -61,6 +61,6 @@ private:
     UFUNCTION() void OnRep_Detonated();
     TWeakObjectPtr<AController> InstigatorController;
     float Age=0;
-    void Detonate(const FVector& At);
+    void Detonate(const FVector& At,const FVector& Normal=FVector::ZeroVector);
     const VoyagerGear::FBolt& Tuning() const;
 };

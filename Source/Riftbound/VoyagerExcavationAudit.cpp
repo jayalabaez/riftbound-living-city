@@ -12,6 +12,7 @@
 #include "VoyagerHUD.h"
 #include "VoyagerLanding.h"
 #include "VoyagerShip.h"
+#include "VoyagerGear.h"
 #include "Components/CapsuleComponent.h"
 #include "livingcity/world/Excavation.h"
 #include "Kismet/GameplayStatics.h"
@@ -300,8 +301,9 @@ void TickProbe(UWorld* World,ELevelTick Type,float Delta)
 namespace Records
 {
 enum class EStage{Settle,CellAddressing,InvalidCuts,AirBurst,DepthLimit,FillCell,CheckFill,Protection,MergeProtection,Persistence,DiskWrite,Debounce,DebounceWait,ForceColumns,WatchForced,ReleaseColumns,WatchRelease,
-    VoxelCrater,VoxelWait,VoxelChecks,Tunnel,TunnelWait,TunnelChecks,GridSpawn,GridDig,GridCheck,Retire,RetireWatch,Partial,PartialWatch,Split,SplitWatch,Dig,DigWatch,VoxelReport,
-    SafetyWalk,SafetyWalkWatch,Shaft,ShaftWait,ShaftChecks,Embedded,EmbeddedWatch,Consumers,DebrisWait,ExitCheck,Crystal,CrystalWait,RemoteHold,Report,Done,
+    VoxelCrater,VoxelWait,VoxelChecks,Tunnel,TunnelWait,TunnelChecks,GridSpawn,GridDig,GridCheck,Retire,RetireWatch,Partial,PartialWatch,Split,SplitWatch,Dig,DigWatch,DigSettle,VoxelReport,
+    SafetyWalk,SafetyWalkWatch,Shaft,ShaftWait,ShaftChecks,Embedded,EmbeddedWatch,Consumers,DebrisWait,ExitCheck,Crystal,CrystalWait,RemoteHold,
+    BoltCrater,BoltWait,ShipBoltWait,ChargeRules,ToolDig,ToolWalk,Burst,BurstWait,Report,Done,
     ClientGuard,ClientCells,ClientWatch};
 struct FRun
 {
@@ -333,6 +335,9 @@ struct FRun
     int32 RescuesBefore=0,WalkFrames=0,VoxBaseFrames=0;double WalkStart=0;FVector WalkOrigin=FVector::ZeroVector;
     TWeakObjectPtr<AVoyagerResource> Crystal;int32 MineralsBefore=0;
     bool bHoldSeen=false,bHoldReported=false,bVegetationReported=false;double HoldSeenAt=0;
+    // S7 fixtures.
+    FVector BoltDir=FVector::UpVector,BoltImpact=FVector::ZeroVector;TWeakObjectPtr<AVoyagerBlasterBolt> Bolt;
+    int32 PrimitivesBefore=0,AppliedBefore=0,DigCutsBefore=0,Pulses=0;FVector ToolFace=FVector::ZeroVector;
     FRandomStream Random{7};
     uint64 GoodDigest=0;
     TStrongObjectPtr<UVoyagerSave> Good;
@@ -1099,6 +1104,33 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
         UE_LOG(LogTemp,Display,TEXT("VOYAGER EXCAVATION AUDIT DIG cuts=%d generation=%d worst_gap_s=%.2f"),R->DigCuts,Generation,R->WorstGenerationGap);
         if(R->WorstGenerationGap>1.0||Generation-0<=0){Fail(TEXT("CONTINUOUS_DIG_NEVER_STARVES"));return;}
         Pass(TEXT("CONTINUOUS_DIG_NEVER_STARVES"));
+        Next(Now,EStage::DigSettle);return;
+    }
+    case EStage::DigSettle:
+    {
+        // The presenter catches up with the last cuts; then the extension the dig made must be
+        // open along its centreline, and every voxel component still shown or blocking must be a
+        // chunk the presenter says it presents.
+        AVoyagerWorld* Terrain=AVoyagerWorld::Find(World);if(!Terrain){Fail(TEXT("NO_WORLD"));return;}
+        const FVoyagerExcavationPresenterStats S=Terrain->ExcavationStats();
+        if(S.PendingBuilds>0||S.Jobs>0){R->LastGeneration=Now;if(Now-R->StageStarted>20.0){Fail(TEXT("NO_STALE_VOXEL_CHUNKS"));}return;}
+        if(Now-R->LastGeneration<1.0)return;
+        const FQuat Frame=FQuat::FindBetweenNormals(FVector::UpVector,R->CraterDir);
+        auto Centre=[&](double Offset){return At((R->CraterDir*Radius+Frame.RotateVector(FVector(Offset,3000.0,0))).GetSafeNormal(),-400);};
+        int32 StaleHits=0;FString FirstHit;
+        for(int32 K=0;K<5;++K)
+        {
+            const FVector A=Centre(6000.0+K*500.0),B=Centre(6000.0+(K+1)*500.0);
+            FHitResult Hit;FCollisionQueryParams Q(SCENE_QUERY_STAT(VoyagerStaleWall),true);
+            if(World->LineTraceSingleByChannel(Hit,A,B,ECC_Visibility,Q)){++StaleHits;if(FirstHit.IsEmpty())FirstHit=FString::Printf(TEXT("%s at %.1f m of segment %d"),Hit.GetComponent()?*Hit.GetComponent()->GetName():TEXT("none"),Hit.Distance/100.0,K);}
+        }
+        int32 Shown=0;
+        for(UActorComponent* Component:Terrain->GetComponents())
+            if(auto* Mesh=Cast<UProceduralMeshComponent>(Component))
+                if(Mesh->GetName().StartsWith(TEXT("Vox_"))&&(Mesh->IsVisible()||Mesh->GetCollisionResponseToChannel(ECC_Visibility)==ECR_Block))++Shown;
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER EXCAVATION AUDIT STALE extension_hits=%d first=%s shown_voxel_components=%d presented_chunks=%d"),StaleHits,*FirstHit,Shown,S.Chunks);
+        if(StaleHits>0||Shown!=S.Chunks){Fail(TEXT("NO_STALE_VOXEL_CHUNKS"));return;}
+        Pass(TEXT("NO_STALE_VOXEL_CHUNKS"));
         Next(Now,EStage::VoxelReport);return;
     }
     case EStage::VoxelReport:
@@ -1355,7 +1387,7 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
             const double D=FVector::Dist(It->GetActorLocation(),Pawn);
             if(D<BestDistance&&Store->ProtectionDistanceCm(System,Planet,It->GetActorLocation()-Voyager::PlanetCenter(System,Planet))>1000.0){BestDistance=D;Best=*It;}
         }
-        if(!Best){UE_LOG(LogTemp,Warning,TEXT("VOYAGER EXCAVATION AUDIT no crystal within reach; CRYSTAL_UNDERMINED_REMOVED_NO_REWARD not exercised"));Next(Now,EStage::RemoteHold);return;}
+        if(!Best){UE_LOG(LogTemp,Warning,TEXT("VOYAGER EXCAVATION AUDIT no crystal within reach; CRYSTAL_UNDERMINED_REMOVED_NO_REWARD not exercised"));Next(Now,EStage::BoltCrater);return;}
         R->Crystal=Best;R->MineralsBefore=PS->Minerals;
         const FVector Up=Voyager::SurfaceNormal(System,Planet,Best->GetActorLocation());
         FVoyagerExcavationCutOutcome O;Store->CutNow(Cut(Best->GetActorLocation()-Up*250,400),O);
@@ -1369,6 +1401,172 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
         if(!bGone){if(Now-R->StageStarted>3.0)Fail(TEXT("CRYSTAL_UNDERMINED_REMOVED_NO_REWARD"));return;}
         if(PS->Minerals!=R->MineralsBefore){Fail(TEXT("CRYSTAL_UNDERMINED_REMOVED_NO_REWARD"));return;}
         Pass(TEXT("CRYSTAL_UNDERMINED_REMOVED_NO_REWARD"));
+        Next(Now,EStage::BoltCrater);return;
+    }
+    // ---------------------------------------------------------------- S7: triggers
+    case EStage::BoltCrater:
+    {
+        // A sidearm bolt fired at the ground 60 m from the crater digs a 1.4 m crater at its impact.
+        auto* Pawn=Cast<AVoyagerCharacter>(PC->GetPawn());if(!Pawn){Fail(TEXT("NO_PAWN"));return;}
+        const FQuat Frame=FQuat::FindBetweenNormals(FVector::UpVector,R->CraterDir);
+        R->BoltDir=(R->CraterDir*Radius+Frame.RotateVector(FVector(-6000.0,-3000.0,0))).GetSafeNormal();
+        const FVector Origin=At(R->BoltDir,600.0);
+        R->PrimitivesBefore=Store->PrimitiveCount();
+        R->Bolt=AVoyagerBlasterBolt::Launch(World,Origin,-R->BoltDir,false,PC,Pawn);
+        if(!R->Bolt.IsValid()){Fail(TEXT("BOLT_LAUNCH"));return;}
+        Next(Now,EStage::BoltWait);return;
+    }
+    case EStage::BoltWait:
+    {
+        const bool bDetonated=!R->Bolt.IsValid()||R->Bolt->HasDetonated();
+        if(!bDetonated){if(Now-R->StageStarted>5.0)Fail(TEXT("SIDEARM_BOLT_DIGS_CRATER"));return;}
+        if(Now-R->StageStarted<.5)return;                       // the queued cut drains next frame
+        const FVector Ground=At(R->BoltDir,0);const FVector Rel=Ground-Voyager::PlanetCenter(System,Planet);
+        const bool bCarved=Store->IsCarvedAuthoritative(System,Planet,Rel-R->BoltDir*60.0);
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER EXCAVATION AUDIT BOLT CRATER carved=%d primitives=%d->%d"),bCarved,R->PrimitivesBefore,Store->PrimitiveCount());
+        if(!bCarved){Fail(TEXT("SIDEARM_BOLT_DIGS_CRATER"));return;}
+        Pass(TEXT("SIDEARM_BOLT_DIGS_CRATER"));
+        // The ship's bolt, 3 m of crater, 30 m further along.
+        const FQuat Frame=FQuat::FindBetweenNormals(FVector::UpVector,R->CraterDir);
+        R->BoltDir=(R->CraterDir*Radius+Frame.RotateVector(FVector(-6000.0,-6000.0,0))).GetSafeNormal();
+        R->Bolt=AVoyagerBlasterBolt::Launch(World,At(R->BoltDir,900.0),-R->BoltDir,true,PC,PC->GetPawn());
+        if(!R->Bolt.IsValid()){Fail(TEXT("BOLT_LAUNCH"));return;}
+        Next(Now,EStage::ShipBoltWait);return;
+    }
+    case EStage::ShipBoltWait:
+    {
+        const bool bDetonated=!R->Bolt.IsValid()||R->Bolt->HasDetonated();
+        if(!bDetonated){if(Now-R->StageStarted>5.0)Fail(TEXT("SHIP_BOLT_DIGS_CRATER"));return;}
+        if(Now-R->StageStarted<.5)return;
+        const FVector Rel=At(R->BoltDir,0)-Voyager::PlanetCenter(System,Planet);
+        // A 3 m crater sunk 1.15 m reaches 2.1 m down; 1.8 m down is carved, which a 1.4 m crater cannot reach.
+        const bool bDeep=Store->IsCarvedAuthoritative(System,Planet,Rel-R->BoltDir*180.0);
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER EXCAVATION AUDIT SHIP BOLT CRATER deep_carved=%d"),bDeep);
+        if(!bDeep){Fail(TEXT("SHIP_BOLT_DIGS_CRATER"));return;}
+        Pass(TEXT("SHIP_BOLT_DIGS_CRATER"));
+        Next(Now,EStage::ChargeRules);return;
+    }
+    case EStage::ChargeRules:
+    {
+        // Charge placement on terrain: open ground yes, the pole clearing no, a fourth charge no;
+        // and a charge blast on the ground digs its 4.4 m crater.
+        auto* Pawn=Cast<AVoyagerCharacter>(PC->GetPawn());if(!Pawn){Fail(TEXT("NO_PAWN"));return;}
+        FCollisionQueryParams Query(SCENE_QUERY_STAT(VoyagerExcavationCharge),true,Pawn);
+        auto TraceGround=[&](const FVector& Dir,FHitResult& Hit){const FVector Centre=Voyager::PlanetCenter(System,Planet);const double Hs=Radius+Voyager::TerrainHeight(System,Planet,Dir);return World->LineTraceSingleByChannel(Hit,Centre+Dir*(Hs+300),Centre+Dir*(Hs-300),ECC_Visibility,Query);};
+        const FQuat Frame=FQuat::FindBetweenNormals(FVector::UpVector,R->CraterDir);
+        const FVector OpenDir=(R->CraterDir*Radius+Frame.RotateVector(FVector(-9000.0,0,0))).GetSafeNormal();
+        FHitResult Open,Pole;FString Why;
+        if(!TraceGround(OpenDir,Open)||!TraceGround(FVector::UpVector,Pole)){Fail(TEXT("CHARGE_TRACE"));return;}
+        const bool bOpen=AVoyagerController::ChargeTerrainPlacement(World,Open,PC,Why);
+        FString PoleWhy;const bool bPole=AVoyagerController::ChargeTerrainPlacement(World,Pole,PC,PoleWhy);
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER EXCAVATION AUDIT CHARGE open=%d (%s) pole=%d (%s)"),bOpen,*Why,bPole,*PoleWhy);
+        if(!bOpen||bPole||!PoleWhy.Contains(TEXT("PROTECTED"))){Fail(TEXT("CHARGE_ON_TERRAIN_DIGS_CRATER"));return;}
+        // Three armed charges owned by this controller cap the fourth.
+        TArray<AVoyagerDemolitionCharge*> Armed;
+        for(int32 I=0;I<3;++I)
+        {
+            FActorSpawnParameters Params;Params.Owner=PC;Params.SpawnCollisionHandlingOverride=ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+            if(auto* Charge=World->SpawnActor<AVoyagerDemolitionCharge>(At(OpenDir,5000.0+I*300.0),FRotator::ZeroRotator,Params))Armed.Add(Charge);
+        }
+        FString CapWhy;const bool bFourth=AVoyagerController::ChargeTerrainPlacement(World,Open,PC,CapWhy);
+        for(auto* Charge:Armed)if(IsValid(Charge))Charge->Destroy();
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER EXCAVATION AUDIT CHARGE CAP armed=%d fourth=%d (%s)"),Armed.Num(),bFourth,*CapWhy);
+        if(Armed.Num()!=3||bFourth){Fail(TEXT("ARMED_CHARGE_CAP"));return;}
+        Pass(TEXT("ARMED_CHARGE_CAP"));
+        // The blast itself, with the ground normal.
+        auto* Damage=AVoyagerDestruction::Find(World);if(!Damage){Fail(TEXT("NO_DESTRUCTION"));return;}
+        R->PrimitivesBefore=Store->PrimitiveCount();R->BoltDir=OpenDir;
+        Damage->Explode(Open.ImpactPoint+OpenDir*30.0,nullptr,FVoyagerBlastProfile::Charge(),Open.ImpactNormal);
+        Next(Now,EStage::ToolDig);return;
+    }
+    case EStage::ToolDig:
+    {
+        if(Now-R->StageStarted<.5)return;
+        const FVector Rel=At(R->BoltDir,0)-Voyager::PlanetCenter(System,Planet);
+        const bool bCarved=Store->IsCarvedAuthoritative(System,Planet,Rel-R->BoltDir*300.0);
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER EXCAVATION AUDIT CHARGE CRATER carved_3m_down=%d"),bCarved);
+        if(!bCarved){Fail(TEXT("CHARGE_ON_TERRAIN_DIGS_CRATER"));return;}
+        Pass(TEXT("CHARGE_ON_TERRAIN_DIGS_CRATER"));
+        // The tool: from the tunnel's end facing its wall, pulses at the server gate bore onward.
+        auto* Pawn=Cast<AVoyagerCharacter>(PC->GetPawn());if(!Pawn||R->TunnelCentres.Num()<40){Fail(TEXT("NO_PAWN"));return;}
+        const FVector Axis=(R->TunnelCentres.Last()-R->TunnelCentres[0]).GetSafeNormal();
+        // The tunnel's real end: the continuous dig extended it past the fixture's last centre.
+        FVector End=R->TunnelCentres.Last();
+        {
+            const FVector Centre=Voyager::PlanetCenter(System,Planet);
+            for(double D=0;D<=6000.0;D+=25.0){const FVector P=R->TunnelCentres.Last()+Axis*D;if(!Store->IsCarvedAuthoritative(System,Planet,P-Centre)){End=P;break;}}
+        }
+        const FVector Up=Voyager::SurfaceNormal(System,Planet,End);
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER EXCAVATION AUDIT TOOL face_m=%.1f past the fixture end"),FVector::Dist(End,R->TunnelCentres.Last())/100.0);
+        Pawn->GetCharacterMovement()->StopMovementImmediately();Pawn->GetCharacterMovement()->SetGravityDirection(-Up);
+        Pawn->SetActorLocation(End-Axis*260.0-Up*10.0,false,nullptr,ETeleportType::TeleportPhysics);
+        Pawn->SetActorRotation(Voyager::TangentRotation(Up,Axis));PC->SetControlRotation(Axis.Rotation());
+        Pawn->bWeaponMode=false;
+        R->DigCutsBefore=Pawn->DigCutCount();R->RescuesBefore=Pawn->RescueCount();R->Pulses=0;R->PrimitivesBefore=Store->PrimitiveCount();R->ToolFace=End;R->WalkOrigin=Pawn->GetActorLocation();R->WalkStart=Now;
+        // The sidearm pulse and the ship laser never cut: a weapon pulse at the same wall.
+        Pawn->bWeaponMode=true;Pawn->ServerMine_Implementation(Axis);Pawn->bWeaponMode=false;
+        if(Store->PrimitiveCount()!=R->PrimitivesBefore||Pawn->DigCutCount()!=R->DigCutsBefore){Fail(TEXT("PULSE_AND_LASER_NEVER_CUT"));return;}
+        Pass(TEXT("PULSE_AND_LASER_NEVER_CUT"));
+        Next(Now,EStage::ToolWalk);return;
+    }
+    case EStage::ToolWalk:
+    {
+        auto* Pawn=Cast<AVoyagerCharacter>(PC->GetPawn());if(!Pawn){Fail(TEXT("NO_PAWN"));return;}
+        const FVector Axis=(R->TunnelCentres.Last()-R->TunnelCentres[0]).GetSafeNormal();
+        // Pulse at the server's own cadence and keep walking into the bore.
+        if(Now-R->LastGeneration>=.2){R->LastGeneration=Now;Pawn->ServerMine_Implementation(Axis);++R->Pulses;}
+        Pawn->AddMovementInput(Axis,1.f);
+        const double Travelled=FVector::DotProduct(Pawn->GetActorLocation()-R->WalkOrigin,Axis);
+        const int32 Cuts=Pawn->DigCutCount()-R->DigCutsBefore;
+        if(Pawn->RescueCount()!=R->RescuesBefore&&Travelled>0){UE_LOG(LogTemp,Error,TEXT("VOYAGER EXCAVATION AUDIT rescued while boring"));Fail(TEXT("DIG_TOOL_BORES_WALKABLE_TUNNEL"));return;}
+        if(Cuts<6||Travelled<500.0)
+        {
+            if(Now-R->WalkStart>25.0)
+            {
+                UE_LOG(LogTemp,Error,TEXT("VOYAGER EXCAVATION AUDIT bore stalled: pulses=%d cuts=%d travelled_m=%.1f"),R->Pulses,Cuts,Travelled/100.0);
+                // What the tool sees: the visibility trace from the eye, the marched face and the field along the axis.
+                const FVector Eye=Pawn->GetActorLocation()+Pawn->GetActorUpVector()*64;FHitResult Hit;FCollisionQueryParams Q(SCENE_QUERY_STAT(VoyagerBoreDiag),true,Pawn);
+                const bool bHit=World->LineTraceSingleByChannel(Hit,Eye,Eye+Axis*1800.0,ECC_Visibility,Q);
+                UE_LOG(LogTemp,Error,TEXT("VOYAGER EXCAVATION AUDIT BORE trace hit=%d actor=%s component=%s distance=%.0f weapon=%d supply=%d"),bHit,bHit&&Hit.GetActor()?*Hit.GetActor()->GetName():TEXT("none"),bHit&&Hit.GetComponent()?*Hit.GetComponent()->GetName():TEXT("none"),bHit?Hit.Distance:-1.f,Pawn->bWeaponMode?1:0,Pawn->HeldSupply);
+                if(AVoyagerWorld* Terrain=AVoyagerWorld::Find(World))for(int32 I=0;I<=2;++I)
+                {
+                    const uint64 Column=AVoyagerWorld::ColumnKeyOf(Planet,(Eye+Axis*(I*400.0)-Voyager::PlanetCenter(System,Planet)).GetSafeNormal());
+                    UE_LOG(LogTemp,Error,TEXT("VOYAGER EXCAVATION AUDIT BORE column_ahead_m=%d key=%llx presented=%d covered=%d %s"),I*4,Column,Terrain->IsColumnPresented(Column)?1:0,Terrain->IsColumnCovered(Column)?1:0,*Terrain->DescribeColumn(Column));
+                }
+                UE_LOG(LogTemp,Error,TEXT("VOYAGER EXCAVATION AUDIT BORE end=%s eye=%s axis=%s"),*R->TunnelCentres.Last().ToString(),*Eye.ToString(),*Axis.ToString());
+                FVector Face;const bool bFace=Pawn->FindDigFace(Axis,450.0,Face);
+                UE_LOG(LogTemp,Error,TEXT("VOYAGER EXCAVATION AUDIT BORE face=%d at_m=%.2f eye_altitude_cm=%.0f"),bFace,bFace?FVector::Dist(Eye,Face)/100.0:-1.0,Voyager::SurfaceAltitude(System,Planet,Eye));
+                for(int32 I=0;I<=9;++I){const FVector P=Eye+Axis*(I*50.0);UE_LOG(LogTemp,Error,TEXT("VOYAGER EXCAVATION AUDIT BORE step_cm=%d altitude_cm=%.0f carved=%d solid_depth_cm=%.0f"),I*50,Voyager::SurfaceAltitude(System,Planet,P),Store->IsCarvedAuthoritative(System,Planet,P-Voyager::PlanetCenter(System,Planet))?1:0,AVoyagerWorld::Find(World)?AVoyagerWorld::Find(World)->ExcavationSolidDepth(Planet,P):-9999.0);}
+                Fail(TEXT("DIG_TOOL_BORES_WALKABLE_TUNNEL"));
+            }
+            return;
+        }
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER EXCAVATION AUDIT BORE pulses=%d cuts=%d travelled_m=%.1f seconds=%.1f"),R->Pulses,Cuts,Travelled/100.0,Now-R->WalkStart);
+        Pass(TEXT("DIG_TOOL_BORES_WALKABLE_TUNNEL"));
+        Next(Now,EStage::Burst);return;
+    }
+    case EStage::Burst:
+    {
+        // Ten charge blasts in one frame queue ten craters; the FIFO drains them at eight a frame.
+        auto* Damage=AVoyagerDestruction::Find(World);if(!Damage){Fail(TEXT("NO_DESTRUCTION"));return;}
+        const FQuat Frame=FQuat::FindBetweenNormals(FVector::UpVector,R->CraterDir);
+        R->AppliedBefore=Store->AppliedCuts();
+        for(int32 I=0;I<10;++I)
+        {
+            const FVector Dir=(R->CraterDir*Radius+Frame.RotateVector(FVector(-12000.0+I*1000.0,6000.0,0))).GetSafeNormal();
+            Damage->Explode(At(Dir,30.0),nullptr,FVoyagerBlastProfile::Charge(),Dir);
+        }
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER EXCAVATION AUDIT BURST queued=%d"),Store->QueuedCuts());
+        if(Store->QueuedCuts()<10){Fail(TEXT("BURST_OF_TEN_CHARGES_DRAINS"));return;}
+        Next(Now,EStage::BurstWait);return;
+    }
+    case EStage::BurstWait:
+    {
+        if(Now-R->StageStarted<.5)return;
+        const int32 Applied=Store->AppliedCuts()-R->AppliedBefore;
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER EXCAVATION AUDIT BURST drained queued=%d applied=%d dropped=%d"),Store->QueuedCuts(),Applied,Store->DroppedCuts());
+        if(Store->QueuedCuts()!=0||Applied<9||Store->DroppedCuts()>0){Fail(TEXT("BURST_OF_TEN_CHARGES_DRAINS"));return;}
+        Pass(TEXT("BURST_OF_TEN_CHARGES_DRAINS"));
         Next(Now,EStage::RemoteHold);return;
     }
     case EStage::RemoteHold:

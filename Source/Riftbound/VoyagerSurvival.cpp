@@ -1,4 +1,7 @@
 #include "VoyagerCharacter.h"
+#include "EngineUtils.h"
+#include "VoyagerExcavation.h"
+#include "VoyagerWorld.h"
 #include "VoyagerHUD.h"
 #include "VoyagerItems.h"
 #include "VoyagerItemVisuals.h"
@@ -105,10 +108,13 @@ void AVoyagerController::ServerSurvivalAction_Implementation(uint8 Action)
         const FVector Eye=Explorer->GetPawnViewLocation();
         FCollisionQueryParams Params(SCENE_QUERY_STAT(VoyagerChargePlacement),true,Explorer);
         if(!GetWorld()->LineTraceSingleByChannel(ChargeHit,Eye,Eye+GetControlRotation().Vector()*3000.f,ECC_Visibility,Params))
-        {Notify(TEXT("Aim at a building wall, floor or window within 30 m to attach the charge."));return;}
+        {Notify(TEXT("Aim at a building wall, floor, window or the ground within 30 m to attach the charge."));return;}
         auto* Settlement=Cast<AVoyagerSettlement>(ChargeHit.GetActor());int32 System=0,Planet=0,Site=0,Building=0;
-        if(!Settlement||!Settlement->ResolveBuildingHit(ChargeHit,System,Planet,Site,Building)||System!=State->SystemSeed)
-        {Notify(TEXT("A demolition charge must attach to an actual building surface."));return;}
+        const bool bBuilding=Settlement&&Settlement->ResolveBuildingHit(ChargeHit,System,Planet,Site,Building)&&System==State->SystemSeed;
+        // D-048 A1 S7: the ground takes a charge too, where it is not protected, three armed per explorer.
+        FString GroundReason;
+        const bool bGround=!bBuilding&&AVoyagerController::ChargeTerrainPlacement(GetWorld(),ChargeHit,this,GroundReason);
+        if(!bBuilding&&!bGround){Notify(GroundReason.IsEmpty()?TEXT("A demolition charge must attach to a building surface or to open ground."):GroundReason);return;}
         if(!AVoyagerDestruction::Find(GetWorld())){Notify(TEXT("Building demolition is unavailable."));return;}
         bPlaceCharge=true;Message=TEXT("Demolition charge armed. Three-second fuse: move at least 22 m away!");break;
     }
@@ -191,4 +197,21 @@ void AVoyagerHUD::DrawBackpack(AVoyagerController* PC)
     if(PC->NoticeTime>0&&!PC->Notice.IsEmpty())Text(PC->Notice,Left+30,Top+699,.59f,Amber,1120);
     else Text(TEXT("The world keeps running. Find cover before opening your backpack or using equipment."),Left+30,Top+699,.55f,Muted,1120);
     Text(TEXT("1-8  ACTION     I / ESC  CLOSE     Q  EQUIP WHEN CLOSED     P  CITY PHONE"),Left+30,Top+731,.56f,Mint,1120);
+}
+
+bool AVoyagerController::ChargeTerrainPlacement(UWorld* World,const FHitResult& Hit,AController* Placer,FString& Reason)
+{
+    Reason.Reset();
+    if(!World||!Hit.GetActor()||!Cast<AVoyagerWorld>(Hit.GetActor())||Hit.GetComponent()==nullptr)return false;
+    const FString Component=Hit.GetComponent()->GetName();
+    if(!Component.StartsWith(TEXT("SpherePatch_"))&&!Component.StartsWith(TEXT("Vox_"))&&!Component.StartsWith(TEXT("Seal_")))return false;
+    auto* State=World->GetGameState<AVoyagerState>();auto* Store=UVoyagerExcavationSubsystem::Find(World);
+    if(!State||!Store){Reason=TEXT("Terrain demolition is unavailable.");return false;}
+    const int32 Planet=Voyager::NearestPlanet(State->SystemSeed,Hit.ImpactPoint);
+    if(!Store->IsSystemReadable(State->SystemSeed)){Reason=TEXT("EXCAVATION RECORD UNREADABLE: this system cannot be dug this session.");return false;}
+    if(Store->ProtectionDistanceCm(State->SystemSeed,Planet,Hit.ImpactPoint-Voyager::PlanetCenter(State->SystemSeed,Planet))<25.0){Reason=TEXT("PROTECTED GROUND: charges cannot be placed here.");return false;}
+    int32 Armed=0;
+    for(TActorIterator<AVoyagerDemolitionCharge> It(World);It;++It)if(It->GetOwner()==Placer)++Armed;
+    if(Armed>=3){Reason=TEXT("Three charges are already armed. Wait for them to fire.");return false;}
+    return true;
 }
