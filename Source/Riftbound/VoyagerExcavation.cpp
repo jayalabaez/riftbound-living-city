@@ -330,7 +330,8 @@ bool UVoyagerExcavationSubsystem::ApplyCut(const FVoyagerExcavationCutRequest& R
     if(Result.outcome==lc::ExcavationOutcome::Applied&&CountBefore==lc::ExcavationMaxPrimitives)++Merges;
     TArray<int32> Fields;Fields.SetNumUninitialized(Cell.count*lc::ExcavationFieldsPerPrimitive);
     lc::PackExcavationCell(Cell,std::span<lc::i32>(Fields.GetData(),Fields.Num()));
-    SetCell(System,Key,MoveTemp(Fields),NextRevision++,true);
+    const FBox CutBounds(Relative-FVector(double(Result.radiusCm)+2.0),Relative+FVector(double(Result.radiusCm)+2.0));
+    SetCell(System,Key,MoveTemp(Fields),NextRevision++,true,&CutBounds);
     ++Applied;
     if(PrimitiveCount()>Settings().SoftPrimitiveCap)CompactOnce(System,Planet,Key);
     UndermineCrystals(System,Planet,Request.WorldCentre,Result.radiusCm);
@@ -376,7 +377,7 @@ void UVoyagerExcavationSubsystem::CompactOnce(int32 System,int32 Planet,uint32 P
     SetCell(System,Key,MoveTemp(Fields),NextRevision++,true);
     (void)Planet;
 }
-void UVoyagerExcavationSubsystem::SetCell(int32 System,uint32 Key,TArray<int32>&& Fields,int32 Revision,bool bBroadcast)
+void UVoyagerExcavationSubsystem::SetCell(int32 System,uint32 Key,TArray<int32>&& Fields,int32 Revision,bool bBroadcast,const FBox* Changed)
 {
     const int32 Planet=lc::ExcavationKeyPlanet(Key);
     lc::ExcavationCell Cell;
@@ -389,8 +390,11 @@ void UVoyagerExcavationSubsystem::SetCell(int32 System,uint32 Key,TArray<int32>&
     Data.Fields=MakeShared<const TArray<int32>>(MoveTemp(Fields));Data.Bounds=BoundsOf(Cell);Data.bStale=false;
     ++GlobalRevision;
     if(IsAuthority())PublishCell(Data);
-    if(AVoyagerWorld* Terrain=AVoyagerWorld::Find(GetWorld()))Terrain->MarkExcavationDirty(Planet,Data.Bounds);
-    if(bBroadcast)OnExcavationChanged.Broadcast(System,Planet,Data.Bounds);
+    // Listeners invalidate what the edit touched, not the whole record cell: a tunnel cut
+    // rebuilds the vegetation around it, not two hundred metres of it.
+    const FBox& Touched=Changed?*Changed:Data.Bounds;
+    if(AVoyagerWorld* Terrain=AVoyagerWorld::Find(GetWorld()))Terrain->MarkExcavationDirty(Planet,Touched);
+    if(bBroadcast)OnExcavationChanged.Broadcast(System,Planet,Touched);
 }
 void UVoyagerExcavationSubsystem::UndermineCrystals(int32 System,int32 Planet,const FVector& WorldCentre,double RadiusCm)
 {

@@ -1,4 +1,6 @@
 #include "VoyagerWildlife.h"
+#include "VoyagerExcavation.h"
+#include "VoyagerWorld.h"
 #include "VoyagerData.h"
 #include "VoyagerGameMode.h"
 #include "VoyagerSettlement.h"
@@ -339,7 +341,13 @@ void AVoyagerAnimal::SimulateBehavior(float D)
         }
         if(!bClearPath){Candidate=Position;CurrentSpeed=0;ThinkRemaining=0;}
     }
-    const FVector Ground=Voyager::SurfacePoint(Identity.System,Identity.Planet,Voyager::SurfaceNormal(Identity.System,Identity.Planet,Candidate),3.f);
+    // D-048 A1 S6: the presented ground, so rims are cliffs and crater floors are walkable.
+    FVector Ground;
+    {
+        AVoyagerWorld* Terrain=AVoyagerWorld::Find(GetWorld());FVector Below;
+        if(Terrain&&Terrain->ExcavationGroundBelow(Identity.Planet,Candidate+Up*45,0,1200,Below))Ground=Below+Up*3;
+        else Ground=Voyager::SurfacePoint(Identity.System,Identity.Planet,Voyager::SurfaceNormal(Identity.System,Identity.Planet,Candidate),3.f);
+    }
     const double Rise=FMath::Abs(FVector::DotProduct(Ground-Position,Up));
     FVector Next=Ground;
     if(CurrentSpeed>1.f&&Rise>FMath::Max(30.0,double(CurrentSpeed)*D*.9))
@@ -483,6 +491,8 @@ bool AVoyagerWildlifeManager::SpawnNear(APawn* Explorer,int32 Planet,int32 Exist
     const FVector Direction=Voyager::SurfaceNormal(ActiveSystem,Planet,Candidate);
     if(AVoyagerSettlement::IsWithinSite(ActiveSystem,Planet,Direction,450.0))return false;
     const FVector Ground=Voyager::SurfacePoint(ActiveSystem,Planet,Direction,3.f);
+    if(const auto* Store=UVoyagerExcavationSubsystem::Find(GetWorld()))
+        if(Store->IsCarvedAuthoritative(ActiveSystem,Planet,Ground-Voyager::PlanetCenter(ActiveSystem,Planet)-Direction*150.0))return false;
     for(auto Animal:Animals)if(IsValid(Animal)&&FVector::DistSquared(Animal->GetActorLocation(),Ground)<FMath::Square(650.f))return false;
     // Reject steep spawn sites using the same radial terrain field as walking.
     const FVector Sample=Voyager::SurfacePoint(ActiveSystem,Planet,Voyager::SurfaceNormal(ActiveSystem,Planet,Ground+Forward*250.f),3.f);
@@ -508,7 +518,9 @@ void AVoyagerWildlifeManager::Tick(float DeltaSeconds)
         const int32 Planet=Voyager::NearestPlanet(ActiveSystem,Pawn->GetActorLocation());
         if(Voyager::IsCityPlanet(ActiveSystem,Planet))continue;
         const double Altitude=Voyager::SurfaceAltitude(ActiveSystem,Planet,Pawn->GetActorLocation());
-        if(Altitude<25000.0&&Altitude>-1000.0){Explorers.Add(Pawn);Planets.Add(Planet);}
+        const auto* Store=UVoyagerExcavationSubsystem::Find(GetWorld());
+        const double Lower=Store&&Store->IsCarvedAuthoritative(ActiveSystem,Planet,Pawn->GetActorLocation()-Voyager::PlanetCenter(ActiveSystem,Planet))?-41000.0:-1000.0;
+        if(Altitude<25000.0&&Altitude>Lower){Explorers.Add(Pawn);Planets.Add(Planet);}
     }
     for(int32 Index=Animals.Num()-1;Index>=0;--Index)
     {

@@ -1,4 +1,6 @@
 #include "VoyagerDestruction.h"
+#include "VoyagerExcavationField.h"
+#include "VoyagerWorld.h"
 #include "VoyagerGameMode.h"
 #include "VoyagerSettlement.h"
 #include "VoyagerData.h"
@@ -299,7 +301,19 @@ void AVoyagerDebris::Tick(float D)
             if(NearestPlayerCm>Lod.FarRange&&Age>2&&Body->GetMass()<Lod.SmallBodyKg){Destroy();return;}
             Body->AddForce(-Voyager::SurfaceNormal(System,Planet,GetActorLocation())*980.f,NAME_None,true);
             if(Body->GetPhysicsLinearVelocity().SizeSquared()>FMath::Square(5000.))Body->SetPhysicsLinearVelocity(Body->GetPhysicsLinearVelocity().GetClampedToMaxSize(5000));
-            if(Voyager::SurfaceAltitude(System,Planet,GetActorLocation())<-250){Destroy();return;}
+            // D-048 A1 S6: a piece inside presented rock for a second, or below the record floor,
+            // is gone; under a lid the old altitude rule holds, and a piece lying in a crater stays.
+            {
+                const FVector L=GetActorLocation();const double Altitude=Voyager::SurfaceAltitude(System,Planet,L);
+                if(AVoyagerWorld* Terrain=AVoyagerWorld::Find(GetWorld()))
+                {
+                    if(FVector::Dist(L,Voyager::PlanetCenter(System,Planet))<Voyager::PlanetRadius(System,Planet)-297000.0){Destroy();return;}
+                    if(Terrain->ExcavationSolidDepth(Planet,L)>250){if(SolidSince<0)SolidSince=Age;else if(Age-SolidSince>1.f){Destroy();return;}}
+                    else SolidSince=-1.f;
+                    if(Altitude<-250&&!Terrain->IsColumnPresented(VoyagerExcavation::ColumnOf(Planet,Voyager::SurfaceNormal(System,Planet,L)))){Destroy();return;}
+                }
+                else if(Altitude<-250){Destroy();return;}
+            }
             const float SleepAge=NearestPlayerCm<=Lod.FullRange?10.f:NearestPlayerCm<=Lod.FarRange?4.f:2.f;
             if(Age>SleepAge&&Body->GetPhysicsLinearVelocity().SizeSquared()<FMath::Square(15.0)&&Body->GetPhysicsAngularVelocityInDegrees().SizeSquared()<FMath::Square(10.0))
                 Body->SetSimulatePhysics(false);
@@ -410,6 +424,13 @@ int32 AVoyagerDestruction::ShardIndex(int32 Planet,int32 Site,int32 Building)
     if(Planet<0||Planet>=Voyager::PlanetCount||Site<0||Site>=AVoyagerSettlement::SitesPerPlanet||Building<0||Building>=Buildings)return INDEX_NONE;
     return (Planet*AVoyagerSettlement::SitesPerPlanet+Site)*ShardsPerCity+Building*ShardsPerCity/Buildings;
 }
+void AVoyagerDestruction::OnExcavationPresented(int32 Planet,const FBox& Bounds)
+{
+    auto State=GetWorld()->GetGameState<AVoyagerState>();if(!State||!Bounds.IsValid)return;
+    const FBox World=Bounds.ShiftBy(Voyager::PlanetCenter(State->SystemSeed,Planet));
+    for(AVoyagerDebris* Piece:Debris)
+        if(IsValid(Piece)&&Piece->Body&&!Piece->Body->IsSimulatingPhysics()&&World.IsInsideOrOn(Piece->GetActorLocation()))Piece->Body->SetSimulatePhysics(true);
+}
 void AVoyagerDestruction::BeginPlay()
 {
     Super::BeginPlay();
@@ -454,7 +475,9 @@ void AVoyagerDestruction::PublishAllShards()
 }
 void AVoyagerDestruction::Tick(float D)
 {
-    Super::Tick(D);if(!HasAuthority())return;auto State=GetWorld()->GetGameState<AVoyagerState>();if(!State)return;
+    Super::Tick(D);
+    if(!bBoundPresented)if(AVoyagerWorld* Terrain=AVoyagerWorld::Find(GetWorld())){Terrain->OnExcavationPresented.AddUObject(this,&AVoyagerDestruction::OnExcavationPresented);bBoundPresented=true;}
+    if(!HasAuthority())return;auto State=GetWorld()->GetGameState<AVoyagerState>();if(!State)return;
     if(ActiveSystem!=State->SystemSeed)
     {
         Archived.RemoveAll([this](const auto& Entry){return Entry.System==ActiveSystem;});Archived.Append(Current);Current.Reset();ActiveSystem=State->SystemSeed;

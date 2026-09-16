@@ -122,7 +122,7 @@ private:
     UFUNCTION() void OnRep_Recycled();
     bool bReceivedPosition=false;
     int32 System=1,Planet=0;
-    float Age=0,NextRangeCheck=0;
+    float Age=0,NextRangeCheck=0,SolidSince=-1.f;
     double NearestPlayerCm=0;
 };
 
@@ -164,6 +164,9 @@ class RIFTBOUND_API AVoyagerDestruction : public AActor
 {
     GENERATED_BODY()
 public:
+    /** D-048 A1 S6: newly presented excavation wakes resting debris inside its bounds. */
+    void OnExcavationPresented(int32 Planet,const FBox& PlanetRelativeBounds);
+    bool bBoundPresented=false;
     /** Saves older than this let aggregate integrity remove whole thirds of a building. */
     static constexpr int32 LocalOpeningSaveVersion=6;
     AVoyagerDestruction();

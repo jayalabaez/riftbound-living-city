@@ -1,4 +1,5 @@
 #include "VoyagerPolice.h"
+#include "VoyagerWorld.h"
 #include "VoyagerCharacter.h"
 #include "VoyagerShip.h"
 #include "VoyagerGameMode.h"
@@ -176,7 +177,14 @@ void AVoyagerPoliceUnit::MoveToward(const FVector& Target,float D)
     FHitResult Ground;
     if(GetWorld()->LineTraceSingleByChannel(Ground,Next+Up*(bVehicle?200.:120.),Next-Up*1200,ECC_Visibility,Query)&&FVector::DotProduct(Ground.ImpactNormal,Up)>.5)
         Next=Ground.ImpactPoint+Up*(bVehicle?110.:8.);
-    else Next=Voyager::SurfacePoint(State->SystemSeed,Planet,Voyager::SurfaceNormal(State->SystemSeed,Planet,Next),bVehicle?110:8);
+    else
+    {
+        // D-048 A1 S6: the presented ground, so officers stop at rims and tunnel mouths.
+        FVector Below;AVoyagerWorld* Terrain=AVoyagerWorld::Find(GetWorld());
+        if(Terrain&&Terrain->ExcavationGroundBelow(Planet,Next+Up*(bVehicle?200.:120.),0,1200,Below))Next=Below+Up*(bVehicle?110.:8.);
+        else if(!Terrain)Next=Voyager::SurfacePoint(State->SystemSeed,Planet,Voyager::SurfaceNormal(State->SystemSeed,Planet,Next),bVehicle?110:8);
+        else Next=GetActorLocation();
+    }
     Velocity=(Next-GetActorLocation())/FMath::Max(D,.001f);bMoving=Velocity.SizeSquared()>100;
     SetActorLocation(Next);if(bMoving)SetActorRotation(FMath::RInterpTo(GetActorRotation(),Voyager::TangentRotation(Up,Step),D,6.f));
 }
@@ -202,7 +210,13 @@ void AVoyagerPoliceUnit::MoveAerial(const FVector& Known,float D)
         if(GetWorld()->SweepSingleByChannel(Hit,GetActorLocation(),Next,FQuat::Identity,ECC_Visibility,FCollisionShape::MakeSphere(85),Query))Next=GetActorLocation();
         Velocity=(Next-GetActorLocation())/FMath::Max(Dt,.001f);
     }
-    const double Alt=Voyager::SurfaceAltitude(State->SystemSeed,Planet,Next);
+    // Altitude from the open-sky floor: drones enter open craters, never tunnels.
+    double Alt=Voyager::SurfaceAltitude(State->SystemSeed,Planet,Next);
+    if(AVoyagerWorld* Terrain=AVoyagerWorld::Find(GetWorld()))
+    {
+        FVector Top;const FVector Centre=Voyager::PlanetCenter(State->SystemSeed,Planet);
+        if(Terrain->ExcavationTopSurface(Planet,(Next-Centre).GetSafeNormal(),Top))Alt=(Next-Centre).Size()-(Top-Centre).Size();
+    }
     if(Alt<250)Next+=Up*FMath::Min(250-Alt,450.*Dt);
     SetActorLocation(Next);bMoving=Velocity.SizeSquared()>100;
     SetActorRotation(FMath::RInterpTo(GetActorRotation(),Voyager::TangentRotation(Up,Known-Next),Dt,5));

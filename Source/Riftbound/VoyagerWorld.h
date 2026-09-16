@@ -14,6 +14,7 @@ class USkyAtmosphereComponent;
 class USkyLightComponent;
 class UInstancedStaticMeshComponent;
 class UBodySetup;
+class UDirectionalLightComponent;
 struct FVoyagerExcavationPresenter;
 struct FVoyagerExcavationColumn;
 
@@ -128,6 +129,12 @@ public:
     /** Audits: voxel chunks shown while their cook is pending (always zero), and presented columns. */
     int32 VisibleUncookedVoxelCount() const;
     int32 PresentedColumnCount() const;
+    /** Audits: one line describing what the presenter knows about a column. */
+    FString DescribeColumn(uint64 Column) const;
+    /** A column any recorded primitive can touch (INV-2), on this machine's records. */
+    bool IsColumnCovered(uint64 Column) const;
+    /** S6: how enclosed the local eye is, 0 in the open to 1 deep underground; authored darkness. */
+    double EnclosureFactor() const { return Enclosure; }
     int32 ActiveAtmospherePlanet() const { return AtmospherePlanet; }
     const USkyAtmosphereComponent* PhysicalAtmosphere() const { return Atmosphere; }
     bool HasPlanetaryWeather() const { return Clouds && CloudMaterial; }
@@ -205,6 +212,9 @@ private:
     TSet<uint64> CookPending;
     UPROPERTY() TArray<TObjectPtr<UActorComponent>> VoxelComponents;
     TSharedPtr<FVoyagerExcavationPresenter> Presenter;
+    UPROPERTY() TObjectPtr<UDirectionalLightComponent> Ambient;
+    UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> OceanShells;
+    double Enclosure = 0;
     int32 ForcedInstalls = 0, DroppedForcedColumns = 0;
     double ForcedInstallMaxMs = 0, LastForcedLog = -1e9;
     TSet<uint64> HarvestedResources;

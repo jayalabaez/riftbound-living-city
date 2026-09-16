@@ -41,7 +41,18 @@ public:
 
     bool bWantsJetpack = false;
     float JetpackFuel = 1.f;
+    // D-048 A1 S6: the client-side hold while a targeted column near the pawn is not presented
+    // here; the authority simulates the zero acceleration the client sends. Released after 10 s.
+    virtual FVector ScaleInputAcceleration(const FVector& InputAcceleration) const override;
+    bool IsExcavationHeld() const { return HoldSince > 0 && !bHoldReleased; }
+    double HeldSeconds() const;
+    int32 CorrectionCount() const { return Corrections; }
+    /** Evaluated every movement update, idle or not, so a standing pawn is held too. */
+    void UpdateExcavationHold();
 private:
+    double HoldSince = 0;
+    bool bHoldReleased = false;
+    int32 Corrections = 0;
     FVoyagerMoveResponse MoveResponse;
     bool bThrustedThisMove = false;
     bool bThrustedLastMove = false;

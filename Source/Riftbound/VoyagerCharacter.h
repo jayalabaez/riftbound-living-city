@@ -25,6 +25,13 @@ public:
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     virtual float TakeDamage(float Damage,const FDamageEvent& Event,AController* DamageInstigator,AActor* Causer) override;
     UPROPERTY(Replicated) bool bWeaponMode=false;
+    // D-048 A1 S6.
+    /** Where a bolt leaves from: the eye, or just short of a wall within 70 cm of it. */
+    static FVector BoltLaunchOrigin(UWorld* World,const FVector& Eye,const FVector& Dir,AActor* Ignore);
+    int32 RescueCount() const{return Rescues;}
+    UPROPERTY() TObjectPtr<class USpotLightComponent> Headlamp;
+    float EmbeddedSince=-1.f;
+    int32 Rescues=0;
     void ToggleWeapon();
     UFUNCTION(Server,Reliable) void ServerToggleWeapon();
     UPROPERTY(ReplicatedUsing=OnRep_HeldSupply) int32 HeldSupply=-1;

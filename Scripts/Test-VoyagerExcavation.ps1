@@ -76,11 +76,16 @@ try{
             'FORCED_COLUMNS_VISIBLE_AT_L17','FORCED_RELEASE_RETIRES_CHAIN',
             'CRATER_PRESENTED_AFTER_COOK','COOK_READINESS_GATES_COMMIT','NO_LID_AFTER_COMMIT','UNEDITED_VOXEL_SURFACE_MATCHES_ANALYTIC','SKIRTS_BURIED',
             'SEAM_WATERTIGHT','NO_COLLISION_GAP_DURING_SWAP','COLUMN_RETIRE_RESTORES_LID_SAME_FRAME','PARTIAL_PRESENTATION_IS_SEALED','SPLIT_COMMIT_IS_SEALED',
-            'CONTINUOUS_DIG_NEVER_STARVES','VOXEL_APPLY_WITHIN_BUDGET','CHUNK_MEMORY_WITHIN_CAP','SYNC_BANDWIDTH_REPORTED')
+            'CONTINUOUS_DIG_NEVER_STARVES','VOXEL_APPLY_WITHIN_BUDGET','CHUNK_MEMORY_WITHIN_CAP',
+            'PLAYER_WALKS_30M_TUNNEL_NO_RESCUE','SHAFT_DESCENT_TO_100M','DEPTH_HUD_READOUT','UNDERGROUND_ENCLOSURE_DARKENS','INTEREST_GATES_HOLD_AT_50M_DEPTH',
+            'RESCUE_ONLY_WHEN_EMBEDDED','BOLT_FROM_INSIDE_ROCK_DETONATES_AT_WALL','POLICE_GROUND_FOLLOWS_CRATER_FLOOR','ANIMAL_STOPS_AT_RIM','DRONE_NEVER_SPAWNS_IN_ROCK',
+            'LANDING_REFUSED_OVER_EXCAVATION','VEGETATION_OVER_CRATER_REMOVED','DEBRIS_FALLS_INTO_CRATER','SYNC_BANDWIDTH_REPORTED')
         foreach($name in $required){$checks[$name]=$log -match ("VOYAGER EXCAVATION AUDIT PASS $name\b")}
         $checks['RESTORE_LOGGED']=$log -match 'VOYAGER EXCAVATION RESTORE schema='
         $checks['NO_FORCED_BUDGET_EXHAUSTED']=$log -notmatch 'VOYAGER EXCAVATION FORCED_BUDGET_EXHAUSTED'
         $checks['NO_COOK_FAILURES']=$log -notmatch 'VOYAGER EXCAVATION COOK FAILED'
+        $checks['NO_HOLD_RELEASED_BY_TIMEOUT']=$log -notmatch 'VOYAGER EXCAVATION HOLD RELEASED'
+        $observed=[ordered]@{};foreach($name in @('EXIT_REFUSED_OVER_CRATER','CRYSTAL_UNDERMINED_REMOVED_NO_REWARD')){$observed[$name]=$log -match ("VOYAGER EXCAVATION AUDIT PASS $name\b")}
         $checks['PRESENTER_COST_REPORTED']=$log -match 'VOYAGER EXCAVATION COST presenter_frames='
         $checks['SAVE_CARRIES_EXCAVATION_BYTES']=$log -match 'VOYAGER SAVE SERIALIZE [^\r\n]*excavation_bytes=[1-9]'
         if($Network){
@@ -98,6 +103,9 @@ try{
             $checks['REMOTE_NO_REJECTED_CELLS']=[bool]($lastPeer -and $lastPeer.Groups[2].Value -eq '0')
             $checks['PEER_COMPLETE']=[bool]$lastPeer;$checks['PEER_NO_ENGINE_ERRORS']=$peerText -notmatch $errorsPattern
             $checks['REMOTE_CRATER_PRESENTED_WITHIN_2S']=$peerText -match 'VOYAGER EXCAVATION AUDIT PASS REMOTE_CRATER_PRESENTED_WITHIN_2S\b'
+            $checks['REMOTE_HOLD_RELEASES']=$peerText -match 'VOYAGER EXCAVATION AUDIT PASS REMOTE_HOLD_RELEASES\b'
+            $checks['REMOTE_VEGETATION_INVALIDATED']=$peerText -match 'VOYAGER EXCAVATION AUDIT PASS REMOTE_VEGETATION_INVALIDATED\b'
+            $checks['PEER_NO_HOLD_TIMEOUT']=$peerText -notmatch 'VOYAGER EXCAVATION HOLD RELEASED'
             # Both peers trace the same 25 points over the crater; every depth must agree within 2 cm.
             $hostGrid=[regex]::Match($log,'VOYAGER EXCAVATION AUDIT HOST CRATER GRID [^\r\n]*depths=([-0-9.,]+)')
             $peerGrid=[regex]::Match($peerText,'VOYAGER EXCAVATION AUDIT CLIENT CRATER GRID [^\r\n]*depths=([-0-9.,]+)')
@@ -118,7 +126,7 @@ try{
     $probeReport=$null;$probePath=Join-Path $directory 'VoyagerExcavationProbe.json'
     if($Probe -and (Test-Path -LiteralPath $probePath -PathType Leaf)){$probeReport=Get-Content -LiteralPath $probePath -Raw|ConvertFrom-Json}
     $report=[ordered]@{status=$(if($failure){'failed'}else{'passed'});variant=$variant;elapsed_seconds=[Math]::Round($clock.Elapsed.TotalSeconds,3);
-        failure=$failure;checks=$checks;log=$logPath;peer_log=$peerLog;normal_saves_before=$before;normal_saves_after=$after;probe=$probeReport;
+        failure=$failure;checks=$checks;observed=$(if($Probe){$null}else{$observed});log=$logPath;peer_log=$peerLog;normal_saves_before=$before;normal_saves_after=$after;probe=$probeReport;
         terrain_costs=@([regex]::Matches($log,'VOYAGER TERRAIN COST[^\r\n]*')|Select-Object -First 40|ForEach-Object{$_.Value});
         evidence=@([regex]::Matches($log,'VOYAGER EXCAVATION (AUDIT|PROBE|SYNC|RESTORE|SYSTEM|COST|COMMIT)[^\r\n]*')|ForEach-Object{$_.Value});
         peer_evidence=@([regex]::Matches($peerText,'VOYAGER EXCAVATION (AUDIT|REMOTE)[^\r\n]*')|ForEach-Object{$_.Value});

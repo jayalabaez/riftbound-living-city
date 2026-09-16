@@ -1,4 +1,5 @@
 #include "VoyagerMovement.h"
+#include "VoyagerWorld.h"
 #include "VoyagerGear.h"
 #include "GameFramework/Character.h"
 
@@ -106,6 +107,7 @@ void UVoyagerMovementComponent::OnClientCorrectionReceived(FNetworkPredictionDat
     FMovementBaseInterfaceData* NewMovementBaseInterfaceData, FName NewBaseBoneName, bool bHasBase, bool bBaseRelativePosition, uint8 ServerMovementMode,
     FVector ServerGravityDirection)
 {
+    ++Corrections;
     Super::OnClientCorrectionReceived(ClientData, TimeStamp, NewLocation, NewVelocity, NewMovementBaseInterfaceData, NewBaseBoneName, bHasBase, bBaseRelativePosition,
         ServerMovementMode, ServerGravityDirection);
     // Acknowledged moves are already gone: the authority's fuel is where the first unacknowledged move starts.
@@ -152,9 +154,30 @@ void UVoyagerMovementComponent::PhysFalling(float DeltaTime, int32 Iterations)
 
 void UVoyagerMovementComponent::OnMovementUpdated(float DeltaSeconds, const FVector& OldLocation, const FVector& OldVelocity)
 {
+    UpdateExcavationHold();
     Super::OnMovementUpdated(DeltaSeconds, OldLocation, OldVelocity);
     if (!bThrustedThisMove && IsMovingOnGround())
         JetpackFuel = FMath::Min(1.f, JetpackFuel + DeltaSeconds / VoyagerGear::Settings().Jetpack.RechargeSeconds);
     bThrustedLastMove = bThrustedThisMove;
     bThrustedThisMove = false;
 }
+
+void UVoyagerMovementComponent::UpdateExcavationHold()
+{
+    const AVoyagerWorld* Terrain = GetOwner() ? AVoyagerWorld::Find(GetWorld()) : nullptr;
+    const bool bHold = Terrain && Terrain->IsExcavationHold(GetActorLocation());
+    const double Now = FPlatformTime::Seconds();
+    if (!bHold) { HoldSince = 0; bHoldReleased = false; return; }
+    if (HoldSince <= 0) HoldSince = Now;
+    if (!bHoldReleased && Now - HoldSince > 10.0)
+    {
+        bHoldReleased = true;
+        UE_LOG(LogTemp, Warning, TEXT("VOYAGER EXCAVATION HOLD RELEASED after 10 s; seals keep the pawn safe"));
+    }
+    if (IsExcavationHeld()) bWantsJetpack = false;
+}
+FVector UVoyagerMovementComponent::ScaleInputAcceleration(const FVector& InputAcceleration) const
+{
+    return IsExcavationHeld() ? FVector::ZeroVector : Super::ScaleInputAcceleration(InputAcceleration);
+}
+double UVoyagerMovementComponent::HeldSeconds() const { return HoldSince > 0 ? FPlatformTime::Seconds() - HoldSince : 0.0; }

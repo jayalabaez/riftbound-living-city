@@ -1,4 +1,5 @@
 #include "VoyagerVegetation.h"
+#include "VoyagerExcavation.h"
 #include "VoyagerData.h"
 #include "VoyagerGameMode.h"
 #include "VoyagerSettlement.h"
@@ -179,6 +180,7 @@ bool AVoyagerVegetation::MakeTarget(const FVoyagerNaturePlacement& P,int32 Plane
 
 void AVoyagerVegetation::BeginPlay()
 {
+    if(auto* Store=UVoyagerExcavationSubsystem::Find(GetWorld())){Store->OnExcavationChanged.AddUObject(this,&AVoyagerVegetation::InvalidateRegion);bBoundExcavation=true;}
     Super::BeginPlay();
     if(GetNetMode()!=NM_DedicatedServer)LoadNatureMeshes();
     Evaluate(true);
@@ -218,7 +220,9 @@ void AVoyagerVegetation::Evaluate(bool bForce)
         const FVector Position=Pawn->GetActorLocation();
         const int32 Planet=Voyager::NearestPlanet(BuiltSystem,Position);
         const double Altitude=Voyager::SurfaceAltitude(BuiltSystem,Planet,Position);
-        if(Altitude>CanopyAltitude||Altitude<-2000.)continue;
+        const auto* Store=UVoyagerExcavationSubsystem::Find(GetWorld());
+        const double Lower=Store&&Store->IsCarvedAuthoritative(BuiltSystem,Planet,Position-Voyager::PlanetCenter(BuiltSystem,Planet))?-41000.0:-2000.0;
+        if(Altitude>CanopyAltitude||Altitude<Lower)continue;
         if(PC->IsLocalController()&&GetNetMode()!=NM_DedicatedServer&&RenderViews.Num()<MaxPlayerViews)RenderViews.Add(Position);
         if((bAuthorityWorld||PC->IsLocalController())&&Cast<ACharacter>(Pawn)&&CollisionViews.Num()<MaxPlayerViews)
             CollisionViews.Add(Position);
@@ -313,6 +317,9 @@ TArray<FVoyagerNaturePlacement> AVoyagerVegetation::GeneratePlacements(uint64 K)
         }
         const FQuat Tangent=Voyager::TangentRotation(Up).Quaternion();
         const FVector Position=Voyager::PlanetCenter(BuiltSystem,Planet)+Up*(Radius+Height);
+        // D-048 A1 S6: nothing grows where the ground under it was dug away.
+        if(const auto* Store=UVoyagerExcavationSubsystem::Find(GetWorld()))
+            if(Store->IsCarvedAuthoritative(BuiltSystem,Planet,Up*(Radius+Height-50.0)))continue;
         const FVector PX=Voyager::SurfacePoint(BuiltSystem,Planet,(Up+Tangent.GetAxisX()*200./Radius).GetSafeNormal());
         const FVector PY=Voyager::SurfacePoint(BuiltSystem,Planet,(Up+Tangent.GetAxisY()*200./Radius).GetSafeNormal());
         const FVector Normal=FVector::CrossProduct(PX-Position,PY-Position).GetSafeNormal(UE_SMALL_NUMBER,Up);
@@ -362,6 +369,8 @@ TArray<FVoyagerNaturePlacement> AVoyagerVegetation::GeneratePlacements(uint64 K)
                 FVoyagerNaturePlacement Satellite=Base;
                 Satellite.Id=Base.Id|uint64(Round);
                 Satellite.Position=Voyager::PlanetCenter(BuiltSystem,Planet)+Up*(Radius+Height-2.);
+                if(const auto* Store=UVoyagerExcavationSubsystem::Find(GetWorld()))
+                    if(Store->IsCarvedAuthoritative(BuiltSystem,Planet,Up*(Radius+Height-12.)))continue;
                 Satellite.Rotation=Base.Rotation*FRotator(0,ClusterRandom.FRandRange(-95.f,95.f),0).Quaternion();
                 Satellite.Scale*=ClusterRandom.FRandRange(.86f,1.10f);
                 Result.Add(Satellite);
@@ -725,6 +734,23 @@ void AVoyagerVegetation::BuildTrunk(uint64 Id)
     Capsule->SetHiddenInGame(true);Capsule->RegisterComponent();TrunkBodies.Add(Id,Capsule);
 }
 
+void AVoyagerVegetation::InvalidateRegion(int32 System,int32 Planet,const FBox& Bounds)
+{
+    if(System!=BuiltSystem)return;
+    const FVector Centre=Voyager::PlanetCenter(System,Planet);
+    auto Meets=[&](uint64 Key)
+    {
+        if(PlanetOf(Key)!=Planet)return!Bounds.IsValid;
+        if(!Bounds.IsValid)return true;
+        const FVector Origin=Voyager::SurfacePoint(System,Planet,CellDirection(Key))-Centre;
+        const double Half=Voyager::PlanetRadius(System,Planet)*2.0/double(1<<LevelOf(Key))*.75+3000.0;
+        return Bounds.ExpandBy(Half).IsInsideOrOn(Origin);
+    };
+    TArray<uint64> Keys;CoarseCache.GetKeys(Keys);
+    for(uint64 Key:Keys)if(Meets(Key))CoarseCache.Remove(Key);
+    Cells.GetKeys(Keys);
+    for(uint64 Key:Keys)if(Meets(Key)){RemoveCell(Key);++Invalidated;}
+}
 void AVoyagerVegetation::RemoveCell(uint64 Key)
 {
     if(auto* Cell=Cells.Find(Key))

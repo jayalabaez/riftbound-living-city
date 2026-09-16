@@ -74,6 +74,13 @@ public:
     void LayFallenTrunksNow();
     /** Ground-cover instances within Radius of Centre in built cells (hidden or not). */
     int32 CountGroundCoverWithin(const FVector& Centre,double Radius,bool bHiddenOnly) const;
+    /** D-048 A1 S6: records changed inside these planet-relative bounds; cached and live cells
+     * meeting them are dropped and rebuilt by the amortised queue. Called on every peer. */
+    void InvalidateRegion(int32 System,int32 Planet,const FBox& PlanetRelativeBounds);
+    int32 InvalidatedCellCount() const{return Invalidated;}
+    int32 LiveCellCount() const{return Cells.Num();}
+    int32 Invalidated=0;
+    bool bBoundExcavation=false;
 
 private:
     bool MakeTarget(const FVoyagerNaturePlacement& Placement,int32 Planet,FVoyagerBreakTarget& Out) const;

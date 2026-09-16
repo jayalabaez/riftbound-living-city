@@ -181,7 +181,8 @@ private:
     static uint64 DedupKey(int32 System,uint32 Key){return (uint64(uint32(System))<<32)|Key;}
     bool IsAuthority() const;
     bool ApplyCut(const FVoyagerExcavationCutRequest& Request,FVoyagerExcavationCutOutcome& Outcome);
-    void SetCell(int32 System,uint32 Key,TArray<int32>&& Fields,int32 Revision,bool bBroadcast);
+    /** Changed: the bounds listeners should invalidate; the cut itself for an edit, the whole cell otherwise. */
+    void SetCell(int32 System,uint32 Key,TArray<int32>&& Fields,int32 Revision,bool bBroadcast,const FBox* Changed=nullptr);
     void InstallDecoded(int32 System,FDecoded& Decoded);
     void CompactOnce(int32 System,int32 Planet,uint32 PreferredKey);
     void DestroyActors();

@@ -149,8 +149,11 @@ struct FVoyagerExcavationPresenter
 // ---------------------------------------------------------------- lifecycle and hooks
 AVoyagerWorld* AVoyagerWorld::Find(const UWorld* World)
 {
+    // Units, debris and pawns ask every tick; the answer is cached per world.
+    static TWeakObjectPtr<AVoyagerWorld> Cached;
     if (!World) return nullptr;
-    for (TActorIterator<AVoyagerWorld> It(const_cast<UWorld*>(World)); It; ++It) return *It;
+    if (AVoyagerWorld* Hit = Cached.Get()) if (Hit->GetWorld() == World && IsValid(Hit)) return Hit;
+    for (TActorIterator<AVoyagerWorld> It(const_cast<UWorld*>(World)); It; ++It) { Cached = *It; return *It; }
     return nullptr;
 }
 FVoyagerExcavationPresenter& AVoyagerWorld::PresenterState()
@@ -184,6 +187,22 @@ int32 AVoyagerWorld::VisibleUncookedVoxelCount() const
         for (const FVoyagerPendingChunk& Chunk : Entry.Value.PendingChunks)
             if (!Chunk.bReused && !Chunk.bReady) if (const auto* Mesh = Chunk.Mesh.Get()) if (Mesh->IsVisible()) ++Count;
     return Count;
+}
+FString AVoyagerWorld::DescribeColumn(uint64 Column) const
+{
+    if (!Presenter) return TEXT("no presenter");
+    const FVoyagerExcavationColumn* C = Presenter->Columns.Find(Column);
+    const TArray<lc::ExcavationPrimitive>* Bucket = Presenter->ColumnPrimitives.Find(Column);
+    int32 Jobs = 0; for (const auto& Job : Presenter->Jobs) if (Job->Column == Column) ++Jobs;
+    if (!C) return FString::Printf(TEXT("unknown covered=%d bucket=%d"), Presenter->Covered.Contains(Column), Bucket ? Bucket->Num() : 0);
+    int32 Ready = 0; for (const FVoyagerPendingChunk& Chunk : C->PendingChunks) if (Chunk.bReady) ++Ready;
+    return FString::Printf(TEXT("covered=%d bucket=%d targeted=%d pinned=%d dirty=%d failed=%d failures=%d pending=%d lid=%d pending_ready=%d preshown=%d pending_chunks=%d ready=%d meshes_waiting=%d presented=%d chunks=%d distance_m=%.0f jobs=%d chain_ready=%d"),
+        Presenter->Covered.Contains(Column), Bucket ? Bucket->Num() : 0, C->bTargeted, C->bPinned, C->bDirty, C->bFailed, C->Failures, C->bPending, C->bPendingLid, C->bPendingReady, C->bPreShown,
+        C->PendingChunks.Num(), Ready, C->PendingMeshes.Num(), C->PresentedSnapshot.IsValid(), C->PresentedChunks.Num(), C->Distance / 100.0, Jobs, IsColumnChainReady(Column));
+}
+bool AVoyagerWorld::IsColumnCovered(uint64 Column) const
+{
+    return Presenter && Presenter->Covered.Contains(Column);
 }
 int32 AVoyagerWorld::PresentedColumnCount() const
 {
@@ -455,7 +474,9 @@ void AVoyagerWorld::PollVoxelReadiness()
     {
         FVoyagerExcavationColumn& C = Entry.Value;
         if (!C.bPending || C.bPendingReady) continue;
-        if (C.PendingMeshes.Num() > 0) continue;                   // still installing
+        // Chunks are polled whether or not the column still has meshes to install: a finished
+        // cook frees an in-flight slot for the next mesh. A column with more chunks than the
+        // in-flight cap would otherwise never progress.
         bool bAll = true;
         for (FVoyagerPendingChunk& Chunk : C.PendingChunks)
         {
@@ -463,6 +484,7 @@ void AVoyagerWorld::PollVoxelReadiness()
             if (ChunkCookReady(Chunk.Mesh.Get(), Chunk.SetupBefore.Get())) { Chunk.bReady = true; ++P.Stats.CooksFinished; }
             else bAll = false;
         }
+        if (C.PendingMeshes.Num() > 0) continue;                   // still installing
         if (bAll && IsColumnChainReady(C.Key)) { C.bPendingReady = true; continue; }
         if (Now - C.PendingInstalled > CookTimeoutSeconds && C.PendingInstalled > 0)
         {
@@ -807,16 +829,35 @@ bool AVoyagerWorld::ExcavationGroundBelow(int32 Planet, const FVector& From, dou
     const FVector Dir = Rel / Length;
     static const TArray<lc::ExcavationPrimitive> Empty;
     const TArray<lc::ExcavationPrimitive>* Prims = PresentedPrimitives(Presenter.Get(), Planet, Rel);
-    const TArray<lc::ExcavationPrimitive>& List = Prims ? *Prims : Empty;
+    // The direction is fixed along a radial march, so the analytic surface is one terrain
+    // sample; with no presented primitives the answer is that surface, at no further cost.
+    const double Hs = Voyager::PlanetRadius(BuiltSystem, Planet) + Voyager::TerrainHeight(BuiltSystem, Planet, Dir);
+    if (!Prims || Prims->IsEmpty())
+    {
+        if (Hs <= Length + UpCm && Hs >= Length - DownCm) { Out = Centre + Dir * Hs; return true; }
+        return false;
+    }
+    const TArray<lc::ExcavationPrimitive>& List = *Prims;
+    auto Solid = [&](double R)
+    {
+        double D = Hs - R; const FVector P = Dir * R;
+        for (const lc::ExcavationPrimitive& Prim : List)
+        {
+            const FVector A(Prim.ax, Prim.ay, Prim.az), Dd(Prim.dx, Prim.dy, Prim.dz); const double DD = Dd.SizeSquared();
+            const double T = DD > 0 ? FMath::Clamp(FVector::DotProduct(P - A, Dd) / DD, 0.0, 1.0) : 0.0;
+            D = FMath::Min(D, FVector::Dist(P, A + Dd * T) - double(Prim.radiusCm));
+        }
+        return D > 0;
+    };
     const double Step = FMath::Max(1.0, double(LayerCm(int32(Voyager::PlanetRadius(BuiltSystem, Planet)))) * .5);
-    double Previous = Length + UpCm; bool bPreviousSolid = Density(BuiltSystem, Planet, Dir * Previous, List) > 0;
+    double Previous = Length + UpCm; bool bPreviousSolid = Solid(Previous);
     for (double R = Previous - Step; R >= Length - DownCm; R -= Step)
     {
-        const bool bSolid = Density(BuiltSystem, Planet, Dir * R, List) > 0;
+        const bool bSolid = Solid(R);
         if (bSolid && !bPreviousSolid)
         {
             double Lo = R, Hi = Previous;                            // solid at Lo, air at Hi
-            for (int32 I = 0; I < 8; ++I) { const double Mid = (Lo + Hi) * .5; if (Density(BuiltSystem, Planet, Dir * Mid, List) > 0) Lo = Mid; else Hi = Mid; }
+            for (int32 I = 0; I < 8; ++I) { const double Mid = (Lo + Hi) * .5; if (Solid(Mid)) Lo = Mid; else Hi = Mid; }
             Out = Centre + Dir * Lo; return true;
         }
         Previous = R; bPreviousSolid = bSolid;

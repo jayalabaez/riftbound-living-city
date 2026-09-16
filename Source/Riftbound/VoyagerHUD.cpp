@@ -1,4 +1,5 @@
 #include "VoyagerHUD.h"
+#include "VoyagerExcavation.h"
 #include "VoyagerLaw.h"
 #include "VoyagerCharacter.h"
 #include "VoyagerGameMode.h"
@@ -110,6 +111,26 @@ void AVoyagerHUD::DrawHUD()
     Text(Voyager::PlanetName(State->SystemSeed, NearestPlanet).ToUpper(), 32, 139, 1.22f, White);
     Text(FString::Printf(TEXT("%s  /  %s"), Zone, Voyager::IsCityPlanet(State->SystemSeed,NearestPlanet)?TEXT("ECUMENOPOLIS / HOME"):Voyager::BiomeName(Voyager::Biome(State->SystemSeed, NearestPlanet))), 34, 177, .60f, Mint);
     Text(FString::Printf(TEXT("NEAREST WORLD  /  DIAMETER %.0f km"), Voyager::PlanetRadius(State->SystemSeed, NearestPlanet) * 2.0 / 100000.0), 34, 201, .49f, Muted);
+    if (Explorer)
+    {
+        // D-048 A1 S6: underground the altitude line reads depth; on Asterion Prime the ground
+        // cannot be dug, and the nearest wild world is named.
+        const double Signed = Voyager::SurfaceAltitude(State->SystemSeed, NearestPlanet, Position);
+        const auto* Store = UVoyagerExcavationSubsystem::Find(GetWorld());
+        if (Signed < -200.0 && Store && Store->IsCarvedAuthoritative(State->SystemSeed, NearestPlanet, Position - Voyager::PlanetCenter(State->SystemSeed, NearestPlanet)))
+            Text(DepthReadout(Signed), 34, 254, .60f, Amber);
+        else if (Voyager::IsCityPlanet(State->SystemSeed, NearestPlanet))
+        {
+            int32 Wild = 1; double Best = TNumericLimits<double>::Max();
+            for (int32 I = 0; I < Voyager::PlanetCount; ++I)
+            {
+                if (Voyager::IsCityPlanet(State->SystemSeed, I)) continue;
+                const double D = FVector::DistSquared(Position, Voyager::PlanetCenter(State->SystemSeed, I));
+                if (D < Best) { Best = D; Wild = I; }
+            }
+            Text(FString::Printf(TEXT("PROTECTED GROUND  /  DIG ON %s"), *Voyager::PlanetName(State->SystemSeed, Wild).ToUpper()), 34, 254, .49f, Muted);
+        }
+    }
     if(Pawn&&AltitudeKm<20.0)
     {
         const FVector SiteUp=AVoyagerSettlement::SiteDirection(State->SystemSeed,NearestPlanet,NearbySite);
@@ -504,4 +525,9 @@ void AVoyagerHUD::DrawHUD()
         Bar(CX - 225, VH * .44f + 112, 450, 1.f - State->TransitionTime / 3.f, Mint);
         Center(Voyager::SystemName(State->SystemSeed), CX, VH * .44f + 139, .62f, Muted);
     }
+}
+
+FString AVoyagerHUD::DepthReadout(double SurfaceAltitudeCm)
+{
+    return FString::Printf(TEXT("UNDERGROUND  /  DEPTH %.0f m"), FMath::Max(0.0, -SurfaceAltitudeCm) / 100.0);
 }

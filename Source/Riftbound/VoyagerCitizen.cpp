@@ -1,4 +1,5 @@
 #include "VoyagerCitizen.h"
+#include "VoyagerExcavation.h"
 #include "VoyagerCityLife.h"
 #include "VoyagerLaw.h"
 #include "VoyagerData.h"
@@ -705,7 +706,9 @@ void AVoyagerCitizenManager::Tick(float DeltaSeconds)
         APawn* Player=It->Get()?It->Get()->GetPawn():nullptr;if(!Player)continue;
         const FVector Position=Player->GetActorLocation();const int32 Planet=Voyager::NearestPlanet(ActiveSystem,Position);
         const double Altitude=Voyager::SurfaceAltitude(ActiveSystem,Planet,Position);
-        if(Altitude>40000.0||Altitude<-1000.0)continue;
+        const auto* Store=UVoyagerExcavationSubsystem::Find(GetWorld());
+        const double Lower=Store&&Store->IsCarvedAuthoritative(ActiveSystem,Planet,Position-Voyager::PlanetCenter(ActiveSystem,Planet))?-41000.0:-1000.0;
+        if(Altitude>40000.0||Altitude<Lower)continue;
         for(int32 Site=0;Site<AVoyagerSettlement::SitesPerPlanet;++Site)
         {
             const FVector Center=Voyager::SurfacePoint(ActiveSystem,Planet,AVoyagerSettlement::SiteDirection(ActiveSystem,Planet,Site));

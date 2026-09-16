@@ -1,4 +1,5 @@
 #include "VoyagerLaw.h"
+#include "VoyagerWorld.h"
 #include "VoyagerGameMode.h"
 #include "VoyagerCharacter.h"
 #include "VoyagerShip.h"
@@ -277,6 +278,9 @@ void AVoyagerLaw::DispatchDrones(AController* C,int32 Stars,float Now)
     FVector Spawn=Known+Side*6000+Up*(1800+Count*400);
     FCollisionQueryParams Query(SCENE_QUERY_STAT(DroneSpawn),false,Pawn);FHitResult Hit;
     if(GetWorld()->LineTraceSingleByChannel(Hit,Known+Up*180,Spawn,ECC_Visibility,Query))Spawn=Hit.ImpactPoint-Side*250+Up*350;
+    // D-048 A1 S6: a spawn point inside presented rock moves to the open-sky floor above the suspect.
+    if(AVoyagerWorld* Terrain=AVoyagerWorld::Find(GetWorld()))
+        if(Terrain->ExcavationSolidDepth(Planet,Spawn)>-100){FVector Top;if(Terrain->ExcavationTopSurface(Planet,Up,Top))Spawn=Top+Up*1800;}
     FActorSpawnParameters Params;Params.SpawnCollisionHandlingOverride=ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
     if(auto Drone=GetWorld()->SpawnActor<AVoyagerPoliceUnit>(Spawn,Voyager::TangentRotation(Up,-Side),Params))Drone->AssignDrone(C,Count);
     Next=Now+8.f;

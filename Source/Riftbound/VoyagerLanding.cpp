@@ -1,4 +1,5 @@
 #include "VoyagerLanding.h"
+#include "VoyagerExcavationField.h"
 #include "VoyagerShip.h"
 #include "VoyagerGameMode.h"
 #include "VoyagerData.h"
@@ -54,6 +55,16 @@ bool FindLanding(const AVoyagerShip* Ship,FVector& Location,FRotator& Rotation,F
         const FVector Normal=FVector::CrossProduct(GX-G,GY-G).GetSafeNormal();
         Observation.minimumUpDotMilli=FMath::Min(Observation.minimumUpDotMilli,Quantize(FVector::DotProduct(Normal,Up)*1000));
     }
+    // D-048 A1 S6: excavated ground under the footprint (plus 2 m) refuses the landing.
+    if(const AVoyagerWorld* Terrain=AVoyagerWorld::Find(W))
+    {
+        const FVector Centre=Voyager::PlanetCenter(System,Planet);
+        for(int32 X=-1;X<=1&&Observation.groundIntact;++X)for(int32 Y=-1;Y<=1;++Y)
+        {
+            const FVector Sample=Base+Rotation.RotateVector(FVector(X*575,Y*600,0));
+            if(Terrain->IsColumnCovered(VoyagerExcavation::ColumnOf(Planet,(Sample-Centre).GetSafeNormal()))){Observation.groundIntact=false;break;}
+        }
+    }
     FCollisionQueryParams Query(SCENE_QUERY_STAT(VoyagerLandingFootprint),false,Ship);
     // The analytical support samples above include terrain even while its collision LOD streams.
     for(TActorIterator<AVoyagerWorld> It(W);It;++It)Query.AddIgnoredActor(*It);
@@ -68,6 +79,7 @@ bool FindLanding(const AVoyagerShip* Ship,FVector& Location,FRotator& Rotation,F
     case lc::LandingDecision::TooFast:Reason=TEXT("Brake and release thrust: landing requires less than 5 m/s.");break;
     case lc::LandingDecision::Steep:case lc::LandingDecision::Uneven:Reason=TEXT("Ground is too steep or uneven. Find a level clearing.");break;
     case lc::LandingDecision::Obstructed:Reason=TEXT("Landing area blocked. Move clear of structures, rocks and trees.");break;
+    case lc::LandingDecision::Excavated:Reason=TEXT("Ground is excavated here. Land on intact ground.");break;
     default:Reason=TEXT("Landing unavailable: unsafe ground observation.");break;
     }
     return false;
@@ -84,6 +96,12 @@ bool FindExit(const AVoyagerShip* Ship,const FVector& Location,const FRotator& R
     for(const FVector& Offset:Offsets) {
         const FVector Candidate=Ground(System,Planet,Location+Rotation.RotateVector(Offset));
         if(FMath::Abs(FVector::DotProduct(Candidate-(Location-Up*160),Up))>120)continue;
+        // A covered column must be presented before anyone steps out onto it.
+        if(const AVoyagerWorld* Terrain=AVoyagerWorld::Find(W))
+        {
+            const uint64 Column=VoyagerExcavation::ColumnOf(Planet,(Candidate-Voyager::PlanetCenter(System,Planet)).GetSafeNormal());
+            if(Terrain->IsColumnCovered(Column)&&!Terrain->IsColumnPresented(Column))continue;
+        }
         FVector Floor=Candidate;FHitResult Hit;
         // A valid analytical height alone does not mean collision has finished streaming.
         if(!W->LineTraceSingleByChannel(Hit,Candidate+Up*220,Candidate-Up*120,ECC_Visibility,Query))continue;

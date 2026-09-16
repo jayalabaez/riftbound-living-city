@@ -1,4 +1,6 @@
 #include "VoyagerCharacter.h"
+#include "Components/SpotLightComponent.h"
+#include "VoyagerExcavationField.h"
 #include "VoyagerLaw.h"
 #include "VoyagerPolice.h"
 #include "VoyagerDestruction.h"
@@ -26,6 +28,7 @@
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "EngineUtils.h"
+#include "Engine/OverlapResult.h"
 #include "Net/UnrealNetwork.h"
 #include "DrawDebugHelpers.h"
 #include "Sound/SoundBase.h"
@@ -151,7 +154,7 @@ void AVoyagerCharacter::ServerBlast_Implementation(FVector_NetQuantizeNormal Dir
     {PC->Notify(FString::Printf(TEXT("The blaster needs %d energy cells. Craft ammunition in I / backpack."),Bolt.EnergyCells));return;}
     LastServerBlast=Now;
     const FVector Dir=FVector(Direction).GetSafeNormal();
-    AVoyagerBlasterBolt::Launch(GetWorld(),GetPawnViewLocation()+Dir*70.f,Dir,false,Controller,this);
+    AVoyagerBlasterBolt::Launch(GetWorld(),BoltLaunchOrigin(GetWorld(),GetPawnViewLocation(),Dir,this),Dir,false,Controller,this);
     for(TActorIterator<AVoyagerCitizenManager> It(GetWorld());It;++It)It->ReportDisturbance(GetActorLocation());
 }
 void AVoyagerCharacter::Forward(float V){if(CanAct())AddMovementInput(GetActorForwardVector(),V);}
@@ -261,11 +264,70 @@ void AVoyagerCharacter::Tick(float D)
     {
         auto State=GetWorld()->GetGameState<AVoyagerState>();if(State&&!State->bTransitioning)
         {
+            // D-048 A1 S6: the rescue. Embedded in presented rock for 0.3 s, below the record
+            // floor, or under a lid the old way; the destination is the open-sky floor, which is
+            // open by definition, so a pawn in a tunnel is never moved.
             const FVector L=GetActorLocation();const int32 Planet=Voyager::NearestPlanet(State->SystemSeed,L);
-            if(Voyager::SurfaceAltitude(State->SystemSeed,Planet,L)<-300)
-            {SetActorLocation(Voyager::SurfacePoint(State->SystemSeed,Planet,Voyager::SurfaceNormal(State->SystemSeed,Planet,L),150));GetCharacterMovement()->Velocity=FVector::ZeroVector;}
+            const FVector Centre=Voyager::PlanetCenter(State->SystemSeed,Planet);const FVector Up=Voyager::SurfaceNormal(State->SystemSeed,Planet,L);
+            AVoyagerWorld* Terrain=AVoyagerWorld::Find(GetWorld());
+            const bool bPresented=Terrain&&Terrain->IsColumnPresented(VoyagerExcavation::ColumnOf(Planet,Up));
+            bool bRescue=(L-Centre).Size()<Voyager::PlanetRadius(State->SystemSeed,Planet)-297000.0;
+            if(!bRescue&&bPresented)
+            {
+                const bool bEmbedded=Terrain->ExcavationSolidDepth(Planet,L-Up*54)>=30&&Terrain->ExcavationSolidDepth(Planet,L)>=30&&Terrain->ExcavationSolidDepth(Planet,L+Up*54)>=30;
+                if(!bEmbedded)EmbeddedSince=-1.f;
+                else if(EmbeddedSince<0)EmbeddedSince=GetWorld()->GetTimeSeconds();
+                else if(GetWorld()->GetTimeSeconds()-EmbeddedSince>=.3f)bRescue=true;
+            }
+            else if(!bRescue)
+            {
+                // Unexcavated ground is the analytic surface, and a fine patch sits within 1 cm of it.
+                // A pawn grounded on a terrain patch with its feet 70 cm under that surface, once the
+                // column's chain is installed and cooked, rests on stale coarse collision (levels 12
+                // to 16 sit metres off the surface while a site streams in) and is lifted after 0.5 s.
+                // Building floors and voxel chunks are not terrain patches and are left alone.
+                const double Altitude=Voyager::SurfaceAltitude(State->SystemSeed,Planet,L);
+                bool bBuried=false;const UPrimitiveComponent* Floor=nullptr;
+                if(Altitude<20.0&&Terrain&&GetCharacterMovement()->IsMovingOnGround())
+                {
+                    Floor=GetCharacterMovement()->CurrentFloor.HitResult.GetComponent();
+                    bBuried=Floor&&Floor->GetName().StartsWith(TEXT("SpherePatch_"))&&Terrain->IsColumnChainReady(VoyagerExcavation::ColumnOf(Planet,Up));
+                }
+                if(!bBuried)EmbeddedSince=-1.f;
+                else if(EmbeddedSince<0)EmbeddedSince=GetWorld()->GetTimeSeconds();
+                else if(GetWorld()->GetTimeSeconds()-EmbeddedSince>=.5f)
+                {
+                    bRescue=true;
+                    UE_LOG(LogTemp,Display,TEXT("VOYAGER RESCUE buried altitude_cm=%.1f floor=%s"),Altitude,*Floor->GetName());
+                }
+                if(Altitude<-300)bRescue=true;
+            }
+            if(bRescue)
+            {
+                FVector Top;
+                const FVector Destination=Terrain&&Terrain->ExcavationTopSurface(Planet,Up,Top)?Top+Up*150:Voyager::SurfacePoint(State->SystemSeed,Planet,Up,150);
+                SetActorLocation(Destination);GetCharacterMovement()->Velocity=FVector::ZeroVector;EmbeddedSince=-1.f;++Rescues;
+            }
         }
     }
+    if(IsLocallyControlled()&&GetNetMode()!=NM_DedicatedServer&&Camera)
+    {
+        // The local headlamp: unshadowed, only on the pawn this machine controls, on when enclosed.
+        if(!Headlamp)
+        {
+            Headlamp=NewObject<USpotLightComponent>(this,TEXT("Headlamp"));Headlamp->SetupAttachment(Camera);
+            Headlamp->SetIntensity(9000.f);Headlamp->SetOuterConeAngle(38.f);Headlamp->SetInnerConeAngle(18.f);Headlamp->SetAttenuationRadius(2600.f);
+            Headlamp->SetCastShadows(false);Headlamp->SetLightColor(FLinearColor(1.f,.96f,.88f));Headlamp->SetVisibility(false);
+            Headlamp->RegisterComponent();AddInstanceComponent(Headlamp);
+        }
+        if(auto* Terrain=AVoyagerWorld::Find(GetWorld())){const bool bOn=Terrain->EnclosureFactor()>.3;if(Headlamp->IsVisible()!=bOn)Headlamp->SetVisibility(bOn);}
+    }
+}
+FVector AVoyagerCharacter::BoltLaunchOrigin(UWorld* World,const FVector& Eye,const FVector& Dir,AActor* Ignore)
+{
+    FCollisionQueryParams Query(SCENE_QUERY_STAT(VoyagerBoltOrigin),false,Ignore);FHitResult Hit;
+    if(World&&World->LineTraceSingleByChannel(Hit,Eye,Eye+Dir*70.f,ECC_Visibility,Query))return Eye+Dir*FMath::Max(0.f,float(Hit.Distance)-20.f);
+    return Eye+Dir*70.f;
 }
 void AVoyagerCharacter::FaceRotation(FRotator NewControlRotation,float DeltaTime)
 {
@@ -820,8 +882,32 @@ void AVoyagerController::RunSurfaceAudit(float D)
     {
         const double Height=Voyager::SurfaceAltitude(State->SystemSeed,0,Explorer->GetActorLocation());
         const double Alignment=FVector::DotProduct(Explorer->GetActorUpVector(),Up);
+        {
+            // What the explorer stands on: the floor patch and its level, how far the analytic surface
+            // is from the floor's impact point, and how far the landing drifted from the drop point.
+            const FFindFloorResult& Floor=Explorer->GetCharacterMovement()->CurrentFloor;
+            const UPrimitiveComponent* Base=Floor.HitResult.GetComponent();const FString BaseName=Base?Base->GetName():TEXT("none");
+            uint64 Key=0;int32 Level=-1;
+            if(BaseName.StartsWith(TEXT("SpherePatch_"))){FString Rest=BaseName.Mid(12);int32 Underscore;if(Rest.FindChar('_',Underscore)){Key=FCString::Strtoui64(*Rest.Left(Underscore),nullptr,10);Level=VoyagerExcavation::PatchLevel(Key);}}
+            const FVector Drop=Voyager::SurfacePoint(State->SystemSeed,0,Up,600);const FVector Offset=Explorer->GetActorLocation()-Drop;
+            const double Lateral=(Offset-Up*FVector::DotProduct(Offset,Up)).Size();
+            UE_LOG(LogTemp,Display,TEXT("VOYAGER SURFACE AUDIT FLOOR site=%d grounded=%d altitude_cm=%.2f floor=%s level=%d floor_dist=%.2f walkable=%d floor_altitude_cm=%.2f normal_dot=%.4f lateral_cm=%.1f rescues=%d"),
+                Site,Explorer->GetCharacterMovement()->IsMovingOnGround()?1:0,Height,*BaseName,Level,Floor.FloorDist,Floor.bWalkableFloor?1:0,
+                Floor.bBlockingHit?Voyager::SurfaceAltitude(State->SystemSeed,0,Floor.HitResult.ImpactPoint):-9999.0,FVector::DotProduct(Floor.HitResult.ImpactNormal,Up),Lateral,Explorer->RescueCount());
+        }
         if(!Explorer->GetCharacterMovement()->IsMovingOnGround()||Height<30||Height>250||Alignment<.999)
-        {UE_LOG(LogTemp,Error,TEXT("VOYAGER SURFACE AUDIT DIAGNOSTIC grounded=%d altitude_cm=%.3f up_dot=%.9f"),Explorer->GetCharacterMovement()->IsMovingOnGround()?1:0,Height,Alignment);Fail(TEXT("RADIAL_GROUND_CONTACT"));return;}
+        {
+            UE_LOG(LogTemp,Error,TEXT("VOYAGER SURFACE AUDIT DIAGNOSTIC grounded=%d altitude_cm=%.3f up_dot=%.9f"),Explorer->GetCharacterMovement()->IsMovingOnGround()?1:0,Height,Alignment);
+            // Everything with collision within 3 m of the explorer, so the floor it rests on is named even if the cached floor is stale.
+            TArray<FOverlapResult> Overlaps;FCollisionQueryParams Query(SCENE_QUERY_STAT(VoyagerSurfaceAudit),false,Explorer);
+            GetWorld()->OverlapMultiByObjectType(Overlaps,Explorer->GetActorLocation(),FQuat::Identity,FCollisionObjectQueryParams::AllObjects,FCollisionShape::MakeSphere(300.f),Query);
+            for(const FOverlapResult& O:Overlaps)if(const UPrimitiveComponent* C=O.GetComponent())
+            {
+                FVector Closest;const float Dist=C->GetClosestPointOnCollision(Explorer->GetActorLocation(),Closest);
+                UE_LOG(LogTemp,Error,TEXT("VOYAGER SURFACE AUDIT NEARBY %s owner=%s visible=%d collision=%d dist=%.1f closest_altitude=%.1f"),*C->GetName(),O.GetActor()?*O.GetActor()->GetClass()->GetName():TEXT("none"),C->IsVisible()?1:0,int32(C->GetCollisionEnabled()),Dist,Dist>=0?Voyager::SurfaceAltitude(State->SystemSeed,0,Closest):-9999.0);
+            }
+            Fail(TEXT("RADIAL_GROUND_CONTACT"));return;
+        }
         TestStart=Explorer->GetActorLocation();++TestStage;StageStarted=TestTime;
     }
     else if(Phase==2)

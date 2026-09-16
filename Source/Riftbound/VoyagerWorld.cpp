@@ -13,6 +13,7 @@
 #include "ProceduralMeshComponent.h"
 #include "PhysicsEngine/BodySetup.h"
 #include "VoyagerExcavationField.h"
+#include "VoyagerExcavation.h"
 #include "Async/Async.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
@@ -374,6 +375,7 @@ void AVoyagerWorld::ClearScene()
     GroundMaterials.Empty();
     Atmosphere = nullptr; Skylight = nullptr; Clouds=nullptr;CloudMaterial=nullptr;
     AtmosphereShells.Empty();CloudShells.Empty(); StarFields.Empty();
+    OceanShells.Empty(); Ambient = nullptr; Enclosure = 0;
     DesiredNodes.Empty(); DesiredOrder.Empty();
     HarvestedResources.Empty(); HarvestedOrder.Empty();
     AtmospherePlanet = INDEX_NONE;
@@ -696,6 +698,7 @@ void AVoyagerWorld::BuildLighting()
     Fill->SetRelativeRotation(FRotator(-50.f, 138.f, 0.f));
     Fill->SetLightColor(FLinearColor(.37f, .54f, .82f));
     Fill->SetIntensity(.12f);
+    Ambient = Fill;
     Fill->SetCastShadows(false);
     Fill->SetAtmosphereSunLight(false);
     Fill->SetForwardShadingPriority(0);
@@ -799,6 +802,33 @@ void AVoyagerWorld::UpdateAtmosphere()
         const float Visibility=FMath::Max(EscapeFade,NightFade);
         Stars->SetVisibility(Visibility>.001f);
         if(auto* Material=Cast<UMaterialInstanceDynamic>(Stars->GetMaterial(0)))Material->SetScalarParameterValue(TEXT("Glow"),Visibility*2.f);
+    }
+    // D-048 A1 S6: authored darkness underground. The enclosure factor rises as the open-sky
+    // floor above the eye sinks past 3 m over it, and saturates 15 m down; the renderer has no
+    // GI and runtime meshes no distance fields, so the skylight, the ambient fill and the ocean
+    // shell answer to it. Only an eye below the analytic surface can be enclosed.
+    {
+        const FVector Centre = Voyager::PlanetCenter(BuiltSystem, Nearest);
+        const FVector Relative = Eye - Centre;
+        const double Length = Relative.Size();
+        double Target = 0;
+        if (Presenter && Altitude < 0 && Length > 1.0)
+        {
+            const FVector Dir = Relative / Length;
+            const double Hs = Voyager::PlanetRadius(BuiltSystem, Nearest) + Voyager::TerrainHeight(BuiltSystem, Nearest, Dir);
+            FVector Top;
+            if (ExcavationGroundBelow(Nearest, Centre + Dir * (Hs + 1.0), 0.0, FMath::Max(0.0, Hs - Length + 300.0), Top))
+                Target = FMath::Clamp(((Top - Centre).Size() - Length - 300.0) / 1200.0, 0.0, 1.0);
+        }
+        Enclosure += (Target - Enclosure) * FMath::Clamp(double(GetWorld()->GetDeltaSeconds()) / .4, 0.0, 1.0);
+        if (Skylight) Skylight->SetIntensity(float(1.0 - .92 * Enclosure));
+        if (Ambient) Ambient->SetIntensity(float(.12 * (1.0 - Enclosure)));
+        if (OceanShells.IsValidIndex(Nearest)) if (UProceduralMeshComponent* Ocean = OceanShells[Nearest])
+        {
+            const double SeaRadius = Voyager::PlanetRadius(BuiltSystem, Nearest) - 45000.0;
+            const bool bHide = Enclosure > .5 || Length < SeaRadius + 5000.0;
+            if (Ocean->IsVisible() == bHide) Ocean->SetVisibility(!bHide);
+        }
     }
     if (Nearest == AtmospherePlanet) return;
     AtmospherePlanet = Nearest;
@@ -931,6 +961,8 @@ void AVoyagerWorld::BuildBackdrop()
             auto* OceanMaterial=UMaterialInstanceDynamic::Create(OceanBase,this);
             OceanMaterial->SetVectorParameterValue(TEXT("Tint"),Climate==0?FLinearColor(.006f,.036f,.060f):FLinearColor(.009f,.029f,.049f));
             Ocean->SetMaterial(0,OceanMaterial);Ocean->RegisterComponent();
+            if(OceanShells.Num()<Voyager::PlanetCount)OceanShells.SetNum(Voyager::PlanetCount);
+            OceanShells[P]=Ocean;
             TArray<FVector> SeaVertices,SeaNormals;TArray<FVector2D> SeaUV;TArray<int32> SeaTriangles;
             constexpr int32 SeaResolution=160,SeaStride=SeaResolution+1;
             const double SeaRadius=Voyager::PlanetRadius(BuiltSystem,P)-45000.0;
@@ -1036,6 +1068,8 @@ void AVoyagerWorld::BuildDetailCell(uint64 K)
         else if ((Up - FVector::UpVector).Size() * Radius < 900.0) continue;
         if(AVoyagerSettlement::IsWithinSite(BuiltSystem,P,Up,600.0))continue;
         const FVector Location = Voyager::SurfacePoint(BuiltSystem, P, Up, 120.0);
+        if (const auto* Store = UVoyagerExcavationSubsystem::Find(GetWorld()))
+            if (Store->IsCarvedAuthoritative(BuiltSystem, P, Location - Voyager::PlanetCenter(BuiltSystem, P) - Up * 180.0)) continue;
         const FTransform Transform(Voyager::TangentRotation(Up), Location);
         AVoyagerResource* Resource = GetWorld()->SpawnActorDeferred<AVoyagerResource>(AVoyagerResource::StaticClass(),
             Transform, this, nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);

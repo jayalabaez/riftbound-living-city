@@ -17,7 +17,7 @@ excavation until S7, after every safety consumer is excavation-aware (S6).
 | S3 | Records subsystem, protection, schema-8 `VEX1` saves (schema 7 is D-050 breakage), dormant cell actors | Done: 22 host checks headless, peer checks networked (below) |
 | S4 | Forced patch chains with async cooking and readiness | Done: 4 checks in the excavation audit, regressions unchanged (below) |
 | S5 | Voxel presenter, commit planner, wall seals, presented queries | Done: 15 presenter checks headless, 2 peer checks networked (below) |
-| S6 | Rescue, movement hold, debris, landing, police, drones, wildlife, vegetation, crystals, HUD, lighting, ocean, headlamp | Not started |
+| S6 | Rescue, movement hold, debris, landing, police, drones, wildlife, vegetation, crystals, HUD, lighting, ocean, headlamp | Done: 16 consumer checks headless, peer hold and vegetation checks networked (below); a buried rescue for streamed ground from the surface regression; the packaged benchmark sits within the day's noise and its 5% gate is carried to S8 |
 | S7 | Craters from blasts, the dig tool, charges on terrain | Not started |
 | S8 | Full audit matrix, benchmark, Insights, D-049 | Not started |
 
@@ -512,3 +512,129 @@ benchmark against the 09-13 baseline: game thread +2.9% wilderness, +0.8% city e
 +0.5% interior, +7.4% orbit (0.04 ms on 0.6 ms, within the baselines' own spread); render thread
 −2.6% to +2.1%; resident memory +1% to +3%. The presenter idles at 0.06 ms a frame with nothing
 dug.
+
+## S6 — safety and consumers, 2026-09-16
+
+Every consumer of "the ground" now asks the presented field through `AVoyagerWorld`'s
+queries, and still nothing a player can reach creates a cut (INV-7 holds until S7).
+
+- **Rescue** (`VoyagerCharacter.cpp`, authority): fires when the capsule is embedded in
+  presented rock at three points for 0.3 s, when the pawn is below the record floor, or under a
+  lid by the old altitude rule; the destination is the open-sky floor plus 1.5 m, so a pawn in a
+  tunnel is never moved and the rescue cannot ping-pong.
+- **Movement hold** (`VoyagerMovement.cpp`, client side): `ScaleInputAcceleration` returns zero
+  and clears the jetpack while `IsExcavationHold` is true on this machine, releases after 10 s
+  with a warning that fails the audit, and counts server corrections for the audit.
+- **Bolts** leave from just short of a wall within 70 cm of the eye. A local, unshadowed
+  **headlamp** on the explorer camera exists only for the locally controlled pawn and lights
+  when the enclosure factor passes 0.3.
+- **Debris**: destroyed inside presented rock for a second or below the floor; a piece lying in
+  a crater stays (the old altitude rule applies only under lids); newly presented excavation
+  wakes resting pieces inside its bounds.
+- **Landing** refuses a footprint over covered columns (`groundIntact`, the S1 `Excavated`
+  decision) with "Ground is excavated here. Land on intact ground."; **exits** require a
+  presented or uncovered column, and the ±120 cm band rejects crater floors.
+- **Police** on foot and cruisers follow the presented ground and stay put with none within
+  12 m, so they stop at rims and tunnel mouths; **drones** measure altitude from the open-sky
+  floor and a spawn inside rock lifts to the floor above the suspect.
+- **Wildlife** walks the presented ground, so rims are cliffs to the existing rise rule, and
+  never spawns over ground carved within 1.5 m of the surface. The **interest gates** of
+  citizens, wildlife and vegetation keep a pawn down to 410 m when it stands in carved space.
+- **Vegetation** skips base and satellite placements over carved ground and drops cached and
+  live cells meeting a record change on every peer (`InvalidateRegion`, bound to
+  `OnExcavationChanged`); **crystals** never spawn over carved ground and are undermined by
+  cuts, as S3 already did.
+- **Darkness**: `UpdateAtmosphere` keeps an enclosure factor from the open-sky floor above the
+  eye (0 at 3 m of cover, 1 at 15 m, smoothed over 0.4 s), the skylight fades to 8%, the stellar
+  ambient fill to 0, and the nearest ocean shell hides below sea level or when enclosed. The
+  **HUD** reads `UNDERGROUND / DEPTH n m` when the pawn is carved and more than 2 m down, and
+  on Asterion Prime names the nearest wild world.
+
+### Changes from the plan
+
+- **The enclosure factor is measured in a gallery, not a shaft.** By the plan's rule the
+  open-sky floor of a vertical shaft is its bottom, so an eye there reads open; the audit cuts a
+  short gallery from the shaft bottom and measures under 100 m of rock.
+- **The exit check uses a 12 m crater.** The ship's exit ring lies 5–7 m out, past a 4 m crater
+  whose rim is legitimately a place to step out; over a crater wider than the ring every
+  candidate falls on a floor 12 m down or on a column not yet presented.
+- **A presenter deadlock fixed on the way:** readiness was not polled while a column still had
+  meshes waiting for an in-flight cook slot, so a column with more chunks than the two-cook cap
+  never progressed. S5's columns had at most two chunks; a 100 m shaft has nine.
+- Police, drone and wildlife rules are exercised through the queries they call
+  (`ExcavationGroundBelow`, `ExcavationTopSurface`, `ExcavationSolidDepth`) at the crater, the
+  rim and the tunnel, not by spawning officers, drones or animals into the audit fixture; the
+  ship-level landing and exit refusals use the expedition's own ship.
+- **The hold is evaluated on every movement update**, not only when input is scaled: a peer
+  standing still with no input would otherwise never be held. The plan's `ScaleInputAcceleration`
+  override only reads the state.
+- **The audit's crater grids ignore debris and are traced as soon as the crater presents** on
+  both peers: a first version traced the host's grid at the end, after twelve blast pieces had
+  settled in the crater, and read rubble.
+- **The whole-frame clause of the budget gate is the solo run's.** A listen host serves its peer
+  in the same frames and read 22.7 ms once against a 22.3 ms limit while the presenter's own
+  share was 1.2 ms; the presenter's p99 and max stay gated in every mode.
+- **The radial ground march samples the terrain once**, since its direction is fixed, and
+  answers analytically when the column holds no presented primitive; `AVoyagerWorld::Find` is
+  cached per world. Units, debris and pawns ask both every tick.
+- **A buried rescue for unexcavated ground, found by the surface regression.** The spherical
+  surface audit failed once at its third site (the planet's underside) with the explorer
+  grounded 38 cm under the analytic surface, with the old rule lifting only below −300 cm. A
+  floor diagnostic over 22 further runs showed the landing is a race: the explorer drops onto
+  the first collision patch to stream in (level 12 and finer, metres off the surface), the
+  fine patch then arrives around it, and character movement resolves the penetration with a
+  lateral shove of up to 2.6 m, or in about one run in six leaves the capsule inside the
+  level-18 mesh, "walking" on a start-penetrating floor that Chaos reports with no usable
+  depenetration, indefinitely. The rescue now also lifts a pawn grounded on a terrain patch
+  (`SpherePatch_*` floors only, never a building floor or a voxel chunk) with its centre under
+  20 cm of altitude for 0.5 s once the column's chain is installed and cooked, so it never
+  fires while a site is still streaming. Six runs after the change: rescued twice at −38.6 cm
+  and −38.5 cm, every site passed, and the excavation audit's tunnel walk, shaft descent and
+  gallery still never rescue.
+
+### Evidence
+
+Headless editor, the S3–S6 run:
+
+| Check | Result |
+|---|---|
+| `PLAYER_WALKS_30M_TUNNEL_NO_RESCUE` | movement input walked 30.0 m along the tunnel in 5.07 s, 296 of 304 frames based on voxel geometry, no rescue |
+| `SHAFT_DESCENT_TO_100M`, `DEPTH_HUD_READOUT` | 54 tunnel cuts made a 100 m shaft and a gallery; at −98.2 m no rescue, readout `UNDERGROUND / DEPTH 98 m` |
+| `UNDERGROUND_ENCLOSURE_DARKENS` | enclosure 0.96 in the gallery under 100 m of rock |
+| `INTEREST_GATES_HOLD_AT_50M_DEPTH` | vegetation kept its cells around a pawn 98 m down |
+| `RESCUE_ONLY_WHEN_EMBEDDED` | placed 3.5 m under the crater floor: rescued after 0.32 s to open ground 1.5 m over the floor (solid depth −150 cm at −4.5 m); the tunnel walk and the gallery never rescued |
+| `BOLT_FROM_INSIDE_ROCK_DETONATES_AT_WALL` | from the tunnel toward its roof the launch origin stays in air (solid depth −40 cm) |
+| `POLICE_GROUND_FOLLOWS_CRATER_FLOOR`, `ANIMAL_STOPS_AT_RIM` | the ground query under the crater centre is its floor 6.0 m down; across the rim the ground drops 4.26 m |
+| `DRONE_NEVER_SPAWNS_IN_ROCK` | a spawn point in the tunnel's rock lifts to the open-sky floor at the surface |
+| `LANDING_REFUSED_OVER_EXCAVATION`, `EXIT_REFUSED_OVER_CRATER` | the crater column is covered and a column 100 m away is not; the ship over the crater is refused with the excavated-ground notice, and over a 12 m crater no exit is found |
+| `VEGETATION_OVER_CRATER_REMOVED` | no ground-cover instance stands inside the crater; 669 vegetation cells were dropped and rebuilt across the run, one per cut near live cells now that a change is broadcast with the cut's own bounds rather than its 200 m record cell (a first version dropped 999) |
+| `DEBRIS_FALLS_INTO_CRATER` | 12 blast pieces thrown above the crater: 7 settled inside it below the surface and stayed |
+| `CRYSTAL_UNDERMINED_REMOVED_NO_REWARD` | the nearest crystal, 43 m away, was gone within a second of a crater under its base with the explorer's minerals unchanged |
+
+The S3–S6 run: **54 checks in 104 s**; presenter p99 0.58 ms, max 0.96 ms, 815 installs, 190
+commits, 209 seals, no cook failure; frame median 16.68 ms, max 19.75 ms in the stationary
+stages.
+
+Networked: **73 script checks in 136 s**, host 54 audit checks in 117 s. The peer's vegetation
+dropped cells on the host's cuts (`REMOTE_VEGETATION_INVALIDATED`); moved to fresh ground and
+cut under, the peer's hold engaged and released after 0.10 s with 4 server corrections
+(`REMOTE_HOLD_RELEASES`); the crater depths matched the host's at all 25 points and every
+cell within relevancy carried the host's digest. The host's presenter: p99 0.74 ms, max 1.59 ms.
+
+Regressions headless, with the buried rescue in place: the surface (three sites; the third
+landing rescued from −38 cm in two of six runs), realism, hunt, police, crime, gear, survival,
+destruction, breakage, city life and city network audits passed. Packaged (`Package.ps1`, 5
+archived files, 0 errors, 0 warnings): the excavation audit passed solo (54 checks in 104 s,
+presenter p99 0.77 ms, max 1.46 ms, 819 installs, 211 seals, no cook failure, frame median
+16.66 ms) and networked.
+
+Packaged tier-2 benchmark against the 09-13 baseline, five samples on a machine running the
+owner's browser and editors: game-thread medians wilderness 1.36 ms (base 1.365, +0%), city
+exterior 1.51 (1.376, +10%), interior 1.55 (1.429, +9%), orbit 0.65 (0.594, +10%); best
+samples −2% wilderness, +6% city exterior, −4% interior, +5% orbit. The render thread moved with
+the game thread in every scene (+1% to +17%), orbit included, where no S6 code runs, and the
+same afternoon's pre-S6 samples of this build line spanned 1.32–1.50 ms in the city exterior
+(±7%). No S6 per-frame path is city-specific beyond the per-instance carved-ground query in
+vegetation placement, which returns at once on an empty registry, and the presenter still idles
+at 0.06 ms. The 5% game-thread gate is therefore **not decidable on this machine today**; it is
+carried as an open item into S8's Insights capture rather than claimed.

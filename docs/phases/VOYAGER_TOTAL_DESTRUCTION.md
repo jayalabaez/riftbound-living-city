@@ -21,7 +21,7 @@ What exists in a Voyager world, whether it breaks, by what, and what stays.
 | Mineral crystals | shots, tool | health 30 | harvested key | shards vanish, minerals credited | 0.8 |
 | Citizens, animals, officers, drones, cruisers, patrol ships, pirates, the player | weapons, blasts | per-actor health | deaths are session state; citizens' records live in the city core | existing | 0.9 |
 | The player's ship | weapons, blasts | hull and shield | recovers at the pole | existing | 0.8 |
-| Terrain | bolts, charges, the tool (S7) | `lc` `world/Excavation.h` (S1 done) | capsule records | marching-cubes chunks (S2–S5) | D-048 A1, in progress |
+| Terrain | bolts, charges, the tool (S7) | `lc` `world/Excavation.h`: integer capsules per level-13 cell, merged when full, protected volumes | capsule records, saved as VEX1 archives (schema 8) and replicated as dormant cells | face-consistent marching-cubes chunks per level-17 column with wall seals, committed only when cooked (S5); rescue, hold, debris, landing, police, wildlife, vegetation, crystals, HUD and darkness follow the presented ground (S6) | D-048 A1, S0–S6 done; S7 triggers in progress |
 | Roads, sidewalks, plazas, skybridges | — | not yet: these are ground and belong to no building | — | — | open: craters (A1 S7) are the intended way to break ground |
 | Asterion Prime's towers (ecumenopolis) | — | not yet: 60–420 m parts with no storey model | — | — | open |
 | Debris itself | blasts shove it | — | expires after 45 s | — | by design |
@@ -57,7 +57,7 @@ what the rules decided.
 | TD1 | Pure breakage rules; broken-instance and scorch records, saved (schema 7) and replicated in slices; trees, boulders, shrubs, ground cover, street fixtures and landmarks break; felled trunks and rubble piles persist; larger debris pool; audits | **Done** 2026-09-16: headless, rendered, networked, packaged solo and packaged networked |
 | TD2 | Roads, sidewalks and plazas break through craters (A1 S7); undermined buildings (A3 ground support) | Not started |
 | TD3 | Asterion Prime's towers: a storey model for ecumenopolis parts, local openings and collapse | Not started |
-| A1 S2–S8 | The planet: mesher, records, forced patches, presenter, consumers, triggers, qualification | S0–S2 done |
+| A1 S2–S8 | The planet: mesher, records, forced patches, presenter, consumers, triggers, qualification | S0–S6 done 2026-09-16: craters and tunnels present as voxel geometry with seals, every consumer follows the presented ground; S7 (player triggers) in progress |
 | C | Planet-destruction event (D-048 C) | Not started |
 
 ## TD1 — what was built (2026-09-16)
