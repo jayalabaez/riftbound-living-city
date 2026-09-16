@@ -1114,6 +1114,20 @@ FString AVoyagerResource::ResourceName() const
     static const TCHAR* Names[] = {TEXT("AZURITE DEPOSIT"), TEXT("SOLARITE DEPOSIT"), TEXT("VOID QUARTZ")};
     return Names[FMath::Clamp(Kind, 0, 2)];
 }
+void AVoyagerResource::Undermine()
+{
+    if (!HasAuthority() || bHarvested) return;
+    bHarvested = true; Value = 0;
+    if (AVoyagerWorld* Builder = Cast<AVoyagerWorld>(GetOwner())) Builder->MarkResourceHarvested(ResourceKey);
+    OnRep_State();
+    ForceNetUpdate();
+    SetLifeSpan(.15f);
+}
+bool AVoyagerWorld::ColumnOf(const FVector& Direction, int32& Face, double& U, double& V)
+{
+    Face = DominantFace(Direction);
+    return FaceUV(Direction, Face, U, V);
+}
 float AVoyagerResource::TakeDamage(float DamageAmount, const FDamageEvent& DamageEvent,
     AController* EventInstigator, AActor* DamageCauser)
 {

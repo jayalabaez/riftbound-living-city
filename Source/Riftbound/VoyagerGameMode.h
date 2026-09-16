@@ -9,6 +9,7 @@
 #include "VoyagerItems.h"
 #include "VoyagerDestruction.h"
 #include "VoyagerBreakage.h"
+#include "VoyagerExcavation.h"
 #include "VoyagerGameMode.generated.h"
 class AVoyagerCharacter;
 class AVoyagerShip;
@@ -62,7 +63,8 @@ class RIFTBOUND_API UVoyagerSave : public USaveGame
 public:
     // 6: building damage stores local breaches; integrity no longer removes whole storeys.
     // 7: broken world instances (trees, boulders, shrubs, street fixtures, landmarks) and scorches.
-    static constexpr int32 CurrentSchema=7;
+    // 8: planetary excavation archives (VEX1), one per visited system.
+    static constexpr int32 CurrentSchema=8;
     // Save serialization skips properties equal to the class default, so a schema field with a
     // default never reaches disk; StartSave writes this one. 0 marks a file from before the marker.
     UPROPERTY() int32 WrittenSchema=0;
@@ -77,6 +79,7 @@ public:
     UPROPERTY() int32 JailPlanet=0;
     UPROPERTY() int32 JailSite=0;
     UPROPERTY() TArray<FVoyagerCityArchive> CityArchives;
+    UPROPERTY() TArray<FVoyagerExcavationArchive> ExcavationArchives;
     UPROPERTY() TArray<int32> CityResidentLocations;
     UPROPERTY() int32 SystemSeed=1;
     UPROPERTY() int32 PlanetIndex=0;
@@ -84,6 +87,13 @@ public:
     UPROPERTY() int32 PirateKills=0;
     UPROPERTY() int32 Upgrades=0;
     UPROPERTY() TArray<int64> Visited;
+};
+
+/** What the save encode worker returns: the city deltas and the excavation archives. */
+struct FVoyagerEncodedSave
+{
+    TArray<FVoyagerCityArchive> Cities;
+    TArray<FVoyagerExcavationArchive> Excavations;
 };
 
 UCLASS()
@@ -123,7 +133,7 @@ private:
     bool bPendingWarp=false;
     bool bLoadedHost=false;
     float PirateTimer=2.f;
-    TFuture<TArray<FVoyagerCityArchive>> SaveEncoding;
+    TFuture<FVoyagerEncodedSave> SaveEncoding;
     TFuture<bool> SaveWriting;
     bool bSaveRequested=false,bEndingPlay=false,bSaveSystemPrimed=false;
     double NextAutosaveTime=0;
@@ -137,6 +147,7 @@ private:
     TArray<int32> CapturedItems=VoyagerItems::StartingInventory();
     TArray<FVoyagerBuildingDamage> CapturedBuildingDamage;
     TArray<FVoyagerBrokenRecord> CapturedBroken;
+    FVoyagerExcavationSaveInput CapturedExcavation;
     float CapturedJailSeconds=0;
     int32 CapturedJailSystem=0,CapturedJailPlanet=0,CapturedJailSite=0;
     bool bPendingCustodyRestore=false;

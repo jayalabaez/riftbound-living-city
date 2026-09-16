@@ -1,6 +1,13 @@
 #include "VoyagerWorld.h"
 #include "VoyagerGameMode.h"
 #include "VoyagerData.h"
+#include "VoyagerExcavation.h"
+#include "VoyagerSettlement.h"
+#include "VoyagerDestruction.h"
+#include "livingcity/world/Excavation.h"
+#include "Kismet/GameplayStatics.h"
+#include "UObject/StrongObjectPtr.h"
+#include <limits>
 #include "ProceduralMeshComponent.h"
 #include "PhysicsEngine/BodySetup.h"
 #include "Engine/World.h"
@@ -154,9 +161,9 @@ void WriteReport()
     IFileManager::Get().MakeDirectory(*Folder,true);
     FFileHelper::SaveStringToFile(Json,*(Folder/TEXT("VoyagerExcavationProbe.json")));
 }
-void Tick(UWorld* World,ELevelTick Type,float Delta)
+void TickProbe(UWorld* World,ELevelTick Type,float Delta)
 {
-    if(!FParse::Param(FCommandLine::Get(),TEXT("VoyagerExcavationAudit"))||!World||!World->IsGameWorld())return;
+    if(!FParse::Param(FCommandLine::Get(),TEXT("VoyagerExcavationAudit"))||!FParse::Param(FCommandLine::Get(),TEXT("VoyagerExcavationProbe"))||!World||!World->IsGameWorld())return;
     auto* PC=World->GetFirstPlayerController();
     AVoyagerWorld* Terrain=nullptr;for(TActorIterator<AVoyagerWorld> It(World);It;++It){Terrain=*It;break;}
     if(!PC||!PC->GetPawn()||!Terrain||World->GetTimeSeconds()<8.f)return;
@@ -277,5 +284,374 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
     }
     }
 }
-struct FHook{FHook(){FWorldDelegates::OnWorldPostActorTick.AddStatic(&Tick);}} Hook;
+
+// ---------------------------------------------------------------- S3: records, protection, persistence
+// The default audit (-VoyagerExcavationAudit without -VoyagerExcavationProbe). Cuts come from
+// direct subsystem calls: no player input creates cuts before S7.
+namespace Records
+{
+enum class EStage{Settle,CellAddressing,InvalidCuts,AirBurst,DepthLimit,FillCell,CheckFill,Protection,MergeProtection,Persistence,DiskWrite,Debounce,DebounceWait,Report,Done,
+    ClientGuard,ClientCells,ClientWatch};
+struct FRun
+{
+    TWeakObjectPtr<UWorld> World;
+    EStage Stage=EStage::Settle;
+    int32 Checks=0,Planet=0,System=1,Fill=0,FillApplied=0,FillOther=0,DebounceBase=0;
+    double Started=0,StageStarted=0,LastClientLog=0,RemoteSeen=-1;
+    bool bExpectLogged=false;
+    uint32 FixtureKey=0;
+    int32 LastClientRevision=-1;
+    FVector Fixture=FVector::UpVector;
+    TArray<FVector> Carved;
+    FRandomStream Random{7};
+    uint64 GoodDigest=0;
+    TStrongObjectPtr<UVoyagerSave> Good;
+    bool Finished=false;
+};
+TUniquePtr<FRun> R;
+void Pass(const TCHAR* Name){++R->Checks;UE_LOG(LogTemp,Display,TEXT("VOYAGER EXCAVATION AUDIT PASS %s"),Name);}
+void Fail(const TCHAR* Name){R->Finished=true;UE_LOG(LogTemp,Error,TEXT("VOYAGER EXCAVATION AUDIT FAIL %s"),Name);FPlatformMisc::RequestExit(false);}
+void Next(double Now,EStage Stage){R->Stage=Stage;R->StageStarted=Now;}
+FVoyagerExcavationCutRequest Cut(const FVector& WorldCentre,double Radius,uint8 Kind=0)
+{
+    FVoyagerExcavationCutRequest Q;Q.WorldCentre=WorldCentre;Q.RadiusCm=Radius;Q.Kind=Kind;Q.Source=EVoyagerCutSource::Audit;return Q;
+}
+FVector At(const FVector& Direction,double Height){return Voyager::SurfacePoint(R->System,R->Planet,Direction,Height);}
+/** A direction rotated Degrees from Up about the X axis, then about Z by Turn degrees. */
+FVector Tilted(double Degrees,double Turn){return FQuat(FVector::UpVector,FMath::DegreesToRadians(Turn)).RotateVector(FQuat(FVector::ForwardVector,FMath::DegreesToRadians(Degrees)).RotateVector(FVector::UpVector));}
+UVoyagerSave* SaveWith(int32 Schema,const TArray<FVoyagerExcavationArchive>& Archives)
+{
+    auto* Save=NewObject<UVoyagerSave>();Save->WrittenSchema=Schema;Save->ExcavationArchives=Archives;return Save;
+}
+void LogDigest(const TCHAR* Who,const UVoyagerExcavationSubsystem* Store)
+{
+    UE_LOG(LogTemp,Display,TEXT("VOYAGER EXCAVATION AUDIT %s DIGEST system=%d cells=%d primitives=%d digest=%016llx rejected=%d"),Who,R->System,Store->CellCount(),Store->PrimitiveCount(),Store->SystemDigest(R->System),Store->RejectedReplicas());
+    for(const auto& Entry:Store->Cells())UE_LOG(LogTemp,Display,TEXT("VOYAGER EXCAVATION AUDIT %s CELL key=%u digest=%016llx"),Who,Entry.Value.Key,Entry.Value.Digest);
+}
+void Tick(UWorld* World,ELevelTick Type,float Delta)
+{
+    if(!FParse::Param(FCommandLine::Get(),TEXT("VoyagerExcavationAudit"))||FParse::Param(FCommandLine::Get(),TEXT("VoyagerExcavationProbe"))||!World||!World->IsGameWorld())return;
+    auto* PC=World->GetFirstPlayerController();
+    auto* Store=UVoyagerExcavationSubsystem::Find(World);
+    const auto* State=World->GetGameState<AVoyagerState>();
+    if(!PC||!PC->GetPawn()||!Store||!State||World->GetTimeSeconds()<8.f)return;
+    if(!R){R=MakeUnique<FRun>();R->World=World;R->Started=R->StageStarted=FPlatformTime::Seconds();R->System=State->SystemSeed;R->Planet=State->PlanetIndex;}
+    if(R->Finished||R->World.Get()!=World)return;
+    const double Now=FPlatformTime::Seconds();
+    if(Now-R->Started>300){Fail(TEXT("TIMEOUT"));return;}
+    const int32 System=R->System,Planet=R->Planet;
+    const double Radius=Voyager::PlanetRadius(System,Planet);
+    if(World->GetNetMode()==NM_Client)
+    {
+        switch(R->Stage)
+        {
+        case EStage::Settle:
+            Next(Now,EStage::ClientGuard);return;
+        case EStage::ClientGuard:
+            // A late joiner already holds cells; what it must never do is queue or apply a cut.
+            if(Store->QueueCut(Cut(At(FVector::UpVector,-100),400))||Store->QueuedCuts()!=0||Store->AppliedCuts()!=0){Fail(TEXT("REMOTE_ACCEPTED_CUT"));return;}
+            Pass(TEXT("REMOTE_EXCAVATION_AUTHORITY_GUARD"));Next(Now,EStage::ClientCells);return;
+        case EStage::ClientCells:
+            if(Store->CellCount()<1)return;
+            Pass(TEXT("REMOTE_CELLS_ARRIVE"));Next(Now,EStage::ClientWatch);return;
+        case EStage::ClientWatch:
+            // Every change is reported; the script compares the last report with the host's.
+            if(Store->Revision()!=R->LastClientRevision&&Now-R->LastClientLog>=1.0)
+            {
+                R->LastClientRevision=Store->Revision();R->LastClientLog=Now;LogDigest(TEXT("CLIENT"),Store);
+                if(Store->RejectedReplicas()>0){Fail(TEXT("REMOTE_CELL_REJECTED"));return;}
+            }
+            return;
+        default:return;
+        }
+    }
+    switch(R->Stage)
+    {
+    case EStage::Settle:
+    {
+        if(Now-R->StageStarted<2.0)return;
+        if(Voyager::IsCityPlanet(System,Planet)){Fail(TEXT("FIXTURE_ON_CITY_PLANET"));return;}
+        // A fixture at least 2 km from the pole and from every site: 3 degrees from the pole is
+        // about 31 km; turn until no site is within 20 km.
+        bool bFound=false;
+        for(int32 Turn=0;Turn<12&&!bFound;++Turn)
+        {
+            const FVector D=Tilted(3.0,Turn*30.0);
+            if(AVoyagerSettlement::IsWithinSite(System,Planet,D,2000000.0))continue;
+            R->Fixture=D;bFound=true;
+        }
+        if(!bFound){Fail(TEXT("NO_FIXTURE"));return;}
+        // Nudge the fixture until a 90 m square around it lies in one record cell, so the fill
+        // stage's craters all land in that cell.
+        auto KeyAt=[&](const FVector& D,uint32& Key)
+        {
+            const FVector Rel=At(D,0)-Voyager::PlanetCenter(System,Planet);
+            return lc::ExcavationCellOf(Planet,int32(FMath::RoundToInt64(Rel.X)),int32(FMath::RoundToInt64(Rel.Y)),int32(FMath::RoundToInt64(Rel.Z)),Key);
+        };
+        uint32 Key=0;bool bOneCell=false;
+        for(int32 Nudge=0;Nudge<40&&!bOneCell;++Nudge)
+        {
+            const FQuat Frame=FQuat::FindBetweenNormals(FVector::UpVector,R->Fixture);
+            if(!KeyAt(R->Fixture,Key))break;
+            bOneCell=true;
+            for(const FVector& Corner:{FVector(4500,4500,0),FVector(-4500,4500,0),FVector(4500,-4500,0),FVector(-4500,-4500,0)})
+            {
+                uint32 Other=0;
+                if(!KeyAt((R->Fixture*Radius+Frame.RotateVector(Corner)).GetSafeNormal(),Other)||Other!=Key){bOneCell=false;break;}
+            }
+            if(!bOneCell)R->Fixture=(R->Fixture*Radius+Frame.RotateVector(FVector(4000,1500,0))).GetSafeNormal();
+        }
+        if(!bOneCell){Fail(TEXT("FIXTURE_CELL"));return;}
+        const FVector Relative=At(R->Fixture,0)-Voyager::PlanetCenter(System,Planet);
+        const double Protection=Store->ProtectionDistanceCm(System,Planet,Relative);
+        R->FixtureKey=Key;
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER EXCAVATION AUDIT FIXTURE system=%d planet=%d radius_km=%.0f cell=%u protection_distance_m=%.0f cells=%d"),System,Planet,Radius/100000.0,Key,Protection/100.0,Store->CellCount());
+        if(Protection<200000.0){Fail(TEXT("FIXTURE_TOO_CLOSE_TO_PROTECTION"));return;}
+        Pass(TEXT("EXCAVATION_FIXTURE_READY"));Next(Now,EStage::CellAddressing);return;
+    }
+    case EStage::CellAddressing:
+    {
+        // The pure integer cell of a point agrees with the host's face and gnomonic (u, v).
+        int32 Sampled=0,Mismatched=0;
+        for(int32 I=0;I<10000;++I)
+        {
+            const FVector D=R->Random.GetUnitVector();
+            int32 Face=0;double U=0,V=0;
+            if(!AVoyagerWorld::ColumnOf(D,Face,U,V))continue;
+            const double CU=(U+1.0)*4096.0,CV=(V+1.0)*4096.0;
+            const double FU=CU-FMath::Floor(CU),FV=CV-FMath::Floor(CV);
+            if(FU<1e-4||FU>1-1e-4||FV<1e-4||FV>1-1e-4||FMath::Abs(FMath::Abs(U)-1)<1e-6||FMath::Abs(FMath::Abs(V)-1)<1e-6)continue;
+            const FVector P=D*Radius;
+            uint32 Key=0;
+            if(!lc::ExcavationCellOf(Planet,int32(FMath::RoundToInt64(P.X)),int32(FMath::RoundToInt64(P.Y)),int32(FMath::RoundToInt64(P.Z)),Key))continue;
+            ++Sampled;
+            const int32 X=FMath::Min(8191,int32(FMath::Floor(CU))),Y=FMath::Min(8191,int32(FMath::Floor(CV)));
+            if(lc::ExcavationKeyFace(Key)!=Face||lc::ExcavationKeyX(Key)!=X||lc::ExcavationKeyY(Key)!=Y||lc::ExcavationKeyPlanet(Key)!=Planet)++Mismatched;
+        }
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER EXCAVATION AUDIT ADDRESSING sampled=%d mismatched=%d"),Sampled,Mismatched);
+        if(Sampled<9000||Mismatched>0){Fail(TEXT("CORE_CELL_MATCHES_HOST_FACEUV"));return;}
+        Pass(TEXT("CORE_CELL_MATCHES_HOST_FACEUV"));Next(Now,EStage::InvalidCuts);return;
+    }
+    case EStage::InvalidCuts:
+    {
+        const uint64 Before=Store->SystemDigest(System);const int32 Cells=Store->CellCount();
+        FVoyagerExcavationCutOutcome O;
+        const FVector Surface=At(R->Fixture,-200);
+        bool bClean=true;
+        bClean&=!Store->CutNow(Cut(Surface,0),O)&&!O.Changed();
+        bClean&=!Store->CutNow(Cut(Surface,std::numeric_limits<double>::infinity()),O)&&!O.Changed();
+        bClean&=!Store->CutNow(Cut(Surface,400,7),O)&&!O.Changed();
+        bClean&=!Store->CutNow(Cut(FVector(std::numeric_limits<double>::quiet_NaN()),400),O)&&!O.Changed();
+        bClean&=!Store->CutNow(Cut(Voyager::PlanetCenter(System,Planet),400),O)&&!O.Changed();
+        if(!bClean||Store->SystemDigest(System)!=Before||Store->CellCount()!=Cells){Fail(TEXT("INVALID_CUTS_REJECTED_WITHOUT_MUTATION"));return;}
+        Pass(TEXT("INVALID_CUTS_REJECTED_WITHOUT_MUTATION"));Next(Now,EStage::AirBurst);return;
+    }
+    case EStage::AirBurst:
+    {
+        const int32 Cells=Store->CellCount();FVoyagerExcavationCutOutcome O;
+        if(Store->CutNow(Cut(At(R->Fixture,3000),400),O)||O.Outcome!=2||Store->CellCount()!=Cells){Fail(TEXT("AIR_BURST_LEAVES_NO_CUT"));return;}
+        Pass(TEXT("AIR_BURST_LEAVES_NO_CUT"));Next(Now,EStage::DepthLimit);return;
+    }
+    case EStage::DepthLimit:
+    {
+        const int32 Cells=Store->CellCount();FVoyagerExcavationCutOutcome O;
+        const bool bChanged=Store->CutNow(Cut(At(R->Fixture,-45000),400),O);
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER EXCAVATION AUDIT DEPTH outcome=%d radius=%d"),O.Outcome,O.RadiusCm);
+        if(bChanged||(O.Outcome!=3&&O.Outcome!=4)||Store->CellCount()!=Cells){Fail(TEXT("DEPTH_LIMIT_REFUSES_WITH_NOTICE"));return;}
+        Pass(TEXT("DEPTH_LIMIT_REFUSES_WITH_NOTICE"));Next(Now,EStage::FillCell);return;
+    }
+    case EStage::FillCell:
+    {
+        // 1,000 half-buried craters in one cell, 100 per frame, so merges run and nothing carved
+        // is ever restored: every earlier crater centre stays carved.
+        for(int32 I=0;I<100&&R->Fill<1000;++I,++R->Fill)
+        {
+            FVector D;uint32 Key=0;
+            for(int32 Try=0;Try<64;++Try)
+            {
+                const FVector Offset=FVector(R->Random.FRandRange(-4000,4000),R->Random.FRandRange(-4000,4000),0);
+                D=(R->Fixture*Radius+FQuat::FindBetweenNormals(FVector::UpVector,R->Fixture).RotateVector(Offset)).GetSafeNormal();
+                const FVector Rel=At(D,0)-Voyager::PlanetCenter(System,Planet);
+                if(lc::ExcavationCellOf(Planet,int32(FMath::RoundToInt64(Rel.X)),int32(FMath::RoundToInt64(Rel.Y)),int32(FMath::RoundToInt64(Rel.Z)),Key)&&Key==R->FixtureKey)break;
+                Key=0;
+            }
+            if(Key!=R->FixtureKey)continue;
+            const double Rad=R->Random.FRandRange(300,600);
+            const FVector Centre=At(D,-Rad*.5-R->Random.FRandRange(0,3000));
+            FVoyagerExcavationCutOutcome O;
+            if(Store->CutNow(Cut(Centre,Rad),O)){++R->FillApplied;if(R->Fill>=200&&R->Carved.Num()<300)R->Carved.Add(Centre-Voyager::PlanetCenter(System,Planet));}
+            else ++R->FillOther;
+            if(O.bRecordFull){Fail(TEXT("FULL_CELL_REFUSALS_ZERO"));return;}
+        }
+        if(R->Fill<1000)return;
+        Next(Now,EStage::CheckFill);return;
+    }
+    case EStage::CheckFill:
+    {
+        int32 Restored=0;for(const FVector& P:R->Carved)if(!Store->IsCarvedAuthoritative(System,Planet,P))++Restored;
+        int32 Primitives=0;for(const auto& Entry:Store->Cells())if(Entry.Value.Key==R->FixtureKey)Primitives=Entry.Value.PrimitiveCount();
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER EXCAVATION AUDIT FILL cuts=%d applied=%d other=%d cell_primitives=%d merges=%d refused_full=%d sampled=%d restored=%d worst_cut_ms=%.3f"),
+            R->Fill,R->FillApplied,R->FillOther,Primitives,Store->MergesRun(),Store->RefusedFull(),R->Carved.Num(),Restored,Store->WorstCutMilliseconds());
+        if(R->FillApplied<300||Store->MergesRun()<1||R->Carved.Num()<100||Restored>0){Fail(TEXT("FULL_CELL_MERGES_NEVER_RESTORE"));return;}
+        Pass(TEXT("FULL_CELL_MERGES_NEVER_RESTORE"));
+        if(Store->RefusedFull()>0){Fail(TEXT("FULL_CELL_REFUSALS_ZERO"));return;}
+        Pass(TEXT("FULL_CELL_REFUSALS_ZERO"));
+        if(Store->WorstCutMilliseconds()>1.0){Fail(TEXT("CUT_WITHIN_BUDGET"));return;}
+        Pass(TEXT("CUT_WITHIN_BUDGET"));
+        Next(Now,EStage::Protection);return;
+    }
+    case EStage::Protection:
+    {
+        FVoyagerExcavationCutOutcome O;
+        if(Store->CutNow(Cut(At(FVector::UpVector,-200),400),O)||!O.bProtected||O.Changed()){Fail(TEXT("PROTECTED_POLE_REFUSES_SURFACE_CUT"));return;}
+        Pass(TEXT("PROTECTED_POLE_REFUSES_SURFACE_CUT"));
+        const FVector Site=AVoyagerSettlement::SiteDirection(System,Planet,0);
+        auto* Destruction=AVoyagerDestruction::Find(World);
+        auto DamageRecords=[&]{auto* Probe=NewObject<UVoyagerSave>();if(Destruction)Destruction->SaveTo(Probe);return Probe->BuildingDamage.Num();};
+        const int32 DamageBefore=DamageRecords();
+        if(Store->CutNow(Cut(At(Site,-200),400),O)||!O.bProtected||O.Changed()||DamageRecords()!=DamageBefore){Fail(TEXT("PROTECTED_SITE_REFUSES_SURFACE_CUT_KEEPS_BUILDING_DAMAGE"));return;}
+        Pass(TEXT("PROTECTED_SITE_REFUSES_SURFACE_CUT_KEEPS_BUILDING_DAMAGE"));
+        const double Floor=AVoyagerSettlement::SiteFootprintMinGroundCm(System,Planet,0)-450.0-4000.0;
+        const FVector Deep=Voyager::PlanetCenter(System,Planet)+Site*(Floor-1500.0);
+        if(!Store->CutNow(Cut(Deep,110,1),O)||O.bProtected){UE_LOG(LogTemp,Error,TEXT("VOYAGER EXCAVATION AUDIT deep tunnel outcome=%d protected=%d radius=%d"),O.Outcome,O.bProtected,O.RadiusCm);Fail(TEXT("PROTECTED_SITE_ALLOWS_DEEP_TUNNEL"));return;}
+        Pass(TEXT("PROTECTED_SITE_ALLOWS_DEEP_TUNNEL"));
+        const FVector CityPoint=FVector(0,0,Voyager::PlanetRadius(Voyager::HomeSystem,Voyager::HomePlanet)+100.0);
+        if(Store->ProtectionDistanceCm(Voyager::HomeSystem,Voyager::HomePlanet,CityPoint)!=0.0){Fail(TEXT("CITY_PLANET_REFUSES_CUT"));return;}
+        Pass(TEXT("CITY_PLANET_REFUSES_CUT"));
+        Next(Now,EStage::MergeProtection);return;
+    }
+    case EStage::MergeProtection:
+    {
+        // 300 craters just outside the pole clearing; every recorded primitive, merged or not,
+        // keeps its bounding sphere outside the protected cap.
+        for(int32 I=0;I<300;++I)
+        {
+            const double Arc=R->Random.FRandRange(8400,11000),Turn=R->Random.FRandRange(0,360);
+            const FVector D=Tilted(FMath::RadiansToDegrees(Arc/Radius),Turn);
+            FVoyagerExcavationCutOutcome O;Store->CutNow(Cut(At(D,-150),300),O);
+        }
+        TArray<lc::ExcavationPrimitive> All;Store->GatherNearby(System,Planet,FBox(FVector(-2.0e9),FVector(2.0e9)),All);
+        int32 Inside=0;
+        for(const lc::ExcavationPrimitive& P:All)
+        {
+            const FVector Centre(double(P.ax)+P.dx*.5,double(P.ay)+P.dy*.5,double(P.az)+P.dz*.5);
+            const double Sphere=FMath::Sqrt(double(P.dx)*P.dx+double(P.dy)*P.dy+double(P.dz)*P.dz)*.5+P.radiusCm;
+            if(Store->ProtectionDistanceCm(System,Planet,Centre)<=Sphere)++Inside;
+        }
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER EXCAVATION AUDIT MERGE_PROTECTION primitives=%d inside=%d refused_protected=%d"),All.Num(),Inside,Store->RefusedProtected());
+        if(All.Num()<100||Inside>0){Fail(TEXT("MERGE_NEVER_ENTERS_PROTECTED_VOLUME"));return;}
+        Pass(TEXT("MERGE_NEVER_ENTERS_PROTECTED_VOLUME"));Next(Now,EStage::Persistence);return;
+    }
+    case EStage::Persistence:
+    {
+        const uint64 Digest=Store->SystemDigest(System);const int32 Cells=Store->CellCount(),Primitives=Store->PrimitiveCount();
+        FVoyagerExcavationSaveInput Input;Store->CaptureSaveInput(Input);
+        TArray<FVoyagerExcavationArchive> Archives=UVoyagerExcavationSubsystem::Encode(Input);
+        if(Archives.Num()!=1||Archives[0].System!=System||!Archives[0].Packed.StartsWith(TEXT("Vlha"))){Fail(TEXT("ENCODE_VEX1"));return;}
+        FVoyagerExcavationArchive Other;Other.System=System+1;Other.Packed=TEXT("not-an-archive==");Archives.Add(Other);
+        R->Good.Reset(SaveWith(UVoyagerSave::CurrentSchema,Archives));R->GoodDigest=Digest;
+        Store->RestoreFrom(R->Good.Get(),System);
+        if(Store->SystemDigest(System)!=Digest||Store->CellCount()!=Cells||Store->PrimitiveCount()!=Primitives){Fail(TEXT("RESTORE_HASH_EQUALS_SAVED_HASH"));return;}
+        Pass(TEXT("RESTORE_HASH_EQUALS_SAVED_HASH"));
+        if(Store->RestoredSignature(System)!=UVoyagerExcavationSubsystem::TerrainSignature(System)){Fail(TEXT("TERRAIN_SIGNATURE_MATCHES"));return;}
+        Pass(TEXT("TERRAIN_SIGNATURE_MATCHES"));
+        FVoyagerExcavationSaveInput Again;Store->CaptureSaveInput(Again);
+        TArray<FVoyagerExcavationArchive> Round=UVoyagerExcavationSubsystem::Encode(Again);
+        bool bPassThrough=false;for(const FVoyagerExcavationArchive& A:Round)if(A.System==System+1&&A.Packed==Other.Packed)bPassThrough=true;
+        if(!bPassThrough||Round.Num()!=2){Fail(TEXT("OTHER_SYSTEM_ARCHIVES_PASS_THROUGH"));return;}
+        Pass(TEXT("OTHER_SYSTEM_ARCHIVES_PASS_THROUGH"));
+        // A corrupt archive for the active system: nothing loads, cuts are refused, and the
+        // blob is written back unchanged.
+        TArray<FVoyagerExcavationArchive> Corrupt;FVoyagerExcavationArchive Bad;Bad.System=System;Bad.Packed=TEXT("Vlha-corrupt==");Corrupt.Add(Bad);
+        Store->RestoreFrom(SaveWith(UVoyagerSave::CurrentSchema,Corrupt),System);
+        FVoyagerExcavationCutOutcome O;const bool bCut=Store->CutNow(Cut(At(R->Fixture,-200),400),O);
+        FVoyagerExcavationSaveInput Kept;Store->CaptureSaveInput(Kept);TArray<FVoyagerExcavationArchive> KeptOut=UVoyagerExcavationSubsystem::Encode(Kept);
+        if(Store->CellCount()!=0||Store->IsSystemReadable(System)||bCut||!O.bUnreadable||KeptOut.Num()!=1||KeptOut[0].Packed!=Bad.Packed){Fail(TEXT("CORRUPT_ARCHIVE_PRESERVED_NOT_LOADED"));return;}
+        Pass(TEXT("CORRUPT_ARCHIVE_PRESERVED_NOT_LOADED"));
+        // A legacy save has no archives: an intact world, digs allowed.
+        Store->RestoreFrom(SaveWith(6,TArray<FVoyagerExcavationArchive>()),System);
+        if(Store->CellCount()!=0||!Store->IsSystemReadable(System)||!Store->CutNow(Cut(At(R->Fixture,-200),400),O)){Fail(TEXT("LEGACY_SCHEMA_6_LOADS_EMPTY"));return;}
+        Pass(TEXT("LEGACY_SCHEMA_6_LOADS_EMPTY"));
+        Store->RestoreFrom(R->Good.Get(),System);
+        if(Store->SystemDigest(System)!=Digest){Fail(TEXT("RESTORE_AGAIN"));return;}
+        Next(Now,EStage::DiskWrite);return;
+    }
+    case EStage::DiskWrite:
+    {
+        auto* GM=World->GetAuthGameMode<AVoyagerGameMode>();if(!GM){Fail(TEXT("NO_GAME_MODE"));return;}
+        if(!GM->SaveExpedition(true)){Fail(TEXT("DISK_SAVE"));return;}
+        TStrongObjectPtr<UVoyagerSave> Loaded(Cast<UVoyagerSave>(UGameplayStatics::LoadGameFromSlot(TEXT("Voyager-Automation-Excavation"),0)));
+        bool bOurs=false;for(const FVoyagerExcavationArchive& A:Loaded.IsValid()?Loaded->ExcavationArchives:TArray<FVoyagerExcavationArchive>())if(A.System==System&&A.Packed.StartsWith(TEXT("Vlha")))bOurs=true;
+        if(!Loaded.IsValid()||Loaded->WrittenSchema!=UVoyagerSave::CurrentSchema||Loaded->WrittenSchema!=8||!bOurs){Fail(TEXT("WRITTEN_TO_DISK_SCHEMA_8_VEX1"));return;}
+        Pass(TEXT("WRITTEN_TO_DISK_SCHEMA_8_VEX1"));
+        const uint64 Digest=Store->SystemDigest(System);
+        Store->RestoreFrom(Loaded.Get(),System);
+        if(Store->SystemDigest(System)!=Digest){Fail(TEXT("TEARDOWN_SAVE_KEEPS_EXCAVATION"));return;}
+        Pass(TEXT("TEARDOWN_SAVE_KEEPS_EXCAVATION"));
+        Next(Now,EStage::Debounce);return;
+    }
+    case EStage::Debounce:
+    {
+        if(Now-R->StageStarted<5.5)return;  // let any owed save fire first
+        R->DebounceBase=Store->SavesRequested();
+        for(int32 I=0;I<20;++I){FVoyagerExcavationCutOutcome O;Store->CutNow(Cut(At(Tilted(3.2+I*.01,45.0),-200),400),O);}
+        if(Store->SavesRequested()-R->DebounceBase>1){Fail(TEXT("SAVE_DEBOUNCED_5S"));return;}
+        Next(Now,EStage::DebounceWait);return;
+    }
+    case EStage::DebounceWait:
+    {
+        if(Now-R->StageStarted<5.5)return;
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER EXCAVATION AUDIT DEBOUNCE saves_after_burst=%d"),Store->SavesRequested()-R->DebounceBase);
+        if(Store->SavesRequested()-R->DebounceBase<1||Store->SavesRequested()-R->DebounceBase>2){Fail(TEXT("SAVE_DEBOUNCED_5S"));return;}
+        Pass(TEXT("SAVE_DEBOUNCED_5S"));Next(Now,EStage::Report);return;
+    }
+    case EStage::Report:
+    {
+        int32 FieldBytes=0;for(const auto& Entry:Store->Cells())FieldBytes+=Entry.Value.PrimitiveCount()*20;
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER EXCAVATION SYNC cells=%d primitives=%d field_bytes=%d worst_cut_ms=%.3f decode_ms=%.3f"),Store->CellCount(),Store->PrimitiveCount(),FieldBytes,Store->WorstCutMilliseconds(),Store->LastDecodeMilliseconds());
+        Pass(TEXT("SYNC_BANDWIDTH_REPORTED"));
+        LogDigest(TEXT("HOST"),Store);
+        Next(Now,EStage::Done);return;
+    }
+    case EStage::Done:
+    {
+        // A peer joins late and needs about 16 s to start and settle before its checks; a listen
+        // host waits for it to appear and then gives it that long, or 60 s if none joins.
+        int32 Remote=0;for(FConstPlayerControllerIterator It=World->GetPlayerControllerIterator();It;++It)if(It->IsValid()&&!(*It)->IsLocalController())++Remote;
+        if(World->GetNetMode()==NM_ListenServer)
+        {
+            if(Remote>0&&R->RemoteSeen<0)R->RemoteSeen=Now;
+            // Once the peer's pawn stands, name every cell within relevancy of it: the peer must
+            // hold each of those with the same digest.
+            if(R->RemoteSeen>=0&&!R->bExpectLogged&&Now-R->RemoteSeen>=4.0)
+            {
+                for(FConstPlayerControllerIterator It=World->GetPlayerControllerIterator();It;++It)
+                {
+                    if(!It->IsValid()||(*It)->IsLocalController()||!(*It)->GetPawn())continue;
+                    const FVector Viewer=(*It)->GetPawn()->GetActorLocation();
+                    const double Reach=UVoyagerExcavationSubsystem::Settings().RelevancyCm*.9;
+                    int32 Expected=0;
+                    for(const auto& Entry:Store->Cells())
+                    {
+                        const FBox WorldBounds=Entry.Value.Bounds.ShiftBy(Voyager::PlanetCenter(System,lc::ExcavationKeyPlanet(Entry.Value.Key)));
+                        if(WorldBounds.ComputeSquaredDistanceToPoint(Viewer)>Reach*Reach)continue;
+                        ++Expected;UE_LOG(LogTemp,Display,TEXT("VOYAGER EXCAVATION AUDIT HOST EXPECT key=%u digest=%016llx"),Entry.Value.Key,Entry.Value.Digest);
+                    }
+                    UE_LOG(LogTemp,Display,TEXT("VOYAGER EXCAVATION AUDIT HOST EXPECT cells=%d of %d within %.0f m of the peer"),Expected,Store->CellCount(),Reach/100.0);
+                    R->bExpectLogged=true;
+                }
+            }
+            const bool bPeerDone=R->bExpectLogged&&Now-R->RemoteSeen>=16.0;
+            if(!bPeerDone&&Now-R->StageStarted<60.0)return;
+        }
+        else if(Now-R->StageStarted<3.0)return;
+        R->Finished=true;
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER EXCAVATION AUDIT COMPLETE PASS checks=%d seconds=%.2f"),R->Checks,Now-R->Started);
+        FPlatformMisc::RequestExit(false);return;
+    }
+    default:return;
+    }
+}
+}
+struct FHook{FHook(){FWorldDelegates::OnWorldPostActorTick.AddStatic(&TickProbe);FWorldDelegates::OnWorldPostActorTick.AddStatic(&Records::Tick);}} Hook;
 }

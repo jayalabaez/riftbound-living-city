@@ -14,7 +14,7 @@ excavation until S7, after every safety consumer is excavation-aware (S6).
 | S0 | Measure runtime mesh install, async cook, flips, show and dispose; instrument today's patches | Done: idle editor, rendered and packaged runs, capped and uncapped; constants derived (below) |
 | S1 | Pure core `lc` `world/Excavation.h`: capsules, cells, cut, chain, merge, pack, restore; landing `groundIntact` | Done, with a changed merge rule (below) |
 | S2 | Standalone face-consistent marching-cubes mesher and harness | Done: 19 checks on the host compiler and as an automation test (below) |
-| S3 | Records subsystem, protection, schema-8 `VEX1` saves (schema 7 is D-050 breakage), dormant cell actors | Not started |
+| S3 | Records subsystem, protection, schema-8 `VEX1` saves (schema 7 is D-050 breakage), dormant cell actors | Done: 22 host checks headless, peer checks networked (below) |
 | S4 | Forced patch chains with async cooking and readiness | Not started |
 | S5 | Voxel presenter, commit planner, wall seals, presented queries | Not started |
 | S6 | Rescue, movement hold, debris, landing, police, drones, wildlife, vegetation, crystals, HUD, lighting, ocean, headlamp | Not started |
@@ -264,3 +264,76 @@ Shapes at 32³ cells of 28 cm (a level-17 column), single-threaded, Release, hos
 
 Inside the editor the same shapes meshed in 0.36–0.52 ms. A column of 4,000 triangles meshes in
 about a millisecond on one worker thread, so the S0 install budget, not meshing, bounds S5.
+
+## S3 — records, protection, save and replication, 2026-09-16
+
+`UVoyagerExcavationSubsystem` (`Source/Riftbound/VoyagerExcavation.h/.cpp`) is the store on
+every peer. The authority applies queued cuts through `lc::ApplyExcavationCut` (at most 8 per
+frame and 1.0 ms, a 1,024-deep FIFO), keeps every visited system's records, encodes them as
+`VEX1` archives under save **schema 8**, and replicates the active system's cells as dormant
+`AVoyagerExcavationCell` actors flushed at most every 0.1 s. Clients restore whole cells with
+`lc::RestoreExcavationCell`, refuse any whose digest disagrees, park cells that arrive for a
+system other than the state's, and never run the rules. Nothing presents geometry yet:
+presenters will listen to `OnExcavationChanged`. No player input creates cuts (INV-7 until S7);
+the audit drives `CutNow` and `QueueCut` directly. Tunables: `Content/CityData/excavation.json`.
+
+Protection (§4.2) is one function, `ProtectionDistanceCm`: zero on the city planet; for the
+north-pole clearing the larger of a lateral bound, `Len · Δ · cos Δ` with `Δ` the angle past the
+cap's arc radius (valid because `sin x ≥ x cos x`), and a radial bound below the cap's floor; for
+sites, `AVoyagerSettlement::SiteProtectionDistanceCm` measures the padded footprint square in the
+site's gnomonic plane scaled by `cos²` of the angle to the zenith and by the radius ratio, above
+the footprint's lowest sampled ground minus 450 cm minus the slab depth. Each term is a lower
+bound, so their maximum is one, and every cut and every merge cover is tested with it.
+
+### Changes from the plan
+
+- **No L15 bucket index.** Nearby primitives for a cut come from every cell of the planet whose
+  cached bounds meet the cut box, then a per-primitive box test. A system holds at most 4,096
+  cells, so this is microseconds, and there is no second index to keep consistent under merges.
+- **The merge functor is O(1) away from protection.** Every cover of a cell lies within about
+  730 m of the cut centre and has a bounding radius of at most 140 m, so a cut more than 900 m
+  from every protected volume skips the per-candidate test; a restore skips whole cells the same
+  way. Near the pole or a site the full test runs. Site frames are cached per planet.
+- **The live system switch is not exercised here.** Flipping the state's system seed inside the
+  audit would drive every other system's archive and rebuild the cities. The S3 check is that
+  another system's archive passes through capture, encode and restore untouched; the travel
+  audits exercise the real switch at S8. The relevancy-return check waits for S5, when a pawn
+  can be walked away from and back to a cell with a presenter watching.
+- **Undermined crystals** (`AVoyagerResource::Undermine`) are removed without credit when a cut
+  sphere reaches them; the placement stays marked harvested, so they do not respawn.
+
+### Evidence
+
+Headless editor, seed 1, arrival planet 0 (818 km radius), fixture 3° from the pole and 20 km
+from any protected volume: **22 checks in 16.4 s**.
+
+| Check | Result |
+|---|---|
+| `CORE_CELL_MATCHES_HOST_FACEUV` | 9,994 of 10,000 directions sampled (the rest within 1e-4 of a cell edge), 0 mismatches against the terrain patches' face and gnomonic index |
+| `INVALID_CUTS_REJECTED_WITHOUT_MUTATION` | radius 0, infinite radius, kind 7, a NaN centre and the planet centre: outcome Invalid, digest and cell count unchanged |
+| `AIR_BURST_LEAVES_NO_CUT` | 4 m sphere 30 m up: `NoSolid`, no cell |
+| `DEPTH_LIMIT_REFUSES_WITH_NOTICE` | 4 m sphere 450 m down: `TooDeep`, radius clamped to 0 |
+| `FULL_CELL_MERGES_NEVER_RESTORE` | 1,000 craters of 3–6 m, 0–30 m deep, in one cell: 762 applied, 238 removed no solid, the cell at 256 primitives with 506 merges, 300 sampled carved points all still carved |
+| `FULL_CELL_REFUSALS_ZERO`, `CUT_WITHIN_BUDGET` | 0 refusals; worst cut 0.29–0.39 ms including its merge and the protection test |
+| `PROTECTED_POLE_REFUSES_SURFACE_CUT`, `PROTECTED_SITE_REFUSES_SURFACE_CUT_KEEPS_BUILDING_DAMAGE`, `PROTECTED_SITE_ALLOWS_DEEP_TUNNEL`, `CITY_PLANET_REFUSES_CUT` | refused as protected with no change; a 1.1 m tunnel 15 m under the slab floor applies; distance 0 on Asterion Prime |
+| `MERGE_NEVER_ENTERS_PROTECTED_VOLUME` | 300 craters at 84–110 m from the pole: 120 shrunk or refused, 440 recorded primitives, none with a bounding sphere inside the cap |
+| `RESTORE_HASH_EQUALS_SAVED_HASH`, `TERRAIN_SIGNATURE_MATCHES` | encode, restore: 6 cells, 440 primitives, equal digest; decode 0.07–0.34 ms |
+| `OTHER_SYSTEM_ARCHIVES_PASS_THROUGH` | a second system's blob returns from capture and encode byte for byte |
+| `CORRUPT_ARCHIVE_PRESERVED_NOT_LOADED` | `RECORD UNREADABLE why=base64`: 0 cells, cuts refused as unreadable, the blob written back unchanged |
+| `LEGACY_SCHEMA_6_LOADS_EMPTY` | no archives: intact world, a cut applies |
+| `WRITTEN_TO_DISK_SCHEMA_8_VEX1`, `TEARDOWN_SAVE_KEEPS_EXCAVATION` | the slot file carries schema 8 and a `VXZ1` archive (6.9 KB for 440 primitives); restoring it gives the same digest |
+| `SAVE_DEBOUNCED_5S` | 20 cuts in one frame: 1 save, none more within 5 s |
+| `SYNC_BANDWIDTH_REPORTED` | 17 cells, 460 primitives, 9,200 field bytes across the planet |
+
+The save carried `excavation_bytes=6884–7328` beside 2.4 MB of city archives.
+
+Networked (`-Network`, a listen host and a `-NullRHI` peer started only after the host had
+filled its cell, so every cell it received was dormant): **34 script checks in 47.5 s**, host 22
+audit checks in 29.4 s. The peer refused a queued cut and never applied one
+(`REMOTE_EXCAVATION_AUTHORITY_GUARD`), received cells (`REMOTE_CELLS_ARRIVE`,
+`LATE_JOIN_RECEIVES_DORMANT_CELLS`), and held every one of the 5 cells the host named as within
+405 m of the peer's pawn with the same digest (`REMOTE_CELLS_MATCH_SERVER_DIGESTS`), rejecting
+none. The other 12 cells lie 43 km away at the fixture and are correctly not relevant to it.
+
+Regressions after the save pipeline change: the destruction, city life and breakage audits
+passed headless. Normal expedition saves unchanged in every run; no security setting changed.

@@ -272,7 +272,7 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
         bool bTree=false;
         for(const auto& Record:Run->Saved->Broken)if(Record.Kind==uint8(lc::BreakKind::Tree)&&Record.Keys.Contains(Run->Tree.Key))bTree=true;
         if(!bTree){Fail(TEXT("DISK_SAVE_TREE"));return;}
-        Pass(TEXT("BROKEN_WORLD_WRITTEN_TO_DISK_UNDER_SCHEMA_7"));
+        Pass(TEXT("BROKEN_WORLD_WRITTEN_TO_DISK_UNDER_CURRENT_SCHEMA"));
         // The felled trunk lies on the ground once its body has expired.
         Nature->LayFallenTrunksNow();
         if(Nature->FallenTrunkCount()<1){Fail(TEXT("FALLEN_TRUNK"));return;}

@@ -1209,6 +1209,61 @@ bool AVoyagerSettlement::IsWithinSite(int32 System, int32 Planet, FVector UnitDi
     }
     return false;
 }
+double AVoyagerSettlement::SiteFootprintMinGroundCm(int32 System, int32 Planet, int32 Site)
+{
+    static FCriticalSection Lock; static TMap<int64,double> Cache;
+    const int64 Key = (int64(System) << 32) ^ (int64(Planet) << 8) ^ int64(Site);
+    { FScopeLock Guard(&Lock); if (const double* Found = Cache.Find(Key)) return *Found; }
+    const FCityFrame Frame = CityFrame(System,Planet,Site);
+    const double Radius = Voyager::PlanetRadius(System,Planet);
+    double Lowest = TNumericLimits<double>::Max();
+    for (int32 Y = 0; Y < 9; ++Y) for (int32 X = 0; X < 9; ++X)
+    {
+        const FVector Direction = Frame.Direction((X / 8.0 * 2.0 - 1.0) * CityHalfWidth,(Y / 8.0 * 2.0 - 1.0) * CityHalfWidth);
+        Lowest = FMath::Min(Lowest,Radius + Voyager::TerrainHeight(System,Planet,Direction));
+    }
+    FScopeLock Guard(&Lock); Cache.Add(Key,Lowest); return Lowest;
+}
+double AVoyagerSettlement::SiteProtectionDistanceCm(int32 System, int32 Planet, const FVector& PlanetRelativeCm, double PaddingCm, double SlabDepthCm)
+{
+    if (Voyager::IsCityPlanet(System,Planet)) return 0;
+    const double Radius = Voyager::PlanetRadius(System,Planet);
+    const double Length = PlanetRelativeCm.Size(); if (!(Length > 1.0)) return 0;
+    const FVector Direction = PlanetRelativeCm / Length;
+    const double Limit = CityHalfWidth + FMath::Max(0.0,PaddingCm);
+    // The frames are pure seed functions; the merge rule asks hundreds of times per cut.
+    static FCriticalSection FrameLock; static TMap<int64,TArray<FCityFrame>> Frames;
+    const int64 FrameKey = (int64(System) << 8) ^ int64(Planet);
+    TArray<FCityFrame> SiteFrames;
+    {
+        FScopeLock Guard(&FrameLock);
+        if (const TArray<FCityFrame>* Found = Frames.Find(FrameKey)) SiteFrames = *Found;
+    }
+    if (SiteFrames.Num() != SitesPerPlanet)
+    {
+        SiteFrames.Reset();
+        for (int32 Site = 0; Site < SitesPerPlanet; ++Site) SiteFrames.Add(CityFrame(System,Planet,Site));
+        FScopeLock Guard(&FrameLock); Frames.Add(FrameKey,SiteFrames);
+    }
+    double Best = TNumericLimits<double>::Max();
+    for (int32 Site = 0; Site < SitesPerPlanet; ++Site)
+    {
+        const FCityFrame& Frame = SiteFrames[Site];
+        const double Facing = FVector::DotProduct(Direction,Frame.Up);
+        // More than 2.5 degrees from the site's zenith: over 20 km from a 38 m footprint.
+        if (Facing < .999) { Best = FMath::Min(Best,2.0e6); continue; }
+        const FVector Delta = (Direction / Facing - Frame.Up) * Radius;
+        const double F = FVector::DotProduct(Delta,Frame.Forward), R = FVector::DotProduct(Delta,Frame.Right);
+        const double Dx = FMath::Max(0.0,FMath::Abs(F) - Limit), Dy = FMath::Max(0.0,FMath::Abs(R) - Limit);
+        // The gnomonic plane stretches distances by at most 1 / cos^2 of the angle to the zenith,
+        // and a chord at this radius is at least 0.999 of its arc within 2.5 degrees.
+        const double Lateral = FMath::Max(0.0,FMath::Sqrt(Dx * Dx + Dy * Dy) * Facing * Facing * FMath::Min(1.0,Length / Radius) * .999 - 1.0);
+        const double Floor = SiteFootprintMinGroundCm(System,Planet,Site) - 450.0 - FMath::Max(0.0,SlabDepthCm);
+        const double Radial = FMath::Max(0.0,Floor - Length);
+        Best = FMath::Min(Best,FMath::Max(Lateral,Radial));
+    }
+    return FMath::Max(0.0,Best);
+}
 bool AVoyagerSettlement::GetBuildingInfo(int32 System, int32 Planet, int32 Site, int32 Index, FVoyagerBuildingInfo& Out)
 {
     static_assert(VoyagerCityPlan::PlotCount == 60,"BuildingCount() and the city plan must agree");

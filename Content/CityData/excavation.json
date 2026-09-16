@@ -1,0 +1,16 @@
+{
+  "max_depth_below_surface_cm": 40000,
+  "protected_site_padding_cm": 3000,
+  "protected_slab_depth_cm": 4000,
+  "protected_pole_radius_cm": 8000,
+  "protected_pole_depth_cm": 4000,
+  "relevancy_cm": 45000,
+  "save_debounce_seconds": 5,
+  "cell_flush_interval_seconds": 0.1,
+  "cut_queue_capacity": 1024,
+  "cuts_per_frame": 8,
+  "cut_budget_ms": 1.0,
+  "max_cells_per_system": 4096,
+  "soft_primitive_cap": 32768,
+  "hard_primitive_cap": 65536
+}

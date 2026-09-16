@@ -214,6 +214,12 @@ public:
     static FVector SiteDirection(int32 System, int32 Planet, int32 Site = 0);
     static FString SiteName(int32 System, int32 Planet, int32 Site = 0);
     static bool IsWithinSite(int32 System, int32 Planet, FVector UnitDirection, double PaddingCm = 0.0);
+    /** D-048 A1: a conservative lower bound, minus 1 cm, on the distance from a planet-relative
+     * point to any of the planet's settlement slabs: the site square plus PaddingCm, from the
+     * footprint's lowest sampled ground minus 450 cm minus SlabDepthCm upward. */
+    static double SiteProtectionDistanceCm(int32 System, int32 Planet, const FVector& PlanetRelativeCm, double PaddingCm, double SlabDepthCm);
+    /** The lowest terrain radius sampled on a 9x9 grid over a site's footprint, cached per site. */
+    static double SiteFootprintMinGroundCm(int32 System, int32 Planet, int32 Site);
     static bool GetBuildingInfo(int32 System, int32 Planet, int32 Site, int32 Index, FVoyagerBuildingInfo& Out);
     /** FloorIndex==FloorCount is the accessible roof; locations are walkable surface points. */
     static bool GetFloorLanding(int32 System, int32 Planet, int32 Site, int32 Index, int32 FloorIndex, FVector& Out);

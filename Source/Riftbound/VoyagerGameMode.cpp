@@ -104,6 +104,8 @@ void AVoyagerGameMode::BeginPlay()
     if(LoadedSave&&State){State->SystemSeed=FMath::Max(1,LoadedSave->SystemSeed);State->PlanetIndex=FMath::Clamp(LoadedSave->PlanetIndex,0,4);CapturedBuildingDamage=LoadedSave->BuildingDamage;CapturedBroken=LoadedSave->Broken;}
     if(State&&((!LoadedSave&&!IsVoyagerTest())||FParse::Param(FCommandLine::Get(),TEXT("VoyagerHomeBase")))){State->SystemSeed=Voyager::HomeSystem;State->PlanetIndex=Voyager::HomePlanet;State->Mode=0;}
     if(State)State->PlanetIndex=ValidSavedCustody(LoadedSave)?LoadedSave->JailPlanet:ArrivalPlanet(State->SystemSeed,State->PlanetIndex);
+    // Excavation records restore before the world builds, so the first patches already know them.
+    if(auto* Excavation=UVoyagerExcavationSubsystem::Find(GetWorld())){Excavation->RestoreFrom(LoadedSave,State?State->SystemSeed:1);Excavation->CaptureSaveInput(CapturedExcavation);}
     WorldBuilder=GetWorld()->SpawnActor<AVoyagerWorld>(FVector::ZeroVector,FRotator::ZeroRotator);
     GetWorld()->SpawnActor<AVoyagerLaw>();
     if(auto Destruction=GetWorld()->SpawnActor<AVoyagerDestruction>())Destruction->RestoreFrom(LoadedSave);
@@ -391,6 +393,9 @@ bool AVoyagerGameMode::StartSave(bool bWaitForCommands,AVoyagerCityLife* SaveSou
     else Save->BuildingDamage=CapturedBuildingDamage;
     if(auto Breakage=AVoyagerBreakage::Find(GetWorld())){Breakage->SaveTo(Save);CapturedBroken=Save->Broken;}
     else Save->Broken=CapturedBroken;
+    // Shared references only: the packed cells and the other systems' archives, at microsecond cost.
+    if(auto* Excavation=UVoyagerExcavationSubsystem::Find(GetWorld()))Excavation->CaptureSaveInput(CapturedExcavation);
+    FVoyagerExcavationSaveInput ExcavationInput=CapturedExcavation;
     if(HostProgress)
     {
         CapturedMinerals=HostProgress->Minerals;CapturedPirateKills=HostProgress->PirateKills;
@@ -412,7 +417,10 @@ bool AVoyagerGameMode::StartSave(bool bWaitForCommands,AVoyagerCityLife* SaveSou
         // uses its initialized byte-only API and cannot lazily load a module off-thread.
         UGameplayStatics::DoesSaveGameExist(ActiveSaveSlot,0);bSaveSystemPrimed=true;
     }
-    SaveEncoding=Async(EAsyncExecution::ThreadPool,[Encode=MoveTemp(Encode)]() mutable {return Encode();});
+    SaveEncoding=Async(EAsyncExecution::ThreadPool,[Encode=MoveTemp(Encode),ExcavationInput=MoveTemp(ExcavationInput)]() mutable
+    {
+        FVoyagerEncodedSave Out;Out.Cities=Encode();Out.Excavations=UVoyagerExcavationSubsystem::Encode(ExcavationInput);return Out;
+    });
     return true;
 }
 bool AVoyagerGameMode::PumpSave(bool bWait)
@@ -421,11 +429,13 @@ bool AVoyagerGameMode::PumpSave(bool bWait)
     {
         if(!bWait&&!SaveEncoding.IsReady())return false;
         if(bWait)SaveEncoding.Wait();
-        PendingSave->CityArchives=SaveEncoding.Consume();
+        FVoyagerEncodedSave Encoded=SaveEncoding.Consume();
+        PendingSave->CityArchives=MoveTemp(Encoded.Cities);PendingSave->ExcavationArchives=MoveTemp(Encoded.Excavations);
+        int32 ExcavationBytes=0;for(const FVoyagerExcavationArchive& Archive:PendingSave->ExcavationArchives)ExcavationBytes+=Archive.Packed.Len();
         TArray<uint8> Bytes;
         const double Started=FPlatformTime::Seconds();
         const bool Serialized=UGameplayStatics::SaveGameToMemory(PendingSave,Bytes);
-        UE_LOG(LogTemp,Display,TEXT("VOYAGER SAVE SERIALIZE serial=%llu bytes=%d serialize_gt_ms=%.3f"),ActiveSaveSerial,Bytes.Num(),(FPlatformTime::Seconds()-Started)*1000.0);
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER SAVE SERIALIZE serial=%llu bytes=%d excavation_bytes=%d serialize_gt_ms=%.3f"),ActiveSaveSerial,Bytes.Num(),ExcavationBytes,(FPlatformTime::Seconds()-Started)*1000.0);
         if(!Serialized)
         {
             UE_LOG(LogTemp,Error,TEXT("VOYAGER SAVE FAIL serialization serial=%llu"),ActiveSaveSerial);

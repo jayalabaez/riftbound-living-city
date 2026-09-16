@@ -71,6 +71,8 @@ public:
     virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
     void RebuildNow();
     static float HeightAt(float X, float Y, int32 Seed);
+    /** The cube face and gnomonic (u, v) of a direction, as the terrain patches address it. */
+    static bool ColumnOf(const FVector& Direction, int32& Face, double& U, double& V);
     int32 ActiveChunkCount() const { return Chunks.Num(); }
     int32 ActiveAtmospherePlanet() const { return AtmospherePlanet; }
     const USkyAtmosphereComponent* PhysicalAtmosphere() const { return Atmosphere; }
@@ -146,6 +148,8 @@ public:
         AController* EventInstigator, AActor* DamageCauser) override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     FString ResourceName() const;
+    /** The ground under the crystal was dug away: it is gone for good and credits nothing (D-048 A1). */
+    void Undermine();
     UPROPERTY(Replicated) int32 Value = 10;
     UPROPERTY(ReplicatedUsing=OnRep_State) int32 Kind = 0;
     UPROPERTY(ReplicatedUsing=OnRep_State) bool bHarvested = false;
