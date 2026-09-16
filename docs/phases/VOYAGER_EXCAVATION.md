@@ -15,7 +15,7 @@ excavation until S7, after every safety consumer is excavation-aware (S6).
 | S1 | Pure core `lc` `world/Excavation.h`: capsules, cells, cut, chain, merge, pack, restore; landing `groundIntact` | Done, with a changed merge rule (below) |
 | S2 | Standalone face-consistent marching-cubes mesher and harness | Done: 19 checks on the host compiler and as an automation test (below) |
 | S3 | Records subsystem, protection, schema-8 `VEX1` saves (schema 7 is D-050 breakage), dormant cell actors | Done: 22 host checks headless, peer checks networked (below) |
-| S4 | Forced patch chains with async cooking and readiness | Not started |
+| S4 | Forced patch chains with async cooking and readiness | Done: 4 checks in the excavation audit, regressions unchanged (below) |
 | S5 | Voxel presenter, commit planner, wall seals, presented queries | Not started |
 | S6 | Rescue, movement hold, debris, landing, police, drones, wildlife, vegetation, crystals, HUD, lighting, ocean, headlamp | Not started |
 | S7 | Craters from blasts, the dig tool, charges on terrain | Not started |
@@ -337,3 +337,75 @@ none. The other 12 cells lie 43 km away at the fixture and are correctly not rel
 
 Regressions after the save pipeline change: the destruction, city life and breakage audits
 passed headless. Normal expedition saves unchanged in every run; no security setting changed.
+
+## S4 — forced patch chains with asynchronous cooking, 2026-09-16
+
+`AVoyagerWorld` now accepts a set of forced level-17 columns (`SetForcedColumns`; the S5
+presenter and the audit supply it). Each forced column pins its whole chain: at every level the
+four children of the ancestor above, so the quadtree stays a tree and the leaf can be shown.
+`InjectForcedNodes` adds the chains nearest first after the ordinary greedy pass, until the
+allowance `MaxForcedPatchNodes = 600` is spent; columns beyond it are dropped for the pass and
+logged `FORCED_BUDGET_EXHAUSTED` at 1 Hz. `MaxResidentPatches` rises from 1,500 to 2,100.
+Ordinary LOD never splits a forced column to level 18.
+
+Forced patches install with `bUseAsyncCooking`: the section uploads now, the collision cooks on
+a worker, and the chunk records the body setup it had before the upload. `IsPatchReady` is the
+S0-verified predicate (a new setup with created physics meshes and a triangle mesh; no body
+check, since patches have no collision until shown). `ShowBranch` counts a child as ready only
+when its cook has landed, and a per-tick poll promotes finished cooks and refreshes visibility
+the same frame. At most `MaxInFlightCooks = 2` forced patches cook at once; a finished mesh
+waits in its job until a slot frees. Installs stop for the frame after `InstallBudgetMs = 0.8`.
+The arrival build and ordinary LOD installs stay synchronous and unchanged.
+
+### Changes from the plan
+
+- The audit forces its block **600 m** from the explorer, not 300 m. A level-17 patch is
+  2R/2¹⁷ wide, 12.5 m on the 818 km fixture planet, and the LOD score splits a node when its
+  width over its distance exceeds 0.85, so at 300 m ordinary LOD already reaches level 17 at the
+  block's near edge and a release check could prove nothing. At 600 m ordinary LOD stops at
+  level 12; the forced chains are the only reason levels 13–17 exist there.
+- Chain readiness covers the pinned siblings, not only the direct ancestors, because the
+  quadtree shows a leaf only when all four children under its parent are installed and cooked.
+  The S5 presenter must use the same predicate before committing a column.
+- **The install budget counts forced installs only.** A first version charged every install
+  against the 0.8 ms budget; an ordinary synchronous install with its cook costs 1–3 ms, so
+  streaming fell from four patches a frame to one and the surface audit caught the explorer
+  standing 2 m below a site whose patch had not arrived (`RADIAL_GROUND_CONTACT`). Ordinary LOD
+  streaming is now exactly as before; the budget bounds forced, asynchronous installs.
+
+### Evidence
+
+Headless editor, the same run as S3 (now **26 checks in 17.9 s**):
+
+| Check | Result |
+|---|---|
+| `FORCED_CHAIN_SHOWS_ONLY_WHEN_COOKED` | 9 columns forced at 600 m: 164 forced nodes, 72 asynchronous installs, every chain cooked and shown in 1.5 s (90 frames), never a visible patch with a pending cook |
+| `FORCED_INSTALL_WITHIN_BUDGET` | worst asynchronous install 0.17 ms against the 0.8 ms budget (a synchronous 2,560-triangle install with its cook measured up to 2.8 ms in the same run) |
+| `FORCED_COLUMNS_VISIBLE_AT_L17` | all nine leaves visible at level 17, none dropped, resident 422 of 2,100 |
+| `FORCED_RELEASE_RETIRES_CHAIN` | clearing the set retired every forced patch on the next LOD pass |
+
+The terrain cost window during the forced burst: 52 installs in one second totalling 5.7 ms,
+max 0.16 ms, with 56 visibility passes totalling 2.2 ms.
+
+Packaged (`Package.ps1`, 8 archived files, 0 errors): the excavation audit passed solo (26
+checks in 17.9 s, forced chains ready in 1.5 s, worst asynchronous install 0.20 ms) and
+networked. Regressions: the surface, realism, city network and networked excavation audits
+passed after the fix above; the destruction, city life and breakage audits passed at S3.
+
+Tier-2 benchmark (`Test-VoyagerProduction.ps1 -Benchmark -Packaged -Quality 2`, seed 42,
+1920×1080, 60 FPS cap), against the 2026-09-13 packaged baseline:
+
+| Scene | Game thread mean ms | Render thread mean ms | Wall p95 ms | Resident MiB |
+|---|---|---|---|---|
+| Wilderness | 1.420 (base 1.365, +4.0%) | 2.119 (2.045, +3.6%) | 17.09 (17.06) | 1,421 (1,384) |
+| City exterior | 1.368 (1.376, −0.6%) | 2.121 (2.204, −3.7%) | 16.99 (16.94) | 1,478 (1,439) |
+| Interior | 1.422 (1.429, −0.5%) | 2.046 (2.102, −2.6%) | 16.99 (17.00) | 1,361 (1,334) |
+| Orbit | 0.637 (0.594, +7.2%) | 1.402 (1.370, +2.3%) | 16.88 (16.90) | 1,466 (1,454) |
+
+The three surface scenes are within the 5% gate. Orbit's +7% is 0.04 ms on a 0.6 ms mean and
+inside the 9% spread between the project's own 09-13 and 09-14 orbit baselines (0.594 versus
+0.650 ms). A first packaged run started seconds after packaging read +8–10% game thread and
++9–15% render thread in every scene, including orbit and the render thread that no new code
+touches; the idle rerun above is the measurement. The TD1 package, measured the same way half
+an hour earlier, read −3 to −5% game thread. Editor runs are not comparable: the editor process
+sits at about 2.1 ms game thread and 3.0 GB resident, as the 09-13 editor preview did.

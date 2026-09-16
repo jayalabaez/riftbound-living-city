@@ -290,7 +290,7 @@ void TickProbe(UWorld* World,ELevelTick Type,float Delta)
 // direct subsystem calls: no player input creates cuts before S7.
 namespace Records
 {
-enum class EStage{Settle,CellAddressing,InvalidCuts,AirBurst,DepthLimit,FillCell,CheckFill,Protection,MergeProtection,Persistence,DiskWrite,Debounce,DebounceWait,Report,Done,
+enum class EStage{Settle,CellAddressing,InvalidCuts,AirBurst,DepthLimit,FillCell,CheckFill,Protection,MergeProtection,Persistence,DiskWrite,Debounce,DebounceWait,ForceColumns,WatchForced,ReleaseColumns,WatchRelease,Report,Done,
     ClientGuard,ClientCells,ClientWatch};
 struct FRun
 {
@@ -303,6 +303,8 @@ struct FRun
     int32 LastClientRevision=-1;
     FVector Fixture=FVector::UpVector;
     TArray<FVector> Carved;
+    TSet<uint64> Forced;
+    int32 ForcedFrames=0;
     FRandomStream Random{7};
     uint64 GoodDigest=0;
     TStrongObjectPtr<UVoyagerSave> Good;
@@ -603,7 +605,67 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
         if(Now-R->StageStarted<5.5)return;
         UE_LOG(LogTemp,Display,TEXT("VOYAGER EXCAVATION AUDIT DEBOUNCE saves_after_burst=%d"),Store->SavesRequested()-R->DebounceBase);
         if(Store->SavesRequested()-R->DebounceBase<1||Store->SavesRequested()-R->DebounceBase>2){Fail(TEXT("SAVE_DEBOUNCED_5S"));return;}
-        Pass(TEXT("SAVE_DEBOUNCED_5S"));Next(Now,EStage::Report);return;
+        Pass(TEXT("SAVE_DEBOUNCED_5S"));Next(Now,EStage::ForceColumns);return;
+    }
+    case EStage::ForceColumns:
+    {
+        // S4: a 3x3 block of level-17 columns 600 m from the explorer, beyond where ordinary LOD
+        // reaches level 16, so the forced chains are the only reason those patches exist.
+        AVoyagerWorld* Terrain=nullptr;for(TActorIterator<AVoyagerWorld> It(World);It;++It){Terrain=*It;break;}
+        if(!Terrain){Fail(TEXT("NO_WORLD"));return;}
+        const FVector Pawn=PC->GetPawn()->GetActorLocation();
+        const FVector Up=Voyager::SurfaceNormal(System,Planet,Pawn);
+        const FQuat Frame=FQuat::FindBetweenNormals(FVector::UpVector,Up);
+        const FVector Centre=Pawn+Frame.RotateVector(FVector(60000,0,0));
+        const double Width=Radius*2.0/double(1<<17);
+        R->Forced.Reset();
+        for(int32 X=-1;X<=1;++X)for(int32 Y=-1;Y<=1;++Y)
+        {
+            const FVector P=Centre+Frame.RotateVector(FVector(X*Width,Y*Width,0));
+            const uint64 Key=AVoyagerWorld::ColumnKeyOf(Planet,(P-Voyager::PlanetCenter(System,Planet)).GetSafeNormal());
+            if(Key)R->Forced.Add(Key);
+        }
+        for(uint64 Key:R->Forced)if(Terrain->IsPatchInstalled(Key)){Fail(TEXT("FORCED_COLUMN_ALREADY_RESIDENT"));return;}
+        Terrain->SetForcedColumns(R->Forced);R->ForcedFrames=0;
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER EXCAVATION AUDIT FORCE columns=%d width_m=%.1f distance_m=600"),R->Forced.Num(),Width/100.0);
+        Next(Now,EStage::WatchForced);return;
+    }
+    case EStage::WatchForced:
+    {
+        AVoyagerWorld* Terrain=nullptr;for(TActorIterator<AVoyagerWorld> It(World);It;++It){Terrain=*It;break;}
+        if(!Terrain){Fail(TEXT("NO_WORLD"));return;}
+        ++R->ForcedFrames;
+        if(Terrain->VisibleUncookedPatchCount()>0){Fail(TEXT("FORCED_CHAIN_SHOWS_ONLY_WHEN_COOKED"));return;}
+        // Ready means every chain is cooked and the world has already promoted the last cook,
+        // which happens on its own tick before this post-actor-tick sees it.
+        bool bReady=Terrain->PendingCookCount()==0;for(uint64 Key:R->Forced)bReady&=Terrain->IsColumnChainReady(Key);
+        if(!bReady){if(Now-R->StageStarted>30.0){UE_LOG(LogTemp,Error,TEXT("VOYAGER EXCAVATION AUDIT forced chain not ready: forced_nodes=%d installs=%d pending_cooks=%d dropped=%d"),Terrain->ForcedNodeCount(),Terrain->ForcedInstallCount(),Terrain->PendingCookCount(),Terrain->DroppedForcedColumnCount());Fail(TEXT("FORCED_CHAIN_TIMEOUT"));}return;}
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER EXCAVATION AUDIT FORCED ready_seconds=%.2f frames=%d forced_nodes=%d async_installs=%d install_max_ms=%.3f pending_cooks=%d dropped=%d resident=%d"),
+            Now-R->StageStarted,R->ForcedFrames,Terrain->ForcedNodeCount(),Terrain->ForcedInstallCount(),Terrain->ForcedInstallMaxMilliseconds(),Terrain->PendingCookCount(),Terrain->DroppedForcedColumnCount(),Terrain->ActiveChunkCount());
+        Pass(TEXT("FORCED_CHAIN_SHOWS_ONLY_WHEN_COOKED"));
+        if(Terrain->ForcedInstallCount()<9||Terrain->ForcedInstallMaxMilliseconds()>0.8){Fail(TEXT("FORCED_INSTALL_WITHIN_BUDGET"));return;}
+        Pass(TEXT("FORCED_INSTALL_WITHIN_BUDGET"));
+        bool bLeaves=true;for(uint64 Key:R->Forced)bLeaves&=Terrain->IsPatchVisible(Key);
+        if(!bLeaves||Terrain->DroppedForcedColumnCount()>0){Fail(TEXT("FORCED_COLUMNS_VISIBLE_AT_L17"));return;}
+        Pass(TEXT("FORCED_COLUMNS_VISIBLE_AT_L17"));
+        Next(Now,EStage::ReleaseColumns);return;
+    }
+    case EStage::ReleaseColumns:
+    {
+        AVoyagerWorld* Terrain=nullptr;for(TActorIterator<AVoyagerWorld> It(World);It;++It){Terrain=*It;break;}
+        if(!Terrain){Fail(TEXT("NO_WORLD"));return;}
+        Terrain->SetForcedColumns(TSet<uint64>());
+        Next(Now,EStage::WatchRelease);return;
+    }
+    case EStage::WatchRelease:
+    {
+        AVoyagerWorld* Terrain=nullptr;for(TActorIterator<AVoyagerWorld> It(World);It;++It){Terrain=*It;break;}
+        if(!Terrain){Fail(TEXT("NO_WORLD"));return;}
+        bool bGone=true;for(uint64 Key:R->Forced)bGone&=!Terrain->IsPatchInstalled(Key);
+        if(!bGone){if(Now-R->StageStarted>10.0)Fail(TEXT("FORCED_RELEASE_RETIRES_CHAIN"));return;}
+        if(Terrain->ForcedNodeCount()!=0){Fail(TEXT("FORCED_RELEASE_RETIRES_CHAIN"));return;}
+        Pass(TEXT("FORCED_RELEASE_RETIRES_CHAIN"));
+        Next(Now,EStage::Report);return;
     }
     case EStage::Report:
     {

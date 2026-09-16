@@ -11,6 +11,7 @@
 #include "RiftVisual.h"
 #include "livingcity/world/Breakage.h"
 #include "ProceduralMeshComponent.h"
+#include "PhysicsEngine/BodySetup.h"
 #include "Async/Async.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
@@ -34,7 +35,10 @@ namespace
     constexpr int32 PatchResolution = 32;
     constexpr int32 MaxPatchLevel = 18;
     constexpr int32 TargetPatchNodes = 350;
-    constexpr int32 MaxResidentPatches = 1500;
+    constexpr int32 MaxResidentPatches = 2100;   // 30 + 4 x 350 ordinary nodes + 600 forced
+    constexpr int32 MaxForcedPatchNodes = 600;   // D-048 A1 S4
+    constexpr int32 MaxInFlightCooks = 2;        // S0: two finishing cooks stay under 0.4 ms
+    constexpr double InstallBudgetMs = 0.8;      // S0: one 8k or two 4k installs a frame
     constexpr int32 MaxMeshJobs = 4;
     constexpr int32 DetailLevel = 14;
     constexpr int32 MaxDetailCells = 100;
@@ -380,6 +384,7 @@ void AVoyagerWorld::RebuildNow()
 }
 void AVoyagerWorld::ClearScene()
 {
+    CookPending.Reset();
     PendingMeshes.Empty(); // Jobs own only value data; abandoning a result is safe.
     TArray<uint64> Keys;
     Chunks.GetKeys(Keys);
@@ -410,6 +415,7 @@ void AVoyagerWorld::EvaluateLOD()
     auto Score = [this](uint64 K)
     {
         if (PatchLevel(K) >= MaxPatchLevel) return 0.0;
+        if (PatchLevel(K) == ColumnLevel() && ForcedColumns.Contains(K)) return 0.0;
         return PatchWidth(BuiltSystem, K) / FMath::Max(80.0, PatchDistance(BuiltSystem, K, Views));
     };
     for (int32 P = 0; P < Voyager::PlanetCount; ++P)
@@ -433,6 +439,7 @@ void AVoyagerWorld::EvaluateLOD()
             DesiredNodes.Add(C); Leaves.Add({C, Score(C)});
         }
     }
+    InjectForcedNodes();
     DesiredOrder = DesiredNodes.Array();
     TMap<uint64, double> Distances;
     for (uint64 K : DesiredOrder) Distances.Add(K, PatchDistance(BuiltSystem, K, Views));
@@ -450,9 +457,19 @@ void AVoyagerWorld::EvaluateLOD()
     for (uint64 K : Existing) if (!DesiredNodes.Contains(K)) RemovePatch(K);
     UpdatePatchVisibility();
 }
-void AVoyagerWorld::InstallPatch(FVoyagerPatchMesh&& Mesh)
+bool AVoyagerWorld::InstallPatch(FVoyagerPatchMesh&& Mesh, bool bAsyncCook)
 {
-    if (Chunks.Contains(Mesh.Key) || Chunks.Num() >= MaxResidentPatches) return;
+    if (Chunks.Contains(Mesh.Key)) return false;
+    if (Chunks.Num() >= MaxResidentPatches)
+    {
+        const double Now = FPlatformTime::Seconds();
+        if (ForcedNodes.Contains(Mesh.Key) && Now - LastForcedLog >= 1.0)
+        {
+            LastForcedLog = Now;
+            UE_LOG(LogTemp, Warning, TEXT("VOYAGER EXCAVATION FORCED_BUDGET_EXHAUSTED resident=%d forced=%d"), Chunks.Num(), ForcedNodes.Num());
+        }
+        return false;
+    }
     FVoyagerTerrainChunk& Chunk = Chunks.Add(Mesh.Key);
     Chunk.Origin = Mesh.Origin;
     Chunk.bCollision = Mesh.bCollision;
@@ -471,35 +488,145 @@ void AVoyagerWorld::InstallPatch(FVoyagerPatchMesh&& Mesh)
     Terrain->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     Terrain->SetCanEverAffectNavigation(false);
     Terrain->bUseComplexAsSimpleCollision = true;
-    Terrain->bUseAsyncCooking = false;
+    Terrain->bUseAsyncCooking = bAsyncCook;
     Terrain->SetMobility(EComponentMobility::Static);
     Terrain->SetMaterial(0, GroundMaterials[PatchPlanet(Mesh.Key)]);
     Terrain->SetVisibility(false);
     Terrain->RegisterComponent();
     TArray<FLinearColor> Colors;
     TArray<FProcMeshTangent> Tangents;
-    // Includes today's synchronous collision cook for level 12 and finer.
+    // A synchronous install includes the collision cook for level 12 and finer; a forced one
+    // uploads now and cooks on a worker, and is shown only once IsPatchReady.
+    if (bAsyncCook && Mesh.bCollision)
+    {
+        Chunk.SetupBeforeUpload = Terrain->ProcMeshBodySetup;
+        Chunk.bCookPending = true;
+        CookPending.Add(Mesh.Key);
+    }
     const double Started = FPlatformTime::Seconds();
     Terrain->CreateMeshSection_LinearColor(0, Mesh.Vertices, Mesh.Indices, Mesh.Normals, Mesh.UVs, Colors, Tangents, Mesh.bCollision);
     const double Ms = (FPlatformTime::Seconds() - Started) * 1000.0;
     ++TerrainCosts.Installs; TerrainCosts.InstallMs += Ms; TerrainCosts.MaxInstallMs = FMath::Max(TerrainCosts.MaxInstallMs, Ms);
     TerrainCosts.MaxTriangles = FMath::Max(TerrainCosts.MaxTriangles, Mesh.Indices.Num() / 3);
+    if (bAsyncCook) { ++ForcedInstalls; ForcedInstallMaxMs = FMath::Max(ForcedInstallMaxMs, Ms); }
+    return true;
+}
+bool AVoyagerWorld::IsPatchReady(const FVoyagerTerrainChunk& Chunk) const
+{
+    if (!Chunk.bCookPending || !Chunk.bCollision) return true;
+    const UBodySetup* Setup = Chunk.Terrain ? Chunk.Terrain->ProcMeshBodySetup.Get() : nullptr;
+    return Setup && Setup != Chunk.SetupBeforeUpload.Get() && Setup->bCreatedPhysicsMeshes && Setup->TriMeshGeometries.Num() > 0;
+}
+void AVoyagerWorld::PollCooks()
+{
+    if (CookPending.IsEmpty()) return;
+    bool bAnyReady = false;
+    for (auto It = CookPending.CreateIterator(); It; ++It)
+    {
+        FVoyagerTerrainChunk* Chunk = Chunks.Find(*It);
+        if (!Chunk) { It.RemoveCurrent(); continue; }
+        if (!IsPatchReady(*Chunk)) continue;
+        Chunk->bCookPending = false; It.RemoveCurrent(); bAnyReady = true;
+    }
+    if (bAnyReady) UpdatePatchVisibility();
+}
+void AVoyagerWorld::SetForcedColumns(const TSet<uint64>& Columns)
+{
+    ForcedColumns = Columns;
+    LODCountdown = 0.f;
+}
+uint64 AVoyagerWorld::ColumnKeyOf(int32 Planet, const FVector& Direction, int32 Level)
+{
+    const int32 Face = DominantFace(Direction);
+    double U = 0, V = 0;
+    if (!FaceUV(Direction, Face, U, V)) return 0;
+    const int32 N = 1 << Level;
+    const int32 X = FMath::Clamp(int32(FMath::Floor((U + 1.0) * .5 * N)), 0, N - 1);
+    const int32 Y = FMath::Clamp(int32(FMath::Floor((V + 1.0) * .5 * N)), 0, N - 1);
+    return PatchKey(Planet, Face, Level, X, Y);
+}
+bool AVoyagerWorld::IsColumnChainReady(uint64 ColumnKey) const
+{
+    // The whole pinned chain: at every level the four children of the ancestor above, since the
+    // quadtree shows a leaf only when all four siblings under its parent are installed and cooked.
+    for (uint64 K = ColumnKey; PatchLevel(K) > 0; K = Parent(K))
+        for (int32 I = 0; I < 4; ++I)
+        {
+            const FVoyagerTerrainChunk* Chunk = Chunks.Find(Child(Parent(K), I));
+            if (!Chunk || !IsPatchReady(*Chunk)) return false;
+        }
+    const FVoyagerTerrainChunk* Root = Chunks.Find(PatchKey(PatchPlanet(ColumnKey), PatchFace(ColumnKey), 0, 0, 0));
+    return Root && IsPatchReady(*Root);
+}
+int32 AVoyagerWorld::VisibleUncookedPatchCount() const
+{
+    int32 Count = 0;
+    for (const auto& Entry : Chunks) if (Entry.Value.bVisible && Entry.Value.bCookPending && !IsPatchReady(Entry.Value)) ++Count;
+    return Count;
+}
+void AVoyagerWorld::InjectForcedNodes()
+{
+    // Every forced column pins its chain: at each level the four children of its ancestor, so the
+    // quadtree stays a tree. Nearest columns first until the forced allowance is spent; the rest
+    // are dropped this pass and stay lids.
+    ForcedNodes.Reset();
+    if (ForcedColumns.IsEmpty()) return;
+    TArray<uint64> Columns = ForcedColumns.Array();
+    TMap<uint64, double> Distances;
+    for (uint64 K : Columns) Distances.Add(K, PatchDistance(BuiltSystem, K, Views));
+    Columns.Sort([&Distances](uint64 A, uint64 B) { const double DA = Distances[A], DB = Distances[B]; return DA != DB ? DA < DB : A < B; });
+    int32 Dropped = 0;
+    for (uint64 Column : Columns)
+    {
+        if (PatchLevel(Column) != ColumnLevel()) continue;
+        TArray<uint64> Chain;
+        for (uint64 K = Column; PatchLevel(K) > 0; K = Parent(K))
+            for (int32 I = 0; I < 4; ++I) Chain.Add(Child(Parent(K), I));
+        int32 Fresh = 0;
+        for (uint64 K : Chain) if (!ForcedNodes.Contains(K)) ++Fresh;
+        if (ForcedNodes.Num() + Fresh > MaxForcedPatchNodes) { ++Dropped; continue; }
+        for (uint64 K : Chain) { ForcedNodes.Add(K); DesiredNodes.Add(K); }
+    }
+    if (Dropped > 0)
+    {
+        DroppedForcedColumns += Dropped;
+        const double Now = FPlatformTime::Seconds();
+        if (Now - LastForcedLog >= 1.0)
+        {
+            LastForcedLog = Now;
+            UE_LOG(LogTemp, Warning, TEXT("VOYAGER EXCAVATION FORCED_BUDGET_EXHAUSTED dropped_columns=%d forced_nodes=%d"), Dropped, ForcedNodes.Num());
+        }
+    }
 }
 void AVoyagerWorld::RemovePatch(uint64 K)
 {
     if (FVoyagerTerrainChunk* Chunk = Chunks.Find(K)) Dispose(this, Chunk->Components);
     Chunks.Remove(K);
+    CookPending.Remove(K);
 }
 void AVoyagerWorld::StreamPatches()
 {
+    PollCooks();
     int32 Installed = 0;
+    double InstalledMs = 0;
     for (int32 I = PendingMeshes.Num() - 1; I >= 0; --I)
     {
         if (!PendingMeshes[I]->Future.IsReady()) continue;
+        const uint64 Key = PendingMeshes[I]->Key;
+        const bool bForced = ForcedNodes.Contains(Key);
+        // At most MaxInFlightCooks forced patches cook at once, so their finishes cannot pile up
+        // in one frame; a ready result waits in its job until a cook slot frees.
+        if (bForced && PendingMeshes[I]->Future.Get().bCollision && CookPending.Num() >= MaxInFlightCooks) continue;
         FVoyagerPatchMesh Result = PendingMeshes[I]->Future.Get();
         PendingMeshes.RemoveAtSwap(I);
-        if (DesiredNodes.Contains(Result.Key)) { InstallPatch(MoveTemp(Result)); ++Installed; }
-        if (Installed >= 4) break;
+        if (DesiredNodes.Contains(Result.Key))
+        {
+            const double Started = FPlatformTime::Seconds();
+            InstallPatch(MoveTemp(Result), bForced); ++Installed;
+            // Only forced installs spend the S0 budget; ordinary LOD streaming is unchanged.
+            if (bForced) InstalledMs += (FPlatformTime::Seconds() - Started) * 1000.0;
+        }
+        if (Installed >= 4 || InstalledMs >= InstallBudgetMs) break;
     }
     if (Installed > 0) UpdatePatchVisibility();
     for (uint64 K : DesiredOrder)
@@ -522,7 +649,10 @@ void AVoyagerWorld::ShowBranch(uint64 K, bool bParentVisible)
     if (!Chunk || !Chunk->Terrain) return;
     bool bChildrenReady = PatchLevel(K) < MaxPatchLevel;
     for (int32 I = 0; I < 4 && bChildrenReady; ++I)
-        bChildrenReady = DesiredNodes.Contains(Child(K, I)) && Chunks.Contains(Child(K, I));
+    {
+        const FVoyagerTerrainChunk* ChildChunk = Chunks.Find(Child(K, I));
+        bChildrenReady = DesiredNodes.Contains(Child(K, I)) && ChildChunk && IsPatchReady(*ChildChunk);
+    }
     const bool bShow = bParentVisible && !bChildrenReady;
     if (bShow != Chunk->bVisible)
     {

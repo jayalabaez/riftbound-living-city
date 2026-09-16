@@ -13,6 +13,7 @@ class UProceduralMeshComponent;
 class USkyAtmosphereComponent;
 class USkyLightComponent;
 class UInstancedStaticMeshComponent;
+class UBodySetup;
 
 USTRUCT()
 struct FVoyagerTerrainChunk
@@ -24,6 +25,10 @@ struct FVoyagerTerrainChunk
     FVector Origin = FVector::ZeroVector;
     bool bVisible = true;
     bool bCollision = false;
+    // D-048 A1 S4: a forced patch cooks its collision asynchronously and is shown only once the
+    // cooked body setup has replaced the one recorded before the upload.
+    bool bCookPending = false;
+    TWeakObjectPtr<UBodySetup> SetupBeforeUpload;
 };
 
 /** Worker results contain plain mesh data; no worker accesses an actor/component. */
@@ -74,6 +79,22 @@ public:
     /** The cube face and gnomonic (u, v) of a direction, as the terrain patches address it. */
     static bool ColumnOf(const FVector& Direction, int32& Face, double& U, double& V);
     int32 ActiveChunkCount() const { return Chunks.Num(); }
+    // D-048 A1 S4: forced level-17 columns keep their whole patch chain resident, cooked
+    // asynchronously and shown only when ready. The excavation presenter (S5) and the audit
+    // supply the set; ordinary LOD never splits a forced column further.
+    void SetForcedColumns(const TSet<uint64>& Columns);
+    static uint64 ColumnKeyOf(int32 Planet, const FVector& Direction, int32 Level = 17);
+    static int32 ColumnLevel() { return 17; }
+    bool IsColumnChainReady(uint64 ColumnKey) const;
+    bool IsPatchInstalled(uint64 Key) const { return Chunks.Contains(Key); }
+    bool IsPatchVisible(uint64 Key) const { const FVoyagerTerrainChunk* Chunk = Chunks.Find(Key); return Chunk && Chunk->bVisible; }
+    /** Patches shown while their collision cook is still pending: always zero by construction. */
+    int32 VisibleUncookedPatchCount() const;
+    int32 ForcedNodeCount() const { return ForcedNodes.Num(); }
+    int32 PendingCookCount() const { return CookPending.Num(); }
+    int32 ForcedInstallCount() const { return ForcedInstalls; }
+    double ForcedInstallMaxMilliseconds() const { return ForcedInstallMaxMs; }
+    int32 DroppedForcedColumnCount() const { return DroppedForcedColumns; }
     int32 ActiveAtmospherePlanet() const { return AtmospherePlanet; }
     const USkyAtmosphereComponent* PhysicalAtmosphere() const { return Atmosphere; }
     bool HasPlanetaryWeather() const { return Clouds && CloudMaterial; }
@@ -102,8 +123,11 @@ private:
     void GatherViews();
     void EvaluateLOD();
     void StreamPatches();
-    void InstallPatch(FVoyagerPatchMesh&& Mesh);
+    bool InstallPatch(FVoyagerPatchMesh&& Mesh, bool bAsyncCook = false);
     void RemovePatch(uint64 Key);
+    void InjectForcedNodes();
+    bool IsPatchReady(const FVoyagerTerrainChunk& Chunk) const;
+    void PollCooks();
     void UpdatePatchVisibility();
     void ShowBranch(uint64 Key, bool bParentVisible);
     void StreamDetails(bool bSynchronous = false);
@@ -126,6 +150,11 @@ private:
     TArray<TUniquePtr<FVoyagerPatchJob>> PendingMeshes;
     TSet<uint64> DesiredNodes;
     TArray<uint64> DesiredOrder;
+    TSet<uint64> ForcedColumns;
+    TSet<uint64> ForcedNodes;
+    TSet<uint64> CookPending;
+    int32 ForcedInstalls = 0, DroppedForcedColumns = 0;
+    double ForcedInstallMaxMs = 0, LastForcedLog = -1e9;
     TSet<uint64> HarvestedResources;
     TArray<uint64> HarvestedOrder;
     TArray<FVector> Views;
