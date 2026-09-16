@@ -12,6 +12,7 @@
 #include "livingcity/world/Breakage.h"
 #include "ProceduralMeshComponent.h"
 #include "PhysicsEngine/BodySetup.h"
+#include "VoyagerExcavationField.h"
 #include "Async/Async.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
@@ -72,34 +73,10 @@ namespace
     {
         return PatchKey(PatchPlanet(K), PatchFace(K), PatchLevel(K) - 1, PatchX(K) / 2, PatchY(K) / 2);
     }
-    FVector CubeDirection(int32 Face, double U, double V)
-    {
-        switch (Face)
-        {
-        case 0: return FVector(1, U, V).GetSafeNormal();
-        case 1: return FVector(-1, -U, V).GetSafeNormal();
-        case 2: return FVector(-U, 1, V).GetSafeNormal();
-        case 3: return FVector(U, -1, V).GetSafeNormal();
-        case 4: return FVector(U, V, 1).GetSafeNormal();
-        default: return FVector(U, -V, -1).GetSafeNormal();
-        }
-    }
-    bool FaceUV(FVector Direction, int32 Face, double& U, double& V)
-    {
-        double D = 0;
-        switch (Face)
-        {
-        case 0: D = Direction.X; U = Direction.Y; V = Direction.Z; break;
-        case 1: D = -Direction.X; U = -Direction.Y; V = Direction.Z; break;
-        case 2: D = Direction.Y; U = -Direction.X; V = Direction.Z; break;
-        case 3: D = -Direction.Y; U = Direction.X; V = Direction.Z; break;
-        case 4: D = Direction.Z; U = Direction.X; V = Direction.Y; break;
-        default: D = -Direction.Z; U = Direction.X; V = -Direction.Y; break;
-        }
-        if (D <= 1.e-10) return false;
-        U /= D; V /= D; return true;
-    }
-    int32 DominantFace(FVector Direction)
+    // One cube-sphere addressing for patches and voxels (VoyagerExcavationField.h).
+    FVector CubeDirection(int32 Face, double U, double V) { return VoyagerExcavation::CubeDirection(Face, U, V); }
+    bool FaceUV(FVector Direction, int32 Face, double& U, double& V) { return VoyagerExcavation::FaceUV(Direction, Face, U, V); }
+    int32 DominantFaceLocal(FVector Direction)
     {
         const FVector A = Direction.GetAbs();
         if (A.X >= A.Y && A.X >= A.Z) return Direction.X >= 0 ? 0 : 1;
@@ -385,6 +362,7 @@ void AVoyagerWorld::RebuildNow()
 void AVoyagerWorld::ClearScene()
 {
     CookPending.Reset();
+    ResetExcavationPresenter();
     PendingMeshes.Empty(); // Jobs own only value data; abandoning a result is safe.
     TArray<uint64> Keys;
     Chunks.GetKeys(Keys);
@@ -532,12 +510,19 @@ void AVoyagerWorld::PollCooks()
 }
 void AVoyagerWorld::SetForcedColumns(const TSet<uint64>& Columns)
 {
-    ForcedColumns = Columns;
+    ExternalForcedColumns = Columns;
+    ForcedColumns = ExternalForcedColumns.Union(PresenterForcedColumns);
+    LODCountdown = 0.f;
+}
+void AVoyagerWorld::SetPresenterForcedColumns(const TSet<uint64>& Columns)
+{
+    PresenterForcedColumns = Columns;
+    ForcedColumns = ExternalForcedColumns.Union(PresenterForcedColumns);
     LODCountdown = 0.f;
 }
 uint64 AVoyagerWorld::ColumnKeyOf(int32 Planet, const FVector& Direction, int32 Level)
 {
-    const int32 Face = DominantFace(Direction);
+    const int32 Face = VoyagerExcavation::DominantFace(Direction);
     double U = 0, V = 0;
     if (!FaceUV(Direction, Face, U, V)) return 0;
     const int32 N = 1 << Level;
@@ -647,6 +632,16 @@ void AVoyagerWorld::ShowBranch(uint64 K, bool bParentVisible)
 {
     FVoyagerTerrainChunk* Chunk = Chunks.Find(K);
     if (!Chunk || !Chunk->Terrain) return;
+    if (PatchLevel(K) == ColumnLevel() && IsColumnPresented(K))
+    {
+        if (Chunk->bVisible)
+        {
+            ++TerrainCosts.Toggles; Chunk->bVisible = false;
+            Chunk->Terrain->SetVisibility(false); Chunk->Terrain->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        }
+        for (int32 I = 0; I < 4; ++I) ShowBranch(Child(K, I), false);
+        return;
+    }
     bool bChildrenReady = PatchLevel(K) < MaxPatchLevel;
     for (int32 I = 0; I < 4 && bChildrenReady; ++I)
     {
@@ -966,7 +961,7 @@ void AVoyagerWorld::StreamDetails(bool bSynchronous)
         if(Voyager::IsCityPlanet(BuiltSystem,P))continue;
         if (Voyager::SurfaceAltitude(BuiltSystem, P, View) > 35000.0) continue;
         const FVector Up = Voyager::SurfaceNormal(BuiltSystem, P, View);
-        const int32 Face = DominantFace(Up), Count = 1 << DetailLevel;
+        const int32 Face = VoyagerExcavation::DominantFace(Up), Count = 1 << DetailLevel;
         double U = 0, V = 0;
         FaceUV(Up, Face, U, V);
         const int32 CX = FMath::Clamp(FMath::FloorToInt((U + 1.0) * .5 * Count), 0, Count - 1);
@@ -977,7 +972,7 @@ void AVoyagerWorld::StreamDetails(bool bSynchronous)
                 // Directions outside one cube face naturally remap onto its neighbour.
                 const FVector Direction = CubeDirection(Face, -1.0 + (CX + X + .5) * 2.0 / Count,
                     -1.0 + (CY + Y + .5) * 2.0 / Count);
-                const int32 F = DominantFace(Direction);
+                const int32 F = VoyagerExcavation::DominantFace(Direction);
                 double DU = 0, DV = 0;
                 FaceUV(Direction, F, DU, DV);
                 const int32 DX = FMath::Clamp(FMath::FloorToInt((DU + 1.0) * .5 * Count), 0, Count - 1);
@@ -1255,7 +1250,7 @@ void AVoyagerResource::Undermine()
 }
 bool AVoyagerWorld::ColumnOf(const FVector& Direction, int32& Face, double& U, double& V)
 {
-    Face = DominantFace(Direction);
+    Face = VoyagerExcavation::DominantFace(Direction);
     return FaceUV(Direction, Face, U, V);
 }
 float AVoyagerResource::TakeDamage(float DamageAmount, const FDamageEvent& DamageEvent,

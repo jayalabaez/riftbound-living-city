@@ -165,6 +165,7 @@ void UVoyagerExcavationSubsystem::Tick(float DeltaSeconds)
         {
             ActiveSystem=State->SystemSeed;Registry.Reset();++GlobalRevision;RescanParked();
         }
+        if(AVoyagerWorld* Terrain=AVoyagerWorld::Find(World))Terrain->TickExcavationPresenter(DeltaSeconds);
         return;
     }
     if(ActiveSystem!=State->SystemSeed)SwitchSystem(State->SystemSeed);
@@ -181,6 +182,7 @@ void UVoyagerExcavationSubsystem::Tick(float DeltaSeconds)
     }
     FlushActors(Now,false);
     if(bSaveOwed&&(!bDebounce||Now-LastSave>=Settings().SaveDebounceSeconds))RequestSave(Now);
+    if(AVoyagerWorld* Terrain=AVoyagerWorld::Find(World))Terrain->TickExcavationPresenter(DeltaSeconds);
 }
 
 // ---------------------------------------------------------------- queries on every peer
@@ -387,6 +389,7 @@ void UVoyagerExcavationSubsystem::SetCell(int32 System,uint32 Key,TArray<int32>&
     Data.Fields=MakeShared<const TArray<int32>>(MoveTemp(Fields));Data.Bounds=BoundsOf(Cell);Data.bStale=false;
     ++GlobalRevision;
     if(IsAuthority())PublishCell(Data);
+    if(AVoyagerWorld* Terrain=AVoyagerWorld::Find(GetWorld()))Terrain->MarkExcavationDirty(Planet,Data.Bounds);
     if(bBroadcast)OnExcavationChanged.Broadcast(System,Planet,Data.Bounds);
 }
 void UVoyagerExcavationSubsystem::UndermineCrystals(int32 System,int32 Planet,const FVector& WorldCentre,double RadiusCm)
@@ -662,6 +665,7 @@ void UVoyagerExcavationSubsystem::ApplyReplica(AVoyagerExcavationCell* Cell)
     Data.System=Cell->System;Data.Key=Cell->CellKey;Data.Revision=Cell->Revision;Data.Digest=Cell->Digest;
     Data.Fields=MakeShared<const TArray<int32>>(Cell->Fields);Data.Bounds=BoundsOf(Work);Data.bStale=false;
     ActiveSystem=State->SystemSeed;++GlobalRevision;
+    if(AVoyagerWorld* Terrain=AVoyagerWorld::Find(GetWorld()))Terrain->MarkExcavationDirty(Planet,Data.Bounds);
     OnExcavationChanged.Broadcast(Cell->System,Planet,Data.Bounds);
 }
 void UVoyagerExcavationSubsystem::ForgetReplica(AVoyagerExcavationCell* Cell)

@@ -6,7 +6,7 @@
    S0 runtime-mesh measurement instead. Uses Voyager-Automation-Excavation; normal expedition
    saves are never touched. #>
 [CmdletBinding()]
-param([switch]$Render,[switch]$Packaged,[switch]$Network,[switch]$Probe,[switch]$Uncapped,[ValidateRange(150,400)][int]$TimeoutSeconds=300)
+param([switch]$Render,[switch]$Packaged,[switch]$Network,[switch]$Probe,[switch]$Uncapped,[ValidateRange(150,600)][int]$TimeoutSeconds=420)
 $ErrorActionPreference='Stop'
 $projectRoot=[IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
 # The 60 FPS cap sleeps each frame out to 16.7 ms, which hides any cook-finish or show spike
@@ -73,10 +73,15 @@ try{
             'CITY_PLANET_REFUSES_CUT','MERGE_NEVER_ENTERS_PROTECTED_VOLUME','RESTORE_HASH_EQUALS_SAVED_HASH','TERRAIN_SIGNATURE_MATCHES',
             'OTHER_SYSTEM_ARCHIVES_PASS_THROUGH','CORRUPT_ARCHIVE_PRESERVED_NOT_LOADED','LEGACY_SCHEMA_6_LOADS_EMPTY','WRITTEN_TO_DISK_SCHEMA_8_VEX1',
             'TEARDOWN_SAVE_KEEPS_EXCAVATION','SAVE_DEBOUNCED_5S','FORCED_CHAIN_SHOWS_ONLY_WHEN_COOKED','FORCED_INSTALL_WITHIN_BUDGET',
-            'FORCED_COLUMNS_VISIBLE_AT_L17','FORCED_RELEASE_RETIRES_CHAIN','SYNC_BANDWIDTH_REPORTED')
+            'FORCED_COLUMNS_VISIBLE_AT_L17','FORCED_RELEASE_RETIRES_CHAIN',
+            'CRATER_PRESENTED_AFTER_COOK','COOK_READINESS_GATES_COMMIT','NO_LID_AFTER_COMMIT','UNEDITED_VOXEL_SURFACE_MATCHES_ANALYTIC','SKIRTS_BURIED',
+            'SEAM_WATERTIGHT','NO_COLLISION_GAP_DURING_SWAP','COLUMN_RETIRE_RESTORES_LID_SAME_FRAME','PARTIAL_PRESENTATION_IS_SEALED','SPLIT_COMMIT_IS_SEALED',
+            'CONTINUOUS_DIG_NEVER_STARVES','VOXEL_APPLY_WITHIN_BUDGET','CHUNK_MEMORY_WITHIN_CAP','SYNC_BANDWIDTH_REPORTED')
         foreach($name in $required){$checks[$name]=$log -match ("VOYAGER EXCAVATION AUDIT PASS $name\b")}
         $checks['RESTORE_LOGGED']=$log -match 'VOYAGER EXCAVATION RESTORE schema='
         $checks['NO_FORCED_BUDGET_EXHAUSTED']=$log -notmatch 'VOYAGER EXCAVATION FORCED_BUDGET_EXHAUSTED'
+        $checks['NO_COOK_FAILURES']=$log -notmatch 'VOYAGER EXCAVATION COOK FAILED'
+        $checks['PRESENTER_COST_REPORTED']=$log -match 'VOYAGER EXCAVATION COST presenter_frames='
         $checks['SAVE_CARRIES_EXCAVATION_BYTES']=$log -match 'VOYAGER SAVE SERIALIZE [^\r\n]*excavation_bytes=[1-9]'
         if($Network){
             foreach($name in @('REMOTE_EXCAVATION_AUTHORITY_GUARD','REMOTE_CELLS_ARRIVE')){$checks[$name]=$peerText -match ("VOYAGER EXCAVATION AUDIT PASS $name\b")}
@@ -92,6 +97,17 @@ try{
             $lastPeer=$(if($peerDigests.Count -gt 0){$peerDigests[$peerDigests.Count-1]}else{$null})
             $checks['REMOTE_NO_REJECTED_CELLS']=[bool]($lastPeer -and $lastPeer.Groups[2].Value -eq '0')
             $checks['PEER_COMPLETE']=[bool]$lastPeer;$checks['PEER_NO_ENGINE_ERRORS']=$peerText -notmatch $errorsPattern
+            $checks['REMOTE_CRATER_PRESENTED_WITHIN_2S']=$peerText -match 'VOYAGER EXCAVATION AUDIT PASS REMOTE_CRATER_PRESENTED_WITHIN_2S\b'
+            # Both peers trace the same 25 points over the crater; every depth must agree within 2 cm.
+            $hostGrid=[regex]::Match($log,'VOYAGER EXCAVATION AUDIT HOST CRATER GRID [^\r\n]*depths=([-0-9.,]+)')
+            $peerGrid=[regex]::Match($peerText,'VOYAGER EXCAVATION AUDIT CLIENT CRATER GRID [^\r\n]*depths=([-0-9.,]+)')
+            $gridMatch=$hostGrid.Success -and $peerGrid.Success
+            if($gridMatch){
+                $a=$hostGrid.Groups[1].Value -split ',';$b=$peerGrid.Groups[1].Value -split ','
+                if($a.Count -ne 25 -or $b.Count -ne 25){$gridMatch=$false}
+                else{for($i=0;$i -lt 25;$i++){if([double]$a[$i] -lt 0 -or [double]$b[$i] -lt 0 -or [Math]::Abs([double]$a[$i]-[double]$b[$i]) -gt 2.0){$gridMatch=$false}}}
+            }
+            $checks['REMOTE_CRATER_COLLISION_MATCHES']=[bool]$gridMatch
         }
     }
     $checks['COMPLETE']=$log -match 'VOYAGER EXCAVATION AUDIT COMPLETE PASS';$checks['NO_ENGINE_ERRORS']=$log -notmatch $errorsPattern
@@ -104,7 +120,7 @@ try{
     $report=[ordered]@{status=$(if($failure){'failed'}else{'passed'});variant=$variant;elapsed_seconds=[Math]::Round($clock.Elapsed.TotalSeconds,3);
         failure=$failure;checks=$checks;log=$logPath;peer_log=$peerLog;normal_saves_before=$before;normal_saves_after=$after;probe=$probeReport;
         terrain_costs=@([regex]::Matches($log,'VOYAGER TERRAIN COST[^\r\n]*')|Select-Object -First 40|ForEach-Object{$_.Value});
-        evidence=@([regex]::Matches($log,'VOYAGER EXCAVATION (AUDIT|PROBE|SYNC|RESTORE|SYSTEM)[^\r\n]*')|ForEach-Object{$_.Value});
+        evidence=@([regex]::Matches($log,'VOYAGER EXCAVATION (AUDIT|PROBE|SYNC|RESTORE|SYSTEM|COST|COMMIT)[^\r\n]*')|ForEach-Object{$_.Value});
         peer_evidence=@([regex]::Matches($peerText,'VOYAGER EXCAVATION (AUDIT|REMOTE)[^\r\n]*')|ForEach-Object{$_.Value});
         coverage=$(if($Probe){'S0 measurement only: runtime mesh components with inert async collision installed on the real world actor for 2k-16k triangle heightfields, a tunnel bore and an eight-component burst; cook latency, cook-finish frame time, collision flips with and without overlap events, show-frame time and disposal; plus the existing terrain patch install and visibility costs. No gameplay change.'}
             else{'S3 records: the pure cell of 10,000 directions matches the host face and gnomonic index; invalid cuts change nothing; an air burst and a cut below the depth limit leave no record; 1,000 craters in one cell apply within the 1 ms budget, merge when full and never restore a carved point; the pole, a site slab and the city planet refuse surface cuts while a tunnel under the slab is allowed; no merged cover enters a protected volume; VEX1 archives round-trip with equal digests and terrain signature, other systems pass through untouched, a corrupt archive is preserved but not loaded and disables digging, a legacy save loads empty; the disk save carries schema 8 and restores the same digest; saves are debounced to 5 s; a forced 3x3 block of level-17 columns 600 m away installs its chains with asynchronous cooking, is shown only when cooked, stays at level 17 and retires when released. Network: a late-joining peer refuses cuts, receives the dormant cells and reports the host digest with no rejected cell. Not covered here: the live system switch (travel audits, S8), relevancy return (S5, with the presenter).'})}

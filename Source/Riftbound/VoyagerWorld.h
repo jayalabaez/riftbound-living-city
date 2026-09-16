@@ -14,6 +14,19 @@ class USkyAtmosphereComponent;
 class USkyLightComponent;
 class UInstancedStaticMeshComponent;
 class UBodySetup;
+struct FVoyagerExcavationPresenter;
+struct FVoyagerExcavationColumn;
+
+/** What the voxel presenter did and costs (D-048 A1 S5), for audits and logs. */
+struct FVoyagerExcavationPresenterStats
+{
+    int32 Covered = 0, Targeted = 0, Presented = 0, PendingBuilds = 0, Jobs = 0, Chunks = 0, Seals = 0, Failures = 0;
+    int32 Builds = 0, Installs = 0, CooksFinished = 0, SealsBuilt = 0, Commits = 0, Disposed = 0, Evictions = 0, Generation = 0, Frames = 0;
+    int32 LastCommitFlips = 0, WorstCommitFlips = 0, LastPreShowTriangles = 0;
+    double LastFrameMs = 0, WorstFrameMs = 0, FrameMsTotal = 0, InstallMsTotal = 0, WorstInstallMs = 0, CommitMsTotal = 0, WorstCommitMs = 0;
+    double WorkerMsTotal = 0, WorstWorkerMs = 0, ChunkMiB = 0;
+};
+DECLARE_MULTICAST_DELEGATE_TwoParams(FOnVoyagerExcavationPresented, int32 /*Planet*/, const FBox& /*PlanetRelativeBounds*/);
 
 USTRUCT()
 struct FVoyagerTerrainChunk
@@ -83,6 +96,8 @@ public:
     // asynchronously and shown only when ready. The excavation presenter (S5) and the audit
     // supply the set; ordinary LOD never splits a forced column further.
     void SetForcedColumns(const TSet<uint64>& Columns);
+    /** The presenter's own forced set (targeted or presented columns); merged with the external one. */
+    void SetPresenterForcedColumns(const TSet<uint64>& Columns);
     static uint64 ColumnKeyOf(int32 Planet, const FVector& Direction, int32 Level = 17);
     static int32 ColumnLevel() { return 17; }
     bool IsColumnChainReady(uint64 ColumnKey) const;
@@ -95,6 +110,24 @@ public:
     int32 ForcedInstallCount() const { return ForcedInstalls; }
     double ForcedInstallMaxMilliseconds() const { return ForcedInstallMaxMs; }
     int32 DroppedForcedColumnCount() const { return DroppedForcedColumns; }
+    // D-048 A1 S5: the voxel presenter. Runs every frame from the excavation subsystem.
+    static AVoyagerWorld* Find(const UWorld* World);
+    void TickExcavationPresenter(float DeltaSeconds);
+    void MarkExcavationDirty(int32 Planet, const FBox& PlanetRelativeBounds);
+    void ResetExcavationPresenter();
+    bool IsColumnPresented(uint64 Column) const;
+    FVoyagerExcavationPresenterStats ExcavationStats() const;
+    void SetExcavationPerViewCap(int32 Cap);
+    void SetExcavationCommitMaxFlips(int32 Flips);
+    FOnVoyagerExcavationPresented OnExcavationPresented;
+    /** Presented-snapshot queries (§3.9): the presented column's primitives, else the analytic field. */
+    double ExcavationSolidDepth(int32 Planet, const FVector& WorldPoint) const;
+    bool ExcavationGroundBelow(int32 Planet, const FVector& From, double UpCm, double DownCm, FVector& Out) const;
+    bool ExcavationTopSurface(int32 Planet, const FVector& Direction, FVector& Out) const;
+    bool IsExcavationHold(const FVector& PawnLocation) const;
+    /** Audits: voxel chunks shown while their cook is pending (always zero), and presented columns. */
+    int32 VisibleUncookedVoxelCount() const;
+    int32 PresentedColumnCount() const;
     int32 ActiveAtmospherePlanet() const { return AtmospherePlanet; }
     const USkyAtmosphereComponent* PhysicalAtmosphere() const { return Atmosphere; }
     bool HasPlanetaryWeather() const { return Clouds && CloudMaterial; }
@@ -128,6 +161,22 @@ private:
     void InjectForcedNodes();
     bool IsPatchReady(const FVoyagerTerrainChunk& Chunk) const;
     void PollCooks();
+    // Voxel presenter internals (VoyagerWorldExcavation.cpp).
+    FVoyagerExcavationPresenter& PresenterState();
+    void PlanExcavationTargets();
+    void StartExcavationJobs();
+    void ConsumeExcavationJobs();
+    void InstallPendingVoxels();
+    void PollVoxelReadiness();
+    void PlanExcavationCommit();
+    void CommitPreShownGroup();
+    void RetireStaleSeals();
+    void DisposeVoxels();
+    void EnforceExcavationMemory();
+    void RequestSeal(FVoyagerExcavationColumn& Column, int32 Wall, const FVoyagerExcavationColumn* Neighbour);
+    static uint64 SealKeyFor(uint64 Column, int32 Wall, uint64 DigestA, uint64 DigestB);
+    class UProceduralMeshComponent* CreateVoxelComponent(const FString& Name, int32 Planet, const FVector& Origin);
+    void DisposeVoxelComponent(class UProceduralMeshComponent* Mesh);
     void UpdatePatchVisibility();
     void ShowBranch(uint64 Key, bool bParentVisible);
     void StreamDetails(bool bSynchronous = false);
@@ -150,9 +199,12 @@ private:
     TArray<TUniquePtr<FVoyagerPatchJob>> PendingMeshes;
     TSet<uint64> DesiredNodes;
     TArray<uint64> DesiredOrder;
-    TSet<uint64> ForcedColumns;
+    TSet<uint64> ForcedColumns;            // the union of the external and presenter sets
+    TSet<uint64> ExternalForcedColumns, PresenterForcedColumns;
     TSet<uint64> ForcedNodes;
     TSet<uint64> CookPending;
+    UPROPERTY() TArray<TObjectPtr<UActorComponent>> VoxelComponents;
+    TSharedPtr<FVoyagerExcavationPresenter> Presenter;
     int32 ForcedInstalls = 0, DroppedForcedColumns = 0;
     double ForcedInstallMaxMs = 0, LastForcedLog = -1e9;
     TSet<uint64> HarvestedResources;

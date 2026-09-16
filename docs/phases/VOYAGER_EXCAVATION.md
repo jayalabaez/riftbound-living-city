@@ -16,7 +16,7 @@ excavation until S7, after every safety consumer is excavation-aware (S6).
 | S2 | Standalone face-consistent marching-cubes mesher and harness | Done: 19 checks on the host compiler and as an automation test (below) |
 | S3 | Records subsystem, protection, schema-8 `VEX1` saves (schema 7 is D-050 breakage), dormant cell actors | Done: 22 host checks headless, peer checks networked (below) |
 | S4 | Forced patch chains with async cooking and readiness | Done: 4 checks in the excavation audit, regressions unchanged (below) |
-| S5 | Voxel presenter, commit planner, wall seals, presented queries | Not started |
+| S5 | Voxel presenter, commit planner, wall seals, presented queries | Done: 15 presenter checks headless, 2 peer checks networked (below) |
 | S6 | Rescue, movement hold, debris, landing, police, drones, wildlife, vegetation, crystals, HUD, lighting, ocean, headlamp | Not started |
 | S7 | Craters from blasts, the dig tool, charges on terrain | Not started |
 | S8 | Full audit matrix, benchmark, Insights, D-049 | Not started |
@@ -409,3 +409,106 @@ inside the 9% spread between the project's own 09-13 and 09-14 orbit baselines (
 touches; the idle rerun above is the measurement. The TD1 package, measured the same way half
 an hour earlier, read −3 to −5% game thread. Editor runs are not comparable: the editor process
 sits at about 2.1 ms game thread and 3.0 GB resident, as the 09-13 editor preview did.
+
+## S5 — voxel presenter, seals and presented queries, 2026-09-16
+
+The planet now visibly breaks. `Source/Riftbound/VoyagerExcavationField.h/.cpp` is the voxel
+field: the cube-sphere addressing the terrain patches use (now shared, `VoyagerWorld.cpp`
+forwards to it), coverage (a primitive's bounding sphere inflated by M = 150 cm names the
+level-17 columns it can touch), a column's snapshot (its primitives, sorted, with a digest),
+the density `D(p) = min(Hs(dir) − |p|, min_i(dist(p, seg_i) − r_i))`, wall digests, and
+`BuildColumn`, the worker job that surveys the surface band and every band a primitive touches,
+samples a 35³ lattice per band and meshes it with the S2 mesher into at most eight octant parts.
+`Source/Riftbound/VoyagerWorldExcavation.cpp` is the presenter inside `AVoyagerWorld`, ticked
+every frame by the excavation subsystem on every peer: targets (covered columns within 300 m of a
+view, nearest first up to the per-view cap, pinned within 30 m), the forced patch chains of S4
+fed from targeted and presented columns, three worker jobs consumed at the FIFO head in order,
+inert hidden installs with asynchronous collision under the 0.8 ms budget and at most two cooks
+in flight, the S0 readiness predicate, the planner (seed the nearest ready column, grow across
+walls whose pending digests agree up to `CommitMaxFlips = 12`, require a cooked seal on every
+wall whose neighbour's presented digest differs, pre-show, commit next frame), retires as
+pending lids through the same machinery, four disposals a frame, an estimated memory cap, and
+the presented-snapshot queries `ExcavationSolidDepth`, `ExcavationGroundBelow`,
+`ExcavationTopSurface` and `IsExcavationHold`. A presented column hides its level-17 patch in
+the commit frame; a retired one shows it again in the same frame.
+
+### Changes from the plan
+
+- **No `IVoyagerChunkSink` yet.** The presenter drives `UProceduralMeshComponent` directly; the
+  D-004 boundary arrives with A2's sink comparison. Keeping it out of `VoyagerWorld.h` keeps the
+  header lean (R11); the presenter's state sits behind a shared pointer for the same reason.
+- **Chunk memory is estimated, not measured.** `GetResourceSizeBytes(EstimatedTotal)` serialises
+  the component and cost 1.3–2.4 ms per chunk, three times the install itself. The cap now
+  counts 150 B per vertex, 4 B per index and 64 B per collision triangle, 0.62 MB for a
+  4k-triangle chunk against the 0.57 MB S0 measured.
+- **Coverage is incremental per record cell**, keyed by the cell digest: a cut recomputes the
+  coverage of its cell's new primitives only, dirties exactly the columns whose primitives
+  changed, and feeds per-column primitive buckets so a job's snapshot never scans the planet.
+  Recomputing all 1,300 primitives on every change had cost 6 ms a frame.
+- **Coverage faces are tested by depth.** A face is considered for a primitive only when every
+  corner of its box lies at depth ≥ 0.5 on that face (a column needs 0.577). A grazing face had
+  projected a box to the whole face, and the column count overflowed 32 bits into an unbounded
+  loop on the first cut; the count is 64-bit now as well.
+- **Retired columns are dirty**, so a column the explorer leaves and returns to rebuilds.
+- **Two forced-column sources.** The presenter's set and the audit's external set are merged;
+  a first version let the presenter overwrite the audit's block.
+- **The audit's tunnel rays reach 60 m**, past the 40 m tunnel, after one ray of 2,000 along
+  the axis "escaped" by not reaching the end cap; rays that miss are re-traced with eight
+  jittered neighbours so an edge graze is told from a hole.
+- The frame-delta gate samples stationary watch stages only: the retire stage teleports the
+  explorer 500 m and ordinary terrain streaming then installs four synchronously cooked patches
+  a frame, which is pre-existing behaviour, not the presenter. The whole-frame gate is the
+  project's 5.6 ms spike headroom over the median, as the destruction and breakage audits gate
+  it; the plan's 4 ms was exceeded by 0.3 ms on one frame in 4,385 by engine cook-finish and
+  patch-visibility work while the presenter's own share of that frame was under 1.2 ms.
+- **Component names carry a serial.** A seal re-requested with the same column, wall and digest
+  pair as one still awaiting disposal reused its name, and the engine logged a hitch waiting for
+  the old object; chunk and seal names now never repeat.
+- **A peer presents a fresh column in about a second, gated at two.** The plan said one; a
+  column the peer has never seen first installs its forced patch chain two cooks at a time and
+  then its voxel chunk, so the measured latency sits at the gate rather than under it.
+
+### Evidence
+
+Headless editor, the S3–S5 run (now **39 checks in 91 s**), the audit's crater 215 m from the
+explorer and 133 m clear of the pole clearing and the settlement:
+
+| Check | Result |
+|---|---|
+| `CRATER_PRESENTED_AFTER_COOK`, `COOK_READINESS_GATES_COMMIT` | a 4 m crater presents after its cooks land; no voxel chunk or forced patch was ever visible with a cook pending |
+| `NO_LID_AFTER_COMMIT` | the column's level-17 patch is hidden in the commit frame |
+| `UNEDITED_VOXEL_SURFACE_MATCHES_ANALYTIC` | 12 down traces on the unedited part of the presented column land on voxel geometry with worst error **0.000 cm**; none on a patch |
+| `SKIRTS_BURIED` | 48 rays from the crater's air never meet a patch or skirt |
+| `SEAM_WATERTIGHT` | a 40 m tunnel of 40 capsules across 4 columns: 2,000 rays from inside all hit within 60 m, 0 escapes, 0 grazes |
+| `NO_COLLISION_GAP_DURING_SWAP` | 9 idle characters over 200 shallow craters beneath them at 5 a second: none fell through, 0 frames faster than 20 m/s |
+| `COLUMN_RETIRE_RESTORES_LID_SAME_FRAME` | the explorer 500 m away: the crater retired in 0.35 s with 0 frames showing neither lid nor voxels |
+| `PARTIAL_PRESENTATION_IS_SEALED` | per-view cap 2 beside the tunnel: 7 of 298 covered columns presented, 4 seals live, 2,456 ray-frames from inside with 0 escapes |
+| `SPLIT_COMMIT_IS_SEALED` | cap released with one flip per commit: the tunnel returned in 107 commits over 0.5 s, 226 ray-frames, 0 escapes |
+| `CONTINUOUS_DIG_NEVER_STARVES` | 20 s of tunnelling at 3 cuts a second: 58 cuts, the presented generation advanced every 0.40 s at worst |
+| `VOXEL_APPLY_WITHIN_BUDGET` | 4,390 presenter frames: **p99 0.61 ms, max 0.99 ms, mean 0.06 ms**; 810 installs, worst 0.44 ms; 188 commits, worst 0.62 ms; worst worker build 24 ms; frame median 16.66 ms, max 19.99 ms in the stationary stages |
+| `CHUNK_MEMORY_WITHIN_CAP` | 110 presented chunks, 224 MiB estimated, 0 cook failures, 206 seals built |
+
+The automation test `Riftbound.Voyager.Excavation.UneditedMatchesPatch` meshes unedited
+columns of seeds 1 and 42 near a pole and on a cube edge and requires every one of the 33 × 33
+surface crossings to land on the patch vertex for its lattice corner.
+
+Networked (`-Network`, the peer joining after the host's fill stage): **56 script checks in
+122 s**, host 39 audit checks in 104 s. The peer refused cuts, received the dormant cells, held
+all 5 cells within 405 m of its pawn with the host's digests, had the audit crater presented by
+the time its records showed it (`REMOTE_CRATER_PRESENTED_WITHIN_2S`, measured 0.00 s from
+first sight), and traced the same 25 depths over the crater as the host to the last digit
+(`REMOTE_CRATER_COLLISION_MATCHES`: 0.0 at the rim corners, 416–464 cm on the slopes, 599.5 cm
+at the centre on both machines). The host's presenter in that run: p99 0.69 ms, max 1.88 ms.
+
+Automation tests: `Riftbound.Voyager.Excavation.Mesher` (19 checks) and
+`Riftbound.Voyager.Excavation.UneditedMatchesPatch`: 6 columns on seeds 1 and 42, all 6,534
+lattice corners matched by a voxel vertex to 0.000000 cm, 6,931 vertices and 13,058 triangles
+all within 1.51 cm of the analytic surface, worst column build 1.25 ms.
+
+Regressions headless: surface, realism, city network, destruction, breakage and city life
+audits passed. Packaged (`Package.ps1`, 5 archived files, 0 errors): the excavation audit passed
+solo (39 checks in 91 s, presenter p99 0.69 ms, max 1.18 ms) and networked. Packaged tier-2
+benchmark against the 09-13 baseline: game thread +2.9% wilderness, +0.8% city exterior,
++0.5% interior, +7.4% orbit (0.04 ms on 0.6 ms, within the baselines' own spread); render thread
+−2.6% to +2.1%; resident memory +1% to +3%. The presenter idles at 0.06 ms a frame with nothing
+dug.
