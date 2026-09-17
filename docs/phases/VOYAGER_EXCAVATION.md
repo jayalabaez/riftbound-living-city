@@ -19,7 +19,7 @@ excavation until S7, after every safety consumer is excavation-aware (S6).
 | S5 | Voxel presenter, commit planner, wall seals, presented queries | Done: 15 presenter checks headless, 2 peer checks networked (below) |
 | S6 | Rescue, movement hold, debris, landing, police, drones, wildlife, vegetation, crystals, HUD, lighting, ocean, headlamp | Done: 16 consumer checks headless, peer hold and vegetation checks networked (below); a buried rescue for streamed ground from the surface regression; the packaged benchmark sits within the day's noise and its 5% gate is carried to S8 |
 | S7 | Craters from blasts, the dig tool, charges on terrain | Done: 8 checks headless (below); INV-7 retired, player input now cuts; a stale-wall defect in the S5 commit fixed |
-| S8 | Full audit matrix, benchmark, Insights, D-049 | Not started |
+| S8 | Full audit matrix, benchmark, Insights, D-049 | Checkpoint: editor matrix, packaged matrix, benchmark scene, Insights and D-049 done; the packaged rerun after two scale fixes and the tag are pending (below) |
 
 ## S0 — measure first
 
@@ -722,3 +722,137 @@ median 16.65 ms, max 21.03 ms; 750 resident patches at most. Networked: **81 scr
 checks as at S6; host presenter p99 0.79 ms, max 2.47 ms. Regressions after S7 (blasts and tool
 shots in their fixtures can now cut terrain): gear, destruction, survival, city network and
 breakage audits passed.
+
+## S8 — qualification, 2026-09-16
+
+The full matrix of §7.3, the rendered checks, the Excavation benchmark scene, an Insights
+capture, and D-049.
+
+- **Rendered checks** (`-Render` adds `-VoyagerExcavationCapture`): six views after the S7
+  stages: the surface beside the crater, inside the crater at its far wall, inside the tunnel
+  along it, a seam where the tunnel crosses columns, above the shaft mouth looking down, and the
+  gallery under 100 m of rock. Captures `Surface`, `Crater`, `TunnelInterior`, `SeamCloseup`
+  and `ShaftFromAbove` (1280×720, hashed in the report); `UNDERGROUND_TUNNEL_LUMINANCE_UNDER_35_PERCENT`
+  compares the mean luminance of the tunnel capture with the surface capture (every 8th pixel);
+  `HEADLAMP_ON_WHEN_ENCLOSED`, `OCEAN_HIDDEN_UNDERGROUND` and `UNDERGROUND_SKYLIGHT_FADES` read
+  the headlamp, the ocean shell and the skylight intensity in the gallery.
+- **Benchmark scene `Excavation`** (`VoyagerBenchmark.cpp`, the fifth scene): a seeded 300 m
+  tunnel with two 120 m branches and sixteen craters 1.2 km from the pole, the eye inside the
+  main tunnel looking along it. New fields: `presenter_ms_p95/max` over the sampled frames,
+  `excavation_chunks`, `excavation_seals`, `commit_flips_max`, `install_ms_max`,
+  `worker_ms_max`, `chunk_mib`, `forced_patch_nodes`, `excavation_cuts`. The script requires
+  five scenes.
+- **Insights**: `-Trace` adds `-trace=cpu,frame,bookmark` with scopes `Excavation.Cut`,
+  `.StoreTick`, `.Job`, `.Targets`, `.JobStart`, `.JobConsume`, `.Install`, `.CookReady`,
+  `.PreShow`, `.Commit`, `.Dispose`, `.Query` and `.Presenter`; the capture is exported
+  headlessly with `UnrealInsights -NoUI -ExecOnAnalysisCompleteCmd` to CSV and summarised.
+
+### Changes from the plan
+
+- **The whole-frame clause of the budget gate applies to headless and packaged solo runs.** The
+  rendered editor exists for the captures; its frames carry the editor's own work (a 30 ms frame
+  in one run, 23.5 ms in another, with the presenter under 1.3 ms), so the clause is logged and
+  skipped there and the packaged rendered run carries it.
+- **The enclosure ramp is 1–4 m of cover, not 3–15 m.** The first rendered run read the 4 m
+  tunnel at 41% of the surface luminance with an enclosure of 0.03: three metres of rock over
+  the eye is opaque, and the earlier ramp was tuned for the shaft. A 4 m tunnel now reads
+  0.60–0.70, the gallery 0.83–0.86, and a crater still 0 (its open-sky floor is below the eye).
+- **The luminance check measures the skylight alone.** With the ramp fixed the headlamp came on
+  in the tunnel and lit its walls to 57% of the surface. The tunnel is captured twice: with the
+  headlamp (`TunnelInterior`, the look) and with it held off through an audit-only flag on the
+  character (`TunnelInteriorNoLamp`, 33% of the surface, the check).
+- **A capture gets its own frame.** A screenshot requested in the frame that also teleports the
+  explorer renders the old view under the new view's HUD (the shaft mouth captured with the
+  gallery's `DEPTH 98 m`); every view now captures, waits a frame, then moves on.
+- **The HUD's depth line owns its row.** It shared a row with the local-time and fauna line and
+  the two overlapped in the captures; the depth or protected-ground line now takes the row and
+  that line yields. (A starship distance marker projected from the world can still cross the
+  left panel; that is the marker system, not excavation, and is left as an observation.)
+- **The benchmark scene finds its own field**: the first of 32 points on rings 1.2–3.0 km from
+  the pole whose distance to every protected volume exceeds 450 m, so the 340 m tunnel and
+  crater field digs on any planet; the tier-2 benchmark's planet 4 of seed 42 is not the home
+  planet, so cuts are allowed there.
+- **Insights headlessly**: `UnrealInsights -NoUI -AutoQuit -ExecOnAnalysisCompleteCmd` runs one
+  command per launch and strips inner quotes, so the export script launches it twice, once per
+  CSV, with unquoted paths; the summary filters the `Excavation.*` timers afterwards.
+- The rendered and networked runs found two S8 fixture defects of their own: the new view stages
+  first jumped to the report and skipped the remote-hold stage (`REMOTE_HOLD_RELEASES` never
+  ran), and the tunnel view jumped past the headlamp-free stage; both are stage links.
+- **Two scale defects, found by the benchmark scene's 284 cuts in one frame** (sixty columns
+  presenting at once, which is also what restoring a busy planet does):
+  - *Spurious cook timeouts.* A column's five-second cook timeout counted while its forced
+    patch chain was still streaming under the install budget, so 125 cooked columns "timed
+    out", disposed their chunks and rebuilt (all recovered on the first retry). A cooked column
+    waiting for its chain no longer times out; the timeout measures the cook.
+  - *A 51.7–79.5 ms frame on the reveal.* When the chains came ready, one visibility pass
+    toggled 523 patches, each `SetCollisionEnabled` creating or destroying a physics state.
+    The pass now toggles at most 40 patches (`VisibilityToggleBudget`); a branch whose swap
+    would exceed it waits whole for the next frame's pass, so a parent and its four children
+    always switch together and nothing is ever both hidden and uncovered. The audit's peak
+    fell from 230 to 175 toggles a second and every check held.
+- **Chunk memory is measured, not only estimated.** The benchmark's Excavation scene sums
+  `GetResourceSizeEx` over the voxel and seal components and over every terrain patch once at
+  the scene's end (`voxel_resource_mib`, `patch_resource_mib`), so the presenter's per-vertex
+  estimate has a measurement to be calibrated against; the process grew by about 480 MiB over
+  the orbit scene with 175 chunks and 496 forced nodes resident while the estimate read 56 MiB.
+
+### Evidence
+
+Editor, the S3–S8 runs on 2026-09-16/17:
+
+| Run | Result |
+|---|---|
+| Headless with `-Trace` | 69 script checks, 62 audit checks in 118 s; presenter p99 0.62 ms, max 1.25 ms; a 116 MB `Excavation.utrace` |
+| Rendered (`-Render`) | 79 script checks, 65 audit checks in 122 s; six captures at 1280×720; gallery enclosure 0.83, skylight 0.23, headlamp on, ocean hidden; tunnel enclosure 0.70 |
+| Networked | 81 script checks, 62 host checks in 130 s; the hold released, digests and crater grids matched |
+
+Captures and their mean luminance (every eighth pixel, Rec. 709): `Surface` 136.2, `Crater` 83.5,
+`TunnelInterior` 61.6 (headlamp on), `TunnelInteriorNoLamp` 44.5 (**32.7% of the surface**),
+`SeamCloseup` 101.4, `ShaftFromAbove` 121.9. The files, the rendered report and the Insights
+summary are in [docs/benchmarks/excavation-a1-20260916/](../benchmarks/excavation-a1-20260916/).
+
+Insights, the headless run's game thread and workers over 7,506 frames (`Excavation.*` scopes,
+exported headlessly; ms):
+
+| Scope | Count | Total | Mean | p95 | Max |
+|---|---|---|---|---|---|
+| `Job` (worker column build) | 691 | 3,648.9 | 5.281 | 17.025 | 35.063 |
+| `StoreTick` (cut FIFO + presenter) | 7,506 | 421.9 | 0.056 | 0.369 | 1.257 |
+| `Presenter` | 7,506 | 409.2 | 0.055 | 0.368 | 1.256 |
+| `Install` | 7,506 | 176.4 | 0.024 | 0.012 | 0.734 |
+| `Cut` | 1,693 | 167.9 | 0.099 | 0.222 | 0.414 |
+| `Targets` (plan, every 0.24 s) | 576 | 55.7 | 0.097 | 0.314 | 0.757 |
+| `CookReady` | 7,506 | 44.6 | 0.006 | 0.006 | 0.859 |
+| `Commit` | 7,506 | 32.5 | 0.004 | 0.000 | 0.768 |
+| `Dispose` | 7,506 | 32.3 | 0.004 | 0.000 | 0.257 |
+| `PreShow` | 7,506 | 26.7 | 0.004 | 0.009 | 0.084 |
+| `JobStart` | 7,506 | 19.1 | 0.003 | 0.004 | 0.045 |
+| `Query` (ground below) | 37,806 | 14.8 | 0.0004 | 0.0009 | 0.010 |
+| `JobConsume` | 7,506 | 1.4 | 0.0002 | 0.0002 | 0.013 |
+
+Against the plan's §6 estimates: cut apply 0.1 ms mean against 0.02–0.2 *(est.)*; install 0.02
+ms mean, 0.73 max against 0.2–0.8 per install; column job 5.3 ms mean against 1–4 *(est.)* with
+a 35 ms worst (the 100 m shaft's column); commit 0.77 ms max against `CommitMaxFlips` × p95 ≤
+0.2 (the flips are cheap, the visibility pass behind them is not); queries 0.4 µs against 5–30
+*(est.)*; presenter 0.055 ms a frame against the 2.0 ms cap, 1.26 ms at worst.
+
+Packaged (`Package.ps1`, 6 archived files, 0 errors, 0 warnings), the build before the two
+scale fixes: the excavation audit passed solo (69 script checks, 62 audit checks in 121 s;
+presenter p99 0.70 ms, max 1.35 ms; 110 chunks at 54 MiB; no stale chunk), rendered (79 checks;
+tunnel enclosure 0.71, gallery 0.83, headlamp on, ocean hidden) and networked (81 checks). The
+packaged rerun after the cook-timeout and toggle-budget fixes was running when this checkpoint
+was committed; the editor headless run with those fixes passed 69 of 69 with a peak of 175
+toggles a second, and the surface (twice), realism, police, gear, destruction, breakage,
+city life, city network and networked excavation audits passed on it. **Checkpoint:** the tag `voyager-excavation-a1` waits for that packaged rerun
+and its benchmark to pass.
+
+Packaged tier-2 benchmark, three samples on the pre-fix build, five scenes. The new
+`Excavation` scene (284 cuts, 175 chunks, 496 forced nodes): game thread 1.39 / 1.60 / 1.49 ms,
+render thread 2.37 / 2.32 / 2.37 ms, wall p95 17.7 ms, wall max 51.7 / 79.5 / 57.6 ms (the
+reveal's toggle spike, fixed above and to be re-measured), presenter p95 0.38–0.45 ms, max
+≤ 1.20 ms, commit flips ≤ 21, worker max 11.3 ms, draw calls 1,072–1,260, resident 1,933–1,944
+MiB against 1,463–1,471 in orbit. The four baseline scenes read +8% to +20% on the game thread
+and +13% to +21% on the render thread in every sample, orbit and wilderness included, where no
+excavation code runs: the machine was slower than on 09-13 all evening (the owner's browser and
+editors were open), so the 5% gate is not decidable from these samples and stays an open item;
+the presenter's own share is 0.06 ms a frame with nothing dug.

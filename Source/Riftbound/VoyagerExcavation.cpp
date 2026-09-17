@@ -1,4 +1,5 @@
 #include "VoyagerExcavation.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "VoyagerData.h"
 #include "VoyagerGameMode.h"
 #include "VoyagerSettlement.h"
@@ -156,6 +157,7 @@ bool UVoyagerExcavationSubsystem::IsAuthority() const
 }
 void UVoyagerExcavationSubsystem::Tick(float DeltaSeconds)
 {
+    TRACE_CPUPROFILER_EVENT_SCOPE(Excavation.StoreTick);
     UWorld* World=GetWorld();if(!World||!World->IsGameWorld())return;
     auto* State=World->GetGameState<AVoyagerState>();if(!State)return;
     const double Now=FPlatformTime::Seconds();
@@ -257,6 +259,7 @@ bool UVoyagerExcavationSubsystem::QueueCut(const FVoyagerExcavationCutRequest& R
 }
 bool UVoyagerExcavationSubsystem::CutNow(const FVoyagerExcavationCutRequest& Request,FVoyagerExcavationCutOutcome& Outcome)
 {
+    TRACE_CPUPROFILER_EVENT_SCOPE(Excavation.Cut);
     Outcome=FVoyagerExcavationCutOutcome();
     if(!IsAuthority())return false;
     return ApplyCut(Request,Outcome);

@@ -322,7 +322,7 @@ void AVoyagerCharacter::Tick(float D)
             Headlamp->SetCastShadows(false);Headlamp->SetLightColor(FLinearColor(1.f,.96f,.88f));Headlamp->SetVisibility(false);
             Headlamp->RegisterComponent();AddInstanceComponent(Headlamp);
         }
-        if(auto* Terrain=AVoyagerWorld::Find(GetWorld())){const bool bOn=Terrain->EnclosureFactor()>.3;if(Headlamp->IsVisible()!=bOn)Headlamp->SetVisibility(bOn);}
+        if(auto* Terrain=AVoyagerWorld::Find(GetWorld())){const bool bOn=Terrain->EnclosureFactor()>.3&&!bHeadlampSuppressed;if(Headlamp->IsVisible()!=bOn)Headlamp->SetVisibility(bOn);}
     }
 }
 bool AVoyagerCharacter::FindDigFace(const FVector& Direction,double ReachCm,FVector& OutFace) const

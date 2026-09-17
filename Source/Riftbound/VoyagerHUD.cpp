@@ -111,16 +111,19 @@ void AVoyagerHUD::DrawHUD()
     Text(Voyager::PlanetName(State->SystemSeed, NearestPlanet).ToUpper(), 32, 139, 1.22f, White);
     Text(FString::Printf(TEXT("%s  /  %s"), Zone, Voyager::IsCityPlanet(State->SystemSeed,NearestPlanet)?TEXT("ECUMENOPOLIS / HOME"):Voyager::BiomeName(Voyager::Biome(State->SystemSeed, NearestPlanet))), 34, 177, .60f, Mint);
     Text(FString::Printf(TEXT("NEAREST WORLD  /  DIAMETER %.0f km"), Voyager::PlanetRadius(State->SystemSeed, NearestPlanet) * 2.0 / 100000.0), 34, 201, .49f, Muted);
+    bool bDepthLine = false;
     if (Explorer)
     {
         // D-048 A1 S6: underground the altitude line reads depth; on Asterion Prime the ground
-        // cannot be dug, and the nearest wild world is named.
+        // cannot be dug, and the nearest wild world is named. Either owns the row the local time
+        // or fauna line would use (S8: the two overlapped in the rendered captures).
         const double Signed = Voyager::SurfaceAltitude(State->SystemSeed, NearestPlanet, Position);
         const auto* Store = UVoyagerExcavationSubsystem::Find(GetWorld());
         if (Signed < -200.0 && Store && Store->IsCarvedAuthoritative(State->SystemSeed, NearestPlanet, Position - Voyager::PlanetCenter(State->SystemSeed, NearestPlanet)))
-            Text(DepthReadout(Signed), 34, 254, .60f, Amber);
+        { Text(DepthReadout(Signed), 34, 253, .60f, Amber); bDepthLine = true; }
         else if (Voyager::IsCityPlanet(State->SystemSeed, NearestPlanet))
         {
+            bDepthLine = true;
             int32 Wild = 1; double Best = TNumericLimits<double>::Max();
             for (int32 I = 0; I < Voyager::PlanetCount; ++I)
             {
@@ -153,7 +156,8 @@ void AVoyagerHUD::DrawHUD()
             const double D=FVector::DistSquared(Position,It->GetActorLocation());
             if(D<Best){Best=D;Closest=*It;}
         }
-        if(CityPopulation>0&&Distance<650)
+        if(bDepthLine){}
+        else if(CityPopulation>0&&Distance<650)
         {
             Text(FString::Printf(TEXT("LOCAL TIME %s  /  %d RESIDENTS NEARBY"),*AVoyagerCitizenManager::ClockText(GetWorld()),CityPopulation),34,253,.46f,Mint);
         }

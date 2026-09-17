@@ -6,7 +6,7 @@
    S0 runtime-mesh measurement instead. Uses Voyager-Automation-Excavation; normal expedition
    saves are never touched. #>
 [CmdletBinding()]
-param([switch]$Render,[switch]$Packaged,[switch]$Network,[switch]$Probe,[switch]$Uncapped,[ValidateRange(150,600)][int]$TimeoutSeconds=420)
+param([switch]$Render,[switch]$Packaged,[switch]$Network,[switch]$Probe,[switch]$Uncapped,[switch]$Trace,[ValidateRange(150,600)][int]$TimeoutSeconds=420)
 $ErrorActionPreference='Stop'
 $projectRoot=[IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
 # The 60 FPS cap sleeps each frame out to 16.7 ms, which hides any cook-finish or show spike
@@ -36,7 +36,9 @@ $common=@('-game','-nosound','-unattended','-NoSplash','-NoScreenMessages','-NoV
 if($Probe){$common+='-VoyagerExcavationProbe'}
 $arguments=@(('"'+(Join-Path $projectRoot 'Riftbound.uproject')+'"'),$map)+$common+@('-port=7801',('-abslog="'+$logPath+'"'),('-VoyagerExcavationOutput="'+$directory+'"'))
 if($Packaged){$arguments=$arguments[1..($arguments.Length-1)]}
-if($Render){$arguments+=@('-windowed','-ResX=1280','-ResY=720')}else{$arguments+='-NullRHI'}
+if($Render){$arguments+=@('-windowed','-ResX=1280','-ResY=720','-VoyagerExcavationCapture')}else{$arguments+='-NullRHI'}
+# S8: an Unreal Insights capture of the whole run (cpu, frame and bookmark channels) beside the report.
+if($Trace){$arguments+=@('-trace=cpu,frame,bookmark',('-tracefile="'+(Join-Path $directory 'Excavation.utrace')+'"'),'-statnamedevents')}
 $before=@(Save-Hashes);$after=@();$hostProcess=$null;$peer=$null;$failure=$null;$log='';$peerText=''
 $checks=[ordered]@{};$clock=[Diagnostics.Stopwatch]::StartNew()
 $errorsPattern='VOYAGER EXCAVATION AUDIT FAIL\b|Fatal error\b|LowLevelFatalError|Assertion failed\b|Ensure condition failed|Gamethread hitch waiting for resource cleanup|overwrite took|VOYAGER EXCAVATION QUEUE FULL|VOYAGER EXCAVATION RECORD CORRUPT|VOYAGER EXCAVATION SET CELL REJECTED'
@@ -120,6 +122,30 @@ try{
             $checks['REMOTE_CRATER_COLLISION_MATCHES']=[bool]$gridMatch
         }
     }
+    $captures=@()
+    if($Render -and -not $Probe){
+        Add-Type -AssemblyName System.Drawing
+        $luminance=@{}
+        foreach($name in @('Surface','Crater','TunnelInterior','TunnelInteriorNoLamp','SeamCloseup','ShaftFromAbove')){
+            $path=Join-Path $directory ($name+'.png');$valid=Test-Path -LiteralPath $path -PathType Leaf
+            $width=0;$height=0;$hash=$null;$mean=$null
+            if($valid){
+                $info=Get-Item -LiteralPath $path;$bitmap=[Drawing.Bitmap]::new($path)
+                try{
+                    $width=$bitmap.Width;$height=$bitmap.Height;$sum=0.0;$count=0
+                    for($y=0;$y -lt $height;$y+=8){for($x=0;$x -lt $width;$x+=8){$c=$bitmap.GetPixel($x,$y);$sum+=(0.2126*$c.R+0.7152*$c.G+0.0722*$c.B);$count++}}
+                    if($count){$mean=[Math]::Round($sum/$count,2)}
+                }finally{$bitmap.Dispose()}
+                $hash=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+                $valid=$width -eq 1280 -and $height -eq 720 -and $info.Length -gt 10000
+            }
+            $luminance[$name]=$mean
+            $checks["CAPTURE_$name"]=[bool]$valid;$captures+=[pscustomobject]@{name=$name;path=$path;width=$width;height=$height;sha256=$hash;mean_luminance=$mean;passed=[bool]$valid}
+        }
+        # The tunnel interior, lit by the skylight alone, must read darker than 35% of the surface view.
+        $checks['UNDERGROUND_TUNNEL_LUMINANCE_UNDER_35_PERCENT']=[bool]($luminance['Surface'] -and $luminance['TunnelInteriorNoLamp'] -and $luminance['TunnelInteriorNoLamp'] -lt 0.35*$luminance['Surface'])
+        foreach($name in @('HEADLAMP_ON_WHEN_ENCLOSED','OCEAN_HIDDEN_UNDERGROUND','UNDERGROUND_SKYLIGHT_FADES')){$checks[$name]=$log -match ("VOYAGER EXCAVATION AUDIT PASS $name\b")}
+    }
     $checks['COMPLETE']=$log -match 'VOYAGER EXCAVATION AUDIT COMPLETE PASS';$checks['NO_ENGINE_ERRORS']=$log -notmatch $errorsPattern
     $after=@(Save-Hashes);$preserved=$before.Count -eq $after.Count
     for($i=0;$i -lt $before.Count;$i++){if($before[$i].exists -ne $after[$i].exists -or $before[$i].sha256 -ne $after[$i].sha256){$preserved=$false}}
@@ -128,7 +154,7 @@ try{
     $probeReport=$null;$probePath=Join-Path $directory 'VoyagerExcavationProbe.json'
     if($Probe -and (Test-Path -LiteralPath $probePath -PathType Leaf)){$probeReport=Get-Content -LiteralPath $probePath -Raw|ConvertFrom-Json}
     $report=[ordered]@{status=$(if($failure){'failed'}else{'passed'});variant=$variant;elapsed_seconds=[Math]::Round($clock.Elapsed.TotalSeconds,3);
-        failure=$failure;checks=$checks;observed=$(if($Probe){$null}else{$observed});log=$logPath;peer_log=$peerLog;normal_saves_before=$before;normal_saves_after=$after;probe=$probeReport;
+        failure=$failure;checks=$checks;observed=$(if($Probe){$null}else{$observed});log=$logPath;peer_log=$peerLog;normal_saves_before=$before;normal_saves_after=$after;probe=$probeReport;screenshots=$captures;trace=$(if($Trace){Join-Path $directory 'Excavation.utrace'}else{$null});
         terrain_costs=@([regex]::Matches($log,'VOYAGER TERRAIN COST[^\r\n]*')|Select-Object -First 40|ForEach-Object{$_.Value});
         evidence=@([regex]::Matches($log,'VOYAGER EXCAVATION (AUDIT|PROBE|SYNC|RESTORE|SYSTEM|COST|COMMIT)[^\r\n]*')|ForEach-Object{$_.Value});
         peer_evidence=@([regex]::Matches($peerText,'VOYAGER EXCAVATION (AUDIT|REMOTE)[^\r\n]*')|ForEach-Object{$_.Value});

@@ -30,6 +30,8 @@ public:
     static FVector BoltLaunchOrigin(UWorld* World,const FVector& Eye,const FVector& Dir,AActor* Ignore);
     int32 RescueCount() const{return Rescues;}
     UPROPERTY() TObjectPtr<class USpotLightComponent> Headlamp;
+    /** Audit only: keeps the headlamp off while a rendered capture measures the skylight alone. */
+    bool bHeadlampSuppressed=false;
     float EmbeddedSince=-1.f;
     int32 Rescues=0;
     // S7: the tool bores. Work accumulates per pulse at one target and commits a tunnel capsule.

@@ -1,0 +1,110 @@
+{
+ "trace": "EditorSoloHeadless-20260916-234541 Excavation.utrace (116 MB, cpu,frame,bookmark)",
+ "frames": 7506,
+ "scopes": [
+  {
+   "timer": "Excavation.Job",
+   "count": 691,
+   "total_ms": 3648.85,
+   "mean_ms": 5.2805,
+   "p95_ms": 17.0246,
+   "max_ms": 35.0629
+  },
+  {
+   "timer": "Excavation.StoreTick",
+   "count": 7506,
+   "total_ms": 421.9,
+   "mean_ms": 0.0562,
+   "p95_ms": 0.3689,
+   "max_ms": 1.2569
+  },
+  {
+   "timer": "Excavation.Presenter",
+   "count": 7506,
+   "total_ms": 409.19,
+   "mean_ms": 0.0545,
+   "p95_ms": 0.3678,
+   "max_ms": 1.2556
+  },
+  {
+   "timer": "Excavation.Install",
+   "count": 7506,
+   "total_ms": 176.42,
+   "mean_ms": 0.0235,
+   "p95_ms": 0.0116,
+   "max_ms": 0.7337
+  },
+  {
+   "timer": "Excavation.Cut",
+   "count": 1693,
+   "total_ms": 167.87,
+   "mean_ms": 0.0992,
+   "p95_ms": 0.222,
+   "max_ms": 0.4136
+  },
+  {
+   "timer": "Excavation.Targets",
+   "count": 576,
+   "total_ms": 55.73,
+   "mean_ms": 0.0968,
+   "p95_ms": 0.3136,
+   "max_ms": 0.7566
+  },
+  {
+   "timer": "Excavation.CookReady",
+   "count": 7506,
+   "total_ms": 44.6,
+   "mean_ms": 0.0059,
+   "p95_ms": 0.0062,
+   "max_ms": 0.8589
+  },
+  {
+   "timer": "Excavation.Commit",
+   "count": 7506,
+   "total_ms": 32.5,
+   "mean_ms": 0.0043,
+   "p95_ms": 0.0002,
+   "max_ms": 0.7681
+  },
+  {
+   "timer": "Excavation.Dispose",
+   "count": 7506,
+   "total_ms": 32.29,
+   "mean_ms": 0.0043,
+   "p95_ms": 0.0001,
+   "max_ms": 0.2569
+  },
+  {
+   "timer": "Excavation.PreShow",
+   "count": 7506,
+   "total_ms": 26.74,
+   "mean_ms": 0.0036,
+   "p95_ms": 0.0091,
+   "max_ms": 0.0839
+  },
+  {
+   "timer": "Excavation.JobStart",
+   "count": 7506,
+   "total_ms": 19.14,
+   "mean_ms": 0.0025,
+   "p95_ms": 0.0036,
+   "max_ms": 0.0454
+  },
+  {
+   "timer": "Excavation.Query",
+   "count": 37806,
+   "total_ms": 14.82,
+   "mean_ms": 0.0004,
+   "p95_ms": 0.0009,
+   "max_ms": 0.0103
+  },
+  {
+   "timer": "Excavation.JobConsume",
+   "count": 7506,
+   "total_ms": 1.39,
+   "mean_ms": 0.0002,
+   "p95_ms": 0.0002,
+   "max_ms": 0.0134
+  }
+ ]
+}

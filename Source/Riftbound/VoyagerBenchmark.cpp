@@ -21,14 +21,19 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Serialization/JsonSerializer.h"
+#include "VoyagerWorld.h"
+#include "ProceduralMeshComponent.h"
+#include "VoyagerExcavation.h"
 #include "UnrealClient.h"
 
 namespace VoyagerBenchmark {
-const TCHAR* Names[]={TEXT("Wilderness"),TEXT("CityExterior"),TEXT("Interior"),TEXT("Orbit")};
+const TCHAR* Names[]={TEXT("Wilderness"),TEXT("CityExterior"),TEXT("Interior"),TEXT("Orbit"),TEXT("Excavation")};
+constexpr int32 SceneCount=5;
 struct FRun {TWeakObjectPtr<UWorld> World;int32 Scene=-1;double Start=0,Previous=0;bool Done=false;
     FRotator Camera=FRotator::ZeroRotator;
-    TArray<double> Frames,GPU;double GameMs=0,RenderMs=0;FRHIGPUFrameTimeHistory::FState GPUState;
-    TArray<TSharedPtr<FJsonValue>> Results;};
+    TArray<double> Frames,GPU,Presenter;double GameMs=0,RenderMs=0;FRHIGPUFrameTimeHistory::FState GPUState;
+    TArray<TSharedPtr<FJsonValue>> Results;
+    int32 ExcavationCuts=0;FVector ExcavationEye=FVector::ZeroVector;};
 TUniquePtr<FRun> Run;
 void Place(UWorld* W,AVoyagerController* PC,AVoyagerCharacter* Pawn,int32 Scene) {
     auto State=W->GetGameState<AVoyagerState>();const int32 S=State->SystemSeed,P=State->PlanetIndex;
@@ -36,6 +41,45 @@ void Place(UWorld* W,AVoyagerController* PC,AVoyagerCharacter* Pawn,int32 Scene)
     if(Scene==0)At=Voyager::SurfacePoint(S,P,FVector::UpVector)+FVector(-22000,12000,130);
     else if(Scene==1)At=AVoyagerSettlement::StreetPoint(S,P,0,4,3,120);
     else if(Scene==2){FVoyagerBuildingInfo Info;AVoyagerSettlement::GetBuildingInfo(S,P,0,0,Info);At=Info.InteriorPoint+Voyager::SurfaceNormal(S,P,Info.InteriorPoint)*110;}
+    else if(Scene==4)
+    {
+        // D-048 A1 S8: a seeded 300 m tunnel network and 16 craters 1.2 km from the pole, then the
+        // eye inside the main tunnel looking along it, with two branches and the crater field in view.
+        // The field's base: the first of 32 points on rings 1.2-3.0 km from the pole, eight per
+        // ring, whose distance to every protected volume exceeds 450 m, so the whole 340 m field
+        // is diggable on any planet; the pole point itself otherwise.
+        FVector Base=Voyager::SurfacePoint(S,P,FVector::UpVector);
+        if(auto* Store=UVoyagerExcavationSubsystem::Find(W))
+        {
+            const FVector Centre=Voyager::PlanetCenter(S,P);bool bFound=false;
+            for(int32 Ring=0;Ring<4&&!bFound;++Ring)for(int32 K=0;K<8&&!bFound;++K)
+            {
+                const double Reach=120000.0+Ring*60000.0,Angle=K*UE_PI/4.0;
+                const FVector Dir=(Base+FVector(Reach*FMath::Cos(Angle),Reach*FMath::Sin(Angle),0)-Centre).GetSafeNormal();
+                if(Store->ProtectionDistanceCm(S,P,Dir*(Voyager::PlanetRadius(S,P)+Voyager::TerrainHeight(S,P,Dir)))>45000.0){Base=Voyager::SurfacePoint(S,P,Dir);bFound=true;}
+            }
+            if(!bFound)UE_LOG(LogTemp,Warning,TEXT("VOYAGER BENCHMARK EXCAVATION no unprotected field within 3 km of the pole"));
+        }
+        const FVector Up0=Voyager::SurfaceNormal(S,P,Base);const FQuat Frame=FQuat::FindBetweenNormals(FVector::UpVector,Up0);
+        if(auto* Store=UVoyagerExcavationSubsystem::Find(W))if(Run->ExcavationCuts==0)
+        {
+            auto CutAt=[&](const FVector& Offset,double Depth,double Radius,uint8 Kind)
+            {
+                const FVector Dir=(Base+Frame.RotateVector(Offset)-Voyager::PlanetCenter(S,P)).GetSafeNormal();
+                FVoyagerExcavationCutRequest Cut;Cut.WorldCentre=Voyager::SurfacePoint(S,P,Dir,Depth);Cut.RadiusCm=Radius;Cut.Kind=Kind;Cut.Source=EVoyagerCutSource::Audit;
+                FVoyagerExcavationCutOutcome Outcome;if(Store->CutNow(Cut,Outcome))++Run->ExcavationCuts;
+            };
+            FRandomStream Seeded(S*31+P);
+            for(int32 I=0;I<150;++I)CutAt(FVector(I*200.0,0,0),-400,110,1);                       // 300 m main tunnel
+            for(int32 I=0;I<60;++I)CutAt(FVector(10000,I*200.0,0),-400,110,1);                    // 120 m branch
+            for(int32 I=0;I<60;++I)CutAt(FVector(20000,-I*200.0,0),-400-I*30.0,110,1);            // 120 m sloping branch
+            for(int32 I=0;I<16;++I)CutAt(FVector(Seeded.FRandRange(-4000,34000),Seeded.FRandRange(2000,9000),0),-Seeded.FRandRange(150,300),Seeded.FRandRange(300,600),0);
+            const FVector EyeDir=(Base+Frame.RotateVector(FVector(400,0,0))-Voyager::PlanetCenter(S,P)).GetSafeNormal();
+            Run->ExcavationEye=Voyager::SurfacePoint(S,P,EyeDir,-400)-Up0*30;
+            UE_LOG(LogTemp,Display,TEXT("VOYAGER BENCHMARK EXCAVATION cuts=%d"),Run->ExcavationCuts);
+        }
+        At=Run->ExcavationEye;Forward=Frame.RotateVector(FVector(1,0,0));
+    }
     else {At=Voyager::SurfacePoint(S,P,FVector::UpVector,9000000);Forward=FVector(1,0,-.65).GetSafeNormal();}
     const bool Home=Voyager::IsCityPlanet(S,P);
     if(Home&&Scene==0){At=Voyager::SurfacePoint(S,P,AVoyagerSettlement::SiteDirection(S,P),75000);Forward=FVector(1,.5,-.2).GetSafeNormal();}
@@ -71,6 +115,33 @@ void FinishScene(UWorld* W,AVoyagerController* PC) {
     Row->SetNumberField(TEXT("streaming_texture_mib"),Memory.StreamingMemorySize/1048576.0);
     Row->SetNumberField(TEXT("nonstreaming_texture_mib"),Memory.NonStreamingMemorySize/1048576.0);
     if(auto Life=AVoyagerCityLife::Find(W))Row->SetNumberField(TEXT("last_city_worker_ms"),Life->BuildView(PC).TickMilliseconds);
+    // D-048 A1 S8: the presenter's share of the sampled frames and its state at the scene's end.
+    if(auto* Terrain=AVoyagerWorld::Find(W))
+    {
+        const FVoyagerExcavationPresenterStats Stats=Terrain->ExcavationStats();
+        TArray<double> Presenter=Run->Presenter;Presenter.Sort();
+        Row->SetNumberField(TEXT("presenter_ms_p95"),Presenter.Num()?Presenter[FMath::Min(Presenter.Num()-1,FMath::FloorToInt(Presenter.Num()*.95))]:0.0);
+        Row->SetNumberField(TEXT("presenter_ms_max"),Presenter.Num()?Presenter.Last():0.0);
+        Row->SetNumberField(TEXT("excavation_chunks"),Stats.Chunks);Row->SetNumberField(TEXT("excavation_seals"),Stats.Seals);
+        Row->SetNumberField(TEXT("commit_flips_max"),Stats.WorstCommitFlips);Row->SetNumberField(TEXT("install_ms_max"),Stats.WorstInstallMs);
+        Row->SetNumberField(TEXT("worker_ms_max"),Stats.WorstWorkerMs);Row->SetNumberField(TEXT("chunk_mib"),Stats.ChunkMiB);
+        Row->SetNumberField(TEXT("forced_patch_nodes"),Terrain->ForcedNodeCount());Row->SetNumberField(TEXT("excavation_cuts"),Run->ExcavationCuts);
+        Row->SetNumberField(TEXT("sync_bytes_per_s"),0.0);
+        // S8: the engine's own resource size of the voxel chunks and of every terrain patch, once
+        // at the scene's end (GetResourceSizeBytes costs 1-2 ms per component; never per frame),
+        // so the presenter's per-vertex estimate can be calibrated against a measurement.
+        double VoxelBytes=0,PatchBytes=0;int32 VoxelCount=0,PatchCount=0;
+        for(UActorComponent* Component:Terrain->GetComponents())
+            if(auto* Mesh=Cast<UProceduralMeshComponent>(Component))
+            {
+                FResourceSizeEx Size(EResourceSizeMode::EstimatedTotal);Mesh->GetResourceSizeEx(Size);
+                const FString Name=Mesh->GetName();
+                if(Name.StartsWith(TEXT("Vox_"))||Name.StartsWith(TEXT("Seal_"))){VoxelBytes+=double(Size.GetTotalMemoryBytes());++VoxelCount;}
+                else if(Name.StartsWith(TEXT("SpherePatch_"))){PatchBytes+=double(Size.GetTotalMemoryBytes());++PatchCount;}
+            }
+        Row->SetNumberField(TEXT("voxel_resource_mib"),VoxelBytes/1048576.0);Row->SetNumberField(TEXT("voxel_components"),VoxelCount);
+        Row->SetNumberField(TEXT("patch_resource_mib"),PatchBytes/1048576.0);Row->SetNumberField(TEXT("patch_components"),PatchCount);
+    }
     Run->Results.Add(MakeShared<FJsonValueObject>(Row));
     FString Folder;FParse::Value(FCommandLine::Get(),TEXT("VoyagerBenchmarkOutput="),Folder);
     FScreenshotRequest::RequestScreenshot(Folder/(FString(Names[Run->Scene])+TEXT(".png")),false,false);
@@ -89,11 +160,12 @@ void Tick(UWorld* W,ELevelTick,float) {
         if(Elapsed>=8&&Elapsed<18&&GPUCycles>0)Run->GPU.Add(FPlatformTime::ToMilliseconds64(GPUCycles));
     if(Elapsed>=8&&Elapsed<18) {
         Run->Frames.Add((Now-Run->Previous)*1000);Run->GameMs+=FPlatformTime::ToMilliseconds(GGameThreadTime);Run->RenderMs+=FPlatformTime::ToMilliseconds(GRenderThreadTime);
+        if(auto* Terrain=AVoyagerWorld::Find(W))Run->Presenter.Add(Terrain->ExcavationStats().LastFrameMs);
     }
     Run->Previous=Now;
-    if(Elapsed>=18&&Run->Frames.Num()) {FinishScene(W,PC);Run->Frames.Reset();Run->GPU.Reset();}
+    if(Elapsed>=18&&Run->Frames.Num()) {FinishScene(W,PC);Run->Frames.Reset();Run->GPU.Reset();Run->Presenter.Reset();}
     if(Elapsed<19)return;
-    if(++Run->Scene<4){Run->Start=Now;Run->GameMs=Run->RenderMs=0;Place(W,PC,Pawn,Run->Scene);return;}
+    if(++Run->Scene<SceneCount){Run->Start=Now;Run->GameMs=Run->RenderMs=0;Place(W,PC,Pawn,Run->Scene);return;}
     auto Report=MakeShared<FJsonObject>();auto State=W->GetGameState<AVoyagerState>();
     Report->SetNumberField(TEXT("system"),State->SystemSeed);Report->SetNumberField(TEXT("planet"),State->PlanetIndex);
     Report->SetStringField(TEXT("sampling"),TEXT("8s settle + 10s sample per scene; wall frame includes cap/wait; thread times exclude idle; GPU busy from RHI history; counts/memory are end-of-scene samples"));

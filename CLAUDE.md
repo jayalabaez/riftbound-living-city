@@ -302,7 +302,15 @@ Living City mode remains available; it does not run behind Voyager.
   present and archive its results. Chaos animates chunks and falling storey sections and
   never decides saved damage.
   This is a coarse storey/support abstraction, not a beam-load engineering solver. Geometry
-  Collection fracture, civilian traffic, voxel terrain damage and economic disasters remain open.
+  Collection fracture, civilian traffic, civilian traffic and economic disasters remain open.
+- Planets are excavated locally (D-048 A, qualified as D-049): sidearm and ship bolts, demolition
+  charges on open ground and the mining tool cut craters and tunnels into every wild planet to
+  400 m below the local surface, saved under schema 8 as `VEX1` records, replicated through
+  dormant cell actors and presented as marching-cubes voxel columns with wall seals within
+  300 m of a player. Settlement slabs, the north-pole clearing and Asterion Prime are protected.
+  Every ground consumer (rescue, landing, police, drones, wildlife, citizens, vegetation,
+  crystals, debris, the HUD) reads the presented field. Not done: the core, flooding,
+  undermining buildings, far-field craters, mining yield and client-predicted digging (A2/A3).
 - Anomaly and distant orbital cloud materials are original procedural implementations.
   Volume weather uses a project material instance of the installed native Unreal cloud
   material; credit that engine parent separately in `Art/Cosmos/PROVENANCE.md`.

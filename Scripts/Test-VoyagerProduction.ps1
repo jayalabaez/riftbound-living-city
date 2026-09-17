@@ -66,7 +66,7 @@ try {
         if($Benchmark) {
             if($text -notmatch 'VOYAGER BENCHMARK COMPLETE saved=1'){throw "Benchmark incomplete: $log"}
             $measurements=Get-Content -LiteralPath (Join-Path $sceneFolder 'Measurements.json') -Raw|ConvertFrom-Json
-            if($measurements.scenes.Count -ne 4 -or $measurements.width -ne 1920 -or $measurements.height -ne 1080){throw 'Incorrect scene count or resolution.'}
+            if($measurements.scenes.Count -ne 5 -or $measurements.width -ne 1920 -or $measurements.height -ne 1080){throw 'Incorrect scene count or resolution.'}
             foreach($scene in $measurements.scenes){
                 if($scene.frames -lt 100 -or $scene.view_alignment -lt .995 -or !(Test-Path -LiteralPath (Join-Path $sceneFolder ($scene.scene+'.png')))){throw 'Insufficient measured frames, moved camera, or missing image.'}
             }

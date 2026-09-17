@@ -1,4 +1,5 @@
 #include "VoyagerExcavationField.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "VoyagerData.h"
 #include "VoyagerExcavationMesher.h"
 #include <algorithm>
@@ -241,6 +242,7 @@ namespace VoyagerExcavation
 
     FVoyagerColumnBuild BuildColumn(const FColumnSnapshot& Snapshot, bool bAttributes)
     {
+    TRACE_CPUPROFILER_EVENT_SCOPE(Excavation.Job);
         const double Started = FPlatformTime::Seconds();
         FVoyagerColumnBuild Build; Build.Column = Snapshot.Column; Build.SnapshotDigest = Snapshot.Digest;
         const int32 System = Snapshot.System, Planet = Snapshot.Planet;

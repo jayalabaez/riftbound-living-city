@@ -1372,7 +1372,7 @@ sent the update.
 
 A system change while clients are connected republishes every slice, but no audit exercises it.
 
-## D-048 — Volumetric destructible planets — **A chosen by the owner; A1 in progress** — 2026-09-14
+## D-048 — Volumetric destructible planets — **A chosen by the owner; A1 done (D-049), A2 and A3 open** — 2026-09-14
 
 The owner asked for planets that can be tunnelled to the core and destroyed. Voyager terrain
 is an analytic, single-valued radial heightfield (`VoyagerData.h`). It is meshed as a
@@ -1438,6 +1438,113 @@ of the best 64. No history tested refused a cut. A cell still over-carves once i
 ×1.4 at 600 craters, ×2 at 3 km of tunnel. The record rule is frozen by a digest anchor, because
 saves restore and continue through it. Smaller record cells or more slots per cell remain the
 lever, and D-049 decides.
+
+## D-049 — Excavation A1 qualified: local volumetric craters and tunnels — 2026-09-16
+
+**Problem.** D-048 chose local volumetric excavation (option A) and left the qualified result,
+the architecture as built, the measured numbers, the §9.2 decisions and the §9.3 owner defaults
+to this record. A1 is "first crater, first tunnel": players can now blast, bore and blow
+craters and tunnels into every wild planet, the result is saved, restored, replicated and
+respected by every system that reads "the ground", and the frame budget of CLAUDE.md §4 holds.
+
+**Architecture as built (S0–S7, commits `7c7a8ea` … `67ec4c1`).**
+
+- *Pure core* (`Sim/include/livingcity/world/Excavation.h`, 21 tests). Records are level-13
+  cube-sphere cells of at most 256 subtractive capsules of five integer fields; cuts chain,
+  full cells merge by least added volume, and packing (`VEX1`) restores and continues through a
+  digest anchor. The core never evaluates the surface: the host quantizes radii in.
+- *Mesher* (`VoyagerExcavationMesher.h`, 19 checks on the host compiler and as an automation
+  test). Face-consistent marching cubes over the heightfield's own lattice, so voxel walls meet
+  terrain patches exactly; wall seals close a column that is only partly presented.
+- *Records* (`UVoyagerExcavationSubsystem`, `AVoyagerExcavationCell`). A tickable world
+  subsystem holds the cells, applies cuts through protection (settlement slabs, the pole cap,
+  Asterion Prime, the 400 m floor) in a timed FIFO (8 cuts, 1 ms a frame), saves them under
+  schema 8 as zlib+Base64 `VEX1` with a terrain signature, and publishes each cell through a
+  dormant, distance-relevant actor (450 m) so late join, relevancy and resend are the engine's.
+- *Presentation* (`AVoyagerWorld`, `VoyagerWorldExcavation.cpp`). Covered level-17 columns are
+  pinned (192 per view within 30 m, stream-in 300 m), forced patch chains cook asynchronously
+  and show only when ready, column voxel meshes build on workers from a snapshot, install under
+  a budget, pre-show a frame early and commit as one group with bounded flips (12) and seals;
+  presented-snapshot queries (`ExcavationSolidDepth`, `GroundBelow`, `TopSurface`,
+  `IsExcavationHold`) are what the rescue, debris, landing, police, drones, wildlife, citizens,
+  vegetation, crystals and the HUD read.
+- *Triggers* (S7). Sidearm and ship bolts (140 / 300 cm craters), demolition charges on
+  unprotected terrain (440 cm, three armed per explorer) and the mining tool (a 110 cm tunnel
+  capsule every third pulse at a marched dig face). The pulse and the ship laser never dig.
+- *Safety* (S6). Embedded pawns are rescued to the open-sky floor after 0.3 s; a pawn buried in
+  a streamed fine patch is lifted after 0.5 s; a client holds input while a targeted column is
+  not yet presented on its machine; underground the skylight, ambient and ocean shell answer to
+  an enclosure factor and a local headlamp lights.
+
+**Numbers.** S0 (2026-09-14, idle editor, rendered and packaged): a 4k-triangle PMC install
+0.2–0.5 ms, async cook 10–40 ms latency with an inert cook finish, the show frame's proxy build
+proportional to vertices, a burst of eight components in one frame within 4 ms. S8 (2026-09-16):
+the presenter reads 0.055 ms a
+frame over 7,506 frames (p95 0.37, max 1.26 ms) with 0.02 ms installs (max 0.73), 0.1 ms cuts
+(max 0.41), 5.3 ms worker column builds (max 35 ms, the 100 m shaft), commits under 0.8 ms and
+0.4 µs ground queries, all from an Insights capture exported headlessly; the audits pass 69
+(headless), 79 (rendered, six captures, the headlamp-free tunnel at 33% of the surface
+luminance), 81 (networked) and the same packaged; the benchmark's Excavation scene (284 cuts,
+175 chunks, 496 forced nodes) reads 1.4–1.6 ms on the game thread with the presenter at 0.4 ms
+p95, and exposed two scale defects fixed at once (a cook timeout that counted the forced chain's
+streaming, and a 523-toggle reveal pass costing a 52–79 ms frame, now budgeted at 40 toggles a
+pass). Chunk memory is measured at the scene's end from now on; the process grew about 480 MiB
+with 175 chunks and 496 forced patches resident while the estimate read 56 MiB, so the estimate
+constants are the next calibration.
+
+**§9.2 decisions taken (the plan's list, as shipped).**
+1. Risk design as the base: cross-column collision atomicity, liveness, measure-first budgets,
+   analytic ship flight.
+2. Seals as separate components, never cap slabs inside chunk content, so chunk content is
+   peer-independent and commit groups split by construction.
+3. Dormant per-cell actors instead of reliable-RPC interest sync: engine-native late join,
+   relevancy and resend; no epochs, acks or token buckets.
+4. Level-13 record cells with 256 five-field capsules: few actors, small worst-case join, fixed
+   merge cost.
+5. Chaining from stored data only, merge filtered by protection, floor and anchor cell:
+   restore-then-continue determinism and I7 with no restored rock.
+6. Whole-column presentation with the 400 m A1 depth limit; bands and lateral seals wait for A2
+   with no record migration.
+7. Async cooking for forced patch nodes only; ordinary LOD streaming unchanged.
+8. Stream-in 300 m, relevancy 450 m, per-view nearest-N with pinning.
+9. A listen server presents remote-only columns as hidden collision.
+10. Inert collision with overlap events off, pre-show a frame early, frame-delta gates.
+11. Dig target by an authoritative density march, never by collision that may still be cooking.
+12. Consumers (S6) before triggers (S7); a standalone mesher harness (S2).
+13. No blast occlusion, no pulse or laser digging, no yield in A1.
+14. The store is a `UTickableWorldSubsystem` with a captured cache, restored before the world
+    spawns.
+
+Departures recorded step by step in the phase doc: the S1 merge rule ranks by added volume; no
+level-15 coverage buckets (a per-cell coverage cache instead); chunk memory is estimated from
+vertex and index counts because `GetResourceSizeBytes` costs 1–2 ms per component; the install
+budget counts forced installs only; the tool applies its cut at once rather than queueing; the
+charge helper lives on the controller.
+
+**§9.3 owner defaults shipped (override any of them).**
+- O1 (a): depth-aware protected slabs under settlements and the pole clearing; tunnels may run
+  beneath them.
+- O2 (a): Asterion Prime is fully protected; the HUD names the nearest wild planet.
+- O3 (a): 400 m below local ground; A2 lowers the floor to R − 2.9 km without migration.
+- O4 (a): tunnels are an escape; officers stop at mouths, drones stay in open sky.
+- O5 (a): ships refuse to land over excavations; landed ships keep their position; flight is
+  analytic.
+- O6 (a): craters vanish beyond the stream-in range; far-field dents are A2.
+- O7 (a): no mining yield.
+- O8 (a): dry basins below sea level; the ocean shell hides underground.
+
+**Owner-visible limits.** A system's record refuses cuts past 4,096 cells or 32,768 primitives
+(`EXCAVATION RECORD FULL`), a cell past 256 capsules merges (so a very busy cell over-carves,
+×1.4 at 600 craters), a corrupt archive is preserved and not loaded, and a save under an older
+schema loads empty excavation. These are logged and noticed, never silent.
+
+**Tradeoffs.** The planet is still a heightfield beyond 300 m: a crater field seen from orbit
+is not there. Depth stops at 400 m; the core, flooding, undermining, far-field dents, yield and
+client-predicted digging are A2 and A3 (D-048). Dormant cell actors cost one actor per touched
+200 m cell per system. The 5% benchmark gate could not be decided on the owner's machine while
+their browser and editors ran (S6 evidence); on the evening of S8 every baseline scene, orbit included, read 8–20% slower than 09-13 in three samples, so the gate is carried as an open item with the presenter's share (0.06 ms idle) recorded.
+
+**Status.** D-048 A1 qualified at the S8 checkpoint (commit after `67ec4c1`); the tag `voyager-excavation-a1` follows the packaged rerun of the two scale fixes. A2 and A3 open.
 
 ## D-050 — Everything else breaks whole and stays broken; collapses leave rubble — 2026-09-16
 

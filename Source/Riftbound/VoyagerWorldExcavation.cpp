@@ -1,10 +1,12 @@
 #include "VoyagerWorld.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "VoyagerData.h"
 #include "VoyagerExcavation.h"
 #include "VoyagerExcavationField.h"
 #include "VoyagerExcavationMesher.h"
 #include "ProceduralMeshComponent.h"
 #include "PhysicsEngine/BodySetup.h"
+#include "Components/SkyLightComponent.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
@@ -200,6 +202,11 @@ FString AVoyagerWorld::DescribeColumn(uint64 Column) const
         Presenter->Covered.Contains(Column), Bucket ? Bucket->Num() : 0, C->bTargeted, C->bPinned, C->bDirty, C->bFailed, C->Failures, C->bPending, C->bPendingLid, C->bPendingReady, C->bPreShown,
         C->PendingChunks.Num(), Ready, C->PendingMeshes.Num(), C->PresentedSnapshot.IsValid(), C->PresentedChunks.Num(), C->Distance / 100.0, Jobs, IsColumnChainReady(Column));
 }
+float AVoyagerWorld::SkylightIntensity() const { return Skylight ? Skylight->Intensity : 0.f; }
+bool AVoyagerWorld::IsOceanShellVisible(int32 Planet) const
+{
+    return OceanShells.IsValidIndex(Planet) && OceanShells[Planet] && OceanShells[Planet]->IsVisible();
+}
 bool AVoyagerWorld::IsColumnCovered(uint64 Column) const
 {
     return Presenter && Presenter->Covered.Contains(Column);
@@ -261,6 +268,7 @@ UProceduralMeshComponent* AVoyagerWorld::CreateVoxelComponent(const FString& Nam
 // ---------------------------------------------------------------- coverage and targets
 void AVoyagerWorld::PlanExcavationTargets()
 {
+    TRACE_CPUPROFILER_EVENT_SCOPE(Excavation.Targets);
     FVoyagerExcavationPresenter& P = PresenterState();
     auto* Store = UVoyagerExcavationSubsystem::Find(GetWorld());
     if (!Store) return;
@@ -360,6 +368,7 @@ void AVoyagerWorld::PlanExcavationTargets()
 // ---------------------------------------------------------------- jobs
 void AVoyagerWorld::StartExcavationJobs()
 {
+    TRACE_CPUPROFILER_EVENT_SCOPE(Excavation.JobStart);
     FVoyagerExcavationPresenter& P = PresenterState();
     if (P.Jobs.Num() >= MaxExcavationJobs) return;
     // Nearest dirty targeted column with no pending build, or a presented column that is no
@@ -397,6 +406,7 @@ void AVoyagerWorld::StartExcavationJobs()
 }
 void AVoyagerWorld::ConsumeExcavationJobs()
 {
+    TRACE_CPUPROFILER_EVENT_SCOPE(Excavation.JobConsume);
     FVoyagerExcavationPresenter& P = PresenterState();
     // FIFO: the head result only, in enqueue order (R10), never in readiness order.
     while (P.Jobs.Num() > 0 && P.Jobs[0]->Future.IsReady())
@@ -428,6 +438,7 @@ void AVoyagerWorld::ConsumeExcavationJobs()
 }
 void AVoyagerWorld::InstallPendingVoxels()
 {
+    TRACE_CPUPROFILER_EVENT_SCOPE(Excavation.Install);
     FVoyagerExcavationPresenter& P = PresenterState();
     const double Started = FPlatformTime::Seconds();
     int32 Cooking = 0;
@@ -468,6 +479,7 @@ void AVoyagerWorld::InstallPendingVoxels()
 }
 void AVoyagerWorld::PollVoxelReadiness()
 {
+    TRACE_CPUPROFILER_EVENT_SCOPE(Excavation.CookReady);
     FVoyagerExcavationPresenter& P = PresenterState();
     const double Now = FPlatformTime::Seconds();
     for (auto& Entry : P.Columns)
@@ -486,6 +498,9 @@ void AVoyagerWorld::PollVoxelReadiness()
         }
         if (C.PendingMeshes.Num() > 0) continue;                   // still installing
         if (bAll && IsColumnChainReady(C.Key)) { C.bPendingReady = true; continue; }
+        // Cooked but waiting for the forced chain, which streams under its own budget: not a
+        // timeout. The S8 benchmark's 60 columns at once timed out 125 times this way and rebuilt.
+        if (bAll) { C.PendingInstalled = Now; continue; }
         if (Now - C.PendingInstalled > CookTimeoutSeconds && C.PendingInstalled > 0)
         {
             // Rebuild after a timeout; give up after three, leaving the lid.
@@ -591,6 +606,7 @@ void AVoyagerWorld::RequestSeal(FVoyagerExcavationColumn& C, int32 Wall, const F
 // ---------------------------------------------------------------- planner
 void AVoyagerWorld::CommitPreShownGroup()
 {
+    TRACE_CPUPROFILER_EVENT_SCOPE(Excavation.Commit);
     FVoyagerExcavationPresenter& P = PresenterState();
     if (P.PreShownGroup.IsEmpty()) return;
     const double Started = FPlatformTime::Seconds();
@@ -667,6 +683,7 @@ void AVoyagerWorld::RetireStaleSeals()
 }
 void AVoyagerWorld::PlanExcavationCommit()
 {
+    TRACE_CPUPROFILER_EVENT_SCOPE(Excavation.PreShow);
     FVoyagerExcavationPresenter& P = PresenterState();
     if (!P.PreShownGroup.IsEmpty()) return;
     const double Now = FPlatformTime::Seconds();
@@ -755,6 +772,7 @@ void AVoyagerWorld::PlanExcavationCommit()
 }
 void AVoyagerWorld::DisposeVoxels()
 {
+    TRACE_CPUPROFILER_EVENT_SCOPE(Excavation.Dispose);
     FVoyagerExcavationPresenter& P = PresenterState();
     int32 Done = 0;
     while (P.DisposeQueue.Num() > 0 && Done < DisposePerFrame)
@@ -776,6 +794,7 @@ void AVoyagerWorld::EnforceExcavationMemory()
 }
 void AVoyagerWorld::TickExcavationPresenter(float DeltaSeconds)
 {
+    TRACE_CPUPROFILER_EVENT_SCOPE(Excavation.Presenter);
     if (BuiltSystem == INDEX_NONE) return;
     FVoyagerExcavationPresenter& P = PresenterState();
     const double Started = FPlatformTime::Seconds();
@@ -827,6 +846,7 @@ double AVoyagerWorld::ExcavationSolidDepth(int32 Planet, const FVector& WorldPoi
 }
 bool AVoyagerWorld::ExcavationGroundBelow(int32 Planet, const FVector& From, double UpCm, double DownCm, FVector& Out) const
 {
+    TRACE_CPUPROFILER_EVENT_SCOPE(Excavation.Query);
     const FVector Centre = Voyager::PlanetCenter(BuiltSystem, Planet);
     const FVector Rel = From - Centre; const double Length = Rel.Size(); if (Length < 1.0) return false;
     const FVector Dir = Rel / Length;

@@ -135,6 +135,8 @@ public:
     bool IsColumnCovered(uint64 Column) const;
     /** S6: how enclosed the local eye is, 0 in the open to 1 deep underground; authored darkness. */
     double EnclosureFactor() const { return Enclosure; }
+    float SkylightIntensity() const;
+    bool IsOceanShellVisible(int32 Planet) const;
     int32 ActiveAtmospherePlanet() const { return AtmospherePlanet; }
     const USkyAtmosphereComponent* PhysicalAtmosphere() const { return Atmosphere; }
     bool HasPlanetaryWeather() const { return Clouds && CloudMaterial; }
@@ -215,6 +217,8 @@ private:
     UPROPERTY() TObjectPtr<UDirectionalLightComponent> Ambient;
     UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> OceanShells;
     double Enclosure = 0;
+    // S8: patch toggles per visibility pass; the rest of the tree waits for the next frame.
+    int32 VisibilityToggles = 0; bool bVisibilityDeferred = false;
     int32 ForcedInstalls = 0, DroppedForcedColumns = 0;
     double ForcedInstallMaxMs = 0, LastForcedLog = -1e9;
     TSet<uint64> HarvestedResources;

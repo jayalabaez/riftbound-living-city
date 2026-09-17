@@ -38,6 +38,7 @@ namespace
     constexpr int32 MaxPatchLevel = 18;
     constexpr int32 TargetPatchNodes = 350;
     constexpr int32 MaxResidentPatches = 2100;   // 30 + 4 x 350 ordinary nodes + 600 forced
+    constexpr int32 VisibilityToggleBudget = 40;  // S8: 523 toggles in one pass cost a 51.7 ms frame (a physics state each)
     constexpr int32 MaxForcedPatchNodes = 1200;  // D-048 A1 S4; raised in S7 (568 nodes for the audit's crater field dropped 4 columns at 600)
     constexpr int32 MaxInFlightCooks = 2;        // S0: two finishing cooks stay under 0.4 ms
     constexpr double InstallBudgetMs = 0.8;      // S0: one 8k or two 4k installs a frame
@@ -594,6 +595,7 @@ void AVoyagerWorld::RemovePatch(uint64 K)
 void AVoyagerWorld::StreamPatches()
 {
     PollCooks();
+    if (bVisibilityDeferred) UpdatePatchVisibility();          // the rest of a budgeted pass
     int32 Installed = 0;
     double InstalledMs = 0;
     for (int32 I = PendingMeshes.Num() - 1; I >= 0; --I)
@@ -638,7 +640,8 @@ void AVoyagerWorld::ShowBranch(uint64 K, bool bParentVisible)
     {
         if (Chunk->bVisible)
         {
-            ++TerrainCosts.Toggles; Chunk->bVisible = false;
+            if (VisibilityToggles + 5 > VisibilityToggleBudget) { bVisibilityDeferred = true; return; }
+            ++TerrainCosts.Toggles; ++VisibilityToggles; Chunk->bVisible = false;
             Chunk->Terrain->SetVisibility(false); Chunk->Terrain->SetCollisionEnabled(ECollisionEnabled::NoCollision);
         }
         for (int32 I = 0; I < 4; ++I) ShowBranch(Child(K, I), false);
@@ -653,7 +656,9 @@ void AVoyagerWorld::ShowBranch(uint64 K, bool bParentVisible)
     const bool bShow = bParentVisible && !bChildrenReady;
     if (bShow != Chunk->bVisible)
     {
-        ++TerrainCosts.Toggles;
+        // A swap is this patch and its four children together; it waits whole when the pass is spent.
+        if (VisibilityToggles + 5 > VisibilityToggleBudget) { bVisibilityDeferred = true; return; }
+        ++TerrainCosts.Toggles; ++VisibilityToggles;
         Chunk->bVisible = bShow;
         Chunk->Terrain->SetVisibility(bShow);
         Chunk->Terrain->SetCollisionEnabled(bShow && Chunk->bCollision ? ECollisionEnabled::QueryAndPhysics : ECollisionEnabled::NoCollision);
@@ -665,6 +670,7 @@ void AVoyagerWorld::UpdatePatchVisibility()
 {
     // Showing a collision patch creates its trimesh body here, synchronously.
     const double Started = FPlatformTime::Seconds();
+    VisibilityToggles = 0; bVisibilityDeferred = false;
     for (int32 P = 0; P < Voyager::PlanetCount; ++P)
         for (int32 F = 0; F < 6; ++F) ShowBranch(PatchKey(P, F, 0, 0, 0), true);
     const double Ms = (FPlatformTime::Seconds() - Started) * 1000.0;
@@ -804,7 +810,8 @@ void AVoyagerWorld::UpdateAtmosphere()
         if(auto* Material=Cast<UMaterialInstanceDynamic>(Stars->GetMaterial(0)))Material->SetScalarParameterValue(TEXT("Glow"),Visibility*2.f);
     }
     // D-048 A1 S6: authored darkness underground. The enclosure factor rises as the open-sky
-    // floor above the eye sinks past 3 m over it, and saturates 15 m down; the renderer has no
+    // floor above the eye sinks past 1 m over it, and saturates at 4 m of cover (S8: a 4 m tunnel
+    // read 41% of the surface luminance with the earlier 3-15 m ramp); the renderer has no
     // GI and runtime meshes no distance fields, so the skylight, the ambient fill and the ocean
     // shell answer to it. Only an eye below the analytic surface can be enclosed.
     {
@@ -818,7 +825,7 @@ void AVoyagerWorld::UpdateAtmosphere()
             const double Hs = Voyager::PlanetRadius(BuiltSystem, Nearest) + Voyager::TerrainHeight(BuiltSystem, Nearest, Dir);
             FVector Top;
             if (ExcavationGroundBelow(Nearest, Centre + Dir * (Hs + 1.0), 0.0, FMath::Max(0.0, Hs - Length + 300.0), Top))
-                Target = FMath::Clamp(((Top - Centre).Size() - Length - 300.0) / 1200.0, 0.0, 1.0);
+                Target = FMath::Clamp(((Top - Centre).Size() - Length - 100.0) / 300.0, 0.0, 1.0);
         }
         Enclosure += (Target - Enclosure) * FMath::Clamp(double(GetWorld()->GetDeltaSeconds()) / .4, 0.0, 1.0);
         if (Skylight) Skylight->SetIntensity(float(1.0 - .92 * Enclosure));
