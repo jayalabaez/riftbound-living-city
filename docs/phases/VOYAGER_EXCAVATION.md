@@ -19,7 +19,7 @@ excavation until S7, after every safety consumer is excavation-aware (S6).
 | S5 | Voxel presenter, commit planner, wall seals, presented queries | Done: 15 presenter checks headless, 2 peer checks networked (below) |
 | S6 | Rescue, movement hold, debris, landing, police, drones, wildlife, vegetation, crystals, HUD, lighting, ocean, headlamp | Done: 16 consumer checks headless, peer hold and vegetation checks networked (below); a buried rescue for streamed ground from the surface regression; the packaged benchmark sits within the day's noise and its 5% gate is carried to S8 |
 | S7 | Craters from blasts, the dig tool, charges on terrain | Done: 8 checks headless (below); INV-7 retired, player input now cuts; a stale-wall defect in the S5 commit fixed |
-| S8 | Full audit matrix, benchmark, Insights, D-049 | Checkpoint: editor matrix, packaged matrix, benchmark scene, Insights and D-049 done; the packaged rerun after two scale fixes and the tag are pending (below) |
+| S8 | Full audit matrix, benchmark, Insights, D-049 | Done: the full matrix headless, rendered, networked and packaged, the Excavation benchmark scene, Insights, two scale fixes and D-049; tagged voyager-excavation-a1 |
 
 ## S0 — measure first
 
@@ -840,11 +840,15 @@ Packaged (`Package.ps1`, 6 archived files, 0 errors, 0 warnings), the build befo
 scale fixes: the excavation audit passed solo (69 script checks, 62 audit checks in 121 s;
 presenter p99 0.70 ms, max 1.35 ms; 110 chunks at 54 MiB; no stale chunk), rendered (79 checks;
 tunnel enclosure 0.71, gallery 0.83, headlamp on, ocean hidden) and networked (81 checks). The
-packaged rerun after the cook-timeout and toggle-budget fixes was running when this checkpoint
-was committed; the editor headless run with those fixes passed 69 of 69 with a peak of 175
-toggles a second, and the surface (twice), realism, police, gear, destruction, breakage,
-city life, city network and networked excavation audits passed on it. **Checkpoint:** the tag `voyager-excavation-a1` waits for that packaged rerun
-and its benchmark to pass.
+packaged rerun after the cook-timeout and toggle-budget fixes passed the same matrix (solo 69,
+rendered 79, networked 81) and the surface (twice), realism, police, gear, destruction,
+breakage, city life and city network regressions. Its three benchmark samples put the
+Excavation scene at 1.22-1.24 ms on the game thread, wall p95 17.6-17.7 ms and wall max
+21.3-22.0 ms (from 51.7-79.5 before the fixes), presenter max 0.85-1.01 ms, 177 chunks, and
+no cook timeout in any log. Measured at the scene end: voxel chunks and seals 53.0 MiB
+(the estimate read 56 MiB, so the per-vertex constants hold) and the resident terrain patches
+369 MiB, which is where the memory of a large field goes (the forced chains). A1 is qualified
+and tagged `voyager-excavation-a1`.
 
 Packaged tier-2 benchmark, three samples on the pre-fix build, five scenes. The new
 `Excavation` scene (284 cuts, 175 chunks, 496 forced nodes): game thread 1.39 / 1.60 / 1.49 ms,

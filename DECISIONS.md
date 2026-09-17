@@ -1544,7 +1544,7 @@ client-predicted digging are A2 and A3 (D-048). Dormant cell actors cost one act
 200 m cell per system. The 5% benchmark gate could not be decided on the owner's machine while
 their browser and editors ran (S6 evidence); on the evening of S8 every baseline scene, orbit included, read 8–20% slower than 09-13 in three samples, so the gate is carried as an open item with the presenter's share (0.06 ms idle) recorded.
 
-**Status.** D-048 A1 qualified at the S8 checkpoint (commit after `67ec4c1`); the tag `voyager-excavation-a1` follows the packaged rerun of the two scale fixes. A2 and A3 open.
+**Status.** D-048 A1 done and tagged `voyager-excavation-a1` (2026-09-17): the packaged rerun after the two scale fixes passed the full matrix, the Excavation scene reads 1.2 ms game thread with a 22 ms worst frame and no cook timeout, and measured chunk memory (53 MiB) matched the estimate while resident terrain patches (369 MiB) are the larger cost. A2 and A3 open.
 
 ## D-050 — Everything else breaks whole and stays broken; collapses leave rubble — 2026-09-16
 

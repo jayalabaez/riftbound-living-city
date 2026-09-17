@@ -302,7 +302,7 @@ Living City mode remains available; it does not run behind Voyager.
   present and archive its results. Chaos animates chunks and falling storey sections and
   never decides saved damage.
   This is a coarse storey/support abstraction, not a beam-load engineering solver. Geometry
-  Collection fracture, civilian traffic, civilian traffic and economic disasters remain open.
+  Collection fracture, civilian traffic and economic disasters remain open.
 - Planets are excavated locally (D-048 A, qualified as D-049): sidearm and ship bolts, demolition
   charges on open ground and the mining tool cut craters and tunnels into every wild planet to
   400 m below the local surface, saved under schema 8 as `VEX1` records, replicated through
