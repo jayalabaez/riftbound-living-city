@@ -1616,3 +1616,43 @@ rubble-pile check; Quick CI 255/255. The worst blast, the nine-part archive, cos
 editor and 1.9 ms packaged, almost all of it spawning bodies into a pool that is still filling;
 the gate is the frame's 5.6 ms spike headroom. Evidence, costs and captures:
 `docs/phases/VOYAGER_TOTAL_DESTRUCTION.md`.
+
+## D-051 — Cityfall: a cooperative siege mode with a directed horde — 2026-09-18
+
+**Problem.** The owner asked for a mode like Left 4 Dead inside this engine: escalating monsters
+with abilities, head bursts and blood, collectable weapons from a handgun up, shields and
+health, weather that changes sight, breaks buildings and hurts players, a whole city in
+multiplayer, and an enemy that attacks as an army and closes the space. A design drafted
+elsewhere targeted the older Survival prototype (`RiftGameMode`, 6–21 enemies a wave, all-pairs
+separation, a hard-coded rifle) on another branch.
+
+| | Approach | Cost |
+|---|---|---|
+| **A** | **A third Voyager mode on Asterion Capital, rules in the pure core.** A director over squads on a baked street grid with one flow field; three tiers (record, instanced, actor); monsters as compact replicated actors like animals and police; weapons, monsters and weather as JSON rows; destruction through the existing structure and breakage rules. | Seven steps (CF0–CF6). Reuses streaming, destruction, networking, audits. |
+| B | Grow the Survival prototype: more waves, more enemy classes. | Its enemies are all-pairs and per-actor; its map is a flat arena with no city, interiors or persistent destruction; none of the last months of work applies. |
+| C | MassEntity crowd with StateTree per agent and a baked World Partition city. | Mass is non-deterministic and four of its plugins are experimental in 5.8 (R-02); the city is runtime-generated on a sphere, so World Partition cannot cell it; months before a first playable. |
+
+**Choice: A.** The scale problem is solved the way CityLife solved it: most of the horde exists
+only as records and the authority materialises what is near a player. Determinism and tests
+come from R1: `Sim/include/livingcity/siege/Siege.h` decides every spawn, phase, ring radius,
+weather change, damage number and head burst; Unreal reports and presents. Fairness is a rule,
+not a tuning hope: spawn distance, line of sight, and an escape sector no squad may hold.
+
+**Defaults shipped (override any of them).** Four players; 100 shield and 100 health; shield
+returns after 6 s at 20 a second; downed 20 s, revive 3.5 s; pistol with endless reserve; six
+stages of three minutes; at most 32 squads and a cap of 24 + 10 per extra player + 28 per stage
+monsters alive; spawns at 40–176 m; close tier within 40 m, mid within 136 m; ring 96 m closing
+to 8 m in a 25 s peak; escape sector held at least 30 s; gore full by default with reduced and
+off. Listen server first; a dedicated server target and Replication Graph in CF6; no Iris.
+
+**Tradeoffs.** Monsters are procedural articulated bodies like the animals, not skinned
+characters: there is no skeletal monster art in the project and none is acquired. Interiors
+above the ground floor are not in the arena grid at first, so the horde fights in streets,
+plazas and ground floors. Asterion's skyline towers stay unbreakable (TD3). A single run lives
+on one authority.
+
+**Fallback.** The mode is a flag; without it nothing of Cityfall runs. Every number is a row in
+`Content/CityData/siege.json`.
+
+**Verification status.** CF0 verified 2026-09-18: 13 pure tests, Quick CI 268 of 268. Plan and
+evidence: `docs/phases/VOYAGER_CITYFALL.md`.
