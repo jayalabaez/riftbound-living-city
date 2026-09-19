@@ -224,6 +224,7 @@ void AVoyagerMonster::Animate(float D)
     if (Pose.State == 1) { ArmL = -62.f + FMath::Sin(Phase) * 20.f; ArmR = -62.f - FMath::Sin(Phase) * 20.f; Elbow = -35.f; }
     else if (Pose.State == 2) { Lean = -30.f + FMath::Sin(Beat) * 8.f; ArmL = -95.f + FMath::Sin(Beat) * 48.f; ArmR = -95.f + FMath::Sin(Beat + 2.2f) * 48.f; Elbow = -50.f; }
     else if (Pose.State == 3) { Lean = 16.f; ArmL = 25.f; ArmR = 30.f; Elbow = -10.f; }
+    else if (Pose.State == 4) { Lean = -62.f; ArmL = -128.f; ArmR = -128.f; Elbow = -8.f; }          // a pounce: flat out, claws first
     ArmPivots[0]->SetRelativeRotation(FRotator(Lean, FMath::Sin(Phase) * 5.f * Moving, 0));
     ArmPivots[1]->SetRelativeRotation(FRotator(ArmL, 0, -8)); ArmPivots[2]->SetRelativeRotation(FRotator(Elbow, 0, 0));
     ArmPivots[3]->SetRelativeRotation(FRotator(ArmR, 0, 8)); ArmPivots[4]->SetRelativeRotation(FRotator(Elbow, 0, 0));
@@ -258,6 +259,9 @@ void AVoyagerCityfall::BuildGorePools()
     Droplets = Pool(TEXT("Sphere"), FLinearColor(.2f, .004f, .006f), .1f, S.MaxDroplets, false);
     Fragments = Pool(TEXT("Cube"), FLinearColor(.62f, .56f, .47f), .7f, S.MaxFragments, false);
     Splats = Pool(TEXT("Cylinder"), FLinearColor(.13f, .003f, .005f), .08f, S.MaxSplats, false);
+    // Acid: a dark, wet slick with a dim sickly core. Two discs a pool, never a lamp on the ground.
+    AcidDiscs = Pool(TEXT("Cylinder"), FLinearColor(.035f, .11f, .012f), .04f, S.MaxPools, false);
+    AcidCores = Pool(TEXT("Cylinder"), FLinearColor(.014f, .05f, .006f), .1f, S.MaxPools, true);
     Particles.SetNum(S.MaxDroplets + S.MaxFragments);
 }
 int32 AVoyagerCityfall::SplatCount() const { return FMath::Min(SplatsLaid, VoyagerSiege::Settings().MaxSplats); }
@@ -296,6 +300,7 @@ void AVoyagerCityfall::Burst(const FVector& At, const FVector& Direction, int32 
 }
 void AVoyagerCityfall::TickGore(float DeltaSeconds)
 {
+    PresentPools();
     if (!Droplets || !Fragments || Particles.IsEmpty()) return;
     const VoyagerSiege::FSettings& S = VoyagerSiege::Settings();
     const FVector Origin = FrameOrigin.IsZero() ? GetActorLocation() : FrameOrigin;

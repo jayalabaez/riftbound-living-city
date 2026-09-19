@@ -27,6 +27,10 @@ namespace VoyagerSiege
         float CorpseSeconds = 12.f, FieldSeconds = .25f, FireToleranceMs = 80.f;
         int32 MaxSplats = 150, MaxDroplets = 220, MaxFragments = 48;
         float MedkitHeal = 50.f;
+        // CF2: caches, acid pools and the screecher's mark.
+        lc::SiegeLootRules Loot;
+        int32 StartCaches = 14, StageCaches = 6, MaxPools = 12;
+        float PoolSeconds = 7.f, PoolRadiusCm = 260.f, PoolDelaySeconds = .6f, MarkSeconds = 6.f;
     };
     const FSettings& Settings();
     const TCHAR* WeaponName(lc::SiegeWeapon Weapon);
@@ -68,6 +72,16 @@ struct FVoyagerMonsterPose
     UPROPERTY() float GaitDistance = 0.f;
     UPROPERTY() float ServerTime = 0.f;
     UPROPERTY() uint8 State = 0;              // 0 idle, 1 run, 2 attack, 3 stagger
+};
+
+/** A corroder's acid on the ground: where, from when, until when (server world seconds). */
+USTRUCT()
+struct FVoyagerSiegePool
+{
+    GENERATED_BODY()
+    UPROPERTY() FVector_NetQuantize Location;
+    UPROPERTY() float ActiveAt = 0.f;
+    UPROPERTY() float Until = 0.f;
 };
 
 /** One small replicated fact about a death; every client builds the gore from its seed. */
@@ -113,6 +127,8 @@ public:
     FVoyagerMonsterPose& MutablePose() { return Pose; }
     const FVoyagerMonsterPose& GetPose() const { return Pose; }
     double NextAttack = 0, StaggerUntil = 0, SlowUntil = 0, DiedAt = 0;
+    double NextAbility = 0, PounceUntil = 0, AbilityPoseUntil = 0;
+    FVector PounceVelocity = FVector::ZeroVector;
     int32 SlowPermille = 0, InsideBuilding = INDEX_NONE;
     bool bPastDoor = false;
 private:
@@ -143,6 +159,23 @@ private:
     bool bVisualsBuilt = false, bDeathPresented = false;
 };
 
+/** A supply cache on a building's ground floor. What it holds is rolled when it is opened, so
+ * the same city gives better things later. Replicated so every survivor sees it and sees it go. */
+UCLASS()
+class RIFTBOUND_API AVoyagerSiegeCache : public AActor
+{
+    GENERATED_BODY()
+public:
+    AVoyagerSiegeCache();
+    virtual void BeginPlay() override;
+    virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
+    UPROPERTY(ReplicatedUsing = OnRep_Taken) bool bTaken = false;
+    UPROPERTY(Replicated) int32 Building = INDEX_NONE;
+    UFUNCTION() void OnRep_Taken();
+private:
+    UPROPERTY() TArray<TObjectPtr<UActorComponent>> Parts;
+};
+
 /** The mode's director on every machine. The authority steps the pure core at 20 Hz, bakes the
  * arena from the capital's footprints, materialises close squads, moves monsters along the
  * flow field, owns every survivor's vitals and weapons and validates every shot. Every
@@ -167,6 +200,10 @@ public:
     /** Routes a pawn's damage through shield and health. Returns the health points lost. */
     float DamageSurvivor(AVoyagerCharacter* Victim, float Points, lc::SiegeDamage Type);
     bool UseMedkit(AVoyagerCharacter* Survivor);
+    /** E beside a cache: rolls the loot for the stage and what this survivor carries. */
+    bool TryLoot(AVoyagerCharacter* Survivor);
+    const TArray<TObjectPtr<AVoyagerSiegeCache>>& Caches() const { return CacheActors; }
+    const AVoyagerSiegeCache* NearestCache(const FVector& From, double MaxCm) const;
     bool TryRevive(AVoyagerCharacter* Helper);
     const FVoyagerSiegeSurvivor* SurvivorFor(const APlayerState* Player) const;
     float FireIntervalSeconds(const APlayerState* Player) const;
@@ -193,6 +230,11 @@ public:
     UPROPERTY(Replicated) int32 RunSeed = 0;
     UPROPERTY(Replicated) uint8 RunState = 0;      // 0 running, 1 lost
     UPROPERTY(Replicated) TArray<FVoyagerSiegeSurvivor> Survivors;
+    UPROPERTY(Replicated) TArray<FVoyagerSiegePool> Pools;
+    /** The survivor a screecher marked: the pack goes for it until the mark fades. */
+    UPROPERTY(Replicated) TObjectPtr<APlayerState> MarkedPlayer;
+    UPROPERTY(Replicated) float MarkedUntil = 0.f;
+    bool IsMarked(const APlayerState* Player) const;
     /** The arena frame, so every machine resolves the escape direction and gore ground. */
     UPROPERTY(Replicated) FVector FrameOrigin = FVector::ZeroVector;
     UPROPERTY(Replicated) FVector FrameForward = FVector::ForwardVector;
@@ -204,8 +246,17 @@ public:
     /** Places a squad record at a world position, bypassing the spawn rules. Audit only. */
     uint32 DebugSpawnSquad(lc::SiegeMonster Kind, const FVector& World, int32 Count);
     void DebugSetCalm(bool bHold) { bHoldDirector = bHold; }
+    void DebugSetStage(int32 NewStage) { HordeState.stage = FMath::Clamp(NewStage, 0, 20); HordeState.stageTicks = 0; }
+    void DebugRestock(int32 Count) { PlaceCaches(Count); }
+    int32 PendingCacheCount() const { return PendingCaches; }
+    void DebugRefresh(AController* Survivor);
+    void DebugMark(APlayerState* Player, float Seconds) { MarkedPlayer = Player; MarkedUntil = float(ServerSeconds() + Seconds); }
+    void DebugKillAll(AController* Shooter);
+    int32 PoolsShown() const { return ShownPools; }
+    FString LastLoot;
+    int32 Breaches = 0;
     const TArray<TObjectPtr<AVoyagerMonster>>& Monsters() const { return Actors; }
-    struct FCosts { double MaterialiseMs = 0, WorstMaterialiseMs = 0; int32 Materialised = 0; double DirectorMs = 0, WorstDirectorMs = 0, FieldMs = 0, WorstFieldMs = 0, MonstersMs = 0, WorstMonstersMs = 0; int32 Ticks = 0, Fields = 0, MonsterFrames = 0, Shots = 0, RejectedShots = 0; };
+    struct FCosts { double MaterialiseMs = 0, WorstMaterialiseMs = 0; int32 Materialised = 0; double DirectorMs = 0, WorstDirectorMs = 0, FieldMs = 0, WorstFieldMs = 0, MonstersMs = 0, WorstMonstersMs = 0; int32 Ticks = 0, Fields = 0, MonsterFrames = 0, Shots = 0, RejectedShots = 0; double BreachMs = 0, WorstBreachMs = 0, WorstBreachPresentMs = 0, WorstRestartMs = 0, CacheMs = 0, WorstCacheMs = 0; int32 BreachStrikes = 0, CachesBuilt = 0; };
     const FCosts& Costs() const { return Cost; }
     int32 SplatCount() const;
     int32 LiveDropletCount() const;
@@ -246,6 +297,16 @@ private:
     UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> Droplets;
     UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> Fragments;
     UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> Splats;
+    UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> AcidDiscs;
+    UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> AcidCores;
+    UPROPERTY() TArray<TObjectPtr<AVoyagerSiegeCache>> CacheActors;
+    lc::Rng LootRng, CacheRng;                  // what a crate holds, and where crates stand: two streams, so frame timing never reorders draws
+    uint32 PoolMask = 0; int32 PoolCount = -1, ShownPools = 0, PendingCaches = 0;
+    void BuildPendingCaches(int32 Budget);
+    void PlaceCaches(int32 Count);
+    void PresentPools();
+    void AddPool(const FVector& At, double Now);
+    double ServerSeconds() const;
     struct FParticle { FVector Position, Velocity; double FloorRadius = 0; float Life = 0, Size = 1; bool bFragment = false; };
     TArray<FParticle> Particles;
     int32 SplatCursor = 0, SplatsLaid = 0;

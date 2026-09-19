@@ -241,6 +241,28 @@ LC_TEST(siege_weather_is_gated_by_stage_and_only_storms_strike) {
     for (i32 t = 0; t < 20000; ++t) { StepSiegeWeather(wa, rules, a, 3, city.arena, players); StepSiegeWeather(wb, rules, b, 3, city.arena, players); }
     LC_CHECK(wa.kind == wb.kind); LC_CHECK_EQ(wa.ticksLeft, wb.ticksLeft); LC_CHECK(a == b);
 }
+LC_TEST(siege_loot_respects_the_stage_and_what_a_survivor_carries) {
+    std::array<SiegeWeaponRule, SiegeWeaponCount> weapons; for (i32 w = 0; w < SiegeWeaponCount; ++w) weapons[static_cast<std::size_t>(w)] = DefaultSiegeWeapon(static_cast<SiegeWeapon>(w));
+    const SiegeLootRules rules; Rng rng(3); i32 weaponRolls = 0, rounds = 0, medkits = 0, shields = 0;
+    for (i32 n = 0; n < 4000; ++n) {
+        const SiegeLootRoll roll = RollSiegeLoot(rng, rules, 0, 1, weapons);          // stage 0, pistol only
+        LC_CHECK(roll.kind != SiegeLoot::Rounds);                                      // the pistol needs none
+        if (roll.kind == SiegeLoot::Weapon) { ++weaponRolls; LC_CHECK(roll.weapon == SiegeWeapon::Shotgun); LC_CHECK_EQ(roll.amount, weapons[1].magazine); }
+        else if (roll.kind == SiegeLoot::Medkit) ++medkits; else ++shields;
+    }
+    LC_CHECK(weaponRolls > 1500 && weaponRolls < 2100); LC_CHECK(medkits > shields);
+    std::set<i32> found;
+    for (i32 n = 0; n < 4000; ++n) {
+        const SiegeLootRoll roll = RollSiegeLoot(rng, rules, 4, 0x03, weapons);        // late, carrying pistol and shotgun
+        if (roll.kind == SiegeLoot::Weapon) { found.insert(static_cast<i32>(roll.weapon)); LC_CHECK(weapons[static_cast<std::size_t>(static_cast<i32>(roll.weapon))].stage <= 4); LC_CHECK(roll.weapon != SiegeWeapon::Pistol && roll.weapon != SiegeWeapon::Shotgun); }
+        if (roll.kind == SiegeLoot::Rounds) { ++rounds; LC_CHECK(roll.weapon == SiegeWeapon::Shotgun); LC_CHECK_EQ(roll.amount, weapons[1].magazine * rules.roundsMagazines); }
+    }
+    LC_CHECK_EQ(found.size(), std::size_t(6)); LC_CHECK(rounds > 500);
+    for (i32 n = 0; n < 500; ++n) LC_CHECK(RollSiegeLoot(rng, rules, 9, 0xff, weapons).kind != SiegeLoot::Weapon);   // nothing left to find
+    Rng a(8), b(8); for (i32 n = 0; n < 200; ++n) { const SiegeLootRoll x = RollSiegeLoot(a, rules, 2, 5, weapons), y = RollSiegeLoot(b, rules, 2, 5, weapons); LC_CHECK(x.kind == y.kind && x.weapon == y.weapon && x.amount == y.amount); }
+    const SiegeVitalsRules vitals; SiegeVitals v = FreshSiegeVitals(vitals); ApplySiegeDamage(v, vitals, 6000, SiegeDamage::Kinetic);
+    LC_CHECK_EQ(RefillSiegeShield(v, vitals), 6000); LC_CHECK_EQ(v.shieldCp, vitals.maxShieldCp); LC_CHECK_EQ(RefillSiegeShield(v, vitals), 0);
+}
 LC_TEST(siege_steps_allocate_nothing) {
     if (!AllocTrackingEnabled()) return;
     CityArena city; SiegeDirectorRules rules; rules.calmTicks = 0; SiegeHorde h; StartSiegeHorde(h, 1, rules);

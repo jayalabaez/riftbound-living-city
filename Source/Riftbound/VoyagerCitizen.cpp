@@ -1,4 +1,5 @@
 #include "VoyagerCitizen.h"
+#include "VoyagerCityfall.h"
 #include "VoyagerExcavation.h"
 #include "VoyagerCityLife.h"
 #include "VoyagerLaw.h"
@@ -700,6 +701,8 @@ void AVoyagerCitizenManager::Tick(float DeltaSeconds)
     const auto State=GetWorld()->GetGameState<AVoyagerState>();if(!State)return;
     if(ActiveSystem!=State->SystemSeed){ClearPopulation();DeadCitizens.Empty();ActiveSystem=State->SystemSeed;}
     if(State->bTransitioning)return;
+    // D-051: a city under siege has been evacuated; nobody walks its streets.
+    if(AVoyagerCityfall::Find(GetWorld())){if(Citizens.Num())ClearPopulation();return;}
     TSet<int32> WantedCities;TSet<int32> RetainedCities;
     for(FConstPlayerControllerIterator It=GetWorld()->GetPlayerControllerIterator();It;++It)
     {

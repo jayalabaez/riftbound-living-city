@@ -282,6 +282,16 @@ void AVoyagerHUD::DrawHUD()
             Panel(32, Row + 190, 200, 34); Text(Mate.Player->GetPlayerName().Left(14).ToUpper(), 42, Row + 194, .42f, Mate.Life == 0 ? White : Red);
             Bar(42, Row + 210, 180, Mate.ShieldCp / 10000.f, Blue); Bar(42, Row + 216, 180, Mate.HealthCp / 10000.f, Mate.Life == 0 ? Mint : Red); Row += 40;
         }
+        // Caches: a marker for the ones within reach of a short walk, a prompt beside one.
+        for (TActorIterator<AVoyagerSiegeCache> It(GetWorld()); It; ++It)
+        {
+            if (It->bTaken) continue;
+            const double Metres = FVector::Dist(It->GetActorLocation(), Explorer->GetActorLocation()) / 100.0; if (Metres > 90.0) continue;
+            const FVector Screen = Canvas->Project(It->GetActorLocation() + Explorer->GetActorUpVector() * 90.0);
+            if (Screen.Z > 0 && Screen.X > 0 && Screen.Y > 0 && Screen.X < W && Screen.Y < H) Center(FString::Printf(TEXT("CACHE  %d m"), FMath::RoundToInt(Metres)), Screen.X / S, Screen.Y / S, .42f, Mint, 200);
+        }
+        if (Siege->NearestCache(Explorer->GetActorLocation(), 340.0)) Center(TEXT("E  OPEN CACHE"), VW * .5f, VH * .5f + 42, .74f, Mint);
+        if (Siege->IsMarked(PC->PlayerState)) Center(TEXT("MARKED  /  THE PACK IS COMING FOR YOU"), VW * .5f, 104, .6f, Red, 440);
         if (Me && Me->Life == uint8(lc::SiegeLife::Downed))
             Center(Me->ReviveTicks > 0 ? FString::Printf(TEXT("BEING HELPED UP  %d%%"), int32(Me->ReviveTicks) * 100 / FMath::Max(1, VoyagerSiege::Settings().Vitals.reviveTicks)) : FString::Printf(TEXT("DOWN  /  BLEEDING OUT  %d s"), int32(Me->BleedTicks) / lc::SiegeTicksPerSecond), VW * .5f, VH * .5f + 60, 1.1f, Red);
         else if (Me && Me->Life == uint8(lc::SiegeLife::Dead)) Center(TEXT("YOU DIED"), VW * .5f, VH * .5f + 60, 1.3f, Red);
@@ -507,7 +517,8 @@ void AVoyagerHUD::DrawHUD()
         else if(InsideBuilding!=INDEX_NONE)
         {
             Action=InteriorName.ToUpper();
-            SubAction=TEXT("Explore the interior  /  E talk to residents");
+            // D-051: an evacuated building holds supplies, not residents.
+            SubAction=Siege?TEXT("Search for supply caches  /  the horde comes in by the door or through the wall"):TEXT("Explore the interior  /  E talk to residents");
         }
         else if(ClosestBuilding!=INDEX_NONE&&FVector::DistSquared(Position,ClosestDoor)<FMath::Square(8500.0))
         {

@@ -112,7 +112,7 @@ so interiors matter).
 |---|---|---|
 | CF0 | Pure core: vitals, weapons, monsters, arena field, weather, director; 13 tests | Done (below) |
 | CF1 | The mode flag and slot, `siege.json`, shield and health on the explorer, the pistol with hit zones, the Ravager, head burst and blood, the director driving close-tier actors, HUD, headless and networked audit | Done: 20 audit checks headless, 25 rendered, 27 networked (below) |
-| CF2 | Pickups and the other seven weapons; Stalker, Breacher (walls), Corroder (acid pools), Screecher | Not started |
+| CF2 | Pickups and the other seven weapons; Stalker, Breacher (walls), Corroder (acid pools), Screecher | Done: 30 audit checks headless, 34 rendered with four captures, networked with five peer checks (below). The Tempest arc came forward from CF3 |
 | CF3 | Weather presentation and effects; Tempest; lightning through the structure rule | Not started |
 | CF4 | Mid tier as instanced bodies, stress scene in the benchmark, budgets measured, packaged and networked soak | Not started |
 | CF5 | Objectives, extraction and the Colossus; downed and revive presentation; gore setting | Not started |
@@ -220,3 +220,90 @@ Rendered: 25 of 25 with `CityfallHorde` and `CityfallHeadBurst` captured while t
 looks where it shoots. Networked: **27 of 27**; the peer saw the director and its own survivor
 replicate, the monsters with bodies, and built the head burst from the cue (110 droplets, 3
 stains); host director worst 0.02 ms with two survivors.
+
+Packaged (`Package.ps1`, 8 archived files, 0 errors, 0 warnings): the audit passed solo (20 audit
+checks in 97 s; director worst 0.32 ms, sixteen monsters 0.033 ms a frame, a body 0.27 ms, worst
+body-building tick 0.68 ms) and networked. Regressions on the CF1 build: gear, hunt, survival,
+police, home and destruction audits passed.
+
+## CF2 — caches, the other weapons, five abilities, an evacuated city, 2026-09-18
+
+- **Caches.** `AVoyagerSiegeCache` is a small replicated crate with a lit band, stood a step inside
+  the door of a building and off to one side. A run starts with 14 in 14 different buildings and
+  every new stage restocks 6 (`siege.json` `loot`). What a crate holds is decided when it is
+  opened, by the pure rule `RollSiegeLoot` (tested in `test_siege.cpp`): a weapon the stage allows
+  and the survivor lacks at 45%, otherwise rounds for a weapon it carries, a medkit, or a shield
+  cell by weight. So the same city gives better things later, the pistol never rolls rounds, and
+  nothing rolls a weapon the stage has not reached. E beside a crate opens it (`ServerInteract`
+  tries a revive, then a crate, then everything else E did). A medkit goes into the backpack
+  (Q to hold, LMB to use); a shield cell fills the shield; a weapon is granted loaded and held.
+  The HUD marks crates within 90 m and prompts beside one. Where crates stand and what they hold
+  are two seeded streams, so frame timing never reorders the draws.
+- **Abilities**, in the director's one monster loop, each on the cooldown and range of its row:
+  - *Stalker* — with a clear line between 3.2 m and 12 m it leaps (pose state 4, flat out, claws
+    first) and the leap lands one and a half times its claws as impact.
+  - *Corroder* — spits where a survivor stands: a replicated `FVoyagerSiegePool` that starts to
+    burn after 0.6 s and lasts 7 s, 18 points a second as acid (half of acid goes past the
+    shield). At most 12 pools; every machine draws them from two instanced discs, a dark wet
+    slick with a dim core, skewed by the pool's own place so no two look stamped.
+  - *Screecher* — needs no line of sight: within 48 m it marks a survivor for 6 s. A marked
+    survivor is preferred by every body choosing whom to hunt, and its HUD says so. The pack near
+    a screecher already runs faster in the core; the bodies now run at the same pace.
+  - *Tempest* — an electric arc at 22 m, twice as often in a storm. Electric damage takes double
+    from a shield and half past it, by the vitals rule. It draws with the arc rifle's tracer.
+  - *Breacher* — when its target hides indoors and a wall is within arm's reach on the line
+    between them, it strikes the wall through `AVoyagerDestruction::DamageHit`: the real opening
+    and support rule (D-046), saved and replicated like any other damage. It still walks to the
+    door if no wall is in reach.
+- **An evacuated city.** Under a siege `AVoyagerCitizenManager` clears its population and places
+  nobody: the capital's streets belong to the survivors and the horde. The 54,000 records of the
+  planetary city core keep running; only embodied citizens are withheld.
+- **HUD.** Crate markers and the open prompt, the marked warning, and indoors the panel speaks of
+  caches and walls instead of residents.
+
+### Changes from the plan
+
+- A Breacher's blow was 900 structure damage, a 2.1 m opening in one strike, and cost 4.2–6.0 ms
+  of present-and-emit in the editor — at or over the 5.6 ms first-hit gate the destruction audit
+  applies. It is now 450 (a 1.2 m opening) every 1.6 s, so a wall is opened in several blows:
+  2.9 ms present-and-emit, 4.0 ms for the whole call, and it reads better.
+- Crates were first spawned all at once inside the director's tick (3.0 ms worst). They are now
+  queued and built two a tick, never in a tick that built bodies: 0.21 ms a crate, 0.51 ms worst.
+- A lost run starting over destroys every body and crate once. That one-off is timed apart from
+  the director's tick (1.2 ms headless) and answers to the frame's 5.6 ms headroom, as the wall
+  strike does. In a rendered editor those two are reported, not gated: the game thread shares
+  its time with the editor's own rendering (10 ms wall strike there).
+- The Tempest's arc was planned for CF3 with the weather; its rule sits with the other abilities,
+  so it came forward. Its storm visuals stay in CF3.
+- Not done in CF2: monsters still cross interior partitions once past a door, and a Breacher
+  does not yet walk through the hole it made (the arena grid keeps interiors blocked; CF4 adds
+  dynamic cells with the mid tier). Weapons are found only in crates, not on the ground.
+
+### Evidence
+
+Headless editor, seed 42, **30 audit checks in 124 s**. New in CF2:
+
+| Check | Result |
+|---|---|
+| `CITIZENS_EVACUATED` | no citizen actor exists in the capital under a siege |
+| `CACHES_PLACED_IN_BUILDINGS` | 14 standing, 14 inside the footprint of the building they name, 14 different buildings |
+| `CACHE_GIVES_STAGE_APPROPRIATE_LOOT` | three crates at stage 0 through the E key's RPC: a medkit, a shield cell, a medkit; nothing above stage 0 |
+| `LATER_STAGES_FIND_BETTER_WEAPONS` | at stage 4 the next crate held the cryo projector |
+| `STALKER_POUNCES` | pose state 4 seen, then 24 points off the survivor 1.9 s after the stalker appeared |
+| `CORRODER_POOL_BURNS` | a pool within 2.6 m of a survivor, drawn, burning health (100.00 → 99.40 in the first polls) past a full shield, gone on time |
+| `SCREECHER_MARKS_A_SURVIVOR` | marked 0.6 s after it appeared; the mark faded on its 6 s |
+| `TEMPEST_ARC_BURNS_SHIELD_DOUBLE` | a 26-point arc took exactly 52 off a full shield and nothing off health |
+| `BREACHER_BREAKS_INTO_A_BUILDING` | the survivor indoors and marked; from 16 m behind the building the breacher's first blow left one opening in the building's saved record after 1.2 s |
+| `DIRECTOR_FIELD_AND_MONSTERS_WITHIN_BUDGET` | director 0.001 ms a tick (worst 0.02), field 0.058 ms, monsters 0.052 ms a frame (worst 0.59), a body 0.65 ms, a crate 0.21 ms (worst tick 0.51) |
+| `WALL_STRIKE_AND_RESTART_WITHIN_FRAME_HEADROOM` | wall strike 2.9 ms present-and-emit (4.0 ms whole call), restart 1.2 ms, against 5.6 ms |
+
+Rendered: all checks with `CityfallCache` and `CityfallAcidPool` captured beside the two CF1
+captures. Networked: 29 host checks and five on the peer, which now also stays to see the crates (REMOTE_SEES_CACHES) and a burning pool drawn from the replicated array (REMOTE_SEES_THE_ACID_POOL); host checks read the worst-off survivor, so a peer leaving is never read as damage.
+
+Packaged (Package.ps1, 0 errors, 0 warnings): solo 30 audit checks in 124 s (director worst 0.02 ms, monsters 0.031 ms a frame, a body 0.30 ms, a crate 0.09 ms, wall strike 2.2 ms present-and-emit and 2.8 ms whole, restart 0.6 ms) and networked 29 host checks with the five peer checks. Regressions on the CF2 build, one at a time: city life, crime, police, hunt, home, survival, gear and destruction audits passed; normal expedition saves unchanged.
+
+Process note: the CF2 editor builds were first made with `Scripts/Build.ps1`, which also reruns
+every content bootstrap and rewrote 146 art assets byte-differently. None of that was intended;
+those files were restored to their committed state, and the headless and packaged solo audits
+were rerun on the restored assets with a compile-only build (30 checks each, the figures above
+within noise). Code-only iteration uses the plain UBT build line.

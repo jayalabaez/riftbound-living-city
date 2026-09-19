@@ -179,6 +179,45 @@ inline i32 AddSiegeAmmo(SiegeFireState& s, const SiegeWeaponRule& rule, i32 roun
     const i32 added = std::min(rounds, std::max(0, rule.reserveMax - s.reserve)); s.reserve += added; return added;
 }
 
+// ---------------------------------------------------------------- what a cache holds
+// A cache is rolled when it is opened, so a later stage finds better things in the same city.
+// A survivor missing a weapon the stage allows is likely to find one; otherwise rounds for a
+// weapon it carries, a medkit or a shield cell. The pistol needs nothing, so a survivor with only
+// the pistol never rolls rounds.
+enum class SiegeLoot : u8 { Rounds = 0, Medkit = 1, ShieldCell = 2, Weapon = 3 };
+struct SiegeLootRoll { SiegeLoot kind = SiegeLoot::Medkit; SiegeWeapon weapon = SiegeWeapon::Pistol; i32 amount = 1; };
+struct SiegeLootRules { i32 weaponPermille = 450, roundsWeight = 50, medkitWeight = 30, shieldWeight = 20, roundsMagazines = 2; };
+inline bool ValidSiegeLootRules(const SiegeLootRules& r) {
+    return r.weaponPermille >= 0 && r.weaponPermille <= 1000 && r.roundsWeight >= 0 && r.medkitWeight >= 1 && r.shieldWeight >= 0 && r.roundsMagazines >= 1 && r.roundsMagazines <= 20;
+}
+inline SiegeLootRoll RollSiegeLoot(Rng& rng, const SiegeLootRules& rules, i32 stage, u8 ownedMask, std::span<const SiegeWeaponRule> weapons) {
+    SiegeLootRoll out;
+    if (!ValidSiegeLootRules(rules) || weapons.size() != static_cast<std::size_t>(SiegeWeaponCount)) return out;
+    i32 missing[SiegeWeaponCount], missingCount = 0, carried[SiegeWeaponCount], carriedCount = 0;
+    for (i32 w = 0; w < SiegeWeaponCount; ++w) {
+        const bool owned = (ownedMask & (1u << w)) != 0;
+        if (!owned && weapons[static_cast<std::size_t>(w)].stage <= stage) missing[missingCount++] = w;
+        if (owned && weapons[static_cast<std::size_t>(w)].reserveMax > 0) carried[carriedCount++] = w;
+    }
+    if (missingCount > 0 && static_cast<i32>(rng.Range(1000)) < rules.weaponPermille) {
+        out.kind = SiegeLoot::Weapon; out.weapon = static_cast<SiegeWeapon>(missing[rng.Range(static_cast<u32>(missingCount))]);
+        out.amount = weapons[static_cast<std::size_t>(static_cast<i32>(out.weapon))].magazine; return out;
+    }
+    const i32 roundsWeight = carriedCount > 0 ? rules.roundsWeight : 0, total = roundsWeight + rules.medkitWeight + rules.shieldWeight;
+    i32 pick = rng.RangeI(0, total);
+    if (pick < roundsWeight) {
+        out.kind = SiegeLoot::Rounds; out.weapon = static_cast<SiegeWeapon>(carried[rng.Range(static_cast<u32>(carriedCount))]);
+        out.amount = weapons[static_cast<std::size_t>(static_cast<i32>(out.weapon))].magazine * rules.roundsMagazines; return out;
+    }
+    pick -= roundsWeight;
+    out.kind = pick < rules.medkitWeight ? SiegeLoot::Medkit : SiegeLoot::ShieldCell; out.amount = 1;
+    return out;
+}
+inline i32 RefillSiegeShield(SiegeVitals& v, const SiegeVitalsRules& rules) {
+    if (v.life != SiegeLife::Alive) return 0;
+    const i32 added = std::max(0, rules.maxShieldCp - v.shieldCp); v.shieldCp += added; return added;
+}
+
 // ---------------------------------------------------------------- monsters
 enum class SiegeMonster : u8 { Ravager = 0, Stalker, Breacher, Corroder, Screecher, Tempest, Colossus, Count };
 constexpr i32 SiegeMonsterCount = static_cast<i32>(SiegeMonster::Count);

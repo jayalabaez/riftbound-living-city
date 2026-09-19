@@ -1659,3 +1659,8 @@ on one authority.
 (27) on seed 42, with the gear, hunt, survival, police, home and destruction audits unchanged;
 director 0.001 ms a tick, field 0.06 ms, sixteen monsters 0.05 ms a frame, a body 0.54 ms. Plan
 and evidence: `docs/phases/VOYAGER_CITYFALL.md`.
+ CF2 verified 2026-09-18: crates with staged loot from
+the pure `RollSiegeLoot` rule (Quick CI 269 of 269), the stalker's pounce, the corroder's pools,
+the screecher's mark, the tempest's arc, the breacher striking walls through the D-046 rule, and
+an evacuated capital; 30 audit checks headless. A Breacher's blow was halved to 450 structure
+damage so that a wall strike stays inside the destruction audit's 5.6 ms first-hit gate.

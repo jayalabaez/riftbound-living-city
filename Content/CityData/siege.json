@@ -3,6 +3,15 @@
   "arena": { "cell_m": 4, "cells": 120, "max_close_monsters": 40, "max_corpses": 24, "corpse_seconds": 12, "field_seconds": 0.25, "fire_tolerance_ms": 80 },
   "gore": { "max_splats": 150, "max_droplets": 220, "max_fragments": 48 },
   "vitals": { "max_shield": 100, "max_health": 100, "regen_delay_seconds": 6, "regen_per_second": 20, "bleed_out_seconds": 20, "revive_seconds": 3.5, "revive_health": 30, "acid_seconds": 3, "acid_per_second": 3, "stagger_damage": 15, "medkit_heal": 50 },
+  "loot": {
+    "_": "A cache is rolled when it is opened: a weapon the stage allows and the survivor lacks at weapon_chance, else by weight. The run starts with start_caches; each new stage restocks stage_caches.",
+    "weapon_chance": 0.45, "rounds_weight": 50, "medkit_weight": 30, "shield_weight": 20, "rounds_magazines": 2,
+    "start_caches": 14, "stage_caches": 6
+  },
+  "abilities": {
+    "_": "Ranges, cooldowns and damage are on each monster's row. A corroder's pool burns ability_damage a second after pool_delay_seconds; a screecher's mark lasts mark_seconds.",
+    "pool_seconds": 7, "pool_radius_m": 2.6, "pool_delay_seconds": 0.6, "max_pools": 12, "mark_seconds": 6
+  },
   "weapons": {
     "pistol":   { "damage": 24, "pellets": 1, "interval_ms": 280, "magazine": 12, "reload_ms": 1400, "range_m": 60, "falloff_start_m": 25, "spread_mrad": 8, "type": "kinetic", "head_multiplier": 2.5, "limb_multiplier": 0.7, "reserve_max": -1, "stage": 0 },
     "shotgun":  { "damage": 15, "pellets": 8, "interval_ms": 850, "magazine": 6, "reload_ms": 2600, "range_m": 22, "falloff_start_m": 6, "spread_mrad": 70, "type": "impact", "head_multiplier": 1.6, "limb_multiplier": 0.8, "stagger": 22, "structure_damage": 60, "reserve_max": 48, "stage": 0 },
@@ -16,7 +25,7 @@
   "monsters": {
     "ravager":   { "health": 60, "speed_m_s": 5.2, "attack": 9, "attack_interval_ms": 900, "attack_range_m": 1.7, "attack_type": "kinetic", "armour": 0, "head_burst": 20, "squad_size": 8, "weight": 100, "stage": 0, "max_squads": 32 },
     "stalker":   { "health": 90, "speed_m_s": 6.4, "attack": 16, "attack_interval_ms": 1100, "attack_range_m": 1.9, "attack_type": "kinetic", "armour": 0, "head_burst": 35, "squad_size": 4, "weight": 35, "stage": 1, "max_squads": 6, "ability_range_m": 12, "ability_cooldown_ms": 6000 },
-    "breacher":  { "health": 600, "speed_m_s": 3.3, "attack": 32, "attack_interval_ms": 1600, "attack_range_m": 2.6, "attack_type": "impact", "armour": 0.45, "head_burst": 160, "squad_size": 1, "weight": 14, "stage": 2, "max_squads": 3, "structure_damage": 900 },
+    "breacher":  { "health": 600, "speed_m_s": 3.3, "attack": 32, "attack_interval_ms": 1600, "attack_range_m": 2.6, "attack_type": "impact", "armour": 0.45, "head_burst": 160, "squad_size": 1, "weight": 14, "stage": 2, "max_squads": 3, "structure_damage": 450 },
     "corroder":  { "health": 120, "speed_m_s": 3.6, "attack": 8, "attack_interval_ms": 1500, "attack_range_m": 2.0, "attack_type": "acid", "armour": 0.1, "head_burst": 50, "squad_size": 2, "weight": 16, "stage": 2, "max_squads": 3, "ability_range_m": 26, "ability_cooldown_ms": 3500, "ability_damage": 18 },
     "screecher": { "health": 80, "speed_m_s": 4.8, "attack": 6, "attack_interval_ms": 1500, "attack_range_m": 1.7, "attack_type": "kinetic", "armour": 0, "head_burst": 30, "squad_size": 1, "weight": 8, "stage": 3, "max_squads": 1, "ability_range_m": 48, "ability_cooldown_ms": 9000 },
     "tempest":   { "health": 160, "speed_m_s": 4.2, "attack": 14, "attack_interval_ms": 1800, "attack_range_m": 2.2, "attack_type": "electric", "armour": 0.2, "head_burst": 70, "squad_size": 1, "weight": 8, "stage": 4, "max_squads": 2, "ability_range_m": 22, "ability_cooldown_ms": 5000, "ability_damage": 26 },

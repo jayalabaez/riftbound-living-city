@@ -5,6 +5,8 @@
 #include "VoyagerSettlement.h"
 #include "VoyagerDestruction.h"
 #include "VoyagerBreakage.h"
+#include "RiftVisual.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Net/UnrealNetwork.h"
 #include "EngineUtils.h"
 #include "Engine/World.h"
@@ -87,6 +89,19 @@ namespace
         Int(Vitals, TEXT("revive_health"), V.reviveHealthCp, 100.0); Int(Vitals, TEXT("acid_seconds"), V.acidTicks, lc::SiegeTicksPerSecond);
         Int(Vitals, TEXT("acid_per_second"), V.acidCpPerTick, 100.0 / lc::SiegeTicksPerSecond); Int(Vitals, TEXT("stagger_damage"), V.staggerCp, 100.0);
         if (Number(Vitals, TEXT("medkit_heal"), Value)) S.MedkitHeal = float(FMath::Clamp(Value, 1.0, 1000.0));
+        const FJson LootJson = Child(Root, TEXT("loot"));
+        lc::SiegeLootRules Loot = S.Loot;
+        Int(LootJson, TEXT("weapon_chance"), Loot.weaponPermille, 1000.0); Int(LootJson, TEXT("rounds_weight"), Loot.roundsWeight); Int(LootJson, TEXT("medkit_weight"), Loot.medkitWeight);
+        Int(LootJson, TEXT("shield_weight"), Loot.shieldWeight); Int(LootJson, TEXT("rounds_magazines"), Loot.roundsMagazines);
+        if (lc::ValidSiegeLootRules(Loot)) S.Loot = Loot; else { UE_LOG(LogTemp, Error, TEXT("VOYAGER CITYFALL siege.json loot rejected; defaults kept")); }
+        Int(LootJson, TEXT("start_caches"), S.StartCaches); Int(LootJson, TEXT("stage_caches"), S.StageCaches);
+        S.StartCaches = FMath::Clamp(S.StartCaches, 0, 60); S.StageCaches = FMath::Clamp(S.StageCaches, 0, 60);
+        const FJson Abilities = Child(Root, TEXT("abilities"));
+        if (Number(Abilities, TEXT("pool_seconds"), Value)) S.PoolSeconds = float(FMath::Clamp(Value, 1.0, 60.0));
+        if (Number(Abilities, TEXT("pool_radius_m"), Value)) S.PoolRadiusCm = float(FMath::Clamp(Value, .5, 10.0) * 100.0);
+        if (Number(Abilities, TEXT("pool_delay_seconds"), Value)) S.PoolDelaySeconds = float(FMath::Clamp(Value, 0.0, 5.0));
+        if (Number(Abilities, TEXT("mark_seconds"), Value)) S.MarkSeconds = float(FMath::Clamp(Value, 1.0, 60.0));
+        Int(Abilities, TEXT("max_pools"), S.MaxPools); S.MaxPools = FMath::Clamp(S.MaxPools, 0, 24);
         if (lc::ValidSiegeVitalsRules(V)) S.Vitals = V; else { UE_LOG(LogTemp, Error, TEXT("VOYAGER CITYFALL siege.json vitals rejected; defaults kept")); }
 
         const FJson Weapons = Child(Root, TEXT("weapons"));
@@ -217,6 +232,7 @@ void AVoyagerCityfall::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
     DOREPLIFETIME(AVoyagerCityfall, Phase); DOREPLIFETIME(AVoyagerCityfall, Stage); DOREPLIFETIME(AVoyagerCityfall, Weather); DOREPLIFETIME(AVoyagerCityfall, EscapeSector);
     DOREPLIFETIME(AVoyagerCityfall, RingMetres); DOREPLIFETIME(AVoyagerCityfall, HordeAlive); DOREPLIFETIME(AVoyagerCityfall, CloseMonsters); DOREPLIFETIME(AVoyagerCityfall, HordeKilled);
     DOREPLIFETIME(AVoyagerCityfall, RunSeed); DOREPLIFETIME(AVoyagerCityfall, RunState); DOREPLIFETIME(AVoyagerCityfall, Survivors);
+    DOREPLIFETIME(AVoyagerCityfall, Pools); DOREPLIFETIME(AVoyagerCityfall, MarkedPlayer); DOREPLIFETIME(AVoyagerCityfall, MarkedUntil);
     DOREPLIFETIME(AVoyagerCityfall, FrameOrigin); DOREPLIFETIME(AVoyagerCityfall, FrameForward); DOREPLIFETIME(AVoyagerCityfall, FrameRight);
 }
 void AVoyagerCityfall::BeginPlay()
@@ -296,6 +312,9 @@ void AVoyagerCityfall::StartRun(int32 Seed)
     for (int32 I = Actors.Num() - 1; I >= 0; --I) RetireMonster(I, false);
     for (AVoyagerMonster* Corpse : Corpses) if (IsValid(Corpse)) Corpse->Destroy();
     Corpses.Reset(); Materialised.Reset();
+    for (AVoyagerSiegeCache* Cache : CacheActors) if (IsValid(Cache)) Cache->Destroy();
+    CacheActors.Reset(); PendingCaches = 0; Pools.Reset(); MarkedPlayer = nullptr; MarkedUntil = 0; LootRng.Seed(lc::u64(Seed) * 6364136223846793005ull + 99); CacheRng.Seed(lc::u64(Seed) * 2862933555777941757ull + 7);
+    PlaceCaches(S.StartCaches);
     lc::StartSiegeHorde(HordeState, lc::u64(Seed), S.Director);
     WeatherState = lc::SiegeWeatherState(); WeatherState.ticksLeft = S.Weather.minTicks[0]; WeatherRng.Seed(lc::u64(Seed) * 2654435761ull + 17);
     for (FSurvivorState& State : States)
@@ -400,9 +419,13 @@ void AVoyagerCityfall::StepCore()
             {
                 UE_LOG(LogTemp, Display, TEXT("VOYAGER CITYFALL PHASE %s stage=%d alive=%d"), VoyagerSiege::PhaseName(lc::SiegePhase(Event.a)), Event.b, lc::SiegeAliveTotal(HordeState));
             }
-            else if (Event.kind == lc::SiegeEventKind::StageChanged) { UE_LOG(LogTemp, Display, TEXT("VOYAGER CITYFALL STAGE %d"), Event.a); }
+            else if (Event.kind == lc::SiegeEventKind::StageChanged) { UE_LOG(LogTemp, Display, TEXT("VOYAGER CITYFALL STAGE %d"), Event.a); PlaceCaches(S.StageCaches); }
         }
     }
+    // Acid on the ground burns whoever stands in it; spent pools go.
+    const double ServerNow = ServerSeconds();
+    for (int32 I = Pools.Num() - 1; I >= 0; --I) if (ServerNow > Pools[I].Until) Pools.RemoveAt(I);
+    if (MarkedPlayer && ServerNow > MarkedUntil) MarkedPlayer = nullptr;
     // Vitals: regeneration by the weather's word, acid rain under open sky, bleeding and revives.
     int32 Standing = 0;
     for (FSurvivorState& State : States)
@@ -413,6 +436,10 @@ void AVoyagerCityfall::StepCore()
             int32 X = 0, Y = 0;
             if (WorldToCell(Explorer->GetActorLocation(), X, Y) && IsCellOpen(X, Y)) lc::ApplySiegeDamage(State.Vitals, S.Vitals, S.Weather.acidCpPerTick, lc::SiegeDamage::Kinetic);
         }
+        if (Explorer && State.Vitals.life == lc::SiegeLife::Alive)
+            for (const FVoyagerSiegePool& Pool : Pools)
+                if (ServerNow >= Pool.ActiveAt && FVector::DistSquared(FVector(Pool.Location), Explorer->GetActorLocation()) < FMath::Square(S.PoolRadiusCm + 40.0))
+                { lc::ApplySiegeDamage(State.Vitals, S.Vitals, FMath::Max(1, S.Director.monsters[int32(lc::SiegeMonster::Corroder)].abilityCp / lc::SiegeTicksPerSecond), lc::SiegeDamage::Acid); break; }
         // The held weapon's clock runs whether or not the trigger is pulled: reloads finish on time.
         {
             const double Clock = FPlatformTime::Seconds(); const int32 Held = int32(State.Weapon);
@@ -434,9 +461,11 @@ void AVoyagerCityfall::StepCore()
         if (Explorer) { const float Health = State.Vitals.life == lc::SiegeLife::Alive ? FMath::Max(1.f, State.Vitals.healthCp / 100.f) : 0.f; if (!FMath::IsNearlyEqual(Explorer->Health, Health, .01f)) { Explorer->Health = Health; Explorer->ForceNetUpdate(); } }
     }
     if (States.Num() > 0 && Standing == 0 && RunState == 0) { RunState = 1; LostAt = GetWorld()->GetTimeSeconds(); UE_LOG(LogTemp, Display, TEXT("VOYAGER CITYFALL RUN LOST killed=%d stage=%d"), HordeState.killedTotal, HordeState.stage); }
-    if (RunState == 1 && GetWorld()->GetTimeSeconds() - LostAt > 8.0) StartRun(RunSeed + 1);
+    // A lost run starting over clears every body and crate once, behind the fallen-city card: timed apart from a tick.
+    double RestartMs = 0;
+    if (RunState == 1 && GetWorld()->GetTimeSeconds() - LostAt > 8.0) { const double Restart = FPlatformTime::Seconds(); StartRun(RunSeed + 1); RestartMs = (FPlatformTime::Seconds() - Restart) * 1000.0; Cost.WorstRestartMs = FMath::Max(Cost.WorstRestartMs, RestartMs); }
     Publish();
-    const double Ms = (FPlatformTime::Seconds() - Started) * 1000.0; Cost.DirectorMs += Ms; Cost.WorstDirectorMs = FMath::Max(Cost.WorstDirectorMs, Ms); ++Cost.Ticks;
+    const double Ms = (FPlatformTime::Seconds() - Started) * 1000.0 - RestartMs; Cost.DirectorMs += Ms; Cost.WorstDirectorMs = FMath::Max(Cost.WorstDirectorMs, Ms); ++Cost.Ticks;
 }
 void AVoyagerCityfall::Publish()
 {
@@ -517,7 +546,9 @@ AVoyagerCharacter* AVoyagerCityfall::NearestSurvivor(const FVector& From, double
         if (State.Vitals.life == lc::SiegeLife::Dead || !State.Controller.IsValid()) continue;
         auto* Explorer = Cast<AVoyagerCharacter>(State.Controller->GetPawn()); if (!Explorer) continue;
         // The standing are hunted before the downed.
-        const double Distance = FVector::Dist(From, Explorer->GetActorLocation()) + (State.Vitals.life == lc::SiegeLife::Downed ? 1500.0 : 0.0);
+        // The standing before the downed, and the marked before anyone.
+        const double Distance = FVector::Dist(From, Explorer->GetActorLocation()) + (State.Vitals.life == lc::SiegeLife::Downed ? 1500.0 : 0.0)
+            - (IsMarked(State.Controller->PlayerState) ? 4000.0 : 0.0);
         if (Distance < OutDistance) { OutDistance = Distance; Best = Explorer; }
     }
     return Best;
@@ -537,6 +568,7 @@ void AVoyagerCityfall::TickMonsters(float DeltaSeconds)
         Hash.FindOrAdd(HashKey(FMath::FloorToInt(FVector::DotProduct(Local, FrameForward) / HashCellCm), FMath::FloorToInt(FVector::DotProduct(Local, FrameRight) / HashCellCm))).Add(I);
     }
     TMap<uint32, FIntVector> SquadCells;                                     // sum x, sum y, count
+    double StrikeMsThisFrame = 0;
     for (int32 I = Actors.Num() - 1; I >= 0; --I)
     {
         AVoyagerMonster* Monster = Actors[I]; if (!IsValid(Monster)) { Actors.RemoveAtSwap(I); continue; }
@@ -551,7 +583,68 @@ void AVoyagerCityfall::TickMonsters(float DeltaSeconds)
         const FVector ToTarget = FVector::VectorPlaneProject(Target->GetActorLocation() - Position, Up);
         const double Flat = ToTarget.Size();
         FVector Wish = FVector::ZeroVector; uint8 StateNow = 1;
+        // ---- abilities: each kind has one, on its own cooldown, from the monster table
+        int32 AX = 0, AY = 0; WorldToCell(Target->GetActorLocation(), AX, AY);
+        const bool bIndoors = !IsCellOpen(AX, AY);
+        const bool bClear = !bIndoors && IsCellOpen(X, Y) && lc::SiegeLineOfSight(A, X, Y, FMath::Clamp(AX, 0, Side - 1), FMath::Clamp(AY, 0, Side - 1));
+        const bool bReady = Now >= Monster->NextAbility && Now >= Monster->StaggerUntil && Rule.abilityCooldownMs > 0;
+        const double Cooldown = Rule.abilityCooldownMs / 1000.0;
+        bool bPouncing = false;
+        switch (Monster->MonsterKind())
+        {
+        case lc::SiegeMonster::Stalker:
+            if (bReady && bClear && Flat > 320.0 && Flat < Rule.abilityRangeCm)
+            { Monster->NextAbility = Now + Cooldown; Monster->PounceUntil = Now + .5; Monster->PounceVelocity = ToTarget / Flat * FMath::Min(2600.0, Flat / .42); }
+            if (Now < Monster->PounceUntil)
+            {
+                bPouncing = true;
+                if (Flat <= Rule.attackRangeCm + 50.0) { Monster->PounceUntil = 0; Monster->NextAttack = Now + Rule.attackIntervalMs / 1000.0; DamageSurvivor(Target, Rule.attackCp * 1.5f / 100.f, lc::SiegeDamage::Impact); }
+            }
+            break;
+        case lc::SiegeMonster::Corroder:
+            if (bReady && bClear && Flat > 350.0 && Flat < Rule.abilityRangeCm) { Monster->NextAbility = Now + Cooldown; Monster->AbilityPoseUntil = Now + .5; AddPool(Target->GetActorLocation(), Now); }
+            break;
+        case lc::SiegeMonster::Screecher:
+            if (bReady && Flat < Rule.abilityRangeCm && Target->GetPlayerState())
+            {
+                Monster->NextAbility = Now + Cooldown; Monster->AbilityPoseUntil = Now + .8;
+                MarkedPlayer = Target->GetPlayerState(); MarkedUntil = float(ServerSeconds() + S.MarkSeconds);
+                UE_LOG(LogTemp, Display, TEXT("VOYAGER CITYFALL SHRIEK marks=%s"), *Target->GetPlayerState()->GetPlayerName());
+            }
+            break;
+        case lc::SiegeMonster::Tempest:
+            if (bReady && bClear && Flat < Rule.abilityRangeCm)
+            {
+                Monster->NextAbility = Now + Cooldown * (WeatherState.kind == lc::SiegeWeather::Storm ? .5 : 1.0); Monster->AbilityPoseUntil = Now + .4;
+                DamageSurvivor(Target, Rule.abilityCp / 100.f, lc::SiegeDamage::Electric);
+                MulticastShot(Monster->HeadLocation(), Target->GetActorLocation(), uint8(lc::SiegeWeapon::ArcRifle));
+            }
+            break;
+        case lc::SiegeMonster::Breacher:
+        case lc::SiegeMonster::Colossus:
+            // Whoever hides indoors has the wall opened on them, through the real structure rule.
+            if (Now >= Monster->NextAbility && bIndoors && Flat < 2600.0 && Rule.structureDamage > 0)
+            {
+                // Only a wall within arm's reach is struck; otherwise it keeps walking and looks again shortly.
+                Monster->NextAbility = Now + .3;
+                FHitResult Wall; FCollisionQueryParams WallQuery(SCENE_QUERY_STAT(VoyagerSiegeBreach), true, Monster);
+                const FVector Reach = Monster->TorsoLocation() + (Target->GetActorLocation() - Monster->TorsoLocation()).GetSafeNormal() * 520.0;
+                if (GetWorld()->LineTraceSingleByChannel(Wall, Monster->TorsoLocation(), Reach, ECC_Visibility, WallQuery) && Cast<AVoyagerSettlement>(Wall.GetActor()))
+                    if (auto* Destruction = AVoyagerDestruction::Find(GetWorld()))
+                    {
+                        const double StrikeStarted = FPlatformTime::Seconds();
+                        Destruction->DamageHit(Wall, float(Rule.structureDamage), nullptr); ++Breaches;
+                        const double StrikeMs = (FPlatformTime::Seconds() - StrikeStarted) * 1000.0; StrikeMsThisFrame += StrikeMs;
+                        Cost.BreachMs += StrikeMs; Cost.WorstBreachMs = FMath::Max(Cost.WorstBreachMs, StrikeMs); ++Cost.BreachStrikes;
+                        Cost.WorstBreachPresentMs = FMath::Max(Cost.WorstBreachPresentMs, Destruction->LastPresentMilliseconds() + Destruction->LastEmitMilliseconds());
+                        Monster->NextAbility = Now + Rule.attackIntervalMs / 1000.0; Monster->AbilityPoseUntil = Now + .5;
+                    }
+            }
+            break;
+        default: break;
+        }
         if (Now < Monster->StaggerUntil) { StateNow = 3; }
+        else if (bPouncing) { StateNow = 4; }
         else if (Flat <= Rule.attackRangeCm && FMath::Abs(FVector::DotProduct(Target->GetActorLocation() - Position, Up)) < 260.0)
         {
             StateNow = 2;
@@ -589,9 +682,12 @@ void AVoyagerCityfall::TickMonsters(float DeltaSeconds)
                 if (Gap < 120.0) Push += (Gap > 1.0 ? Away / Gap : FVector::VectorPlaneProject(FVector(OX + .3, OY - .2, .1), Up).GetSafeNormal()) * (1.0 - Gap / 120.0);
             }
         double Speed = Rule.speedCmS * S.Weather.monsterSpeedPermille[WeatherIndex] / 1000.0;
+        if (const lc::SiegeSquad* Record = lc::FindSiegeSquad(HordeState, Monster->SquadId())) if (Record->hastened) Speed *= S.Director.hastenPermille / 1000.0;
         if (Now < Monster->SlowUntil) Speed *= (1000 - Monster->SlowPermille) / 1000.0;
         FVector Step = FVector::ZeroVector;
-        if (StateNow == 1) Step = (Wish + Push * 1.3).GetSafeNormal() * Speed * DeltaSeconds;
+        if (StateNow == 1 && Now < Monster->AbilityPoseUntil) StateNow = 2;                      // spitting, shrieking, arcing, breaching: it stands to do it
+        if (StateNow == 4) Step = Monster->PounceVelocity * DeltaSeconds;
+        else if (StateNow == 1) Step = (Wish + Push * 1.3).GetSafeNormal() * Speed * DeltaSeconds;
         else if (StateNow == 2) Step = Push * 60.0 * DeltaSeconds;
         FVector Candidate = Position + Step;
         int32 CX = 0, CY = 0;
@@ -607,7 +703,7 @@ void AVoyagerCityfall::TickMonsters(float DeltaSeconds)
     }
     for (const auto& Entry : SquadCells) if (Entry.Value.Z > 0) lc::ReportSiegeSquadCell(HordeState, A, Entry.Key, Entry.Value.X / Entry.Value.Z, Entry.Value.Y / Entry.Value.Z);
     for (int32 I = Corpses.Num() - 1; I >= 0; --I) if (!IsValid(Corpses[I]) || Now - Corpses[I]->DiedAt > S.CorpseSeconds) { if (IsValid(Corpses[I])) Corpses[I]->Destroy(); Corpses.RemoveAt(I); }
-    const double Ms = (FPlatformTime::Seconds() - Started) * 1000.0; Cost.MonstersMs += Ms; Cost.WorstMonstersMs = FMath::Max(Cost.WorstMonstersMs, Ms); ++Cost.MonsterFrames;
+    const double Ms = (FPlatformTime::Seconds() - Started) * 1000.0 - StrikeMsThisFrame; Cost.MonstersMs += Ms; Cost.WorstMonstersMs = FMath::Max(Cost.WorstMonstersMs, Ms); ++Cost.MonsterFrames;
 }
 
 void AVoyagerCityfall::Tick(float DeltaSeconds)
@@ -639,6 +735,7 @@ void AVoyagerCityfall::Tick(float DeltaSeconds)
         const double Started = FPlatformTime::Seconds(); const int32 Before = Actors.Num();
         MaterialiseSquads();
         if (Actors.Num() > Before) { const double Ms = (FPlatformTime::Seconds() - Started) * 1000.0; Cost.MaterialiseMs += Ms; Cost.WorstMaterialiseMs = FMath::Max(Cost.WorstMaterialiseMs, Ms); Cost.Materialised += Actors.Num() - Before; }
+        else BuildPendingCaches(2);                                     // never in a tick that built bodies
     }
     if (TickDebt > .5) TickDebt = 0;
     TickMonsters(FMath::Min(DeltaSeconds, .1f));
@@ -792,4 +889,131 @@ void AVoyagerCityfall::ApplyStrike(const lc::SiegeStrike& Strike)
         const double Gap = FVector::Dist(Explorer->GetActorLocation(), Ground);
         if (Gap < S.Weather.strikeRadiusCm) DamageSurvivor(Explorer, S.Weather.strikeCp / 100.f * float(1.0 - Gap / S.Weather.strikeRadiusCm), lc::SiegeDamage::Electric);
     }
+}
+
+// ---------------------------------------------------------------- CF2: caches, pools, the mark
+double AVoyagerCityfall::ServerSeconds() const
+{
+    if (const auto* State = GetWorld()->GetGameState<AVoyagerState>()) return State->GetServerWorldTimeSeconds();
+    return GetWorld()->GetTimeSeconds();
+}
+bool AVoyagerCityfall::IsMarked(const APlayerState* Player) const { return Player && MarkedPlayer == Player && ServerSeconds() <= MarkedUntil; }
+void AVoyagerCityfall::DebugKillAll(AController* Shooter)
+{
+    for (AVoyagerMonster* Monster : TArray<TObjectPtr<AVoyagerMonster>>(Actors)) if (Monster && Monster->IsAlive()) Monster->ApplySiegeHit(100000000, lc::SiegeZone::Torso, FrameForward, 0, 0, Shooter);
+}
+void AVoyagerCityfall::DebugRefresh(AController* Survivor)
+{
+    if (FSurvivorState* State = StateFor(Survivor)) { State->Vitals = lc::FreshSiegeVitals(VoyagerSiege::Settings().Vitals); }
+}
+void AVoyagerCityfall::AddPool(const FVector& At, double Now)
+{
+    const VoyagerSiege::FSettings& S = VoyagerSiege::Settings(); if (S.MaxPools <= 0) return;
+    while (Pools.Num() >= S.MaxPools) Pools.RemoveAt(0);
+    FVoyagerSiegePool& Pool = Pools.AddDefaulted_GetRef();
+    const double Server = ServerSeconds(); (void)Now;
+    Pool.Location = GroundAt(At, 2.0); Pool.ActiveAt = float(Server + S.PoolDelaySeconds); Pool.Until = float(Server + S.PoolDelaySeconds + S.PoolSeconds);
+}
+void AVoyagerCityfall::PlaceCaches(int32 Count)
+{
+    // A request only queues: crates are built two a tick, as bodies are, so a restock is never a spike.
+    if (HasAuthority() && Count > 0) PendingCaches = FMath::Min(PendingCaches + Count, AVoyagerSettlement::BuildingCount());
+}
+void AVoyagerCityfall::BuildPendingCaches(int32 Count)
+{
+    Count = FMath::Min(Count, PendingCaches); if (!HasAuthority() || Count <= 0) return;
+    const double Started = FPlatformTime::Seconds();
+    for (int32 I = CacheActors.Num() - 1; I >= 0; --I) if (!IsValid(CacheActors[I]) || CacheActors[I]->bTaken) CacheActors.RemoveAt(I);
+    TSet<int32> Used; for (const AVoyagerSiegeCache* Cache : CacheActors) Used.Add(Cache->Building);
+    if (Used.Num() >= AVoyagerSettlement::BuildingCount()) { PendingCaches = 0; return; }
+    int32 Placed = 0;
+    for (int32 Try = 0; Try < Count * 12 && Placed < Count; ++Try)
+    {
+        const int32 Building = int32(CacheRng.Range(lc::u32(AVoyagerSettlement::BuildingCount()))); if (Used.Contains(Building)) continue;
+        FVoyagerBuildingInfo Info; if (!AVoyagerSettlement::GetBuildingInfo(System, Planet, 0, Building, Info)) continue;
+        FActorSpawnParameters Params; Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+        // On the ground floor, a step inside the door and off to one side, where a survivor walking in sees it.
+        const FVector Inward = (Info.DoorInside - Info.DoorThreshold).GetSafeNormal(UE_SMALL_NUMBER, -Info.Forward);
+        const FVector At = Info.DoorInside + Inward * 260.0 + FVector::CrossProduct(Info.Up, Inward).GetSafeNormal() * 170.0;
+        auto* Cache = GetWorld()->SpawnActor<AVoyagerSiegeCache>(At, Voyager::TangentRotation(Info.Up, Inward), Params); if (!Cache) continue;
+        Cache->Building = Building; CacheActors.Add(Cache); Used.Add(Building); ++Placed;
+    }
+    PendingCaches = Placed > 0 ? PendingCaches - Placed : 0;
+    const double Ms = (FPlatformTime::Seconds() - Started) * 1000.0; Cost.CacheMs += Ms; Cost.WorstCacheMs = FMath::Max(Cost.WorstCacheMs, Ms); Cost.CachesBuilt += Placed;
+    if (PendingCaches == 0) UE_LOG(LogTemp, Display, TEXT("VOYAGER CITYFALL CACHES standing=%d stage=%d"), CacheActors.Num(), HordeState.stage);
+}
+const AVoyagerSiegeCache* AVoyagerCityfall::NearestCache(const FVector& From, double MaxCm) const
+{
+    const AVoyagerSiegeCache* Best = nullptr; double BestSq = MaxCm * MaxCm;
+    for (TActorIterator<AVoyagerSiegeCache> It(GetWorld()); It; ++It)
+    { if (It->bTaken) continue; const double Sq = FVector::DistSquared(It->GetActorLocation(), From); if (Sq < BestSq) { BestSq = Sq; Best = *It; } }
+    return Best;
+}
+bool AVoyagerCityfall::TryLoot(AVoyagerCharacter* Survivor)
+{
+    FSurvivorState* State = Survivor ? StateFor(Survivor->GetController()) : nullptr;
+    if (!HasAuthority() || !State || State->Vitals.life != lc::SiegeLife::Alive) return false;
+    AVoyagerSiegeCache* Cache = const_cast<AVoyagerSiegeCache*>(NearestCache(Survivor->GetActorLocation(), 340.0)); if (!Cache) return false;
+    const VoyagerSiege::FSettings& S = VoyagerSiege::Settings();
+    const lc::SiegeLootRoll Roll = lc::RollSiegeLoot(LootRng, S.Loot, HordeState.stage, State->Owned, std::span<const lc::SiegeWeaponRule>(S.Weapons, static_cast<std::size_t>(lc::SiegeWeaponCount)));
+    FString Found;
+    switch (Roll.kind)
+    {
+    case lc::SiegeLoot::Weapon: GrantWeapon(Survivor->GetController(), Roll.weapon, 0); Found = VoyagerSiege::WeaponName(Roll.weapon); break;
+    case lc::SiegeLoot::Rounds: lc::AddSiegeAmmo(State->Fire[int32(Roll.weapon)], S.Weapons[int32(Roll.weapon)], Roll.amount); Found = FString::Printf(TEXT("%d ROUNDS  /  %s"), Roll.amount, VoyagerSiege::WeaponName(Roll.weapon)); break;
+    case lc::SiegeLoot::ShieldCell: lc::RefillSiegeShield(State->Vitals, S.Vitals); Found = TEXT("SHIELD CELL  /  SHIELD FULL"); break;
+    default: if (auto* PS = Survivor->GetPlayerState<AVoyagerPlayerState>()) PS->AddItem(EVoyagerItem::Medkit, 1); Found = TEXT("MEDKIT  /  Q TO HOLD, LMB TO USE"); break;
+    }
+    LastLoot = Found;
+    Cache->bTaken = true; Cache->OnRep_Taken(); Cache->ForceNetUpdate(); Cache->SetLifeSpan(1.f);
+    if (auto* PC = Cast<AVoyagerController>(Survivor->GetController())) PC->Notify(FString::Printf(TEXT("CACHE  /  %s"), *Found));
+    UE_LOG(LogTemp, Display, TEXT("VOYAGER CITYFALL LOOT stage=%d kind=%d found=%s"), HordeState.stage, int32(Roll.kind), *Found);
+    return true;
+}
+void AVoyagerCityfall::PresentPools()
+{
+    if (!AcidDiscs) return;
+    const VoyagerSiege::FSettings& S = VoyagerSiege::Settings(); const double Server = ServerSeconds();
+    // The signature is which pools burn now and which pools they are, so a replaced pool is redrawn.
+    uint32 Mask = 0, Shown = 0;
+    for (int32 I = 0; I < Pools.Num() && I < S.MaxPools; ++I) if (Server >= Pools[I].ActiveAt && Server <= Pools[I].Until) { Shown |= 1u << I; Mask = HashCombine(Mask, HashCombine(uint32(I), GetTypeHash(Pools[I].Until))); }
+    if (Mask == PoolMask && Pools.Num() == PoolCount) return;
+    PoolMask = Mask; PoolCount = Pools.Num(); ShownPools = int32(FMath::CountBits(Shown));
+    for (int32 I = 0; I < S.MaxPools; ++I)
+    {
+        const bool bShown = (Shown & (1u << I)) != 0;
+        const FVector At = bShown ? FVector(Pools[I].Location) : FrameOrigin; const FVector Up = Voyager::SurfaceNormal(System ? System : Voyager::HomeSystem, Planet, At);
+        const FQuat Flat = FRotationMatrix::MakeFromZ(Up).ToQuat(); const float Wide = S.PoolRadiusCm / 50.f;
+        // An uneven outline from the pool's own place, the same on every machine.
+        const float Skew = 1.f + .16f * FMath::Sin(float(At.X * .013 + At.Y * .007)); const FQuat Turn = Flat * FQuat(FVector::UpVector, float(FMath::Fmod(At.X * .011 + At.Z * .005, 6.28)));
+        AcidDiscs->UpdateInstanceTransform(I, FTransform(Turn, At + Up * 1.4, bShown ? FVector(Wide * Skew, Wide / Skew, .008f) : FVector::ZeroVector), true, I == S.MaxPools - 1, true);
+        if (AcidCores) AcidCores->UpdateInstanceTransform(I, FTransform(Turn, At + Up * 1.9 + Turn.GetForwardVector() * (Wide * 9.f), bShown ? FVector(Wide * .46f, Wide * .34f, .008f) : FVector::ZeroVector), true, I == S.MaxPools - 1, true);
+    }
+}
+
+// ---------------------------------------------------------------- the cache actor
+AVoyagerSiegeCache::AVoyagerSiegeCache()
+{
+    bReplicates = true; bAlwaysRelevant = false; SetReplicateMovement(false); SetNetUpdateFrequency(2.f); SetNetCullDistanceSquared(FMath::Square(30000.f));
+    SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("CacheRoot")));
+}
+void AVoyagerSiegeCache::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+    Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+    DOREPLIFETIME(AVoyagerSiegeCache, bTaken); DOREPLIFETIME(AVoyagerSiegeCache, Building);
+}
+void AVoyagerSiegeCache::BeginPlay()
+{
+    Super::BeginPlay();
+    if (GetNetMode() == NM_DedicatedServer) return;
+    // A supply crate with a lit band, so it reads across a dark room.
+    Parts.Add(RiftVisual::Mesh(this, GetRootComponent(), NAME_None, TEXT("Cube"), FVector(0, 0, 24), FVector(.9f, .55f, .46f), FLinearColor(.035f, .05f, .06f)));
+    Parts.Add(RiftVisual::Mesh(this, GetRootComponent(), NAME_None, TEXT("Cube"), FVector(0, 0, 49), FVector(.94f, .59f, .05f), FLinearColor(.08f, .1f, .11f)));
+    Parts.Add(RiftVisual::Mesh(this, GetRootComponent(), NAME_None, TEXT("Cube"), FVector(0, 0, 30), FVector(.92f, .57f, .05f), FLinearColor(.2f, 1.f, .7f), true));
+    Parts.Add(RiftVisual::Mesh(this, GetRootComponent(), NAME_None, TEXT("Cylinder"), FVector(0, 0, 58), FVector(.07f, .07f, .12f), FLinearColor(.2f, 1.f, .7f), true));
+    OnRep_Taken();
+}
+void AVoyagerSiegeCache::OnRep_Taken()
+{
+    for (UActorComponent* Part : Parts) if (auto* Scene = Cast<USceneComponent>(Part)) Scene->SetVisibility(!bTaken, true);
 }
