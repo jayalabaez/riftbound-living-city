@@ -1663,4 +1663,9 @@ and evidence: `docs/phases/VOYAGER_CITYFALL.md`.
 the pure `RollSiegeLoot` rule (Quick CI 269 of 269), the stalker's pounce, the corroder's pools,
 the screecher's mark, the tempest's arc, the breacher striking walls through the D-046 rule, and
 an evacuated capital; 30 audit checks headless. A Breacher's blow was halved to 450 structure
-damage so that a wall strike stays inside the destruction audit's 5.6 ms first-hit gate.
+damage so that a wall strike stays inside the destruction audit's 5.6 ms first-hit gate. CF3 verified 2026-09-18: weather
+is shown on every machine from the replicated weather byte (camera-carried uniform mist whose
+density is derived from the rule's visibility, a dimmed sky through the new presentation-only
+`AVoyagerWorld::SetSkyDimming`, pooled rain, a seeded bolt with flash and delayed thunder) and the
+Breacher now walks to its indoor prey's wall and comes through its own opening; 36 audit checks
+headless, seven peer checks networked.

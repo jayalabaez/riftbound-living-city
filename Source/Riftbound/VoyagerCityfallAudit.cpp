@@ -38,6 +38,8 @@ struct FRun
     int32 Opened = 0, Step = 0, VitalsBefore = 0, Building = INDEX_NONE, BreachesBefore = 0; uint8 OwnedBefore = 0;
     float IntegrityBefore = 0; int32 OpeningsBefore = 0;
     bool bSawPounce = false, bClientCaches = false, bClientPool = false, bCacheCaptured = false, bPoolCaptured = false;
+    // CF3
+    bool bClientWeather = false, bClientLightning = false, bWeatherCaptured = false; int32 StrikesBefore = 0, StruckBuilding = INDEX_NONE;
 };
 TUniquePtr<FRun> Run;
 void Pass(const TCHAR* Name) { ++Run->Checks; UE_LOG(LogTemp, Display, TEXT("VOYAGER CITYFALL AUDIT PASS %s"), Name); }
@@ -110,11 +112,14 @@ void ClientTick(UWorld* World, double Now)
     }
     if (!Run->bClientCaches) for (TActorIterator<AVoyagerSiegeCache> It(World); It; ++It) if (!It->bTaken) { Run->bClientCaches = true; Pass(TEXT("REMOTE_SEES_CACHES")); break; }
     if (!Run->bClientPool && Siege->Pools.Num() > 0 && Siege->PoolsShown() > 0) { Run->bClientPool = true; Pass(TEXT("REMOTE_SEES_THE_ACID_POOL")); }
-    if (Run->bClientMonsters && Run->bClientBurst && Run->bClientCaches && Run->bClientPool)
+    if (!Run->bClientWeather && Siege->Weather != 0 && Siege->MistDensity() > .1f)
+    { Run->bClientWeather = true; UE_LOG(LogTemp, Display, TEXT("VOYAGER CITYFALL AUDIT REMOTE WEATHER %s mist=%.3f rain=%d"), VoyagerSiege::WeatherName(lc::SiegeWeather(Siege->Weather)), Siege->MistDensity(), Siege->RainShown()); Pass(TEXT("REMOTE_SEES_THE_WEATHER")); }
+    if (!Run->bClientLightning && Siege->StrikesSeen() > 0) { Run->bClientLightning = true; Pass(TEXT("REMOTE_SEES_LIGHTNING")); }
+    if (Run->bClientMonsters && Run->bClientBurst && Run->bClientCaches && Run->bClientPool && Run->bClientWeather && Run->bClientLightning)
     {
         Run->Finished = true; UE_LOG(LogTemp, Display, TEXT("VOYAGER CITYFALL AUDIT CLIENT COMPLETE PASS checks=%d"), Run->Checks); FPlatformMisc::RequestExit(false); return;
     }
-    if (Now - Run->Started > 260.0) Fail(!Run->bClientMonsters ? TEXT("REMOTE_SEES_MONSTERS") : !Run->bClientBurst ? TEXT("REMOTE_HEAD_BURST_BUILT_FROM_THE_CUE") : !Run->bClientCaches ? TEXT("REMOTE_SEES_CACHES") : TEXT("REMOTE_SEES_THE_ACID_POOL"));
+    if (Now - Run->Started > 260.0) Fail(!Run->bClientMonsters ? TEXT("REMOTE_SEES_MONSTERS") : !Run->bClientBurst ? TEXT("REMOTE_HEAD_BURST_BUILT_FROM_THE_CUE") : !Run->bClientCaches ? TEXT("REMOTE_SEES_CACHES") : !Run->bClientPool ? TEXT("REMOTE_SEES_THE_ACID_POOL") : !Run->bClientWeather ? TEXT("REMOTE_SEES_THE_WEATHER") : TEXT("REMOTE_SEES_LIGHTNING"));
 }
 void Tick(UWorld* World, ELevelTick, float)
 {
@@ -501,12 +506,116 @@ void Tick(UWorld* World, ELevelTick, float)
             Run->Step = 1; return;
         }
         const FVoyagerBuildingDamage* Damage = Destruction->FindDamage(System, Planet, 0, Run->Building);
-        if (Siege->Breaches == Run->BreachesBefore || !Damage) { if (Elapsed > 40.0) Fail(TEXT("BREACHER_BREAKS_INTO_A_BUILDING")); return; }
-        UE_LOG(LogTemp, Display, TEXT("VOYAGER CITYFALL AUDIT BREACH strikes=%d integrity=%.0f openings=%d after_s=%.1f"), Siege->Breaches - Run->BreachesBefore, Damage->Integrity, Damage->Breaches.Num() / 4, Elapsed);
-        if (Damage->Breaches.Num() == 0 && Damage->Integrity >= 1200.f) { if (Elapsed > 40.0) Fail(TEXT("BREACHER_BREAKS_INTO_A_BUILDING")); return; }
-        Pass(TEXT("BREACHER_BREAKS_INTO_A_BUILDING"));
+        if (Siege->Breaches == Run->BreachesBefore || !Damage)
+        {
+            if (Elapsed > 40.0)
+            {
+                for (const AVoyagerMonster* Monster : Siege->Monsters()) if (Monster)
+                    UE_LOG(LogTemp, Display, TEXT("VOYAGER CITYFALL AUDIT BREACH DIAGNOSTIC kind=%s to_host_m=%.1f state=%d marked_host=%d squads=%d survivors=%d"), VoyagerSiege::MonsterName(Monster->MonsterKind()),
+                        FVector::Dist(Monster->GetActorLocation(), Pawn->GetActorLocation()) / 100.0, int32(Monster->GetPose().State), Siege->IsMarked(PC->PlayerState) ? 1 : 0, Siege->Horde().squadCount, Siege->Survivors.Num());
+                UE_LOG(LogTemp, Display, TEXT("VOYAGER CITYFALL AUDIT BREACH DIAGNOSTIC monsters=%d strikes=%d record=%d"), Siege->Monsters().Num(), Siege->Breaches - Run->BreachesBefore, Damage ? 1 : 0);
+                Fail(TEXT("BREACHER_BREAKS_INTO_A_BUILDING"));
+            }
+            return;
+        }
+        if (Run->Step == 1) UE_LOG(LogTemp, Display, TEXT("VOYAGER CITYFALL AUDIT BREACH strikes=%d integrity=%.0f openings=%d after_s=%.1f"), Siege->Breaches - Run->BreachesBefore, Damage->Integrity, Damage->Breaches.Num() / 4, Elapsed);
+        if (Run->Step == 1 && Damage->Breaches.Num() == 0 && Damage->Integrity >= 1200.f) { if (Elapsed > 40.0) Fail(TEXT("BREACHER_BREAKS_INTO_A_BUILDING")); return; }
+        if (Run->Step == 1) { Pass(TEXT("BREACHER_BREAKS_INTO_A_BUILDING")); Me = Siege->SurvivorFor(PC->PlayerState); Run->VitalsBefore = Me->ShieldCp + Me->HealthCp; Run->Step = 2; Run->StageStarted = Now; return; }
+        // A blow, a second to the rim, then in through its own opening to the survivor who thought a wall was enough.
+        Me = Siege->SurvivorFor(PC->PlayerState);
+        if (Me->ShieldCp + Me->HealthCp >= Run->VitalsBefore) { if (Elapsed > 35.0) Fail(TEXT("BREACHER_COMES_THROUGH_THE_WALL")); return; }
+        UE_LOG(LogTemp, Display, TEXT("VOYAGER CITYFALL AUDIT BREACH ENTERED strikes=%d openings=%d vitals_cp=%d->%d after_s=%.1f"), Siege->Breaches - Run->BreachesBefore, Damage->Breaches.Num() / 4, Run->VitalsBefore, Me->ShieldCp + Me->HealthCp, Elapsed);
+        if (Siege->Breaches - Run->BreachesBefore < 2) { Fail(TEXT("BREACHER_COMES_THROUGH_THE_WALL")); return; }
+        Pass(TEXT("BREACHER_COMES_THROUGH_THE_WALL"));
         Siege->DebugKillAll(PC); Siege->DebugMark(nullptr, 0.f); Place(Pawn, Run->Home, Run->HomeFacing.Vector()); RefreshTeam(World, Siege);
-        Run->Step = 0; Next(Now, 27); return;
+        Run->Step = 0; Next(Now, 30); return;
+    }
+    // ------------------------------------------------------------ CF3: the weather as it is shown and as it bites
+    case 30:
+    {
+        // Fog: the mist on this machine settles at the density the rule's visibility asks for.
+        if (Run->Step == 0) { if (Elapsed < .5) return; Siege->DebugSetWeather(lc::SiegeWeather::Fog, 600); LookAt(PC, Pawn, Pawn->GetActorLocation() + Run->HomeFacing.Vector() * 4000.0); Run->bWeatherCaptured = false; Run->Step = 1; Run->StageStarted = Now; return; }
+        const float Want = AVoyagerCityfall::MistTarget(uint8(lc::SiegeWeather::Fog));
+        if (FMath::Abs(Siege->MistDensity() - Want) > Want * .05f || Siege->Weather != uint8(lc::SiegeWeather::Fog)) { if (Elapsed > S.MistSeconds * 6.0 + 10.0) Fail(TEXT("FOG_MIST_MATCHES_THE_RULES_VISIBILITY")); return; }
+        if (!Run->bWeatherCaptured) { Run->bWeatherCaptured = true; Capture(TEXT("CityfallFog")); return; }
+        UE_LOG(LogTemp, Display, TEXT("VOYAGER CITYFALL AUDIT FOG mist=%.3f wanted=%.3f visibility_m=%d rain=%d after_s=%.1f"), Siege->MistDensity(), Want, S.Weather.visibilityCm[2] / 100, Siege->RainShown(), Elapsed);
+        if (Siege->RainShown() != 0) { Fail(TEXT("FOG_MIST_MATCHES_THE_RULES_VISIBILITY")); return; }
+        Pass(TEXT("FOG_MIST_MATCHES_THE_RULES_VISIBILITY"));
+        Run->Step = 0; Next(Now, 31); return;
+    }
+    case 31:
+    {
+        // Acid rain: it falls and burns under open sky, and neither under a roof.
+        Me = Siege->SurvivorFor(PC->PlayerState);
+        if (Run->Step == 0) { RefreshTeam(World, Siege); Siege->DebugSetWeather(lc::SiegeWeather::AcidRain, 600); Run->bWeatherCaptured = false; Run->Step = 1; Run->StageStarted = Now; return; }
+        if (Run->Step == 1)
+        {
+            if (Elapsed < 3.0) return;
+            if (!Run->bWeatherCaptured) { Run->bWeatherCaptured = true; Capture(TEXT("CityfallAcidRain")); return; }
+            UE_LOG(LogTemp, Display, TEXT("VOYAGER CITYFALL AUDIT ACID RAIN outdoors shield_cp=%d health_cp=%d streaks=%d"), Me->ShieldCp, Me->HealthCp, Siege->RainShown());
+            if (Me->ShieldCp >= S.Vitals.maxShieldCp || Siege->RainShown() < 1) { Fail(TEXT("ACID_RAIN_BURNS_ONLY_UNDER_OPEN_SKY")); return; }
+            FVoyagerBuildingInfo Info; if (!AVoyagerSettlement::GetBuildingInfo(System, Planet, 0, Run->Building, Info)) { Fail(TEXT("ACID_RAIN_BURNS_ONLY_UNDER_OPEN_SKY")); return; }
+            Place(Pawn, Info.InteriorPoint + Info.Up * 110.0, Info.Forward);
+            Run->Step = 2; Run->StageStarted = Now; return;
+        }
+        if (Run->Step == 2) { if (Elapsed < 1.0) return; Run->VitalsBefore = Me->ShieldCp + Me->HealthCp; Run->Step = 3; Run->StageStarted = Now; return; }
+        if (Elapsed < 2.5) return;
+        UE_LOG(LogTemp, Display, TEXT("VOYAGER CITYFALL AUDIT ACID RAIN indoors vitals_cp=%d->%d streaks=%d"), Run->VitalsBefore, Me->ShieldCp + Me->HealthCp, Siege->RainShown());
+        if (Me->ShieldCp + Me->HealthCp < Run->VitalsBefore || Siege->RainShown() != 0) { Fail(TEXT("ACID_RAIN_BURNS_ONLY_UNDER_OPEN_SKY")); return; }
+        Pass(TEXT("ACID_RAIN_BURNS_ONLY_UNDER_OPEN_SKY"));
+        Place(Pawn, Run->Home, Run->HomeFacing.Vector()); Run->Step = 0; Next(Now, 32); return;
+    }
+    case 32:
+    {
+        // A storm: a bolt beside a survivor is electric through the vitals rule, and every machine is shown it.
+        Me = Siege->SurvivorFor(PC->PlayerState);
+        if (Run->Step == 0) { RefreshTeam(World, Siege); Siege->DebugSetWeather(lc::SiegeWeather::Storm, 600); Run->bWeatherCaptured = false; Run->Step = 1; Run->StageStarted = Now; return; }
+        if (Run->Step == 1)
+        {
+            if (Elapsed < 3.0) return;
+            if (Me->ShieldCp != S.Vitals.maxShieldCp || Me->HealthCp != S.Vitals.maxHealthCp) { RefreshTeam(World, Siege); if (Elapsed > 12.0) Fail(TEXT("LIGHTNING_STRIKES_A_SURVIVOR_AND_IS_SHOWN")); return; }
+            Run->StrikesBefore = Siege->StrikesSeen();
+            if (!Siege->DebugStrike(Pawn->GetActorLocation())) { Fail(TEXT("LIGHTNING_STRIKES_A_SURVIVOR_AND_IS_SHOWN")); return; }
+            Run->Step = 2; Run->StageStarted = Now; return;
+        }
+        if (Run->Step == 2)
+        {
+            if (Elapsed < .15) return;
+            UE_LOG(LogTemp, Display, TEXT("VOYAGER CITYFALL AUDIT LIGHTNING shield_cp=%d health_cp=%d strikes_seen=%d->%d flash_left=%.2f sky_dimming=%.2f"), Me->ShieldCp, Me->HealthCp, Run->StrikesBefore, Siege->StrikesSeen(), Siege->FlashLeftSeconds(), Siege->SkyDimmingShown());
+            if (Me->ShieldCp >= S.Vitals.maxShieldCp || Me->HealthCp != S.Vitals.maxHealthCp || Siege->StrikesSeen() != Run->StrikesBefore + 1 || Siege->FlashLeftSeconds() <= 0 || Siege->SkyDimmingShown() < .3f) { Fail(TEXT("LIGHTNING_STRIKES_A_SURVIVOR_AND_IS_SHOWN")); return; }
+            Pass(TEXT("LIGHTNING_STRIKES_A_SURVIVOR_AND_IS_SHOWN"));
+            // Now a roof: the nearest building nothing has damaged yet.
+            auto* Destruction = AVoyagerDestruction::Find(World); double BestSq = TNumericLimits<double>::Max(); FVector Roof = FVector::ZeroVector;
+            for (int32 B = 0; Destruction && B < AVoyagerSettlement::BuildingCount(); ++B)
+            {
+                FVoyagerBuildingInfo Info; if (!AVoyagerSettlement::GetBuildingInfo(System, Planet, 0, B, Info) || Destruction->FindDamage(System, Planet, 0, B)) continue;
+                const double Sq = FVector::DistSquared(Info.Floor, Run->Home); if (Sq < BestSq) { BestSq = Sq; Run->StruckBuilding = B; Roof = Info.InteriorPoint; }
+            }
+            if (Run->StruckBuilding == INDEX_NONE) { Fail(TEXT("LIGHTNING_DAMAGES_A_BUILDING_THROUGH_THE_STRUCTURE_RULE")); return; }
+            LookAt(PC, Pawn, Roof + Pawn->GetActorUpVector() * 2500.0);                       // the survivor watches the roof the bolt will take
+            Run->Step = 3; Run->StageStarted = Now; return;
+        }
+        if (Run->Step == 3)
+        {
+            if (Elapsed < 1.2) return;                                                       // the first flash has gone
+            FVoyagerBuildingInfo Info; AVoyagerSettlement::GetBuildingInfo(System, Planet, 0, Run->StruckBuilding, Info);
+            if (!Siege->DebugStrike(Info.InteriorPoint)) { Fail(TEXT("LIGHTNING_DAMAGES_A_BUILDING_THROUGH_THE_STRUCTURE_RULE")); return; }
+            Run->Step = 4; Run->StageStarted = Now; return;
+        }
+        if (!Run->bWeatherCaptured) { Run->bWeatherCaptured = true; Capture(TEXT("CityfallStorm")); return; }
+        auto* Destruction = AVoyagerDestruction::Find(World);
+        const FVoyagerBuildingDamage* Damage = Destruction ? Destruction->FindDamage(System, Planet, 0, Run->StruckBuilding) : nullptr;
+        if (!Damage) { if (Elapsed > 5.0) Fail(TEXT("LIGHTNING_DAMAGES_A_BUILDING_THROUGH_THE_STRUCTURE_RULE")); return; }
+        UE_LOG(LogTemp, Display, TEXT("VOYAGER CITYFALL AUDIT LIGHTNING building=%d integrity=%.0f openings=%d"), Run->StruckBuilding, Damage->Integrity, Damage->Breaches.Num() / 4);
+        Pass(TEXT("LIGHTNING_DAMAGES_A_BUILDING_THROUGH_THE_STRUCTURE_RULE"));
+        Siege->DebugSetWeather(lc::SiegeWeather::Clear, 600); Run->Step = 0; Next(Now, 33); return;
+    }
+    case 33:
+    {
+        if (Siege->MistDensity() > .004f || Siege->RainShown() != 0 || Siege->SkyDimmingShown() != 0.f) { if (Elapsed > S.MistSeconds * 8.0 + 10.0) Fail(TEXT("THE_SKY_CLEARS")); return; }
+        UE_LOG(LogTemp, Display, TEXT("VOYAGER CITYFALL AUDIT CLEARED after_s=%.1f"), Elapsed);
+        Pass(TEXT("THE_SKY_CLEARS"));
+        RefreshTeam(World, Siege); Next(Now, 27); return;
     }
     case 27:
     {
@@ -570,13 +679,14 @@ void Tick(UWorld* World, ELevelTick, float)
         const double Director = C.Ticks ? C.DirectorMs / C.Ticks : 0, Field = C.Fields ? C.FieldMs / C.Fields : 0, Monsters = C.MonsterFrames ? C.MonstersMs / C.MonsterFrames : 0;
         UE_LOG(LogTemp, Display, TEXT("VOYAGER CITYFALL COST director_ms=%.3f worst=%.3f ticks=%d field_ms=%.3f worst=%.3f fields=%d monsters_ms=%.3f worst=%.3f frames=%d materialise_ms_each=%.3f worst_tick=%.3f bodies=%d shots=%d rejected=%d killed=%d"),
             Director, C.WorstDirectorMs, C.Ticks, Field, C.WorstFieldMs, C.Fields, Monsters, C.WorstMonstersMs, C.MonsterFrames, C.Materialised ? C.MaterialiseMs / C.Materialised : 0.0, C.WorstMaterialiseMs, C.Materialised, C.Shots, C.RejectedShots, Siege->HordeKilled);
-        UE_LOG(LogTemp, Display, TEXT("VOYAGER CITYFALL COST CF2 cache_ms_each=%.3f worst_tick=%.3f caches=%d wall_strike_ms=%.3f worst=%.3f present_and_emit_worst=%.3f strikes=%d restart_worst_ms=%.3f"),
-            C.CachesBuilt ? C.CacheMs / C.CachesBuilt : 0.0, C.WorstCacheMs, C.CachesBuilt, C.BreachStrikes ? C.BreachMs / C.BreachStrikes : 0.0, C.WorstBreachMs, C.WorstBreachPresentMs, C.BreachStrikes, C.WorstRestartMs);
+        UE_LOG(LogTemp, Display, TEXT("VOYAGER CITYFALL COST CF2 cache_ms_each=%.3f worst_tick=%.3f caches=%d wall_strike_ms=%.3f worst=%.3f present_and_emit_worst=%.3f strikes=%d restart_worst_ms=%.3f weather_ms=%.3f worst=%.3f lightning_worst_ms=%.3f"),
+            C.CachesBuilt ? C.CacheMs / C.CachesBuilt : 0.0, C.WorstCacheMs, C.CachesBuilt, C.BreachStrikes ? C.BreachMs / C.BreachStrikes : 0.0, C.WorstBreachMs, C.WorstBreachPresentMs, C.BreachStrikes, C.WorstRestartMs, C.WeatherFrames ? C.WeatherMs / C.WeatherFrames : 0.0, C.WorstWeatherMs, C.WorstStrikeMs);
         // A wall strike is the destruction rule at work (D-046): its present-and-emit answers to that audit's own 5.6 ms
         // first-hit gate, measured the same way; the whole call is reported beside it.
         // First budgets (CLAUDE.md section 4): the director inside the law slice of a tick, the field and the monsters inside
         // a millisecond or two, and a tick that builds bodies inside the 4 ms stream-and-remesh spike cap.
-        if (Director > .3 || C.WorstDirectorMs > 1.5 || Field > 1.0 || C.WorstFieldMs > 2.0 || Monsters > 1.5 || C.WorstMonstersMs > 4.0 || C.WorstMaterialiseMs > 4.0 || C.WorstCacheMs > 4.0) { Fail(TEXT("DIRECTOR_FIELD_AND_MONSTERS_WITHIN_BUDGET")); return; }
+        if (Director > .3 || C.WorstDirectorMs > 1.5 || Field > 1.0 || C.WorstFieldMs > 2.0 || Monsters > 1.5 || C.WorstMonstersMs > 4.0 || C.WorstMaterialiseMs > 4.0 || C.WorstCacheMs > 4.0 ||
+            (C.WeatherFrames ? C.WeatherMs / C.WeatherFrames : 0.0) > .5 || C.WorstWeatherMs > 2.0) { Fail(TEXT("DIRECTOR_FIELD_AND_MONSTERS_WITHIN_BUDGET")); return; }
         Pass(TEXT("DIRECTOR_FIELD_AND_MONSTERS_WITHIN_BUDGET"));
         // The two one-off costs answer to the frame's 5.6 ms headroom. A rendered editor shares its game thread with the
         // editor's own rendering, so there they are reported; headless and packaged runs gate them.

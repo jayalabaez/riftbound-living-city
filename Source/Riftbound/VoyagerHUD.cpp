@@ -291,7 +291,16 @@ void AVoyagerHUD::DrawHUD()
             if (Screen.Z > 0 && Screen.X > 0 && Screen.Y > 0 && Screen.X < W && Screen.Y < H) Center(FString::Printf(TEXT("CACHE  %d m"), FMath::RoundToInt(Metres)), Screen.X / S, Screen.Y / S, .42f, Mint, 200);
         }
         if (Siege->NearestCache(Explorer->GetActorLocation(), 340.0)) Center(TEXT("E  OPEN CACHE"), VW * .5f, VH * .5f + 42, .74f, Mint);
-        if (Siege->IsMarked(PC->PlayerState)) Center(TEXT("MARKED  /  THE PACK IS COMING FOR YOU"), VW * .5f, 104, .6f, Red, 440);
+        // What the weather means for a survivor, in a line.
+        {
+            const lc::SiegeWeather Sky = lc::SiegeWeather(FMath::Clamp(int32(Siege->Weather), 0, lc::SiegeWeatherCount - 1));
+            const int32 Sight = VoyagerSiege::Settings().Weather.visibilityCm[int32(Sky)] / 100;
+            if (Sky == lc::SiegeWeather::AcidRain) Center(InsideBuilding != INDEX_NONE ? TEXT("ACID RAIN  /  STAY UNDER THE ROOF  /  SHIELDS DO NOT RECHARGE") : TEXT("ACID RAIN  /  GET UNDER A ROOF  /  SHIELDS DO NOT RECHARGE"), VW * .5f, 98, .5f, Red, 520);
+            else if (Sky == lc::SiegeWeather::Storm) Center(FString::Printf(TEXT("STORM  /  LIGHTNING  /  SIGHT %d m  /  SHIELDS RECHARGE SLOWLY"), Sight), VW * .5f, 98, .5f, Amber, 520);
+            else if (Sky == lc::SiegeWeather::Fog) Center(FString::Printf(TEXT("FOG  /  SIGHT %d m  /  THE HORDE ARRIVES UNSEEN"), Sight), VW * .5f, 98, .5f, Muted, 520);
+            else if (Sky == lc::SiegeWeather::Rain) Center(FString::Printf(TEXT("RAIN  /  SIGHT %d m"), Sight), VW * .5f, 98, .5f, Muted, 520);
+        }
+        if (Siege->IsMarked(PC->PlayerState)) Center(TEXT("MARKED  /  THE PACK IS COMING FOR YOU"), VW * .5f, 116, .6f, Red, 440);
         if (Me && Me->Life == uint8(lc::SiegeLife::Downed))
             Center(Me->ReviveTicks > 0 ? FString::Printf(TEXT("BEING HELPED UP  %d%%"), int32(Me->ReviveTicks) * 100 / FMath::Max(1, VoyagerSiege::Settings().Vitals.reviveTicks)) : FString::Printf(TEXT("DOWN  /  BLEEDING OUT  %d s"), int32(Me->BleedTicks) / lc::SiegeTicksPerSecond), VW * .5f, VH * .5f + 60, 1.1f, Red);
         else if (Me && Me->Life == uint8(lc::SiegeLife::Dead)) Center(TEXT("YOU DIED"), VW * .5f, VH * .5f + 60, 1.3f, Red);

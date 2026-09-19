@@ -18,6 +18,7 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Misc/CommandLine.h"
+#include "Misc/ScopeExit.h"
 
 // ---------------------------------------------------------------- settings
 namespace VoyagerSiege
@@ -101,6 +102,13 @@ namespace
         if (Number(Abilities, TEXT("pool_radius_m"), Value)) S.PoolRadiusCm = float(FMath::Clamp(Value, .5, 10.0) * 100.0);
         if (Number(Abilities, TEXT("pool_delay_seconds"), Value)) S.PoolDelaySeconds = float(FMath::Clamp(Value, 0.0, 5.0));
         if (Number(Abilities, TEXT("mark_seconds"), Value)) S.MarkSeconds = float(FMath::Clamp(Value, 1.0, 60.0));
+        const FJson Shown = Child(Root, TEXT("weather_presentation"));
+        Int(Shown, TEXT("rain_streaks"), S.RainStreaks); S.RainStreaks = FMath::Clamp(S.RainStreaks, 0, 1200);
+        if (Number(Shown, TEXT("rain_radius_m"), Value)) S.RainRadiusCm = float(FMath::Clamp(Value, 3.0, 60.0) * 100.0);
+        if (Number(Shown, TEXT("rain_height_m"), Value)) S.RainHeightCm = float(FMath::Clamp(Value, 3.0, 40.0) * 100.0);
+        if (Number(Shown, TEXT("mist_seconds"), Value)) S.MistSeconds = float(FMath::Clamp(Value, .2, 60.0));
+        if (Number(Shown, TEXT("flash_seconds"), Value)) S.FlashSeconds = float(FMath::Clamp(Value, .05, 3.0));
+        if (Number(Shown, TEXT("flash_candelas"), Value)) S.FlashIntensity = float(FMath::Clamp(Value, 0.0, 1.0e8));
         Int(Abilities, TEXT("max_pools"), S.MaxPools); S.MaxPools = FMath::Clamp(S.MaxPools, 0, 24);
         if (lc::ValidSiegeVitalsRules(V)) S.Vitals = V; else { UE_LOG(LogTemp, Error, TEXT("VOYAGER CITYFALL siege.json vitals rejected; defaults kept")); }
 
@@ -239,7 +247,7 @@ void AVoyagerCityfall::BeginPlay()
 {
     Super::BeginPlay();
     GCityfall = this;
-    if (GetNetMode() != NM_DedicatedServer) BuildGorePools();
+    if (GetNetMode() != NM_DedicatedServer) { BuildGorePools(); BuildWeather(); }
     if (HasAuthority())
     {
         int32 Seed = 1; if (!FParse::Value(FCommandLine::Get(), TEXT("VoyagerCityfallSeed="), Seed)) Seed = int32(FDateTime::UtcNow().GetTicks() % 1000000) + 1;
@@ -589,7 +597,7 @@ void AVoyagerCityfall::TickMonsters(float DeltaSeconds)
         const bool bClear = !bIndoors && IsCellOpen(X, Y) && lc::SiegeLineOfSight(A, X, Y, FMath::Clamp(AX, 0, Side - 1), FMath::Clamp(AY, 0, Side - 1));
         const bool bReady = Now >= Monster->NextAbility && Now >= Monster->StaggerUntil && Rule.abilityCooldownMs > 0;
         const double Cooldown = Rule.abilityCooldownMs / 1000.0;
-        bool bPouncing = false;
+        bool bPouncing = false, bBreaching = false;
         switch (Monster->MonsterKind())
         {
         case lc::SiegeMonster::Stalker:
@@ -622,23 +630,39 @@ void AVoyagerCityfall::TickMonsters(float DeltaSeconds)
             break;
         case lc::SiegeMonster::Breacher:
         case lc::SiegeMonster::Colossus:
-            // Whoever hides indoors has the wall opened on them, through the real structure rule.
-            if (Now >= Monster->NextAbility && bIndoors && Flat < 2600.0 && Rule.structureDamage > 0)
+            // Whoever hides indoors has the wall opened on them, through the real structure rule: it leaves the
+            // street's flow, walks straight at its prey until the wall stops it, opens the wall, widens the opening
+            // with a blow to its rim, and goes in through it.
+            if (!bIndoors) Monster->WallStrikes = 0;
+            else if (Flat < 2600.0 && Rule.structureDamage > 0 && !Monster->bPastDoor)
             {
-                // Only a wall within arm's reach is struck; otherwise it keeps walking and looks again shortly.
-                Monster->NextAbility = Now + .3;
-                FHitResult Wall; FCollisionQueryParams WallQuery(SCENE_QUERY_STAT(VoyagerSiegeBreach), true, Monster);
-                const FVector Reach = Monster->TorsoLocation() + (Target->GetActorLocation() - Monster->TorsoLocation()).GetSafeNormal() * 520.0;
-                if (GetWorld()->LineTraceSingleByChannel(Wall, Monster->TorsoLocation(), Reach, ECC_Visibility, WallQuery) && Cast<AVoyagerSettlement>(Wall.GetActor()))
-                    if (auto* Destruction = AVoyagerDestruction::Find(GetWorld()))
+                bBreaching = true;
+                if (Now >= Monster->NextAbility)
+                {
+                    Monster->NextAbility = Now + .3;                                     // no wall in reach yet: look again shortly
+                    FHitResult Wall; FCollisionQueryParams WallQuery(SCENE_QUERY_STAT(VoyagerSiegeBreach), true, Monster);
+                    const FVector Reach = Monster->TorsoLocation() + (Target->GetActorLocation() - Monster->TorsoLocation()).GetSafeNormal() * 620.0;
+                    const FVector Torso = Monster->TorsoLocation();
+                    bool bWall = GetWorld()->LineTraceSingleByChannel(Wall, Torso, Reach, ECC_Visibility, WallQuery) && Cast<AVoyagerSettlement>(Wall.GetActor());
+                    if (!bWall && Monster->WallStrikes > 0 && Monster->WallStrikes < 3)
                     {
-                        const double StrikeStarted = FPlatformTime::Seconds();
-                        Destruction->DamageHit(Wall, float(Rule.structureDamage), nullptr); ++Breaches;
-                        const double StrikeMs = (FPlatformTime::Seconds() - StrikeStarted) * 1000.0; StrikeMsThisFrame += StrikeMs;
-                        Cost.BreachMs += StrikeMs; Cost.WorstBreachMs = FMath::Max(Cost.WorstBreachMs, StrikeMs); ++Cost.BreachStrikes;
-                        Cost.WorstBreachPresentMs = FMath::Max(Cost.WorstBreachPresentMs, Destruction->LastPresentMilliseconds() + Destruction->LastEmitMilliseconds());
-                        Monster->NextAbility = Now + Rule.attackIntervalMs / 1000.0; Monster->AbilityPoseUntil = Now + .5;
+                        // Its own opening lets the look through: the next blow takes the rim beside it, to widen the way.
+                        const FVector Aside = FVector::CrossProduct(Up, (Reach - Torso).GetSafeNormal()).GetSafeNormal() * 110.0;
+                        bWall = GetWorld()->LineTraceSingleByChannel(Wall, Torso, Reach + Aside, ECC_Visibility, WallQuery) && Cast<AVoyagerSettlement>(Wall.GetActor());
                     }
+                    if (!bWall && Monster->WallStrikes > 0) { Monster->bPastDoor = true; Monster->WallStrikes = 0; }        // the way is open: in it goes
+                    if (bWall)
+                        if (auto* Destruction = AVoyagerDestruction::Find(GetWorld()))
+                        {
+                            const double StrikeStarted = FPlatformTime::Seconds();
+                            Destruction->DamageHit(Wall, float(Rule.structureDamage), nullptr); ++Breaches;
+                            const double StrikeMs = (FPlatformTime::Seconds() - StrikeStarted) * 1000.0; StrikeMsThisFrame += StrikeMs;
+                            Cost.BreachMs += StrikeMs; Cost.WorstBreachMs = FMath::Max(Cost.WorstBreachMs, StrikeMs); ++Cost.BreachStrikes;
+                            Cost.WorstBreachPresentMs = FMath::Max(Cost.WorstBreachPresentMs, Destruction->LastPresentMilliseconds() + Destruction->LastEmitMilliseconds());
+                            Monster->NextAbility = Now + Rule.attackIntervalMs / 1000.0; Monster->AbilityPoseUntil = Now + .5;
+                            ++Monster->WallStrikes;
+                        }
+                }
             }
             break;
         default: break;
@@ -670,6 +694,7 @@ void AVoyagerCityfall::TickMonsters(float DeltaSeconds)
             else if (FieldAt(X, Y) == 0 && bTargetIndoors) { Wish = ToTarget / FMath::Max(1.0, Flat); Monster->bPastDoor = true; }    // at the door: go in
             else Wish = ToTarget / FMath::Max(1.0, Flat);
         }
+        if (bBreaching && StateNow == 1) Wish = ToTarget / FMath::Max(1.0, Flat);              // off the street's flow, at the wall
         // Separation from neighbours in the nine hash cells around.
         FVector Push = FVector::ZeroVector;
         const FVector Local = Position - FrameOrigin;
@@ -712,7 +737,7 @@ void AVoyagerCityfall::Tick(float DeltaSeconds)
     if (GetNetMode() != NM_DedicatedServer)
     {
         if (!HasAuthority() && !FrameOrigin.IsZero() && FVector::DistSquared(GetActorLocation(), FrameOrigin) > 1.0) SetActorLocation(FrameOrigin);
-        TickGore(DeltaSeconds);
+        TickGore(DeltaSeconds); TickWeather(DeltaSeconds);
     }
     if (!HasAuthority()) return;
     if (!bArenaReady)
@@ -871,6 +896,9 @@ void AVoyagerCityfall::ApplyStrike(const lc::SiegeStrike& Strike)
     const VoyagerSiege::FSettings& S = VoyagerSiege::Settings();
     const FVector Ground = CellToWorld(Strike.x, Strike.y, 0), Up = Voyager::SurfaceNormal(System, Planet, Ground);
     UE_LOG(LogTemp, Display, TEXT("VOYAGER CITYFALL LIGHTNING cell=%d,%d building=%d"), Strike.x, Strike.y, Strike.onBuilding ? 1 : 0);
+    MulticastStrike(Ground + Up * (Strike.onBuilding ? 0.0 : 5.0), Strike.onBuilding);
+    const double StrikeStarted = FPlatformTime::Seconds();
+    ON_SCOPE_EXIT { Cost.WorstStrikeMs = FMath::Max(Cost.WorstStrikeMs, (FPlatformTime::Seconds() - StrikeStarted) * 1000.0); };
     if (Strike.onBuilding)
     {
         // A bolt on a building is a real blast through the structure rule, from its roof down.

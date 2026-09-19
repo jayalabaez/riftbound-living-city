@@ -113,7 +113,7 @@ so interiors matter).
 | CF0 | Pure core: vitals, weapons, monsters, arena field, weather, director; 13 tests | Done (below) |
 | CF1 | The mode flag and slot, `siege.json`, shield and health on the explorer, the pistol with hit zones, the Ravager, head burst and blood, the director driving close-tier actors, HUD, headless and networked audit | Done: 20 audit checks headless, 25 rendered, 27 networked (below) |
 | CF2 | Pickups and the other seven weapons; Stalker, Breacher (walls), Corroder (acid pools), Screecher | Done: 30 audit checks headless, 34 rendered with four captures, networked with five peer checks (below). The Tempest arc came forward from CF3 |
-| CF3 | Weather presentation and effects; Tempest; lightning through the structure rule | Not started |
+| CF3 | Weather presentation and effects; Tempest; lightning through the structure rule | Done: 36 audit checks headless, rendered with seven captures, networked with seven peer checks (below) |
 | CF4 | Mid tier as instanced bodies, stress scene in the benchmark, budgets measured, packaged and networked soak | Not started |
 | CF5 | Objectives, extraction and the Colossus; downed and revive presentation; gore setting | Not started |
 | CF6 | Dedicated server target and Replication Graph, four-client soak with latency and loss | Not started |
@@ -307,3 +307,64 @@ every content bootstrap and rewrote 146 art assets byte-differently. None of tha
 those files were restored to their committed state, and the headless and packaged solo audits
 were rerun on the restored assets with a compile-only build (30 checks each, the figures above
 within noise). Code-only iteration uses the plain UBT build line.
+
+## CF3 — weather you can see, and a Breacher that comes through the wall, 2026-09-18
+
+What the weather *does* was already the pure core's (CF0): how long each lasts and at which
+stage it may come, how far anyone can see in it (which is also how near the director may spawn
+unseen), what it does to a shield's recharge and to the horde's pace, acid under open sky, and
+where lightning lands. CF3 shows it, on every machine, from the replicated weather byte and one
+unreliable strike cue (`VoyagerCityfallWeather.cpp`). Nothing here decides anything.
+
+- **Mist.** Voyager had no distance fog at all: its worlds are spheres, and height fog has no
+  height to fall off along. The mist is an exponential fog with the smallest falloff the engine
+  takes, carried with the local camera, so over a street it is uniform. Its density is derived
+  from the rule, not tuned by eye: transmittance e^-3 at the weather's `visibility_m`, so what
+  stands that far off keeps about a twentieth of its contrast (fog 32 m, storm 60 m, acid rain
+  70 m, rain 90 m, clear none). It thins under a roof and is lit by what day there is.
+- **A darker sky.** Fog can only add light, so a storm was pale. `AVoyagerWorld::SetSkyDimming`
+  (presentation only, zero outside a siege) takes a share of the sun, the skylight and the fill:
+  storm 0.9, acid rain 0.6, rain 0.45, fog 0.3, eased over four seconds and halved indoors.
+- **Rain.** 420 pooled streaks fall through a 10 m column around the eye, none under a roof and
+  none against the lens. The first version (1.2 cm wide, unlit) was invisible: thin fast geometry
+  is erased by temporal anti-aliasing and unlit grey reads black under a dimmed sky. Streaks are
+  now 1.9 cm by 1.6 m and lit a little from within; acid rain is a sick green.
+- **Lightning.** A strike replicates as one cue. Every machine builds a twelve-segment bolt from
+  the cloud base (seeded by where it lands, so it is the same bolt everywhere), a cold flash that
+  flickers out in 0.4 s, and thunder that arrives when sound would (343 m/s). On open ground a
+  bolt is electric damage by distance through the vitals rule; on a roof it is a real blast
+  through the structure rule, saved and replicated like any other damage.
+- **HUD.** One line says what the sky means: sight in metres, that the horde arrives unseen in
+  fog, that shields recharge slowly in a storm, and in acid rain to get under a roof.
+- **The Breacher, fixed.** The networked run exposed that CF2's Breacher only struck a wall when
+  it happened to materialise within reach of one; otherwise it followed the street's shared flow
+  field (toward whichever survivor is nearest by path) and never reached its indoor prey's wall.
+  Now a Breacher whose prey hides indoors within 26 m leaves the flow and walks straight at it
+  until the wall stops it, opens the wall, widens the opening with a blow to the rim beside it,
+  and goes in through it. The audit watches it do so: two blows, two openings in the saved
+  record, and the survivor indoors is hit 6.2 s after the first blow.
+
+### Evidence
+
+Headless editor, seed 42, **36 audit checks in 174 s**. New in CF3:
+
+| Check | Result |
+|---|---|
+| `BREACHER_COMES_THROUGH_THE_WALL` | 2 blows, 2 openings, the survivor indoors hit (200.00 → 168.00) 6.2 s after the first blow |
+| `FOG_MIST_MATCHES_THE_RULES_VISIBILITY` | mist settled within 5% of 0.938 (32 m) in 12 s; no rain in fog |
+| `ACID_RAIN_BURNS_ONLY_UNDER_OPEN_SKY` | three seconds outdoors took 4.96 off the shield under 191 streaks; 2.5 s indoors took nothing and showed none |
+| `LIGHTNING_STRIKES_A_SURVIVOR_AND_IS_SHOWN` | a bolt in the survivor's cell: shield 100 → 45.74, health untouched, the cue presented once, the flash alight, sky dimming 0.66 and rising |
+| `LIGHTNING_DAMAGES_A_BUILDING_THROUGH_THE_STRUCTURE_RULE` | a bolt on the nearest undamaged roof left a saved record, integrity 1200 → 780 |
+| `THE_SKY_CLEARS` | mist, rain and dimming all back to nothing 19 s after the weather cleared |
+| budget | weather 0.007 ms a frame (worst 0.12); a wall strike 2.1 ms present-and-emit (3.0 whole); a bolt on a roof 6.7 ms whole call — a one-off blast, reported, the same cost any blast pays (D-047) |
+
+Rendered: all checks with seven captures (`CityfallFog`, `CityfallAcidRain`, `CityfallStorm` new).
+Networked: 35 host checks and seven on the peer, which now stays to see the weather
+(`REMOTE_SEES_THE_WEATHER`: its own mist and streaks from the replicated byte) and a strike
+(`REMOTE_SEES_LIGHTNING`). Packaged (Package.ps1, 0 errors, 0 warnings): solo 36 checks in 173 s (weather 0.006 ms a frame, worst 0.04; a wall strike 1.5 ms present-and-emit and 1.9 whole; a bolt on a roof 3.4 ms, inside the headroom; restart 0.6 ms) and networked 35 host checks with the seven peer checks.
+
+Regressions on the CF3 build, one at a time: excavation, surface, destruction, gear, police and city life audits passed (the first two because the world's lighting gained the dimming factor); normal expedition saves unchanged.
+
+Known limits after CF3: no wet ground, puddles or wind; thunder reuses the explosion sound at a
+low pitch; rain does not yet fall through a breached roof; a bolt on a roof is above the 5.6 ms
+headroom in the editor build and should be measured again under CF4's stress scene.

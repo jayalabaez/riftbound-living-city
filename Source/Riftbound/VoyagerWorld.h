@@ -136,6 +136,9 @@ public:
     /** S6: how enclosed the local eye is, 0 in the open to 1 deep underground; authored darkness. */
     double EnclosureFactor() const { return Enclosure; }
     float SkylightIntensity() const;
+    /** Presentation only: weather takes this share of the day out of the sun, the skylight and the fill (0 none, 1 all it may). */
+    void SetSkyDimming(float Amount) { SkyDimming = FMath::Clamp(Amount, 0.f, 1.f); }
+    float GetSkyDimming() const { return SkyDimming; }
     bool IsOceanShellVisible(int32 Planet) const;
     int32 ActiveAtmospherePlanet() const { return AtmospherePlanet; }
     const USkyAtmosphereComponent* PhysicalAtmosphere() const { return Atmosphere; }
@@ -215,6 +218,8 @@ private:
     UPROPERTY() TArray<TObjectPtr<UActorComponent>> VoxelComponents;
     TSharedPtr<FVoyagerExcavationPresenter> Presenter;
     UPROPERTY() TObjectPtr<UDirectionalLightComponent> Ambient;
+    UPROPERTY() TObjectPtr<UDirectionalLightComponent> SunLight;
+    float SkyDimming = 0.f, SunDimmingApplied = -1.f;
     UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> OceanShells;
     double Enclosure = 0;
     // S8: patch toggles per visibility pass; the rest of the tree waits for the next frame.

@@ -31,6 +31,9 @@ namespace VoyagerSiege
         lc::SiegeLootRules Loot;
         int32 StartCaches = 14, StageCaches = 6, MaxPools = 12;
         float PoolSeconds = 7.f, PoolRadiusCm = 260.f, PoolDelaySeconds = .6f, MarkSeconds = 6.f;
+        // CF3: how the weather is shown. What it does is the core's, in `Weather`.
+        int32 RainStreaks = 420;
+        float RainRadiusCm = 1000.f, RainHeightCm = 1100.f, MistSeconds = 4.f, FlashSeconds = .4f, FlashIntensity = 200000.f;
     };
     const FSettings& Settings();
     const TCHAR* WeaponName(lc::SiegeWeapon Weapon);
@@ -129,7 +132,7 @@ public:
     double NextAttack = 0, StaggerUntil = 0, SlowUntil = 0, DiedAt = 0;
     double NextAbility = 0, PounceUntil = 0, AbilityPoseUntil = 0;
     FVector PounceVelocity = FVector::ZeroVector;
-    int32 SlowPermille = 0, InsideBuilding = INDEX_NONE;
+    int32 SlowPermille = 0, InsideBuilding = INDEX_NONE, WallStrikes = 0;
     bool bPastDoor = false;
 private:
     UPROPERTY(ReplicatedUsing = OnRep_Kind) uint8 Kind = 0;
@@ -256,7 +259,7 @@ public:
     FString LastLoot;
     int32 Breaches = 0;
     const TArray<TObjectPtr<AVoyagerMonster>>& Monsters() const { return Actors; }
-    struct FCosts { double MaterialiseMs = 0, WorstMaterialiseMs = 0; int32 Materialised = 0; double DirectorMs = 0, WorstDirectorMs = 0, FieldMs = 0, WorstFieldMs = 0, MonstersMs = 0, WorstMonstersMs = 0; int32 Ticks = 0, Fields = 0, MonsterFrames = 0, Shots = 0, RejectedShots = 0; double BreachMs = 0, WorstBreachMs = 0, WorstBreachPresentMs = 0, WorstRestartMs = 0, CacheMs = 0, WorstCacheMs = 0; int32 BreachStrikes = 0, CachesBuilt = 0; };
+    struct FCosts { double MaterialiseMs = 0, WorstMaterialiseMs = 0; int32 Materialised = 0; double DirectorMs = 0, WorstDirectorMs = 0, FieldMs = 0, WorstFieldMs = 0, MonstersMs = 0, WorstMonstersMs = 0; int32 Ticks = 0, Fields = 0, MonsterFrames = 0, Shots = 0, RejectedShots = 0; double WeatherMs = 0, WorstWeatherMs = 0, WorstStrikeMs = 0; int32 WeatherFrames = 0; double BreachMs = 0, WorstBreachMs = 0, WorstBreachPresentMs = 0, WorstRestartMs = 0, CacheMs = 0, WorstCacheMs = 0; int32 BreachStrikes = 0, CachesBuilt = 0; };
     const FCosts& Costs() const { return Cost; }
     int32 SplatCount() const;
     int32 LiveDropletCount() const;
@@ -265,6 +268,17 @@ public:
     /** Every machine: the blood of a hit that did not kill. */
     UFUNCTION(NetMulticast, Unreliable) void MulticastHit(FVector_NetQuantize At, FVector_NetQuantizeNormal Direction, uint8 Flags);
     UFUNCTION(NetMulticast, Unreliable) void MulticastShot(FVector_NetQuantize From, FVector_NetQuantize To, uint8 WeaponId);
+    /** Every machine: lightning landed; flash, bolt and thunder are built locally. */
+    UFUNCTION(NetMulticast, Unreliable) void MulticastStrike(FVector_NetQuantize At, bool bBuilding);
+    // ---- weather as shown on this machine (audits read these)
+    static float MistTarget(uint8 WeatherKind);
+    float MistDensity() const { return MistNow; }
+    float SkyDimmingShown() const { return DimApplied; }
+    int32 RainShown() const { return RainShownNow; }
+    float FlashLeftSeconds() const { return FlashLeft; }
+    int32 StrikesSeen() const { return StrikesPresented; }
+    void DebugSetWeather(lc::SiegeWeather Kind, int32 Seconds, bool bNaturalStrikes = false);
+    bool DebugStrike(const FVector& World);
     void OnMonsterKilled(AVoyagerMonster* Monster, AController* Shooter, bool bHead);
 private:
     struct FSurvivorState
@@ -307,6 +321,20 @@ private:
     void PresentPools();
     void AddPool(const FVector& At, double Now);
     double ServerSeconds() const;
+    // Weather, local to each machine (VoyagerCityfallWeather.cpp).
+    UPROPERTY() TObjectPtr<class UExponentialHeightFogComponent> Mist;
+    UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> RainStreaks;
+    UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> RainMaterial;
+    UPROPERTY() TObjectPtr<class UPointLightComponent> Flash;
+    UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> Bolt;
+    struct FRainDrop { float X = 0, Y = 0, Height = 0, Speed = 2000; };
+    TArray<FRainDrop> Rain;
+    static constexpr int32 BoltSegments = 12;
+    float MistNow = 0, RainNow = 0, FlashLeft = 0, FlashPeak = 0, DimNow = 0, DimApplied = 0;
+    TWeakObjectPtr<class AVoyagerWorld> SkyOwner; FLinearColor MistColour = FLinearColor(.4f, .45f, .5f);
+    int32 RainShownNow = 0, StrikesPresented = 0; uint8 StreakWeather = 255; bool bBoltShown = false;
+    void BuildWeather();
+    void TickWeather(float DeltaSeconds);
     struct FParticle { FVector Position, Velocity; double FloorRadius = 0; float Life = 0, Size = 1; bool bFragment = false; };
     TArray<FParticle> Particles;
     int32 SplatCursor = 0, SplatsLaid = 0;

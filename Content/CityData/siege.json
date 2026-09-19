@@ -12,6 +12,10 @@
     "_": "Ranges, cooldowns and damage are on each monster's row. A corroder's pool burns ability_damage a second after pool_delay_seconds; a screecher's mark lasts mark_seconds.",
     "pool_seconds": 7, "pool_radius_m": 2.6, "pool_delay_seconds": 0.6, "max_pools": 12, "mark_seconds": 6
   },
+  "weather_presentation": {
+    "_": "Only how weather looks. Mist density comes from each weather's visibility_m: what stands that far off keeps about a twentieth of its contrast.",
+    "rain_streaks": 420, "rain_radius_m": 10, "rain_height_m": 11, "mist_seconds": 4, "flash_seconds": 0.4, "flash_candelas": 200000
+  },
   "weapons": {
     "pistol":   { "damage": 24, "pellets": 1, "interval_ms": 280, "magazine": 12, "reload_ms": 1400, "range_m": 60, "falloff_start_m": 25, "spread_mrad": 8, "type": "kinetic", "head_multiplier": 2.5, "limb_multiplier": 0.7, "reserve_max": -1, "stage": 0 },
     "shotgun":  { "damage": 15, "pellets": 8, "interval_ms": 850, "magazine": 6, "reload_ms": 2600, "range_m": 22, "falloff_start_m": 6, "spread_mrad": 70, "type": "impact", "head_multiplier": 1.6, "limb_multiplier": 0.8, "stagger": 22, "structure_damage": 60, "reserve_max": 48, "stage": 0 },

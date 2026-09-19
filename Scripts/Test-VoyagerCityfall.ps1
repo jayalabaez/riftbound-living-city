@@ -4,7 +4,7 @@
    starting over. -Network adds a peer that must see the monsters and build the head burst from
    its cue. Uses Voyager-Automation-Cityfall; normal expedition saves are never touched. #>
 [CmdletBinding()]
-param([switch]$Render,[switch]$Packaged,[switch]$Network,[ValidateRange(150,900)][int]$TimeoutSeconds=540)
+param([switch]$Render,[switch]$Packaged,[switch]$Network,[ValidateRange(150,900)][int]$TimeoutSeconds=660)
 $ErrorActionPreference='Stop'
 $projectRoot=[IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
 $variant=$(if($Packaged){'Packaged'}else{'Editor'})+$(if($Network){'Network'}else{'Solo'})+$(if($Render){'Rendered'}else{'Headless'})
@@ -60,7 +60,8 @@ try{
         'PISTOL_TORSO_HIT_DAMAGES','FIRE_CADENCE_ENFORCED_BY_THE_AUTHORITY','PISTOL_HEADSHOT_KILLS_AND_BURSTS_THE_HEAD','HEAD_BURST_BUILDS_LOCAL_GORE',
         'MONSTER_ATTACK_DRAINS_THE_SHIELD_FIRST','MAGAZINE_EMPTIES_AND_RELOADS','WEAPON_PICKUP_AND_SWITCH','SHIELD_RETURNS_AFTER_SIX_SECONDS',
         'DAMAGE_PAST_THE_SHIELD_REACHES_HEALTH','MEDKIT_RESTORES_HEALTH_ONLY','CITIZENS_EVACUATED','CACHES_PLACED_IN_BUILDINGS','CACHE_GIVES_STAGE_APPROPRIATE_LOOT','LATER_STAGES_FIND_BETTER_WEAPONS',
-        'STALKER_POUNCES','CORRODER_POOL_BURNS','SCREECHER_MARKS_A_SURVIVOR','TEMPEST_ARC_BURNS_SHIELD_DOUBLE','BREACHER_BREAKS_INTO_A_BUILDING','DIRECTOR_SPAWNS_FAR_AND_OUT_OF_SIGHT','PEAK_CLOSES_THE_RING',
+        'STALKER_POUNCES','CORRODER_POOL_BURNS','SCREECHER_MARKS_A_SURVIVOR','TEMPEST_ARC_BURNS_SHIELD_DOUBLE','BREACHER_BREAKS_INTO_A_BUILDING','BREACHER_COMES_THROUGH_THE_WALL',
+        'FOG_MIST_MATCHES_THE_RULES_VISIBILITY','ACID_RAIN_BURNS_ONLY_UNDER_OPEN_SKY','LIGHTNING_STRIKES_A_SURVIVOR_AND_IS_SHOWN','LIGHTNING_DAMAGES_A_BUILDING_THROUGH_THE_STRUCTURE_RULE','THE_SKY_CLEARS','DIRECTOR_SPAWNS_FAR_AND_OUT_OF_SIGHT','PEAK_CLOSES_THE_RING',
         'THE_HORDE_REACHES_THE_SURVIVOR','SURVIVOR_GOES_DOWN_AT_ZERO_HEALTH','DIRECTOR_FIELD_AND_MONSTERS_WITHIN_BUDGET')
     if(-not $Network){$required+='LOST_RUN_STARTS_OVER'}
     # One-off costs are gated headless and packaged; a rendered editor only reports them.
@@ -68,7 +69,7 @@ try{
     foreach($name in $required){$checks[$name]=$log -match ("VOYAGER CITYFALL AUDIT PASS $name\b")}
     $checks['COMPLETE']=$log -match 'VOYAGER CITYFALL AUDIT COMPLETE PASS';$checks['NO_ENGINE_ERRORS']=$log -notmatch $errorsPattern
     if($Network){
-        foreach($name in @('REMOTE_SURVIVOR_AND_DIRECTOR_REPLICATE','REMOTE_SEES_MONSTERS','REMOTE_HEAD_BURST_BUILT_FROM_THE_CUE','REMOTE_SEES_CACHES','REMOTE_SEES_THE_ACID_POOL')){
+        foreach($name in @('REMOTE_SURVIVOR_AND_DIRECTOR_REPLICATE','REMOTE_SEES_MONSTERS','REMOTE_HEAD_BURST_BUILT_FROM_THE_CUE','REMOTE_SEES_CACHES','REMOTE_SEES_THE_ACID_POOL','REMOTE_SEES_THE_WEATHER','REMOTE_SEES_LIGHTNING')){
             $checks[$name]=$peerText -match ("VOYAGER CITYFALL AUDIT PASS $name\b")
         }
         $checks['PEER_COMPLETE']=$peerText -match 'VOYAGER CITYFALL AUDIT CLIENT COMPLETE PASS';$checks['PEER_NO_ENGINE_ERRORS']=$peerText -notmatch $errorsPattern
@@ -78,7 +79,7 @@ try{
     $checks['NORMAL_SAVES_UNCHANGED']=$preserved
     if($Render){
         Add-Type -AssemblyName System.Drawing
-        foreach($name in @('CityfallHorde','CityfallHeadBurst','CityfallCache','CityfallAcidPool')){
+        foreach($name in @('CityfallHorde','CityfallHeadBurst','CityfallCache','CityfallAcidPool','CityfallFog','CityfallAcidRain','CityfallStorm')){
             $path=Join-Path $directory ($name+'.png');$valid=Test-Path -LiteralPath $path -PathType Leaf
             $width=0;$height=0
             if($valid){

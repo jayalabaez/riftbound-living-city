@@ -684,7 +684,7 @@ void AVoyagerWorld::BuildLighting()
     Sun->SetMobility(EComponentMobility::Movable);
     Sun->SetRelativeRotation(FRotator(-32.f, -47.f, 0.f));
     Sun->SetLightColor(FLinearColor(1.f, .965f, .91f));
-    Sun->SetIntensity(9.f);
+    Sun->SetIntensity(9.f); SunLight = Sun;
     Sun->SetCastShadows(true);
     Sun->SetAtmosphereSunLight(true);
     Sun->SetAtmosphereSunLightIndex(0);
@@ -828,8 +828,9 @@ void AVoyagerWorld::UpdateAtmosphere()
                 Target = FMath::Clamp(((Top - Centre).Size() - Length - 100.0) / 300.0, 0.0, 1.0);
         }
         Enclosure += (Target - Enclosure) * FMath::Clamp(double(GetWorld()->GetDeltaSeconds()) / .4, 0.0, 1.0);
-        if (Skylight) Skylight->SetIntensity(float(1.0 - .92 * Enclosure));
-        if (Ambient) Ambient->SetIntensity(float(.12 * (1.0 - Enclosure)));
+        if (Skylight) Skylight->SetIntensity(float((1.0 - .92 * Enclosure) * (1.0 - .78 * SkyDimming)));
+        if (Ambient) Ambient->SetIntensity(float(.12 * (1.0 - Enclosure) * (1.0 - .6 * SkyDimming)));
+        if (SunLight && SunDimmingApplied != SkyDimming) { SunDimmingApplied = SkyDimming; SunLight->SetIntensity(9.f * (1.f - .88f * SkyDimming)); }
         if (OceanShells.IsValidIndex(Nearest)) if (UProceduralMeshComponent* Ocean = OceanShells[Nearest])
         {
             const double SeaRadius = Voyager::PlanetRadius(BuiltSystem, Nearest) - 45000.0;
