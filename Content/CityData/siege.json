@@ -1,0 +1,40 @@
+{
+  "_comment": "Cityfall (D-051). Every key is optional and overrides the pure core's row. Points, metres, seconds; the loader converts to centi-points, cells and ticks and rejects an invalid row in favour of the default.",
+  "arena": { "cell_m": 4, "cells": 120, "max_close_monsters": 40, "max_corpses": 24, "corpse_seconds": 12, "field_seconds": 0.25, "fire_tolerance_ms": 80 },
+  "gore": { "max_splats": 150, "max_droplets": 220, "max_fragments": 48 },
+  "vitals": { "max_shield": 100, "max_health": 100, "regen_delay_seconds": 6, "regen_per_second": 20, "bleed_out_seconds": 20, "revive_seconds": 3.5, "revive_health": 30, "acid_seconds": 3, "acid_per_second": 3, "stagger_damage": 15, "medkit_heal": 50 },
+  "weapons": {
+    "pistol":   { "damage": 24, "pellets": 1, "interval_ms": 280, "magazine": 12, "reload_ms": 1400, "range_m": 60, "falloff_start_m": 25, "spread_mrad": 8, "type": "kinetic", "head_multiplier": 2.5, "limb_multiplier": 0.7, "reserve_max": -1, "stage": 0 },
+    "shotgun":  { "damage": 15, "pellets": 8, "interval_ms": 850, "magazine": 6, "reload_ms": 2600, "range_m": 22, "falloff_start_m": 6, "spread_mrad": 70, "type": "impact", "head_multiplier": 1.6, "limb_multiplier": 0.8, "stagger": 22, "structure_damage": 60, "reserve_max": 48, "stage": 0 },
+    "smg":      { "damage": 13, "pellets": 1, "interval_ms": 75, "magazine": 32, "reload_ms": 1900, "range_m": 45, "falloff_start_m": 15, "spread_mrad": 28, "type": "kinetic", "head_multiplier": 1.8, "limb_multiplier": 0.75, "reserve_max": 320, "stage": 1 },
+    "rifle":    { "damage": 26, "pellets": 1, "interval_ms": 110, "magazine": 30, "reload_ms": 2300, "range_m": 90, "falloff_start_m": 40, "spread_mrad": 12, "type": "kinetic", "head_multiplier": 2.2, "limb_multiplier": 0.75, "armour_pierce": 0.3, "reserve_max": 240, "stage": 1 },
+    "arc_rifle": { "damage": 22, "pellets": 1, "interval_ms": 320, "magazine": 18, "reload_ms": 2600, "range_m": 50, "falloff_start_m": 30, "spread_mrad": 10, "type": "electric", "head_multiplier": 1.5, "limb_multiplier": 0.9, "armour_pierce": 0.5, "stagger": 6, "chain_targets": 3, "reserve_max": 108, "stage": 2 },
+    "cryo":     { "damage": 7, "pellets": 1, "interval_ms": 60, "magazine": 80, "reload_ms": 3000, "range_m": 16, "falloff_start_m": 9, "spread_mrad": 40, "type": "kinetic", "head_multiplier": 1.0, "limb_multiplier": 1.0, "slow": 0.6, "reserve_max": 240, "stage": 2 },
+    "launcher": { "damage": 90, "pellets": 1, "interval_ms": 1300, "magazine": 4, "reload_ms": 3400, "range_m": 80, "falloff_start_m": 80, "spread_mrad": 6, "type": "impact", "head_multiplier": 1.0, "limb_multiplier": 1.0, "armour_pierce": 0.6, "stagger": 30, "structure_damage": 450, "blast_radius_m": 6, "reserve_max": 16, "stage": 3 },
+    "rail":     { "damage": 160, "pellets": 1, "interval_ms": 1800, "magazine": 3, "reload_ms": 3800, "range_m": 300, "falloff_start_m": 300, "spread_mrad": 0, "type": "kinetic", "head_multiplier": 3.0, "limb_multiplier": 0.9, "armour_pierce": 1.0, "stagger": 25, "structure_damage": 120, "reserve_max": 15, "stage": 4 }
+  },
+  "monsters": {
+    "ravager":   { "health": 60, "speed_m_s": 5.2, "attack": 9, "attack_interval_ms": 900, "attack_range_m": 1.7, "attack_type": "kinetic", "armour": 0, "head_burst": 20, "squad_size": 8, "weight": 100, "stage": 0, "max_squads": 32 },
+    "stalker":   { "health": 90, "speed_m_s": 6.4, "attack": 16, "attack_interval_ms": 1100, "attack_range_m": 1.9, "attack_type": "kinetic", "armour": 0, "head_burst": 35, "squad_size": 4, "weight": 35, "stage": 1, "max_squads": 6, "ability_range_m": 12, "ability_cooldown_ms": 6000 },
+    "breacher":  { "health": 600, "speed_m_s": 3.3, "attack": 32, "attack_interval_ms": 1600, "attack_range_m": 2.6, "attack_type": "impact", "armour": 0.45, "head_burst": 160, "squad_size": 1, "weight": 14, "stage": 2, "max_squads": 3, "structure_damage": 900 },
+    "corroder":  { "health": 120, "speed_m_s": 3.6, "attack": 8, "attack_interval_ms": 1500, "attack_range_m": 2.0, "attack_type": "acid", "armour": 0.1, "head_burst": 50, "squad_size": 2, "weight": 16, "stage": 2, "max_squads": 3, "ability_range_m": 26, "ability_cooldown_ms": 3500, "ability_damage": 18 },
+    "screecher": { "health": 80, "speed_m_s": 4.8, "attack": 6, "attack_interval_ms": 1500, "attack_range_m": 1.7, "attack_type": "kinetic", "armour": 0, "head_burst": 30, "squad_size": 1, "weight": 8, "stage": 3, "max_squads": 1, "ability_range_m": 48, "ability_cooldown_ms": 9000 },
+    "tempest":   { "health": 160, "speed_m_s": 4.2, "attack": 14, "attack_interval_ms": 1800, "attack_range_m": 2.2, "attack_type": "electric", "armour": 0.2, "head_burst": 70, "squad_size": 1, "weight": 8, "stage": 4, "max_squads": 2, "ability_range_m": 22, "ability_cooldown_ms": 5000, "ability_damage": 26 },
+    "colossus":  { "health": 6000, "speed_m_s": 3.0, "attack": 60, "attack_interval_ms": 2200, "attack_range_m": 3.8, "attack_type": "impact", "armour": 0.6, "head_burst": 10000, "squad_size": 1, "weight": 0, "stage": 5, "max_squads": 1, "ability_range_m": 9, "ability_cooldown_ms": 7000, "ability_damage": 45, "structure_damage": 2600 }
+  },
+  "director": {
+    "max_squads": 32, "alive_cap_base": 24, "alive_cap_per_player": 10, "alive_cap_per_stage": 28, "alive_cap_max": 1000,
+    "spawn_min_m": 40, "spawn_max_m": 176, "despawn_m": 260, "close_m": 40, "mid_m": 136, "tier_slack_m": 8,
+    "ring_start_m": 96, "ring_end_m": 8, "ranged_ring_m": 16,
+    "calm_seconds": 15, "build_up_max_seconds": 75, "peak_seconds": 25, "relax_seconds": 20, "peak_intensity": 0.7,
+    "stage_seconds": 180, "max_stage": 5, "escape_hold_seconds": 30, "hasten_m": 48, "hasten_multiplier": 1.25
+  },
+  "weather": {
+    "clear":     { "min_seconds": 60, "max_seconds": 120, "visibility_m": 400, "shield_regen": 1.0, "monster_speed": 1.0, "weight": 40, "stage": 0 },
+    "rain":      { "min_seconds": 45, "max_seconds": 90, "visibility_m": 90, "shield_regen": 1.0, "monster_speed": 0.95, "weight": 25, "stage": 0 },
+    "fog":       { "min_seconds": 45, "max_seconds": 80, "visibility_m": 32, "shield_regen": 1.0, "monster_speed": 1.0, "weight": 20, "stage": 1 },
+    "storm":     { "min_seconds": 35, "max_seconds": 65, "visibility_m": 60, "shield_regen": 0.25, "monster_speed": 1.1, "weight": 15, "stage": 2 },
+    "acid_rain": { "min_seconds": 25, "max_seconds": 45, "visibility_m": 70, "shield_regen": 0.0, "monster_speed": 1.0, "weight": 10, "stage": 3 },
+    "strike_min_seconds": 3, "strike_max_seconds": 11, "strike_near_m": 48, "strike_damage": 35, "strike_radius_m": 9, "strike_structure_damage": 420, "acid_per_second": 1.6
+  }
+}

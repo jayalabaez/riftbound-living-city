@@ -1,4 +1,5 @@
 #include "VoyagerGameMode.h"
+#include "VoyagerCityfall.h"
 #include "VoyagerLaw.h"
 #include "VoyagerLanding.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -22,7 +23,7 @@ namespace
 {
     bool IsVoyagerTest()
     {
-        static const TCHAR* Flags[]={TEXT("VoyagerHomeAudit"),TEXT("VoyagerSafetyAudit"),TEXT("VoyagerBenchmark"),TEXT("VoyagerPoliceAudit"),TEXT("VoyagerHuntAudit"),TEXT("VoyagerCosmosAudit"),TEXT("VoyagerDestructionAudit"),TEXT("VoyagerSurvivalAudit"),
+        static const TCHAR* Flags[]={TEXT("VoyagerCityfallAudit"),TEXT("VoyagerHomeAudit"),TEXT("VoyagerSafetyAudit"),TEXT("VoyagerBenchmark"),TEXT("VoyagerPoliceAudit"),TEXT("VoyagerHuntAudit"),TEXT("VoyagerCosmosAudit"),TEXT("VoyagerDestructionAudit"),TEXT("VoyagerSurvivalAudit"),
             TEXT("VoyagerCityLifeAudit"),TEXT("VoyagerCrimeAudit"),TEXT("VoyagerBuildingAudit"),TEXT("VoyagerRealismAudit"),TEXT("VoyagerAITest"),TEXT("LivingCityIsolationAudit"),
             TEXT("VoyagerCityNetAudit"),TEXT("VoyagerCityAudit"),TEXT("VoyagerLifeAudit"),TEXT("VoyagerTest"),TEXT("VoyagerNetTest"),TEXT("VoyagerSurfaceAudit"),TEXT("VoyagerGearAudit"),TEXT("VoyagerReplicationAudit"),TEXT("VoyagerExcavationAudit"),TEXT("VoyagerBreakageAudit")};
         for(const TCHAR* Flag:Flags)if(FParse::Param(FCommandLine::Get(),Flag))return true;
@@ -40,9 +41,11 @@ namespace
         if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerHomeAudit")))return TEXT("Voyager-Automation-Home");
         if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerSafetyAudit")))return TEXT("Voyager-Automation-Safety");
         if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerBenchmark")))return TEXT("Voyager-Automation-Benchmark");
-        static const TCHAR* NewAudits[]={TEXT("Police"),TEXT("Hunt"),TEXT("Cosmos"),TEXT("Destruction"),TEXT("Survival"),TEXT("CityLife"),TEXT("Surface"),TEXT("Gear"),TEXT("Replication"),TEXT("Excavation"),TEXT("Breakage")};
+        static const TCHAR* NewAudits[]={TEXT("Police"),TEXT("Hunt"),TEXT("Cosmos"),TEXT("Destruction"),TEXT("Survival"),TEXT("CityLife"),TEXT("Surface"),TEXT("Gear"),TEXT("Replication"),TEXT("Excavation"),TEXT("Breakage"),TEXT("Cityfall")};
         for(const TCHAR* Audit:NewAudits)if(FParse::Param(FCommandLine::Get(),*FString::Printf(TEXT("Voyager%sAudit"),Audit)))return FString::Printf(TEXT("Voyager-Automation-%s"),Audit);
         if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerNetTest")))return TEXT("Voyager-Automation-Network");
+        // D-051: a siege run keeps its own slot; the expedition's is never touched by it.
+        if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerCityfall")))return TEXT("Voyager-Cityfall");
         return IsVoyagerTest()?TEXT("Voyager-Automation"):TEXT("Voyager-Expedition");
     }
     TArray<int32> SafeInventory(const TArray<int32>& Input,bool bLegacy=false)
@@ -111,6 +114,7 @@ void AVoyagerGameMode::BeginPlay()
     if(auto Destruction=GetWorld()->SpawnActor<AVoyagerDestruction>())Destruction->RestoreFrom(LoadedSave);
     if(auto Breakage=GetWorld()->SpawnActor<AVoyagerBreakage>())Breakage->RestoreFrom(LoadedSave);
     if(auto CityLife=GetWorld()->SpawnActor<AVoyagerCityLife>())CityLife->RestoreFrom(LoadedSave);
+    if(VoyagerSiege::IsRequested())GetWorld()->SpawnActor<AVoyagerCityfall>();
     UE_LOG(LogTemp,Display,TEXT("VOYAGER READY system=%d planet=%d mode=%d"),State->SystemSeed,State->PlanetIndex,State->Mode);
 }
 void AVoyagerGameMode::EndPlay(const EEndPlayReason::Type Reason)

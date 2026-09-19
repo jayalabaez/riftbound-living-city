@@ -430,6 +430,12 @@ inline bool ReportSiegeKills(SiegeHorde& h, u32 squadId, i32 kills) {
     if (!squad || kills <= 0) return false;
     const i32 applied = std::min(kills, squad->alive); squad->alive -= applied; h.killedTotal += applied; return applied > 0;
 }
+// A close squad is actors the host moves; it tells the record where they are, on an open cell.
+inline bool ReportSiegeSquadCell(SiegeHorde& h, const SiegeArena& arena, u32 squadId, i32 x, i32 y) {
+    SiegeSquad* squad = FindSiegeSquad(h, squadId);
+    if (!squad || !SiegeOpen(arena, x, y)) return false;
+    squad->x = static_cast<i16>(x); squad->y = static_cast<i16>(y); return true;
+}
 // Damage the players took, a loud weapon, a downed friend: what makes a peak arrive.
 inline void ReportSiegeStress(SiegeHorde& h, i32 permille) { if (permille > 0) h.intensityPermille = std::min(1000, h.intensityPermille + permille); }
 

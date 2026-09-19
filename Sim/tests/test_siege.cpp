@@ -206,6 +206,8 @@ LC_TEST(siege_kills_empty_squads_and_the_lost_are_retired) {
     LC_CHECK(h.squadCount >= 1);
     const u32 id = h.squads[0].id; const i32 alive = h.squads[0].alive;
     LC_CHECK(!ReportSiegeKills(h, id + 1000, 1)); LC_CHECK(!ReportSiegeKills(h, id, 0));
+    LC_CHECK(!ReportSiegeSquadCell(h, city.arena, id, 50, 50));                              // a building is no place to stand
+    LC_CHECK(ReportSiegeSquadCell(h, city.arena, id, 16, 8)); LC_CHECK_EQ(FindSiegeSquad(h, id)->x, 16);
     LC_CHECK(ReportSiegeKills(h, id, alive + 50)); LC_CHECK_EQ(h.killedTotal, alive);
     StepSiegeHorde(h, rules, city.arena, players, city.dist, 40000, 1000, events, count);
     bool removed = false; for (i32 e = 0; e < count; ++e) removed |= events[static_cast<std::size_t>(e)].kind == SiegeEventKind::SquadRemoved && events[static_cast<std::size_t>(e)].id == id;

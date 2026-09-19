@@ -1,4 +1,5 @@
 #include "VoyagerCharacter.h"
+#include "VoyagerCityfall.h"
 #include "EngineUtils.h"
 #include "VoyagerExcavation.h"
 #include "VoyagerWorld.h"
@@ -97,6 +98,7 @@ void AVoyagerController::ServerSurvivalAction_Implementation(uint8 Action)
     case 5:
         if(Explorer->Health>=99.9f){Notify(TEXT("You are already at full health. Your medkit is preserved."));return;}
         if(!Consume(EVoyagerItem::Medkit,1)){Missing();return;}
+        if(auto* Siege=AVoyagerCityfall::Find(GetWorld())){Siege->UseMedkit(Explorer);Notify(TEXT("Used a medkit."));return;}
         Healing=350;Message=TEXT("Used a medkit: restores up to 35 health.");break;
     case 6:
         if(!Consume(EVoyagerItem::Bone,2)||!Spend(12)||!Produce(EVoyagerItem::DemolitionCharge,1)){Missing();return;}

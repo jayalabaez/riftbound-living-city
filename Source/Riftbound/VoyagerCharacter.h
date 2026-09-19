@@ -62,6 +62,10 @@ public:
     AVoyagerAnimal* FocusedAnimal() const;
     UFUNCTION(Server,Reliable) void ServerScan();
     UFUNCTION(Server,Reliable) void ServerMine(FVector_NetQuantizeNormal Direction);
+    /** D-051: steps through the siege weapons a survivor owns. */
+    UFUNCTION(Server,Reliable) void ServerSiegeSelect(int8 Step);
+    void NextSiegeWeapon();
+    void PreviousSiegeWeapon();
     /** Explosive blaster bolt from the armed sidearm; costs energy cells. */
     UFUNCTION(Server,Reliable) void ServerBlast(FVector_NetQuantizeNormal Direction);
     UVoyagerMovementComponent* GetVoyagerMovement() const;

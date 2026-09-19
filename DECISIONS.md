@@ -1654,5 +1654,8 @@ on one authority.
 **Fallback.** The mode is a flag; without it nothing of Cityfall runs. Every number is a row in
 `Content/CityData/siege.json`.
 
-**Verification status.** CF0 verified 2026-09-18: 13 pure tests, Quick CI 268 of 268. Plan and
-evidence: `docs/phases/VOYAGER_CITYFALL.md`.
+**Verification status.** CF0 verified 2026-09-18: 13 pure tests, Quick CI 268 of 268. CF1 verified
+2026-09-18: the Cityfall audit passed headless (23 script checks), rendered (25) and networked
+(27) on seed 42, with the gear, hunt, survival, police, home and destruction audits unchanged;
+director 0.001 ms a tick, field 0.06 ms, sixteen monsters 0.05 ms a frame, a body 0.54 ms. Plan
+and evidence: `docs/phases/VOYAGER_CITYFALL.md`.

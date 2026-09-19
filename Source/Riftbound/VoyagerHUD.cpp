@@ -1,5 +1,7 @@
 #include "VoyagerHUD.h"
 #include "VoyagerExcavation.h"
+#include "VoyagerCityfall.h"
+#include "GameFramework/PlayerState.h"
 #include "VoyagerLaw.h"
 #include "VoyagerCharacter.h"
 #include "VoyagerGameMode.h"
@@ -241,7 +243,53 @@ void AVoyagerHUD::DrawHUD()
     Rect(CX - 1, CY - 1, 2, 2, Reticle);
 
     FString Action, SubAction;
-    if (Explorer)
+    // D-051: a siege draws the survivor's shield, health, weapon, team and the director's word.
+    const AVoyagerCityfall* Siege = Explorer ? AVoyagerCityfall::Find(GetWorld()) : nullptr;
+    if (Siege)
+    {
+        const FLinearColor Blue(.30f, .66f, 1.f);
+        const FVoyagerSiegeSurvivor* Me = Siege->SurvivorFor(PC->PlayerState);
+        const float Shield = Me ? Me->ShieldCp / 100.f : 0.f, Health = Me ? Me->HealthCp / 100.f : 0.f;
+        Panel(32, VH - 155, 290, 109);
+        Text(TEXT("SHIELD"), 49, VH - 142, .5f, Muted); Text(FString::Printf(TEXT("%03d"), FMath::CeilToInt(Shield)), 110, VH - 147, .9f, Shield < 1 ? Red : Blue);
+        Bar(49, VH - 118, 256, Shield / FMath::Max(1.f, VoyagerSiege::Settings().Vitals.maxShieldCp / 100.f), Blue);
+        Text(TEXT("HEALTH"), 49, VH - 102, .5f, Muted); Text(FString::Printf(TEXT("%03d"), FMath::CeilToInt(Health)), 110, VH - 107, .9f, Health < 30 ? Red : White);
+        Bar(49, VH - 78, 256, Health / FMath::Max(1.f, VoyagerSiege::Settings().Vitals.maxHealthCp / 100.f), Health < 30 ? Red : Mint);
+        if (const UVoyagerMovementComponent* Movement = Explorer->GetVoyagerMovement()) Bar(49, VH - 63, 256, Movement->GetJetpackFuel(), Muted);
+        Panel(VW - 322, VH - 155, 290, 109);
+        const lc::SiegeWeapon Held = Me ? lc::SiegeWeapon(FMath::Clamp(int32(Me->Weapon), 0, lc::SiegeWeaponCount - 1)) : lc::SiegeWeapon::Pistol;
+        Text(VoyagerSiege::WeaponName(Held), VW - 305, VH - 140, .57f, Muted);
+        const FString Rounds = !Me ? FString(TEXT("--")) : Me->ReloadMs > 0 ? FString::Printf(TEXT("RELOADING %.1f s"), Me->ReloadMs / 1000.f)
+            : Me->Reserve < 0 ? FString::Printf(TEXT("%02d  /  --"), int32(Me->Magazine)) : FString::Printf(TEXT("%02d  /  %03d"), int32(Me->Magazine), int32(Me->Reserve));
+        Text(Rounds, VW - 305, VH - 116, 1.1f, Me && Me->Magazine <= 0 ? Amber : White);
+        Text(FString::Printf(TEXT("KILLS %d   HEADS %d   /   X Z SWITCH   R RELOAD"), Me ? Me->Kills : 0, Me ? Me->Headshots : 0), VW - 305, VH - 74, .45f, Muted);
+        Panel(VW * .5f - 230, 16, 460, 58);
+        Center(FString::Printf(TEXT("CITYFALL   /   STAGE %d   /   %s   /   %s"), int32(Siege->Stage) + 1, VoyagerSiege::PhaseName(lc::SiegePhase(Siege->Phase)), VoyagerSiege::WeatherName(lc::SiegeWeather(Siege->Weather))), VW * .5f, 24, .62f, Siege->Phase == uint8(lc::SiegePhase::Peak) ? Red : White, 440);
+        Center(FString::Printf(TEXT("HORDE %d   NEAR %d   KILLED %d   RING %d m"), int32(Siege->HordeAlive), int32(Siege->CloseMonsters), Siege->HordeKilled, int32(Siege->RingMetres)), VW * .5f, 47, .5f, Muted, 440);
+        // The way out, relative to where the survivor looks.
+        {
+            const FVector Up = Explorer->GetActorUpVector();
+            FVector Out = Siege->FrameForward, Side = Siege->FrameRight; int32 DX = 0, DY = 0; lc::SiegeSectorDirection(Siege->EscapeSector, DX, DY);
+            const FVector Escape = FVector::VectorPlaneProject(Out * DX + Side * DY, Up).GetSafeNormal(), Look = FVector::VectorPlaneProject(Explorer->GetControlRotation().Vector(), Up).GetSafeNormal();
+            const double Angle = FMath::RadiansToDegrees(FMath::Atan2(FVector::DotProduct(FVector::CrossProduct(Look, Escape), Up), FVector::DotProduct(Look, Escape)));
+            const int32 Relative = ((FMath::RoundToInt(Angle / 45.0) % 8) + 8) % 8;
+            Center(FString::Printf(TEXT("WAY OUT  /  %s"), VoyagerSiege::SectorName(Relative)), VW * .5f, 80, .5f, Mint, 440);
+        }
+        float Row = 96;
+        for (const FVoyagerSiegeSurvivor& Mate : Siege->Survivors)
+        {
+            if (!Mate.Player || Mate.Player == PC->PlayerState) continue;
+            Panel(32, Row + 190, 200, 34); Text(Mate.Player->GetPlayerName().Left(14).ToUpper(), 42, Row + 194, .42f, Mate.Life == 0 ? White : Red);
+            Bar(42, Row + 210, 180, Mate.ShieldCp / 10000.f, Blue); Bar(42, Row + 216, 180, Mate.HealthCp / 10000.f, Mate.Life == 0 ? Mint : Red); Row += 40;
+        }
+        if (Me && Me->Life == uint8(lc::SiegeLife::Downed))
+            Center(Me->ReviveTicks > 0 ? FString::Printf(TEXT("BEING HELPED UP  %d%%"), int32(Me->ReviveTicks) * 100 / FMath::Max(1, VoyagerSiege::Settings().Vitals.reviveTicks)) : FString::Printf(TEXT("DOWN  /  BLEEDING OUT  %d s"), int32(Me->BleedTicks) / lc::SiegeTicksPerSecond), VW * .5f, VH * .5f + 60, 1.1f, Red);
+        else if (Me && Me->Life == uint8(lc::SiegeLife::Dead)) Center(TEXT("YOU DIED"), VW * .5f, VH * .5f + 60, 1.3f, Red);
+        if (Siege->RunState == 1) Center(TEXT("THE CITY HAS FALLEN  /  A NEW RUN BEGINS"), VW * .5f, VH * .5f + 110, .9f, Amber);
+        Action = TEXT("SURVIVE  /  HOLD TOGETHER  /  REACH THE WAY OUT");
+        SubAction = TEXT("LMB fire   -   R reload   -   X / Z weapon   -   E help a friend up   -   SPACE jetpack");
+    }
+    else if (Explorer)
     {
         Panel(32, VH - 155, 290, 109);
         Text(TEXT("EXOSUIT  /  LIFE SUPPORT"), 49, VH - 140, .57f, Muted);

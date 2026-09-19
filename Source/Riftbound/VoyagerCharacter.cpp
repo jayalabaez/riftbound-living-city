@@ -1,4 +1,5 @@
 #include "VoyagerCharacter.h"
+#include "VoyagerCityfall.h"
 #include "Components/SpotLightComponent.h"
 #include "VoyagerExcavationField.h"
 #include "VoyagerLaw.h"
@@ -105,6 +106,8 @@ DOREPLIFETIME(AVoyagerCharacter,Health);DOREPLIFETIME(AVoyagerCharacter,bWeaponM
 bool AVoyagerCharacter::CanAct() const
 {
     if(Health<=0)return false;
+    // D-051: the city core keeps writing this pawn its resident health, so a siege asks its own record.
+    if(const auto* Siege=AVoyagerCityfall::Find(GetWorld()))if(Siege->IsDowned(GetPlayerState()))return false;
     if(auto Law=AVoyagerLaw::Find(GetWorld());Law&&Law->IsJailed(Controller))return false;
     auto State=GetWorld()->GetGameState<AVoyagerState>();auto PC=Cast<AVoyagerController>(Controller);return (!State||!State->bTransitioning)&&(!PC||!PC->bMenuVisible);
 }
@@ -117,6 +120,8 @@ void AVoyagerCharacter::SetupPlayerInputComponent(UInputComponent* I)
     I->BindAction("Interact",IE_Pressed,this,&AVoyagerCharacter::Interact);I->BindAction("Scan",IE_Pressed,this,&AVoyagerCharacter::Scan);
     I->BindAction("Sprint",IE_Pressed,this,&AVoyagerCharacter::Sprint);I->BindAction("Sprint",IE_Released,this,&AVoyagerCharacter::StopSprint);
     I->BindKey(EKeys::V,IE_Pressed,this,&AVoyagerCharacter::ToggleWeapon);
+    I->BindKey(EKeys::X,IE_Pressed,this,&AVoyagerCharacter::NextSiegeWeapon);
+    I->BindKey(EKeys::Z,IE_Pressed,this,&AVoyagerCharacter::PreviousSiegeWeapon);
     I->BindKey(EKeys::Q,IE_Pressed,this,&AVoyagerCharacter::CycleSupply);
     I->BindKey(EKeys::C,IE_Pressed,this,&AVoyagerCharacter::ToggleBodycam);
 }
@@ -145,8 +150,12 @@ void AVoyagerCharacter::FireBlaster()
     NextBlast=GetWorld()->GetTimeSeconds()+VoyagerGear::Settings().Sidearm.Cooldown;
     ServerBlast(Camera->GetForwardVector());
 }
+void AVoyagerCharacter::NextSiegeWeapon(){if(CanAct()&&AVoyagerCityfall::Find(GetWorld()))ServerSiegeSelect(1);}
+void AVoyagerCharacter::PreviousSiegeWeapon(){if(CanAct()&&AVoyagerCityfall::Find(GetWorld()))ServerSiegeSelect(-1);}
+void AVoyagerCharacter::ServerSiegeSelect_Implementation(int8 Step){if(auto* Siege=AVoyagerCityfall::Find(GetWorld()))if(CanAct())Siege->SelectWeapon(this,Step);}
 void AVoyagerCharacter::ServerBlast_Implementation(FVector_NetQuantizeNormal Direction)
 {
+    if(AVoyagerCityfall::Find(GetWorld()))return;        // D-051: a siege has its launcher; the explorer's blaster stays home
     const VoyagerGear::FBolt& Bolt=VoyagerGear::Settings().Sidearm;
     if(!CanAct()||!bWeaponMode||HeldSupply>=0||Direction.ContainsNaN()||!FMath::IsNearlyEqual(Direction.SizeSquared(),1.f,.02f))return;
     // A little latency tolerance, never a faster rate than the reviewed cooldown allows.
@@ -243,7 +252,10 @@ void AVoyagerCharacter::Tick(float D)
     if(IsLocallyControlled())
     {
         if(!CanAct())bMining=false;
-        if(bMining&&GetWorld()->TimeSeconds>NextShot){NextShot=GetWorld()->TimeSeconds+.22f;ServerMine(Camera->GetForwardVector());}
+        // D-051: in a siege the trigger follows the held weapon's cadence; the authority checks it again.
+        const AVoyagerCityfall* Siege=bWeaponMode?AVoyagerCityfall::Find(GetWorld()):nullptr;
+        const float ShotInterval=Siege?FMath::Max(.04f,Siege->FireIntervalSeconds(GetPlayerState())):.22f;
+        if(bMining&&GetWorld()->TimeSeconds>NextShot){NextShot=GetWorld()->TimeSeconds+ShotInterval;ServerMine(Camera->GetForwardVector());}
         const float Bob=FMath::Sin(GetWorld()->TimeSeconds*10)*FMath::Min(GetVelocity().Size2D()/620.f,1.f);
         Tool->SetRelativeLocation(FVector(42,20+Bob*.6f,-18+Bob*.8f));
         // A local camera treatment only: authoritative movement and aiming stay intact.
@@ -389,6 +401,7 @@ AVoyagerCitizen* AVoyagerCharacter::FocusedCitizen() const
 void AVoyagerCharacter::ServerInteract_Implementation()
 {
     if(!CanAct())return;
+    if(auto* Siege=AVoyagerCityfall::Find(GetWorld()))if(Siege->TryRevive(this))return;
     if(auto* Animal=FocusedAnimal()){Animal->Harvest(Controller);return;}
     if(auto* Citizen=FocusedCitizen()){TalkPartner=Citizen;ServerTalk_Implementation(0);return;}
     if(auto* GM=GetWorld()->GetAuthGameMode<AVoyagerGameMode>())GM->BoardShip(this);
@@ -419,6 +432,12 @@ void AVoyagerCharacter::ServerScan_Implementation()
 void AVoyagerCharacter::ServerMine_Implementation(FVector_NetQuantizeNormal Direction)
 {
     if(HeldSupply>=0)return;
+    // D-051: an armed survivor's trigger belongs to the siege's weapon rules, cadence included.
+    if(bWeaponMode)if(auto* Siege=AVoyagerCityfall::Find(GetWorld()))
+    {
+        if(CanAct()&&!Direction.ContainsNaN()&&FMath::IsNearlyEqual(Direction.SizeSquared(),1.f,.02f))Siege->Fire(this,FVector(Direction));
+        return;
+    }
     if(!CanAct()||Direction.ContainsNaN()||!FMath::IsNearlyEqual(Direction.SizeSquared(),1.f,.02f)||GetWorld()->TimeSeconds-LastServerShot<.19f)return;
     if(bWeaponMode)
     {
@@ -561,6 +580,7 @@ void AVoyagerController::ServerSurrender_Implementation()
 void AVoyagerController::ServerReload_Implementation()
 {
     auto Explorer=Cast<AVoyagerCharacter>(GetPawn());auto PS=GetPlayerState<AVoyagerPlayerState>();
+    if(auto* Siege=AVoyagerCityfall::Find(GetWorld())){if(Explorer&&Explorer->bWeaponMode)Siege->Reload(Explorer);return;}
     if(!Explorer||Explorer->Health<=0||!Explorer->bWeaponMode||!PS||Magazine>=24||ReloadRemaining>0)return;
     if(auto Law=AVoyagerLaw::Find(GetWorld());Law&&Law->IsJailed(this))return;
     if(PS->ItemCount(EVoyagerItem::EnergyCell)<=0){Notify(TEXT("No energy cells. Craft ammunition in I / backpack."));return;}
@@ -989,6 +1009,8 @@ void AVoyagerCharacter::ServerToggleWeapon_Implementation()
 float AVoyagerCharacter::TakeDamage(float Damage,const FDamageEvent& Event,AController* DamageInstigator,AActor* Causer)
 {
     if(!HasAuthority()||Health<=0||!FMath::IsFinite(Damage)||Damage<=0)return 0;
+    // D-051: in a siege the shield takes it first and a survivor at zero is down, not recovered.
+    if(auto* Siege=AVoyagerCityfall::Find(GetWorld()))return Siege->DamageSurvivor(this,Damage,lc::SiegeDamage::Kinetic);
     auto State=GetWorld()->GetGameState<AVoyagerState>();if(State&&State->bTransitioning)return 0;
     const float Applied=FMath::Min(Health,Damage);Health-=Applied;ForceNetUpdate();
     if(auto Life=AVoyagerCityLife::Find(GetWorld()))Life->ApplyPlayerDamage(Controller,Applied,Health);

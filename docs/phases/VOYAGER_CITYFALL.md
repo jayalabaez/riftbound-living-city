@@ -29,7 +29,7 @@ buildings, better ones in later stages. The run ends at an extraction after the 
 with the Colossus between the team and the ship.
 
 **The army.** The director never commands monsters one by one. It commands at most 32 *squads*
-on a tangent-plane grid of 8 m cells baked from the building footprints:
+on a tangent-plane grid of 4 m cells baked from the building footprints:
 
 - A flow field (breadth first from the players, rebuilt a few times a second) is the path of
   every squad and every monster: one grid, no per-monster pathfinding.
@@ -111,7 +111,7 @@ so interiors matter).
 | Step | Content | Status |
 |---|---|---|
 | CF0 | Pure core: vitals, weapons, monsters, arena field, weather, director; 13 tests | Done (below) |
-| CF1 | The mode flag and slot, `siege.json`, shield and health on the explorer, the pistol with hit zones, the Ravager, head burst and blood, the director driving close-tier actors, HUD, headless and networked audit | Not started |
+| CF1 | The mode flag and slot, `siege.json`, shield and health on the explorer, the pistol with hit zones, the Ravager, head burst and blood, the director driving close-tier actors, HUD, headless and networked audit | Done: 20 audit checks headless, 25 rendered, 27 networked (below) |
 | CF2 | Pickups and the other seven weapons; Stalker, Breacher (walls), Corroder (acid pools), Screecher | Not started |
 | CF3 | Weather presentation and effects; Tempest; lightning through the structure rule | Not started |
 | CF4 | Mid tier as instanced bodies, stress scene in the benchmark, budgets measured, packaged and networked soak | Not started |
@@ -139,3 +139,84 @@ so interiors matter).
 | `siege_steps_allocate_nothing` | 1,500 ticks of director, field, weather, vitals and weapons allocate nothing |
 
 Quick CI: 268 of 268.
+
+## CF1 — the vertical slice, 2026-09-18
+
+Play it: `Play Cityfall.cmd` (solo) or `Host Cityfall.cmd` and `Join Co-op.cmd`. The flag is
+`-VoyagerCityfall` with `-VoyagerHomeBase`; the run keeps its own slot, `Voyager-Cityfall`.
+
+- **The director actor** (`AVoyagerCityfall`, `VoyagerCityfall.cpp`) exists only under the
+  flag, registers itself so `Find` is a pointer compare, and on the authority bakes the arena
+  once: 120 × 120 cells of 4 m over Asterion Capital, a cell blocked when its centre or an inset
+  corner stands in a settlement footprint or outside the streets. It steps the core at 20 Hz,
+  rebuilds the flow field four times a second from the survivors' cells (a survivor indoors is
+  approached through the building's door), materialises close squads two bodies a tick up to 40,
+  and moves every body in one loop: along the field toward the next cell's centre, straight at
+  a survivor it can see within 16 m, with separation from a 2 m spatial hash.
+- **Survivors.** Shield and health are the core's `SiegeVitals` per controller; the pawn's
+  `TakeDamage` routes there, a medkit heals there, `CanAct` asks the siege whether the survivor
+  is down (the city core keeps writing resident health into the pawn, so the pawn's own number
+  cannot be the gate). A downed survivor is helped up with E by a friend who stays within
+  2.8 m and is not hit. With nobody standing the run is lost and a new one starts after 8 s.
+- **Weapons.** The armed trigger (`ServerMine` in weapon mode) belongs to the siege: the
+  authority advances the held weapon's clock every tick, refuses a pull inside the cadence (80 ms
+  tolerance), traces each pellet with seeded spread, resolves the zone from the component hit
+  (the head sphere, else height on the body), applies the core's damage, chains the arc rifle,
+  blasts the launcher through `Explode`, and passes structure damage to the real destruction
+  rule. All eight weapons are rows; CF1 hands out only the pistol (`GrantWeapon` is what CF2's
+  pickups call). X and Z step through owned weapons, R reloads; the explorer's own blaster is
+  off in a siege.
+- **The monster** (`AVoyagerMonster`, `VoyagerMonster.cpp`) is a plain actor: a body capsule
+  that blocks pawns and shots, a head sphere, a replicated pose at 12 Hz interpolated on every
+  machine, and an articulated body of about 35 basic-shape parts sharing five material
+  instances, with a run, an attack, a stagger and a fall. All seven kinds have a look; only the
+  Ravager spawns at stage 0.
+- **Heads and blood.** A kill replicates one `FVoyagerSiegeDeathCue` (dead, head burst, zone,
+  direction, seed, time). Every machine hides the head parts, shows the neck stump, and builds
+  the rest from the seed out of three instanced pools that never allocate in play: 220 droplets
+  that fly as streaks under gravity and land as stains, 48 bone fragments that come to rest,
+  150 stains in a ring that replaces the oldest; the wall behind a burst head takes a large
+  stain and a few small ones. `voyager.Gore` 0/1/2 is off, reduced, full. Tracers are a
+  stretched instance for 70 ms.
+- **HUD.** Shield and health bars, the held weapon with magazine and reserve, kills and
+  headshots, the director's stage, phase, weather, horde, near count and ring, the way out
+  relative to where the survivor looks, team bars, downed and bleed-out timers.
+
+### Changes from the plan
+
+- The audit's hold keeps the director in its calm rather than skipping its step, because tiers
+  and movement are computed in the same step a squad needs to materialise.
+- A weapon's reload finishes on the core tick, not on the next trigger pull: the first version
+  advanced the fire state only when firing, so an empty magazine stayed empty.
+- Bodies are built two a tick and timed apart from the director: with a material instance per
+  part a tick that built four bodies cost 4.4 ms; with five shared instances a body costs
+  0.54 ms and the worst tick 1.3 ms.
+- Interiors: a monster follows a survivor through a door and then walks straight at it on the
+  ground floor, through interior partitions; upper floors and proper indoor paths are CF2.
+- Citizens carry on with their day in a siege. They are not targets yet (CF2).
+- A close squad appears at 40 m with no mid-tier stand-in yet, so bodies can be seen arriving
+  into existence down a long street (CF4).
+
+### Evidence
+
+Headless editor, seed 42, **20 audit checks in 97 s** (script 23 of 23):
+
+| Check | Result |
+|---|---|
+| `CITYFALL_MODE_READY`, `ARENA_MATCHES_THE_CAPITALS_FOOTPRINTS` | 120 × 120 cells baked in 60 ms, 9,879 open (69%); all 60 buildings' interiors blocked, all 60 doors open and reachable, 81 of 81 street nodes open |
+| `SURVIVOR_STARTS_WITH_PISTOL_SHIELD_AND_HEALTH` | pistol only, 12 rounds, endless reserve, 100 shield, 100 health, armed |
+| `CLOSE_SQUAD_MATERIALISES` | a three-runner squad placed in a visible street is three actors with bodies in 0.05 s |
+| `PISTOL_TORSO_HIT_DAMAGES`, `FIRE_CADENCE_ENFORCED_BY_THE_AUTHORITY` | 60.00 → 36.00 health for the 24-point round; a second pull in the same frame refused and harmless |
+| `PISTOL_HEADSHOT_KILLS_AND_BURSTS_THE_HEAD`, `HEAD_BURST_BUILDS_LOCAL_GORE` | one round to a fresh runner's head: dead, cue says burst, head parts hidden, the squad's record 3 → 2; 113 droplets in flight and a new stain |
+| `MONSTER_ATTACK_DRAINS_THE_SHIELD_FIRST` | first contact after 2.2 s: shield 91, health 100 |
+| `MAGAZINE_EMPTIES_AND_RELOADS`, `WEAPON_PICKUP_AND_SWITCH` | twelve rounds, a reload no faster than 1.4 s; a granted rifle is owned, held and loaded, and X returns to the pistol |
+| `SHIELD_RETURNS_AFTER_SIX_SECONDS`, `DAMAGE_PAST_THE_SHIELD_REACHES_HEALTH`, `MEDKIT_RESTORES_HEALTH_ONLY` | a 20-point dent sits untouched for the delay and is full 7.0 s after it; 130 points leave shield 0 and health 70; a medkit restores health and no shield |
+| `DIRECTOR_SPAWNS_FAR_AND_OUT_OF_SIGHT` | three squads at 61–167 m, 22–45 field steps, never in the escape sector, never in a line of sight from the survivor's eye |
+| `PEAK_CLOSES_THE_RING`, `THE_HORDE_REACHES_THE_SURVIVOR` | the peak came 69 s after release with 24 alive, the ring reached 16 m, 16 bodies close |
+| `SURVIVOR_GOES_DOWN_AT_ZERO_HEALTH`, `LOST_RUN_STARTS_OVER` | left alone, down at zero; with nobody standing the run is lost and seed 43 starts with fresh vitals and no bodies |
+| `DIRECTOR_FIELD_AND_MONSTERS_WITHIN_BUDGET` | director 0.001 ms a tick (worst 0.57), field 0.058 ms (worst 0.10), sixteen monsters 0.054 ms a frame (worst 0.47), a body 0.54 ms (worst tick 1.27) |
+
+Rendered: 25 of 25 with `CityfallHorde` and `CityfallHeadBurst` captured while the survivor
+looks where it shoots. Networked: **27 of 27**; the peer saw the director and its own survivor
+replicate, the monsters with bodies, and built the head burst from the cue (110 droplets, 3
+stains); host director worst 0.02 ms with two survivors.
