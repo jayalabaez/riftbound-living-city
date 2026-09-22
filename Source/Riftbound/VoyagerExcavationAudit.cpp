@@ -314,6 +314,7 @@ struct FRun
     TWeakObjectPtr<UWorld> World;
     EStage Stage=EStage::Settle;
     int32 Checks=0,Planet=0,System=1,Fill=0,FillApplied=0,FillOther=0,DebounceBase=0;
+    int32 LastPresentedPlanet=INDEX_NONE;FBox LastPresentedBounds=FBox(ForceInit);bool bEventBound=false;
     double Started=0,StageStarted=0,LastClientLog=0,RemoteSeen=-1;
     bool bExpectLogged=false;
     uint32 FixtureKey=0;
@@ -435,6 +436,12 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
     if(!PC||!PC->GetPawn()||!Store||!State||World->GetTimeSeconds()<8.f)return;
     if(!R){R=MakeUnique<FRun>();R->World=World;R->Started=R->StageStarted=FPlatformTime::Seconds();R->System=State->SystemSeed;R->Planet=State->PlanetIndex;}
     if(R->Finished||R->World.Get()!=World)return;
+    if(!R->bEventBound)if(auto* Terrain=AVoyagerWorld::Find(World))
+    {
+        Terrain->OnExcavationPresented.AddLambda([](int32 Planet,const FBox& Bounds)
+        {if(R){R->LastPresentedPlanet=Planet;R->LastPresentedBounds=Bounds;}});
+        R->bEventBound=true;
+    }
     const double Now=FPlatformTime::Seconds();
     if(Now-R->Started>300){Fail(TEXT("TIMEOUT"));return;}
     const int32 System=R->System,Planet=R->Planet;
@@ -862,6 +869,8 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
         AVoyagerWorld* Terrain=AVoyagerWorld::Find(World);if(!Terrain){Fail(TEXT("NO_WORLD"));return;}
         if(Terrain->IsPatchVisible(R->CraterColumn)){Fail(TEXT("NO_LID_AFTER_COMMIT"));return;}
         Pass(TEXT("NO_LID_AFTER_COMMIT"));
+        if(R->LastPresentedPlanet!=Planet||!R->LastPresentedBounds.IsValid){Fail(TEXT("PRESENTED_EVENT_MATCHES_PLANET"));return;}
+        Pass(TEXT("PRESENTED_EVENT_MATCHES_PLANET"));
         {
             FVector CraterRel;int32 CraterRadius=0;
             if(FindAuditCrater(Store,System,Planet,CraterRel,CraterRadius))LogCraterGrid(TEXT("HOST"),World,System,Planet,CraterRel);
@@ -872,9 +881,11 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
         const FQuat Frame=FQuat::FindBetweenNormals(FVector::UpVector,R->CraterDir);
         double Worst=0;int32 Sampled=0,OnPatch=0,Missed=0;
         FCollisionQueryParams Query(SCENE_QUERY_STAT(VoyagerExcavationVoxel),true);
-        for(int32 I=0;I<24;++I)
+        for(int32 I=0;I<96;++I)
         {
-            const double Angle=I*(2*PI/24.0);const double Reach=560.0;   // 5.6 m from the crater centre, inside the column
+            // Smaller planets have narrower columns. More angular probes preserve
+            // the twelve-hit coverage requirement when part of this ring crosses a seam.
+            const double Angle=I*(2*PI/96.0);const double Reach=560.0;   // 5.6 m from the crater centre, inside the column
             const FVector Dir=(R->CraterDir*Radius+Frame.RotateVector(FVector(FMath::Cos(Angle)*Reach,FMath::Sin(Angle)*Reach,0))).GetSafeNormal();
             if(AVoyagerWorld::ColumnKeyOf(Planet,Dir)!=R->CraterColumn)continue;
             const double Hs=Radius+Voyager::TerrainHeight(System,Planet,Dir);
@@ -1356,7 +1367,10 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
         // No ground cover stands inside the crater, and the vegetation cells around it were rebuilt.
         {
             int32 Inside=0,Invalidated=0;
-            for(TActorIterator<AVoyagerVegetation> It(World);It;++It){Inside=It->CountGroundCoverWithin(At(R->CraterDir,0),380.0,false);Invalidated=It->InvalidatedCellCount();}
+            for(TActorIterator<AVoyagerVegetation> It(World);It;++It){// A radius-400 sphere centred 200 cm below ground opens only
+            // sqrt(400^2-200^2) cm of the surface. The old 380 cm probe counted
+            // healthy vegetation on its uncut rim on greener planets.
+            Inside=It->CountGroundCoverWithin(At(R->CraterDir,0),FMath::Sqrt(400.*400.-200.*200.)-50.,false);Invalidated=It->InvalidatedCellCount();}
             UE_LOG(LogTemp,Display,TEXT("VOYAGER EXCAVATION AUDIT VEGETATION inside_crater=%d invalidated_cells=%d"),Inside,Invalidated);
             if(Inside>0||Invalidated<1){Fail(TEXT("VEGETATION_OVER_CRATER_REMOVED"));return;}
             Pass(TEXT("VEGETATION_OVER_CRATER_REMOVED"));

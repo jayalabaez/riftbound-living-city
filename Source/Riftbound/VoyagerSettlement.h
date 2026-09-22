@@ -15,7 +15,11 @@ struct FVoyagerBuildingPiece
 {
     TWeakObjectPtr<UInstancedStaticMeshComponent> Mesh;
     int32 Instance=0,Building=0;
+    /** Centre height above the building's ground datum, along its up axis. */
     float Height=0;
+    /** Half the piece's own extent along that axis, so a piece straddling a collapse line
+     * can be judged by what it occupies rather than by where its middle happens to sit. */
+    float HalfUp=0;
     FTransform Original;
     bool bHidden=false;
     /** Walls, glass, trim and slabs can be opened by breaches. */

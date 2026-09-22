@@ -99,6 +99,10 @@ public:
     /** Starts or restarts this body from a spec. Impulse is momentum in kg cm/s; Velocity is
      * added directly, for pieces that should drift the same regardless of mass. */
     void InitializePiece(const FVoyagerDebrisSpec& Spec);
+    /** Returns the body to the pool: physics and collision off, hidden, not ticking. A parked
+     * body is not destroyed, so the next collapse costs no actor spawn. */
+    void Park();
+    bool IsPieceActive() const{return bActive;}
     virtual void Tick(float D) override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Body;
@@ -118,15 +122,53 @@ private:
     UPROPERTY(ReplicatedUsing=OnRep_Appearance) float VisualOffsetCm=0;
     UPROPERTY(ReplicatedUsing=OnRep_Appearance) bool bGlowPiece=false;
     UPROPERTY(ReplicatedUsing=OnRep_Recycled) uint16 PieceSerial=0;
+    UPROPERTY(ReplicatedUsing=OnRep_Active) bool bActive=false;
     UPROPERTY() TObjectPtr<UPhysicalMaterial> ContactMaterial;
     UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> SurfaceMaterial;
     UFUNCTION() void OnRep_Appearance();
     UFUNCTION() void OnRep_Position();
     UFUNCTION() void OnRep_Recycled();
+    UFUNCTION() void OnRep_Active();
     bool bReceivedPosition=false;
     int32 System=1,Planet=0;
     float Age=0,NextRangeCheck=0,SolidSince=-1.f;
     double NearestPlayerCm=0;
+};
+
+/** A shower of small cosmetic fragments from a collapse or a heavy blast.
+ *
+ * Chaos bodies are the expensive tier and stay bounded: they are what a player can be hit by
+ * or stand on. This is the cheap tier that makes a collapse look like masonry coming apart
+ * rather than a handful of slabs falling. Hundreds of instances of one mesh, integrated
+ * ballistically on the game thread in the actor's own tangent frame, no collision queries,
+ * no physics bodies and no simulation authority (R7). The server multicasts a seed, so every
+ * machine builds the identical shower without replicating a transform per fragment.
+ */
+UCLASS()
+class RIFTBOUND_API AVoyagerRubbleBurst : public AActor
+{
+    GENERATED_BODY()
+public:
+    AVoyagerRubbleBurst();
+    virtual void Tick(float DeltaSeconds) override;
+    /** The actor's own frame has +Z along the surface up and its origin on the ruin's top
+     * slab. ExtentCm is the half width, half depth and height of the volume that came apart.
+     * FootprintCm is the building's half width and half depth in X and Y, and in Z how far
+     * below the origin the ground is, so a chip thrown clear of the ruin lands on the ground
+     * instead of resting in the air at slab height. */
+    void Launch(const FVector& ExtentCm,const FVector& FootprintCm,int32 Count,int32 Seed,
+        const FLinearColor& Tint,float LifeSeconds);
+    int32 FragmentCount() const{return Position.Num();}
+    int32 MovingCount() const{return Awake;}
+private:
+    UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> Chips;
+    TArray<FVector> Position,Velocity,SizeCm,SpinAxis;
+    TArray<FQuat> Orientation;
+    TArray<float> SpinRate,RestHeight;
+    TArray<uint8> Resting;
+    TArray<FTransform> Buffer;
+    float Age=0,Life=12.f;
+    int32 Awake=0;
 };
 
 /** Short-lived local dust; no gameplay collision or simulation decisions. */
@@ -196,6 +238,8 @@ public:
     /** Distance from a point to the nearest player's pawn, for physics level of detail. */
     static double NearestPlayerDistance(const UWorld* World,const FVector& At);
     void EmitDebris(FVector Center,FVector Up,int32 System,int32 Planet,int32 Count,bool bGlass=false);
+    /** Fragments the cheap tier throws for the last change; 0 when none were shown. */
+    int32 LastFragmentShower() const{return LastShower;}
     void EmitFragment(const FTransform& World,FLinearColor Color,FVector Impulse,FVector Velocity,int32 System,int32 Planet,bool bGlass,uint8 SurfaceType);
     /** Starts one body from a spec, recycling the pool's oldest at its cap. Small bodies far from
      * every player are not spawned. Returns false when nothing spawned. */
@@ -210,11 +254,18 @@ public:
     static const lc::BreakLimits& BreakLimits();
     /** Fallen storeys come down as wall panels and slab sections. Returns bodies emitted. */
     int32 EmitCollapse(const FVoyagerBuildingInfo& Info,int32 System,int32 Planet,int32 Site,int32 Building,int32 FromFloor,int32 ToFloor);
+    /** Excavation under one building's footprint: loads its ground columns in proportion to
+     * the share of each quadrant that has been dug out, and lets the ordinary chain decide.
+     * Returns true when the record changed. */
+    bool SettleUndermining(int32 System,int32 Planet,int32 Site,int32 Building);
     void SaveTo(UVoyagerSave* Save) const;
     void RestoreFrom(const UVoyagerSave* Save);
     /** Changes whenever presented damage may have changed: commits on the authority, arriving slices elsewhere. */
     int32 Revision() const{return HasAuthority()?DamageRevision:ClientRevision;}
+    /** Bodies the pool holds, parked ones included: the bound the audits check. */
     int32 DebrisCount() const;
+    /** Bodies actually representing rubble right now. */
+    int32 ActiveDebrisCount() const;
     int32 LastFragmentChunks() const{return LastChunks;}
     int32 LastCollapseBodies() const{return LastCollapse;}
     /** Game-thread cost of the last change: presenting openings, then emitting its bodies. */
@@ -222,11 +273,16 @@ public:
     double LastEmitMilliseconds() const{return LastEmitMs;}
     static int32 SurvivingFloors(const FVoyagerBuildingDamage* Damage,int32 Floors);
     UFUNCTION(NetMulticast,Unreliable) void BlastEffect(FVector Center,float Radius);
+    /** The cosmetic fragment shower. Seeded, so no fragment is ever replicated. */
+    UFUNCTION(NetMulticast,Unreliable) void CollapseBurst(FVector Centre,FVector Up,FVector ExtentCm,FVector FootprintCm,int32 Count,int32 Seed,FLinearColor Tint);
     UFUNCTION(NetMulticast,Unreliable) void ImpactEffect(FVector Center,bool bGlass);
 private:
     bool CommitDamage(int32 System,int32 Planet,int32 Site,int32 Building,const FVoyagerBuildingInfo& Info,const lc::BuildingStructure& Structure,
         int32 FloorsBefore,FVector Impact,float OpeningRadius,AController* DamageInstigator,int32 ChunkBudget,bool bGlass,bool bBlast);
     AVoyagerDebris* AcquireDebris(FVector At);
+    /** Fills the pool a few bodies at a time so a collapse never pays actor spawn cost and
+     * world start never pays it all at once. */
+    void WarmDebrisPool(int32 Budget);
     /** Authority: copy the active system's records for one slice, or all, into their shard actors. */
     void PublishShard(int32 Index);
     void PublishAllShards();
@@ -238,8 +294,10 @@ private:
     UPROPERTY() TArray<FVoyagerBuildingDamage> Archived;
     UPROPERTY() TArray<TObjectPtr<AVoyagerDebris>> Debris;
     UPROPERTY() TArray<TObjectPtr<AVoyagerBlastCloud>> DustClouds;
+    UPROPERTY() TArray<TObjectPtr<AVoyagerRubbleBurst>> Showers;
     int32 ActiveSystem=INDEX_NONE;
     int32 NextRecycledPiece=0;
-    int32 LastChunks=0,LastCollapse=0;
+    int32 LastChunks=0,LastCollapse=0,LastShower=0;
+    bool bPoolWarm=false;
     double LastPresentMs=0,LastEmitMs=0;
 };

@@ -31,6 +31,8 @@ namespace
     }
     int32 ArrivalPlanet(int32 System,int32 SavedPlanet)
     {
+        int32 AuditPlanet=0;
+        if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerExcavationAudit"))&&FParse::Value(FCommandLine::Get(),TEXT("VoyagerExcavationPlanet="),AuditPlanet))return FMath::Clamp(AuditPlanet,0,4);
         if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerHomeBase")))return Voyager::HomePlanet;
         if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerNatureVisit")))
             for(int32 Planet=0;Planet<5;++Planet)if(Voyager::Biome(System,Planet)==0)return Planet;

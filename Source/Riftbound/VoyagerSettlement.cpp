@@ -53,6 +53,9 @@ namespace
     constexpr double CityHalfWidth = VoyagerCityPlan::CityHalfWidthCm;
     constexpr double PlotSpacing = VoyagerCityPlan::PlotSpacingCm;
     constexpr double RoomHeight = VoyagerCityPlan::RoomHeightCm;
+    /** Slack above a ruin's top slab. That slab's centre sits ten centimetres under the ceiling
+     * it caps and is twenty thick, so this band keeps the slab and drops what stood on it. */
+    constexpr double RuinCapBandCm = 14.0;
     constexpr double DoorWidth = 420.0;
     constexpr double DoorHeight = 340.0;
     constexpr double StairRun = 540.0, StairLanding = 200.0;
@@ -64,7 +67,7 @@ namespace
     /** The site's single random stream, unchanged from the original settlement seed. */
     uint32 SiteSeed(int32 System, int32 Planet, int32 Site)
     {
-        return Voyager::Hash(uint32(Voyager::PlanetSeed(System,Planet)) ^ uint32(Site + 1) * 73856093u);
+        return Voyager::CitySeed(System,Planet,Site);
     }
     /** Reviewed road and district dimensions. Values outside the built-in bounds are
      * clamped; an unreadable file leaves the reviewed defaults in place and says so. */
@@ -207,11 +210,11 @@ namespace
         B.District = P.District; B.Facade = P.Facade; B.WallFinish = P.WallFinish;
         return B;
     }
-    void SettlementRoles(int32 System,int32 Planet,uint32 Seed,int32* Roles)
+    void SettlementRoles(int32 System,int32 Planet,int32 Site,uint32 Seed,int32* Roles)
     {
         // Existing city archives hash building kinds. Keep their role/index contract;
         // apply the new zoning only to the additive, reserved home destination.
-        if(Voyager::IsCityPlanet(System,Planet))VoyagerCityPlan::AssignRoles(Seed,Roles);
+        if(Voyager::IsCityPlanet(System,Voyager::CitySourcePlanet(System,Planet,Site)))VoyagerCityPlan::AssignRoles(Seed,Roles);
         else for(int32 Index=0;Index<VoyagerCityPlan::PlotCount;++Index)Roles[Index]=Index%6;
     }
     /** One plot without building the whole site. Used on the hot lookup paths. */
@@ -219,7 +222,7 @@ namespace
     {
         const uint32 Seed = SiteSeed(System,Planet,Site);
         int32 Roles[VoyagerCityPlan::PlotCount];
-        SettlementRoles(System,Planet,Seed,Roles);
+        SettlementRoles(System,Planet,Site,Seed,Roles);
         VoyagerCityPlan::FPlot Plot;
         if (!VoyagerCityPlan::BuildPlot(Index,Seed,CityForm(),Roles,Plot)) return false;
         Out = FromPlot(Plot);
@@ -244,7 +247,7 @@ namespace
         const uint32 Seed = SiteSeed(System,Planet,Site);
         const VoyagerCityPlan::FCityForm& Form = CityForm();
         int32 Roles[VoyagerCityPlan::PlotCount];
-        SettlementRoles(System,Planet,Seed,Roles);
+        SettlementRoles(System,Planet,Site,Seed,Roles);
         for (int32 Index = 0; Index < VoyagerCityPlan::PlotCount; ++Index)
         {
             VoyagerCityPlan::FPlot Plot;
@@ -346,6 +349,11 @@ namespace
             const auto& Building=CapturedCity->BuildingInfo[CapturedBuilding];
             FVoyagerBuildingPiece Piece;Piece.Mesh=Mesh;Piece.Instance=Instance;Piece.Building=CapturedBuilding;
             Piece.Original=Transform;Piece.Height=float(FVector::DotProduct(WorldPosition-Building.Floor,Building.Up));
+            // The box's own reach along the building's up axis, from its oriented half extents.
+            const FVector Half=DimensionsCm.GetAbs()*.5;
+            Piece.HalfUp=float(FMath::Abs(FVector::DotProduct(Rotation.GetAxisX(),Building.Up))*Half.X+
+                FMath::Abs(FVector::DotProduct(Rotation.GetAxisY(),Building.Up))*Half.Y+
+                FMath::Abs(FVector::DotProduct(Rotation.GetAxisZ(),Building.Up))*Half.Z);
             Piece.bBreakable=Mesh->ComponentHasTag(BreakableTag);
             CapturedCity->Pieces.Add(Piece);
         }
@@ -461,10 +469,10 @@ bool AVoyagerSettlement::ResolveBuildingHit(const FHitResult& Hit,int32& System,
     if(!Mesh||Hit.Item==INDEX_NONE)return false;
     for(const auto& Pair:Cities)for(const auto& Fragments:Pair.Value.FragmentMeshes)
         if(Fragments.Mesh.Get()==Mesh&&Pair.Value.BuildingInfo.IsValidIndex(Fragments.Building))
-        {System=BuiltSystem;Planet=Pair.Key/SitesPerPlanet;Site=Pair.Key%SitesPerPlanet;Building=Fragments.Building;return true;}
+        {System=BuiltSystem;Planet=Voyager::CityPlanet(BuiltSystem,Pair.Key);Site=Voyager::CitySite(BuiltSystem,Pair.Key);Building=Fragments.Building;return true;}
     for(const auto& Pair:Cities)for(const auto& Piece:Pair.Value.Pieces)
         if(Piece.Mesh.Get()==Mesh&&Piece.Instance==Hit.Item&&!Piece.bHidden)
-        {System=BuiltSystem;Planet=Pair.Key/SitesPerPlanet;Site=Pair.Key%SitesPerPlanet;Building=Piece.Building;return true;}
+        {System=BuiltSystem;Planet=Voyager::CityPlanet(BuiltSystem,Pair.Key);Site=Voyager::CitySite(BuiltSystem,Pair.Key);Building=Piece.Building;return true;}
     return false;
 }
 int32 AVoyagerSettlement::VisiblePieceCount(int32 Planet,int32 Site,int32 Building) const
@@ -484,7 +492,7 @@ int32 AVoyagerSettlement::FragmentCount(int32 Planet,int32 Site,int32 Building) 
 }
 bool AVoyagerSettlement::GetBuildingSurfaces(int32 System,int32 Planet,int32 Site,int32 Index,FLinearColor& Wall,FLinearColor& Slab)
 {
-    if(Planet<0||Planet>=Voyager::PlanetCount||Site<0||Site>=SitesPerPlanet||Index<0||Index>=BuildingCount())return false;
+    if(Planet<0||Planet>=Voyager::PlanetCount||Site<0||Site>=Voyager::CitySiteCount(System,Planet)||Index<0||Index>=BuildingCount())return false;
     FBuilding B;if(!SinglePlot(System,Planet,Site,Index,B))return false;
     // A fallen slab shows its concrete body, not the dark tiled finish of the room above it.
     Wall=WallFinishColour(B.WallFinish);Slab=FLinearColor(.52f,.52f,.49f);
@@ -553,7 +561,7 @@ void AVoyagerSettlement::ApplyDestruction(FVoyagerChunkRequest* Request)
     for(auto& Pair:Cities)
     {
         auto& City=Pair.Value;if(City.DamageRevision==Damage->Revision())continue;
-        const int32 Planet=Pair.Key/SitesPerPlanet,Site=Pair.Key%SitesPerPlanet,Count=City.BuildingInfo.Num();
+        const int32 Planet=Voyager::CityPlanet(BuiltSystem,Pair.Key),Site=Voyager::CitySite(BuiltSystem,Pair.Key),Count=City.BuildingInfo.Num();
         // One record lookup per building. Standing floors, glass and openings all feed the damage
         // key, so only buildings whose key changed need their pieces visited at all.
         TArray<const FVoyagerBuildingDamage*,TInlineAllocator<64>> Records;TArray<int32,TInlineAllocator<64>> Standing;
@@ -582,7 +590,13 @@ void AVoyagerSettlement::ApplyDestruction(FVoyagerChunkRequest* Request)
             const auto& Info=City.BuildingInfo[Building];
             const auto* State=Records[Building];const int32 Floors=Standing[Building];
             const int32 Level=FMath::Clamp(FMath::FloorToInt(Piece.Height/Info.FloorHeight),0,31);
-            Piece.bCollapsed=(Floors<Info.FloorCount&&Piece.Height>20&&Piece.Height>=Floors*Info.FloorHeight-20)||
+            // A ruin keeps the ceiling slab of its highest standing storey, so what survives is
+            // a closed floor instead of a room open to the sky, and loses everything whose own
+            // extent reaches above that slab. Judging by extent rather than by centre height is
+            // what stops a piece that straddles the line being left hanging over the ruin.
+            const double Cap=Floors*Info.FloorHeight+RuinCapBandCm;
+            Piece.bCollapsed=(Floors<Info.FloorCount&&Piece.Height>20&&
+                    double(Piece.Height)+Piece.HalfUp>Cap)||
                 (State&&State->BrokenGlassFloors&&Mesh->ComponentHasTag(GlassTag)&&(State->BrokenGlassFloors&(1u<<Level)));
         }
         PresentStats.PieceLoopMs+=(FPlatformTime::Seconds()-LoopStarted)*1000.0;
@@ -767,7 +781,7 @@ void AVoyagerSettlement::ProcessPendingRebuilds(double BudgetMs)
             if(!Box.bSplit||Piece.bCollapsed||!Piece.Mesh.IsValid())continue;
             if(IndexedBuilding!=Job.X)
             {
-                Index.Build(City.BuildingInfo[Job.X],Damage->FindDamage(BuiltSystem,Pair.Key/SitesPerPlanet,Pair.Key%SitesPerPlanet,Job.X));
+                Index.Build(City.BuildingInfo[Job.X],Damage->FindDamage(BuiltSystem,Voyager::CityPlanet(BuiltSystem,Pair.Key),Voyager::CitySite(BuiltSystem,Pair.Key),Job.X));
                 IndexedBuilding=Job.X;
             }
             const uint32 Signature=Index.Touching(Box,Touching);
@@ -1137,7 +1151,7 @@ void AVoyagerSettlement::AnimateDoors(float DeltaSeconds)
             const FVoyagerBuildingInfo& Info = City.BuildingInfo[Door.Building];
             // A fully collapsed building's leaves are hidden by ApplyDestruction; leave them.
             if (Damage && AVoyagerDestruction::SurvivingFloors(Damage->FindDamage(BuiltSystem,
-                Pair.Key / SitesPerPlanet,Pair.Key % SitesPerPlanet,Door.Building),Info.FloorCount) <= 0) continue;
+                Voyager::CityPlanet(BuiltSystem,Pair.Key),Voyager::CitySite(BuiltSystem,Pair.Key),Door.Building),Info.FloorCount) <= 0) continue;
             bool bPresent = false;
             for (const FVector& At : Walkers)
             {
@@ -1180,6 +1194,12 @@ void AVoyagerSettlement::AnimateDoors(float DeltaSeconds)
 
 FVector AVoyagerSettlement::SiteDirection(int32 System, int32 Planet, int32 Site)
 {
+    if(Voyager::IsCityPlanet(System,Planet)&&Site>=3)
+    {
+        const double Angle=(Site-3)*UE_TWO_PI/12.0;
+        const double Radius=600000.0+double(Voyager::Hash(uint32(Site)*7717u)%5)*120000.0;
+        return FVector(30000+FMath::Cos(Angle)*Radius,12000+FMath::Sin(Angle)*Radius,Voyager::PlanetRadius(System,Planet)).GetSafeNormal();
+    }
     if (Site <= 0) return FVector(30000,12000,Voyager::PlanetRadius(System,Planet)).GetSafeNormal();
     FRandomStream Random{int32(Voyager::Hash(uint32(Voyager::PlanetSeed(System,Planet)) + uint32(Site) * 104729u))};
     FVector Direction = Random.VRand();
@@ -1188,7 +1208,7 @@ FVector AVoyagerSettlement::SiteDirection(int32 System, int32 Planet, int32 Site
 }
 FString AVoyagerSettlement::SiteName(int32 System, int32 Planet, int32 Site)
 {
-    if(Voyager::IsCityPlanet(System,Planet)){static const TCHAR* Districts[]={TEXT("Asterion Capital"),TEXT("Meridian Port"),TEXT("Helix Commons")};return Districts[FMath::Clamp(Site,0,2)];}
+    if(Voyager::IsCityPlanet(System,Planet)){static const TCHAR* Districts[]={TEXT("Asterion Capital"),TEXT("Meridian Port"),TEXT("Helix Commons"),TEXT("Verdant Ward"),TEXT("Canal Gardens"),TEXT("Eastline Market"),TEXT("Boreal Heights"),TEXT("Northstar Terrace"),TEXT("Glassworks"),TEXT("Cinder Foundry"),TEXT("Freight Quarter"),TEXT("Forge Commons"),TEXT("Amethyst Ward"),TEXT("Skyline Exchange"),TEXT("Aurora Park")};return Districts[FMath::Clamp(Site,0,14)];}
     static const TCHAR* Names[] = {TEXT("Verdant Exchange"),TEXT("Sundial Port"),TEXT("Boreal Reach"),TEXT("Cinder Foundry"),TEXT("Amethyst Haven")};
     const FString Base = Names[Voyager::Biome(System,Planet)];
     return Site == 0 ? Base : FString::Printf(TEXT("%s %02d"),*Base,Site + 1);
@@ -1198,7 +1218,7 @@ bool AVoyagerSettlement::IsWithinSite(int32 System, int32 Planet, FVector UnitDi
     const double Limit = CityHalfWidth + FMath::Max(0.0,PaddingCm);
     const double Radius = Voyager::PlanetRadius(System,Planet);
     UnitDirection = UnitDirection.GetSafeNormal();
-    for (int32 Site = 0; Site < SitesPerPlanet; ++Site)
+    for (int32 Site = 0; Site < Voyager::CitySiteCount(System,Planet); ++Site)
     {
         const FCityFrame Frame = CityFrame(System,Planet,Site);
         const double Facing = FVector::DotProduct(UnitDirection,Frame.Up);
@@ -1239,14 +1259,14 @@ double AVoyagerSettlement::SiteProtectionDistanceCm(int32 System, int32 Planet, 
         FScopeLock Guard(&FrameLock);
         if (const TArray<FCityFrame>* Found = Frames.Find(FrameKey)) SiteFrames = *Found;
     }
-    if (SiteFrames.Num() != SitesPerPlanet)
+    if (SiteFrames.Num() != Voyager::CitySiteCount(System,Planet))
     {
         SiteFrames.Reset();
-        for (int32 Site = 0; Site < SitesPerPlanet; ++Site) SiteFrames.Add(CityFrame(System,Planet,Site));
+        for (int32 Site = 0; Site < Voyager::CitySiteCount(System,Planet); ++Site) SiteFrames.Add(CityFrame(System,Planet,Site));
         FScopeLock Guard(&FrameLock); Frames.Add(FrameKey,SiteFrames);
     }
     double Best = TNumericLimits<double>::Max();
-    for (int32 Site = 0; Site < SitesPerPlanet; ++Site)
+    for (int32 Site = 0; Site < Voyager::CitySiteCount(System,Planet); ++Site)
     {
         const FCityFrame& Frame = SiteFrames[Site];
         const double Facing = FVector::DotProduct(Direction,Frame.Up);
@@ -1267,7 +1287,7 @@ double AVoyagerSettlement::SiteProtectionDistanceCm(int32 System, int32 Planet, 
 bool AVoyagerSettlement::GetBuildingInfo(int32 System, int32 Planet, int32 Site, int32 Index, FVoyagerBuildingInfo& Out)
 {
     static_assert(VoyagerCityPlan::PlotCount == 60,"BuildingCount() and the city plan must agree");
-    if (Planet < 0 || Planet >= Voyager::PlanetCount || Site < 0 || Site >= SitesPerPlanet || Index < 0 || Index >= BuildingCount()) return false;
+    if (Planet < 0 || Planet >= Voyager::PlanetCount || Site < 0 || Site >= Voyager::CitySiteCount(System,Planet) || Index < 0 || Index >= BuildingCount()) return false;
     const FCityFrame Frame = CityFrame(System,Planet,Site);
     FBuilding B;
     if (!SinglePlot(System,Planet,Site,Index,B)) return false;
@@ -1558,7 +1578,7 @@ void AVoyagerSettlement::UpdateInteriorLights()
             for(FVector View:Views)
             {
                 const int32 Level=FMath::Clamp(FMath::FloorToInt(FVector::DotProduct(View-B.Floor,B.Up)/RoomHeight),0,B.FloorCount-1);
-                if(auto Damage=AVoyagerDestruction::Find(GetWorld());Damage&&Level>=AVoyagerDestruction::SurvivingFloors(Damage->FindDamage(BuiltSystem,Pair.Key/SitesPerPlanet,Pair.Key%SitesPerPlanet,Index),B.FloorCount))continue;
+                if(auto Damage=AVoyagerDestruction::Find(GetWorld());Damage&&Level>=AVoyagerDestruction::SurvivingFloors(Damage->FindDamage(BuiltSystem,Voyager::CityPlanet(BuiltSystem,Pair.Key),Voyager::CitySite(BuiltSystem,Pair.Key),Index),B.FloorCount))continue;
                 if(SeenFloors.Contains(Level))continue;SeenFloors.Add(Level);
                 const double Distance=FVector::DistSquared(View,B.InteriorPoint+B.Up*(Level*RoomHeight));
                 if(Distance<FMath::Square(10000.0))Candidates.Add({Pair.Key,Index,Distance,Level});
@@ -1608,7 +1628,7 @@ void AVoyagerSettlement::Refresh()
     struct FCandidate { int32 Key; double Distance; };
     TArray<FCandidate> Wanted;
     for (int32 Planet = 0; Planet < Voyager::PlanetCount; ++Planet)
-        for (int32 Site = 0; Site < SitesPerPlanet; ++Site)
+        for (int32 Site = 0; Site < Voyager::CitySiteCount(BuiltSystem,Planet); ++Site)
         {
             const int32 Key = Planet * SitesPerPlanet + Site;
             const FVector Position = Voyager::SurfacePoint(BuiltSystem,Planet,SiteDirection(BuiltSystem,Planet,Site));
@@ -1653,7 +1673,7 @@ void AVoyagerSettlement::BuildCity(int32 Key)
     if (Cities.Contains(Key) || Cities.Num() >= MaxCities) return;
     const double BuildStarted = FPlatformTime::Seconds();
     FVoyagerSettlementRecord& City = Cities.Add(Key);
-    const int32 Planet = Key / SitesPerPlanet, Site = Key % SitesPerPlanet;
+    const int32 Planet = Voyager::CityPlanet(BuiltSystem,Key), Site = Voyager::CitySite(BuiltSystem,Key);
     const FCityFrame Frame = CityFrame(BuiltSystem,Planet,Site);
     const FCityPalette Colors = Palette(Voyager::Biome(BuiltSystem,Planet));
     const FString Name = FString::Printf(TEXT("Settlement_%d_%d_"),BuiltSystem,Key);
@@ -2121,7 +2141,7 @@ void AVoyagerSettlement::BuildDetails(int32 Key)
     FVoyagerSettlementRecord* Found = Cities.Find(Key);
     if (!Found || !Found->Details.IsEmpty()) return;
     FVoyagerSettlementRecord& City = *Found;
-    const int32 Planet = Key / SitesPerPlanet, Site = Key % SitesPerPlanet, Biome = Voyager::Biome(BuiltSystem,Planet);
+    const int32 Planet = Voyager::CityPlanet(BuiltSystem,Key), Site = Voyager::CitySite(BuiltSystem,Key), Biome = Voyager::Biome(BuiltSystem,Planet);
     const FCityFrame Frame = CityFrame(BuiltSystem,Planet,Site);
     const FCityPalette Colors = Palette(Biome);
     const FString Name = FString::Printf(TEXT("SettlementDetail_%d_%d_"),BuiltSystem,Key);
@@ -2582,7 +2602,7 @@ void AVoyagerSettlement::PresentRubble(double Now)
     for(auto& Pair:Cities)
     {
         auto& City=Pair.Value;auto* Mesh=City.RubbleMesh.Get();if(!Mesh)continue;
-        const int32 Planet=Pair.Key/SitesPerPlanet,Site=Pair.Key%SitesPerPlanet;
+        const int32 Planet=Voyager::CityPlanet(BuiltSystem,Pair.Key),Site=Voyager::CitySite(BuiltSystem,Pair.Key);
         for(auto& Entry:City.Rubble)
         {
             FVoyagerRubblePile& Pile=Entry.Value;
@@ -2635,8 +2655,8 @@ void AVoyagerSettlement::CollectBreakables(int32 Planet,const FVector& Centre,do
 {
     for(const auto& Pair:Cities)
     {
-        if(Pair.Key/SitesPerPlanet!=Planet)continue;
-        const int32 Site=Pair.Key%SitesPerPlanet;
+        if(Voyager::CityPlanet(BuiltSystem,Pair.Key)!=Planet)continue;
+        const int32 Site=Voyager::CitySite(BuiltSystem,Pair.Key);
         for(const FVoyagerFixture& Fixture:Pair.Value.Fixtures)
         {
             if(FVector::DistSquared(Fixture.Position,Centre)>FMath::Square(Reach+Fixture.SizeCm.GetAbsMax()))continue;
@@ -2651,7 +2671,7 @@ bool AVoyagerSettlement::ResolveBreakableHit(const FHitResult& Hit,FVoyagerBreak
     for(const auto& Pair:Cities)
         for(const FVoyagerFixture& Fixture:Pair.Value.Fixtures)
             for(const auto& Part:Fixture.Parts)
-                if(Part.Key.Get()==Mesh&&Part.Value==Hit.Item)return FixtureTarget(Pair.Key/SitesPerPlanet,Pair.Key%SitesPerPlanet,Fixture,Out);
+                if(Part.Key.Get()==Mesh&&Part.Value==Hit.Item)return FixtureTarget(Voyager::CityPlanet(BuiltSystem,Pair.Key),Voyager::CitySite(BuiltSystem,Pair.Key),Fixture,Out);
     return false;
 }
 void AVoyagerSettlement::PresentBroken(int32 Planet,uint8 Kind,uint64 Key,bool bFresh)
@@ -2669,7 +2689,7 @@ bool AVoyagerSettlement::FindNearestFixture(uint8 Kind,const FVector& From,doubl
         {
             if(Fixture.Kind!=Kind||Fixture.bHidden)continue;
             const double Distance=FVector::DistSquared(Fixture.Position,From);if(Distance>=Best)continue;
-            FVoyagerBreakTarget Target;if(!FixtureTarget(Pair.Key/SitesPerPlanet,Pair.Key%SitesPerPlanet,Fixture,Target))continue;
+            FVoyagerBreakTarget Target;if(!FixtureTarget(Voyager::CityPlanet(BuiltSystem,Pair.Key),Voyager::CitySite(BuiltSystem,Pair.Key),Fixture,Target))continue;
             Best=Distance;Out=Target;bFound=true;
         }
     return bFound;

@@ -1,4 +1,5 @@
 param(
+    [ValidateRange(1,2147483647)][int]$Seed=1,
     [ValidateRange(1024, 65535)][int]$Port = 7793,
     [ValidateRange(60, 300)][int]$TimeoutSeconds = 150,
     [switch]$Packaged
@@ -90,7 +91,7 @@ try {
     }
     $prefix = @()
     if (-not $Packaged) { $prefix = @(('"' + $projectPath + '"')) }
-    $common = @('-game', '-NullRHI', '-nosound', '-unattended', '-NoSplash', '-NoScreenMessages', '-VoyagerProbe', '-VoyagerCityNetAudit')
+    $common = @('-game', '-NullRHI', '-nosound', '-unattended', '-NoSplash', '-NoScreenMessages', '-VoyagerProbe', '-VoyagerCityNetAudit',"-VoyagerAuditSeed=$Seed")
     $hostArguments = $prefix + @('/Game/Maps/Forest?game=/Script/Riftbound.VoyagerGameMode?listen') + $common + @("-port=$Port", ('-abslog="' + $hostLogPath + '"'))
     $hostProcess = Start-Process -FilePath $executable -ArgumentList $hostArguments -WorkingDirectory $projectRoot -WindowStyle Hidden -PassThru
     $ownedProcesses.Add($hostProcess)

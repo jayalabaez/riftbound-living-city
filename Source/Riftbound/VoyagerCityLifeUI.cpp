@@ -57,8 +57,8 @@ void AVoyagerController::CloseCityPhone()
     FlushPressedKeys();
 }
 
-void AVoyagerController::CityPhonePreviousPage(){if(bNavigationOpen)MapYaw=FMath::Fmod(MapYaw-10.f,360.f);else if(bCityPhoneVisible&&!bBackpackVisible)CityPhonePage=(CityPhonePage+4)%5;}
-void AVoyagerController::CityPhoneNextPage(){if(bNavigationOpen)MapYaw=FMath::Fmod(MapYaw+10.f,360.f);else if(bCityPhoneVisible&&!bBackpackVisible)CityPhonePage=(CityPhonePage+1)%5;}
+void AVoyagerController::CityPhonePreviousPage(){if(bNavigationOpen)MapYaw=FMath::Fmod(MapYaw-10.f,360.f);else if(bCityPhoneVisible&&!bBackpackVisible)CityPhonePage=(CityPhonePage+5)%6;}
+void AVoyagerController::CityPhoneNextPage(){if(bNavigationOpen)MapYaw=FMath::Fmod(MapYaw+10.f,360.f);else if(bCityPhoneVisible&&!bBackpackVisible)CityPhonePage=(CityPhonePage+1)%6;}
 void AVoyagerController::CityPhoneFour(){CityPhoneAction(4);}
 void AVoyagerController::CityPhoneFive(){CityPhoneAction(5);}
 void AVoyagerController::CityPhoneSix(){CityPhoneAction(6);}
@@ -111,6 +111,12 @@ void AVoyagerController::CityPhoneAction(int32 Number)
         }
         break;
     case 3:if(Number==1)Send(EVoyagerCityAction::PayFine);break;
+    case 5:
+        if(Number==1)DirectoryCity=(DirectoryCity+14)%15;
+        else if(Number==2)DirectoryCity=(DirectoryCity+1)%15;
+        else if(Number==3){DirectoryWaypoint=DirectoryCity;Notice=TEXT("City destination pinned. Follow the marker on foot or aboard your ship.");NoticeTime=6;}
+        else if(Number==4)DirectoryWaypoint=INDEX_NONE;
+        break;
     default:break;
     }
 }
@@ -163,12 +169,12 @@ void AVoyagerHUD::DrawCityPhone(AVoyagerController* PC)
     const FString Location=V.bOnFoot&&V.bAtCity?(V.CurrentBuildingName.IsEmpty()?TEXT("City streets"):V.CurrentBuildingName):TEXT("Remote access / land to use city services");
     Text(Location,Left+30,Top+95,.55f,Muted,810);
     Text(V.ClockText,Left+1010,Top+95,.56f,Mint,140);
-    static const TCHAR* Pages[]={TEXT("OVERVIEW"),TEXT("MARKET"),TEXT("WORK & HOME"),TEXT("JUSTICE"),TEXT("NEWS")};
-    for(int32 Page=0;Page<5;++Page)
+    static const TCHAR* Pages[]={TEXT("OVERVIEW"),TEXT("MARKET"),TEXT("WORK & HOME"),TEXT("JUSTICE"),TEXT("NEWS"),TEXT("DIRECTORY")};
+    for(int32 Page=0;Page<6;++Page)
     {
-        const float X=Left+28+Page*226;
-        if(Page==PC->CityPhonePage){Rect(X,Top+123,216,39,Card);Rect(X,Top+160,216,2,Mint);}
-        Text(Pages[Page],X+14,Top+133,.63f,Page==PC->CityPhonePage?Mint:Muted,190);
+        const float X=Left+28+Page*188;
+        if(Page==PC->CityPhonePage){Rect(X,Top+123,178,39,Card);Rect(X,Top+160,178,2,Mint);}
+        Text(Pages[Page],X+14,Top+133,.63f,Page==PC->CityPhonePage?Mint:Muted,161);
     }
     const float X=Left+30,Y=Top+185;
     if(!V.bAvailable)
@@ -266,7 +272,7 @@ void AVoyagerHUD::DrawCityPhone(AVoyagerController* PC)
         Text(TEXT("CITY BUDGET"),X,Y+428,.50f,Muted);
         Text(CityCredits(V.GovernmentMinor)+TEXT(" credits"),X,Y+450,.67f,White);
     }
-    else
+    else if(PC->CityPhonePage==4)
     {
         Text(TEXT("CITY BULLETIN"),X,Y,.77f,White);
         Text(TEXT("Reports from the current city ledger"),X,Y+32,.57f,Muted);
@@ -279,6 +285,25 @@ void AVoyagerHUD::DrawCityPhone(AVoyagerController* PC)
         }
         Text(FString::Printf(TEXT("%s residents in this city   /   %s in this star system"),*FString::FromInt(V.Population),*FString::FromInt(V.SystemPopulation)),X,Y+467,.55f,Muted,1100);
     }
+    else
+    {
+        const auto* State=GetWorld()->GetGameState<AVoyagerState>();
+        if(State)
+        {
+            Text(State->SystemSeed==Voyager::HomeSystem?TEXT("ASTERION / FIFTEEN LIVING CITIES"):TEXT("SYSTEM CITY DIRECTORY"),X,Y,.77f,White);
+            Text(TEXT("Select a city to pin its destination. Land there to use its shops, jobs and homes."),X,Y+39,.53f,Muted,1100);
+            for(int32 Key=0;Key<Voyager::SystemCityCount;++Key)
+            {
+                const int32 Planet=Voyager::CityPlanet(State->SystemSeed,Key),Site=Voyager::CitySite(State->SystemSeed,Key);
+                const float DX=X+(Key/5)*374,DY=Y+87+(Key%5)*62;
+                Rect(DX,DY,360,53,Key==PC->DirectoryCity?FLinearColor(.04f,.16f,.18f):Card);
+                Text(FString::Printf(TEXT("%02d  %s"),Key+1,*AVoyagerSettlement::SiteName(State->SystemSeed,Planet,Site)),DX+9,DY+7,.56f,Key==PC->DirectoryCity?Mint:White,340);
+                Text(Voyager::PlanetName(State->SystemSeed,Planet),DX+9,DY+32,.43f,Muted,340);
+            }
+            Text(TEXT("1 PREVIOUS CITY    2 NEXT CITY    3 PIN DESTINATION    4 CLEAR PIN"),X,Y+423,.59f,Mint,1100);
+            Text(TEXT("Residents retain their schedules and accounts when a district is out of view."),X,Y+462,.51f,Muted,1100);
+        }
+    }
     Rule(Top+683);
     if(PC->NoticeTime>0&&!PC->Notice.IsEmpty())Wrap(PC->Notice,Left+30,Top+694,1120,1,Amber,.58f);
     else Text(TEXT("Your world keeps running while the phone is open."),Left+30,Top+695,.54f,Muted);
@@ -287,7 +312,25 @@ void AVoyagerHUD::DrawCityPhone(AVoyagerController* PC)
 
 void AVoyagerHUD::DrawCityGuide(AVoyagerController* PC)
 {
-    if(!PC||!Canvas||!GEngine||PC->CityGuideTarget==0||PC->bMenuVisible)return;
+    if(!PC||!Canvas||!GEngine||PC->bMenuVisible)return;
+    if(PC->DirectoryWaypoint>=0&&PC->DirectoryWaypoint<Voyager::SystemCityCount&&PC->GetPawn())
+    {
+        if(const auto* S=GetWorld()->GetGameState<AVoyagerState>())
+        {
+            const int32 P=Voyager::CityPlanet(S->SystemSeed,PC->DirectoryWaypoint),Site=Voyager::CitySite(S->SystemSeed,PC->DirectoryWaypoint);
+            const FVector Up=AVoyagerSettlement::SiteDirection(S->SystemSeed,P,Site);
+            const FVector Dest=Voyager::SurfacePoint(S->SystemSeed,P,Up,250);
+            const double Km=FVector::Dist(PC->GetPawn()->GetActorLocation(),Dest)/Voyager::CentimetersPerKm;
+            const float UI=FMath::Max(.1f,FMath::Min(Canvas->SizeX/1600.f,Canvas->SizeY/900.f));
+            const FLinearColor Tint(.4f,.9f,1.f);
+            const FString Name=AVoyagerSettlement::SiteName(S->SystemSeed,P,Site);
+            DrawText(FString::Printf(TEXT("DESTINATION  %s / %.1f km"),*Name,Km),Tint,32*UI,276*UI,GEngine->GetMediumFont(),.85f*UI);
+            FVector2D Screen;
+            if(PC->ProjectWorldLocationToScreen(Dest,Screen,true)&&Screen.X>30&&Screen.X<Canvas->SizeX-180&&Screen.Y>90&&Screen.Y<Canvas->SizeY-180)
+            {DrawLine(Screen.X-8,Screen.Y,Screen.X+8,Screen.Y,Tint,2);DrawLine(Screen.X,Screen.Y-8,Screen.X,Screen.Y+8,Tint,2);DrawText(Name,Tint,Screen.X+13,Screen.Y,GEngine->GetMediumFont(),.8f*UI);}
+        }
+    }
+    if(PC->CityGuideTarget==0)return;
     auto* Pawn=Cast<AVoyagerCharacter>(PC->GetPawn());
     auto* State=GetWorld()->GetGameState<AVoyagerState>();
     const auto& V=PC->CityLifeView;
@@ -308,7 +351,7 @@ void AVoyagerHUD::DrawCityGuide(AVoyagerController* PC)
         {
             if(GuideMode<=2&&Index!=Requested)continue;
             FVoyagerBuildingInfo Info;
-            if(!AVoyagerSettlement::GetBuildingInfo(GuideSystem,GuideCity/3,GuideCity%3,Index,Info))continue;
+            if(!AVoyagerSettlement::GetBuildingInfo(GuideSystem,Voyager::CityPlanet(GuideSystem,GuideCity),Voyager::CitySite(GuideSystem,GuideCity),Index,Info))continue;
             if(GuideMode==3&&Info.Role!=2)continue;
             if(GuideMode==4&&Info.Role!=5)continue;
             const double Distance=FVector::DistSquared(Position,Info.DoorOutside);

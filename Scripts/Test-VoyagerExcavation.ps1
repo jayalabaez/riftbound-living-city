@@ -6,7 +6,7 @@
    S0 runtime-mesh measurement instead. Uses Voyager-Automation-Excavation; normal expedition
    saves are never touched. #>
 [CmdletBinding()]
-param([switch]$Render,[switch]$Packaged,[switch]$Network,[switch]$Probe,[switch]$Uncapped,[switch]$Trace,[ValidateRange(150,600)][int]$TimeoutSeconds=420)
+param([ValidateRange(0,4)][int]$Planet=0,[switch]$Render,[switch]$Packaged,[switch]$Network,[switch]$Probe,[switch]$Uncapped,[switch]$Trace,[ValidateRange(150,600)][int]$TimeoutSeconds=420)
 $ErrorActionPreference='Stop'
 $projectRoot=[IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
 # The 60 FPS cap sleeps each frame out to 16.7 ms, which hides any cook-finish or show spike
@@ -31,7 +31,7 @@ function Save-Hashes {
     }
 }
 $map='/Game/Maps/Forest?game=/Script/Riftbound.VoyagerGameMode';if($Network){$map+='?listen'}
-$common=@('-game','-nosound','-unattended','-NoSplash','-NoScreenMessages','-NoVoyagerLocalAI','-VoyagerExcavationAudit',
+$common=@('-game','-nosound','-unattended','-NoSplash','-NoScreenMessages','-NoVoyagerLocalAI','-VoyagerExcavationAudit',"-VoyagerExcavationPlanet=$Planet",
     $(if($Uncapped){'-ExecCmds="t.MaxFPS 0, r.VSync 0"'}else{'-ExecCmds="t.MaxFPS 60"'}))
 if($Probe){$common+='-VoyagerExcavationProbe'}
 $arguments=@(('"'+(Join-Path $projectRoot 'Riftbound.uproject')+'"'),$map)+$common+@('-port=7801',('-abslog="'+$logPath+'"'),('-VoyagerExcavationOutput="'+$directory+'"'))
@@ -76,7 +76,7 @@ try{
             'OTHER_SYSTEM_ARCHIVES_PASS_THROUGH','CORRUPT_ARCHIVE_PRESERVED_NOT_LOADED','LEGACY_SCHEMA_6_LOADS_EMPTY','WRITTEN_TO_DISK_SCHEMA_8_VEX1',
             'TEARDOWN_SAVE_KEEPS_EXCAVATION','SAVE_DEBOUNCED_5S','FORCED_CHAIN_SHOWS_ONLY_WHEN_COOKED','FORCED_INSTALL_WITHIN_BUDGET',
             'FORCED_COLUMNS_VISIBLE_AT_L17','FORCED_RELEASE_RETIRES_CHAIN',
-            'CRATER_PRESENTED_AFTER_COOK','COOK_READINESS_GATES_COMMIT','NO_LID_AFTER_COMMIT','UNEDITED_VOXEL_SURFACE_MATCHES_ANALYTIC','SKIRTS_BURIED',
+            'CRATER_PRESENTED_AFTER_COOK','PRESENTED_EVENT_MATCHES_PLANET','COOK_READINESS_GATES_COMMIT','NO_LID_AFTER_COMMIT','UNEDITED_VOXEL_SURFACE_MATCHES_ANALYTIC','SKIRTS_BURIED',
             'SEAM_WATERTIGHT','NO_COLLISION_GAP_DURING_SWAP','COLUMN_RETIRE_RESTORES_LID_SAME_FRAME','PARTIAL_PRESENTATION_IS_SEALED','SPLIT_COMMIT_IS_SEALED',
             'CONTINUOUS_DIG_NEVER_STARVES','NO_STALE_VOXEL_CHUNKS','VOXEL_APPLY_WITHIN_BUDGET','CHUNK_MEMORY_WITHIN_CAP',
             'PLAYER_WALKS_30M_TUNNEL_NO_RESCUE','SHAFT_DESCENT_TO_100M','DEPTH_HUD_READOUT','UNDERGROUND_ENCLOSURE_DARKENS','INTEREST_GATES_HOLD_AT_50M_DEPTH',

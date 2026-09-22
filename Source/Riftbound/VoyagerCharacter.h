@@ -137,6 +137,7 @@ public:
     void MapNextTarget();void MapPreviousTarget();void MapTravel();void MapHome();
     UFUNCTION(Server,Reliable) void ServerMapTravel(int32 Planet,bool Home);
     int32 CityPhonePage=0;
+    int32 DirectoryCity=0, DirectoryWaypoint=INDEX_NONE;
     int32 CityGuideTarget=1;
     UPROPERTY() FVoyagerCityLifeView CityLifeView;
     void ToggleCityPhone();

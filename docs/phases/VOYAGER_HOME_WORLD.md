@@ -22,10 +22,13 @@ already in its system. Surface-to-space flight remains continuous.
 ## Representation and limits
 
 The spherical terrain uses an original cube-addressed urban material. Nearby districts
-generate from canonical face/cell addresses, including seams. Six arrangements create
-setbacks, cylinders, paired spires, stepped towers, dome complexes and pointed roofs.
-Close towers have query/physics collision in the same radial world frame. Ship obstruction
-sweeps include them through a 600-metre height band.
+generate from canonical face/cell addresses, including seams. Every tower is now generated
+from `Source/Riftbound/VoyagerTowerPlan.h` (D-056) rather than from six fixed arrangements:
+a podium, up to five setback segments that step in and twist, one of six footprints (rect,
+chamfered, cross, round, twin, slab) and one of six crowns (flat, mast, dome, blade,
+terrace, cluster), all storey-aligned. Close towers have query/physics collision in the
+same radial world frame. Ship obstruction sweeps include them through a 600-metre height
+band.
 
 One additional presenter retains at most **24 close + 24 coarse cells**, four instanced
 components per cell and two cell installations per update. Far districts use masked
@@ -38,11 +41,97 @@ towers reserve these clearances. Vegetation, wildlife and mineral scatter are ex
 from the engineered urban world. CityLife retains its existing ownership and population
 budget; there is no new population manager or Actor-per-citizen scheme.
 
-The surrounding skyline is exterior city fabric, **not billions of enterable or fully
-simulated buildings**. It has no individual interiors, support-damage records, resident
-accounts or traffic. Those functions exist in the detailed settlements. Coarse skyline
-shapes approximate groups of blocks rather than every individual close tower; transitions
-still need refinement. Existing procedural art is not being labelled photorealistic.
+The surrounding skyline is exterior city fabric, **not billions of fully simulated
+buildings**. It has no support-damage records, resident accounts or traffic; those
+functions exist in the detailed settlements. Coarse skyline shapes approximate groups of
+blocks rather than every individual close tower; transitions still need refinement.
+Existing procedural art is not being labelled photorealistic.
+
+What did change (D-057) is that **any tower a player walks up to can be entered**. Up to
+four towers within 110 m are promoted to real geometry — floor slabs, a glazed perimeter
+with a street door, a stair core, a corridor and partitioned rooms — and demoted back to
+fabric on leaving. A nine-storey window follows the player up the stairs; the storeys
+outside it stand as solid fabric so the silhouette is never a floating slice. Promoted
+towers are walkable shells: they carry no citizens, no economy, no furniture and no
+destruction records, and nothing about them is saved.
+
+## Towers — what was built (2026-09-21)
+
+The owner asked for Asterion's buildings to be procedural, massive, varied, with the rooms
+available, and cyberpunk. Two decisions came out of it: D-056 for the plan and the art
+direction, D-057 for promotion.
+
+### The plan
+
+`VoyagerTowerPlan.h` is pure, deterministic from one block seed, and read by both
+presenters, which is what keeps a promoted tower's floors inside the silhouette the player
+was looking at. It carries the massing (podium, setback segments, crown), the programme
+stack (lobby, retail, market, office, habitation, plant, civic, penthouse), and the
+floorplate: a double-loaded central-core plate with a stair core, a corridor band spanning
+the full width, and two rows of rooms on the long facades.
+
+A ring-around-the-core plate was tried first and thrown away: it leaves the rooms at the
+ends of a floorplate opening onto nothing, because the corridor's runs do not reach them.
+The double-loaded plate is what a tower of this height actually uses and it is provable —
+the corridor spans the full width, so every door lands on it wherever its room sits.
+
+### Art direction
+
+Cyberpunk density on grounded materials (D-056). The variety is in massing, setbacks,
+crowns and the programme stack; the emissive components are two sign-and-strip meshes on
+close cells only. §60 of the master brief stands: no neon-everywhere, no saturated
+cartoon palette, concrete and steel and glass throughout.
+
+### Evidence
+
+Pure rules only. **No Unreal code here has been compiled or run** — this machine reaches
+the repository but not the engine.
+
+`Scripts/TowerPlanHarness` on the host compiler: **32,785,458 checks, 0 failures** over
+20,000 towers for massing and variety and 4,000 towers floorplate by floorplate. The
+skyline it describes has storeys p10 14 / p50 26 / p90 84 / max 109 — 53 m to 414 m against
+the old fabric's 60–420 m band — so a low-rise median with a real tail of giants rather
+than a field of equal blocks. Every footprint and every crown appears on at least 5% of
+seeds; 46% of towers are residential; 1.98 million rooms were checked for containment,
+overlap, door placement and reachability.
+
+`Scripts/TowerPlanHarness/tower_budget.cpp` measures what the presenter emits:
+**13.4 instances a fine tower and 5.9 a coarse one — about 20,500 across 24 fine cells and
+9,000 across 24 coarse, roughly 29,600 in total**, against about 7,400 for the six-style
+fabric it replaces. Dressing is capped at 8 parts a tower for exactly this reason. Fine
+cells now own seven instanced components instead of four and coarse cells four, so the
+streamed skyline is 264 components rather than 192.
+
+### Still to run
+
+```powershell
+.\Scripts\Build.ps1
+.\Scripts\Test-VoyagerHome.ps1 -Render        # stream bounds, tower collision, captures
+.\Scripts\Test-VoyagerHome.ps1 -Packaged
+.\Scripts\Test-VoyagerCity.ps1 -Seed 700001   # the capital's own interiors, unchanged
+.\Scripts\Test-VoyagerProduction.ps1 -Benchmark -Quality 2
+```
+
+What to watch, in order of how likely it is to be wrong:
+
+1. **The instance budget.** 29,600 is measured from the plan, not from a running build.
+   `MaxDressingParts` in `VoyagerEcumenopolis.cpp` is the dial if draw cost bites.
+2. **Promotion seams.** The caps outside the storey window are emitted per segment from the
+   same plan as the exterior, so they should meet exactly — but if a promoted tower shows a
+   step or a gap at the window edge, that is where to look.
+3. **`SetBlockHidden` instance indices.** Hiding shrinks instances rather than removing
+   them, so indices stay stable; if a whole block vanishes or the wrong one does, the
+   per-block prefix offsets in `Build` are the suspect.
+4. **Ship obstruction sweeps.** They read the skyline's collision. A promoted tower's
+   interior collides, but its hidden massing does not, so a ship flying at a promoted tower
+   now meets floor slabs instead of one solid box.
+
+### Not done
+
+Promoted towers take no part in the city simulation: no citizens, no jobs, no shops, no
+destruction records, no persistence, no furniture. Lobbies and plant floors are deliberately
+unpartitioned. Skybridges are fabric and stop short of the neighbouring block rather than
+connecting to it. Coarse cells carry no dressing at all.
 
 ## Reproduce validation
 
@@ -112,3 +201,83 @@ below the guide panel and made the explicit home launcher select surface arrival
 [local map](../benchmarks/asterion-home-20260914/SurfaceMap.png),
 [3D system map](../benchmarks/asterion-home-20260914/SystemMap.png),
 [orbit](../benchmarks/asterion-home-20260914/UrbanOrbit.png).
+
+## 2026-09-21 city consolidation and excavation integration
+
+All fifteen home-system city simulations now have physical destinations on Asterion. The
+54,000 resident budget, canonical archive seeds and exact saved building-role indices remain
+unchanged. Twelve former off-world sites become boroughs around the capital; the original
+three Asterion sites remain fixed. Far star systems keep their colonies. The phone directory
+lists every city and pins a destination visible on foot or aboard the ship.
+
+The capital gains a curved ring boulevard, four connecting streets, eight planted parks,
+benches and shared tower-exclusion masks. The incoming tower plan/interior implementation
+was integrated and its compiler shadowing error fixed. Distant blocks use bounded, single-mesh
+silhouettes with plausible footprints instead of district-wide boxes. They remain an approximation,
+not a claim that every horizon window is a simulated apartment.
+
+Ambient transit uses forty hovercars and twelve airships by default, capped at sixty-four and
+twenty-four in the repeatable stress benchmark. Positions are sampled from fixed integer tick
+phases and interpolated in the view; instance translations stay city-relative for precision.
+These vehicles are scheduled ambient scenery, not drivable vehicles or passenger/economy
+simulation. Police behavior, economic ownership and citizen actor budgets remain unchanged.
+
+The excavation presenter now commits the voxel replacement and surface lid together, waits
+for visible coarse terrain cover to retire, and notifies the correct planet. It updates local
+bounds rather than rebuilding the viewport. See D-058–D-060. Validation evidence for this
+integration is recorded below; older measurements above describe their dated builds only.
+
+### Integration qualification (2026-09-22)
+
+- Editor and standalone Development build/cook/stage succeeded on UE 5.8.2.
+- Pure-core CI: 272 tests passed, separate-process determinism passed at 20,000 ticks,
+  and replay matched 40 checkpoints across 524,000 ticks. The tower harness passed
+  32,785,458 invariants over 20,000 massing seeds and 4,000 complete floorplates.
+- `Riftbound.Voyager.Home.SpatialAddressAndMap` passed in Unreal. It checks all 900
+  service-building addresses, original city seeds, exact legacy roles, curve continuity,
+  park exclusion, spherical addressing and map hysteresis.
+- [City walkthrough](../benchmarks/asterion-consolidation-20260922/CityWalk.json) passed
+  for home seed 700001, including physical door entry, stair access and a relocated borough.
+- [Network economy/save](../benchmarks/asterion-consolidation-20260922/CityLifeNetwork.json)
+  passed real wages, purchases, fines, housing, identity, archives and round-trip checks.
+  [City replication](../benchmarks/asterion-consolidation-20260922/CityNetwork.json)
+  passed on the home seed. These are two-process tests, not four-player stress qualification.
+- [Network destruction](../benchmarks/asterion-consolidation-20260922/DestructionNetwork.json)
+  passed local damage, staged collapse, Chaos presentation, authority and persistence.
+  The fixture now loads three support regions under the incoming redundancy rule; one
+  failed region retains its storeys. The test no longer expects a single facade charge
+  to destroy a building whose remaining supports are still sound.
+- [Packaged home walkthrough](../benchmarks/asterion-consolidation-20260922/PackagedHome.json)
+  passed all 13 checks, six captures, directory pinning, city population, bounded traffic,
+  surface/system map controls, departure, return and save/load in 64.1 seconds. This run
+  preceded the final distant-silhouette sizing pass; the benchmark below uses that pass.
+- [Planet-2 rendered excavation](../benchmarks/asterion-consolidation-20260922/ExcavationPlanet2.json)
+  passed in 147.7 seconds: no terrain lid after commit, watertight seams, continuous collision,
+  correct-planet refresh, vegetation removal, traversal, weapons, save/load and underground
+  luminance. The earlier planet-0 rendered run also passed. Normal expedition save hashes
+  were unchanged by the audits.
+
+The visual result remains procedural prototype art. Distant towers are proxies; promoted
+skyline interiors are traversable shells, while actual residents/jobs/shops belong to the
+fifteen detailed settlements. Civilian transit has no collision, passengers or driving controls.
+
+### Final standalone performance
+
+[Measurements](../benchmarks/asterion-consolidation-20260922/Measurements.json) and
+[benchmark gate](../benchmarks/asterion-consolidation-20260922/BenchmarkReport.json):
+1920x1080, quality 2, 60 FPS cap, Ryzen 7800X3D / RX 7900 XT. No other build or Unreal test
+ran during sampling. Each of five scenes settled for eight seconds and sampled for ten.
+All four city scenes contained the full 88-vehicle stress population; orbit contained zero.
+
+Mean wall frames were 16.667 ms in every scene (about 60 FPS); the worst frame was 17.264 ms.
+Mean GPU busy times were 5.80 ms skyline, 3.62 ms street, 3.23 ms interior, 7.56 ms orbit and
+3.34 ms park. Mean game-thread work ranged from 0.88 to 1.61 ms. End-of-scene resident memory
+was 1,525–1,876 MiB, actor counts 195–231 and component counts 682–2,028. Actor counts include
+the prewarmed bounded Chaos pool. This is a settled local benchmark, not a mid-range GPU,
+destruction-under-load, rapid-flight streaming or four-player performance guarantee.
+
+Inspected final captures: [skyline](../benchmarks/asterion-consolidation-20260922/Wilderness.png)
+(the benchmark retains its original `Wilderness` scene identifier),
+[park](../benchmarks/asterion-consolidation-20260922/BoulevardPark.png),
+[directory](../benchmarks/asterion-consolidation-20260922/CityDirectory.png), and
+[excavation](../benchmarks/asterion-consolidation-20260922/Crater.png).

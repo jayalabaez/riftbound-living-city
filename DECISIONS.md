@@ -1669,3 +1669,207 @@ density is derived from the rule's visibility, a dimmed sky through the new pres
 `AVoyagerWorld::SetSkyDimming`, pooled rain, a seeded bolt with flash and delayed thunder) and the
 Breacher now walks to its indoor prey's wall and comes through its own opening; 36 audit checks
 headless, seven peer checks networked.
+
+## D-052 — Three of four columns must fail before a storey goes, and it goes whole — 2026-09-20
+
+The owner's complaint was that buildings collapsed "on certain areas" rather than taking the
+complete floor, and the fix he asked for was "at least 3 columns to collapse".
+
+`required_regional_supports` moves from 3 to 2, which is the count of columns that must still
+stand: at 2, three of a storey's four columns have to fail before it goes. One blown-out corner
+is now a hole in the building rather than a reason for the tower to come down, and a charge
+against the middle of a wall — which loads all four regions — still takes the storey.
+
+What a storey does when it goes was already whole and stays whole: `SettleStructure` sets
+`collapsedFromFloor` to the failing level, so that storey and every storey above it fall
+together. Collapse is never a quadrant. The default in `StructureLimits` moved with the JSON so
+the sim tests and the game agree on one rule; five existing tests were rewritten around the new
+threshold and `structure_wall_loss_in_two_regions_...` became `..._in_three_regions_...`.
+
+The existing destruction audit still reaches collapse in both of its scenarios: the wall-loss
+case opens two faces, which fails regions 0, 2 and then 3, and the ground blast loads all four
+regions past their strength. Its `Opened` count rises; nothing it asserts changes.
+
+## D-053 — Two tiers of collapse debris: bounded bodies, unbounded chips — 2026-09-20
+
+A collapse used to choose the fewest sections that fit a 72-body budget, with no limit on how
+many storeys one section could span. An eighteen-storey tower came apart into 63 bodies of
+which the wall panels were 27 m tall: the owner's "same big rectangular particles".
+
+Sections are now at most two storeys, panels are sized for about 3 m rather than 9, and the
+budget is 96. The lowest storeys are emitted first, so when the budget runs out it is the
+storeys furthest from the eye that go without bodies.
+
+Underneath that sits a second tier, `AVoyagerRubbleBurst`: hundreds of small instanced chips
+integrated ballistically in the burst's own tangent frame, with one bounce and a settle, no
+collision, no physics bodies and no authority over anything (R7). One draw call, one batched
+transform update a frame, and the integration stops entirely once everything has come to rest.
+The server multicasts a seed rather than fragments, so a shower costs nothing on the wire.
+A chip that lands inside the footprint rests on the ruin's top slab and one thrown clear of it
+rests on the ground, which is two compares rather than a trace per chip.
+
+Rejected: raising the Chaos body cap. Bodies are the tier a player can be hit by or stand on
+and they scale badly when several buildings fall at once; chips are the tier that makes a
+collapse look like masonry, and they are bounded by draw cost, not by physics.
+
+## D-054 — The debris pool is pre-warmed and parked, never destroyed — 2026-09-20
+
+`VOYAGER_TOTAL_DESTRUCTION.md` had already measured it: "Apply is almost entirely body
+spawning: about 0.2 ms per body while the debris pool is still filling". It never stopped
+filling, because every body carried `SetLifeSpan` and destroyed itself, and every reason a
+body stopped representing rubble called `Destroy()`.
+
+Bodies now `Park()`: physics and collision off, hidden, tick off, net dormancy on, and they
+stay in the pool. `AcquireDebris` takes a parked body before it spawns anything, and the pool
+fills four bodies a frame from the destruction actor's own tick, so it is full long before a
+player can reach a city. At 96 bodies a collapse, this is the difference between paying about
+19 ms of actor spawning and paying none.
+
+Dormancy is what keeps a full pool of parked bodies off the replication consideration list,
+the same mechanism the excavation cells already use. `DebrisCount()` still means what the
+audits check — the pool's bound — and `ActiveDebrisCount()` is the new count of bodies
+actually representing rubble.
+
+## D-055 — Undermining reuses the support chain; nothing new is invented for it — 2026-09-20
+
+Digging under a building had no effect on it: the terrain went, the tower stood.
+
+`lc::ApplyGroundLoss` converts the share of one ground-floor quadrant that has been dug out
+into load on that column, in proportion, so a fully undermined quadrant fails it and three
+bring the whole building down through the ordinary chain in D-052. It is monotonic — filling a
+hole back in repairs nothing, and re-reporting the same hole changes nothing — and it never
+touches integrity, because it is a support rule and not a blast.
+
+It is driven from `OnExcavationPresented`, the hook that already fires when excavation
+geometry appears, so there is no polling and a planet nobody is digging costs nothing. Four
+probes a quadrant, 500 cm under the ground datum, below the building's own 450 cm foundation.
+
+What is **not** changed: the protected volume around a settlement. A city site is still
+protected to `protected_slab_depth_cm` (40 m) below its footprint, so undermining is live
+wherever digging is already legal and inert inside a protected city until that constant is
+lowered. Opening cities up is a tuning change plus an audit, and it wants the protection
+reshaped from the whole city square to per-footprint columns first, or the roads and plazas —
+which are presentation on the analytic ground and belong to no building — will hang over the
+hole.
+
+
+## D-056 — Asterion's towers come from one pure plan; cyberpunk density on grounded materials — 2026-09-21
+
+The skyline was six hardcoded arrangements of two or three primitives each, with no storey
+model at all. `Source/Riftbound/VoyagerTowerPlan.h` replaces them: one block seed produces a
+podium, up to five setback segments that step in and twist, one of six footprints, one of
+six crowns, a programme stack and a floorplate, all storey-aligned so heights are whole
+floors and a segment boundary is a slab.
+
+It is pure and allocation-free, like `VoyagerCityPlan.h`, and verified the same way:
+`Scripts/TowerPlanHarness`, 32.7 million checks over 24,000 towers on a host compiler. The
+resulting skyline has a p50 of 26 storeys and a tail to 109, which is the point — a field of
+equal blocks is what the six styles produced.
+
+The floorplate is a double-loaded central-core plate. A ring-around-the-core plate was
+written first and discarded: the corridor's runs do not reach the rooms at the ends of a
+plate, so those rooms open onto nothing. With a corridor spanning the full width, every
+door lands on it wherever its room sits, which is provable rather than tuned.
+
+**Art direction.** The owner asked for cyberpunk; §60 of the master brief sets grounded
+near-future and rules out neon-everywhere. Both are honoured by putting the cyberpunk in
+density and verticality — setbacks, canyons, plant floors, sign blades, light spill at the
+podium line — and leaving the materials physically believable. Only two of a close cell's
+seven instanced components are emissive, and horizon impostors have none. §60 stands
+unamended.
+
+Cost, measured rather than estimated: 13.4 instances a fine tower against about 2.4 before,
+roughly 29,600 across the streamed skyline against 7,400. Dressing is capped at eight parts
+a tower to hold that line.
+
+## D-057 — Any tower you walk up to is enterable; four at a time — 2026-09-21
+
+"All the rooms available" cannot mean every tower: an ecumenopolis has more of them than
+any budget survives, which is why the exterior fabric exists at all.
+
+`AVoyagerTowerInterior` promotes up to four towers within 110 m of a player to real
+geometry — floor slabs, a glazed perimeter with a street door on the plan's entrance face,
+a stair core, a corridor and partitioned rooms — and demotes them on leaving. A nine-storey
+window follows the player up the stairs and rebuilds when it has drifted by three. Both the
+interior and the exterior read the same plan, so the floors land inside the silhouette the
+player was looking at.
+
+The exterior massing for a promoted block is hidden by shrinking its instances rather than
+removing them, so instance indices stay stable. Everything the storey window does not build
+is stood back up as solid fabric, one box per segment range, or a promoted tower would be a
+floating slice with sky above and below it.
+
+What a promoted tower is not: it has no citizens, no jobs, no shops, no furniture, no
+support-damage record and no persistence. It is a walkable shell with rooms. Those
+functions live in the three detailed settlements and stay there; giving them to the skyline
+is a separate slice and a much larger one.
+
+## D-058 — Home-system city addresses keep their identity when moved to Asterion — 2026-09-21
+
+The owner requested that the home system's cities and phone services live on the city planet.
+There are still fifteen city simulations and 54,000 resident records. Changing the archive stride
+to fifteen would create seventy-five simulations and invalidate existing keys. Instead, the
+permanent city key and serialized `(planet, site)` archive address retain the original three-site
+stride. `CityPlanet`/`CitySite` map those keys to physical destinations: Asterion sites 0–14 in the
+home system, the original three sites per planet everywhere else. `CitySeed` uses the canonical
+source address. Exact building roles at each index are also preserved for moved cities, since
+the pure economy hashes the layout when loading deltas. Visual citizen identity uses that same
+source address. No account, job, home, inventory or resident record is rerolled.
+
+The original three Asterion destinations remain fixed. Twelve former off-world cities become
+boroughs six to eleven kilometres from the capital with seed-varied distances. Building damage
+is readdressed on load without changing local breaches/supports. Broken street fixtures are
+rekeyed and repartitioned into their new network slices; natural-world breakage stays put.
+City archives retain their original serialization, so no new save schema is needed. These saves
+should not be opened by an older build that does not understand relocated structural records.
+
+The city phone gains a directory and destination pin. Navigation, citizen embodiment, services,
+terrain protections, damage and population indexing use the same destination mapping. Distant
+star systems keep their existing settlements. Consolidation does not increase the citizen actor
+budget or introduce another city simulation.
+
+## D-059 — A cooked excavation replaces its surface in one visible transaction — 2026-09-21
+
+The presenter could show both generations for a frame and defer hiding the level-17 lid behind
+the normal terrain visibility budget. A cooked chain could also still have a visible ancestor.
+These paths can leave an opaque cap or coplanar depth/shading artifacts above a cut. The ready
+predicate now waits for ancestor cover to retire. New chunks/seals remain hidden until commit;
+that commit reveals their cooked meshes, hides old chunks, and swaps the lid's visibility and
+collision together. Resource building and cooking remain asynchronous and bounded.
+
+The presentation notification previously cleared its group before reading the planet key, so
+it always notified planet zero. Capture the planet before clearing. Union each column's bounds
+instead of expanding the entire accumulator once per column. This keeps undermining and debris
+refresh tied to the correct local change; no global viewport or world rebuild is introduced.
+Rendered excavation audits cover lids, seams, collision continuity, retirement, live digging and
+survival. The audit also supports a nonzero planet and checks the notification's planet.
+
+The nonzero-planet render exposed sunlight leaking through the tunnel roof even with
+two-sided cavity shadows enabled. The existing view-local underground lighting fallback
+now probes toward the sun at 10 Hz while enclosed and smoothly fades direct sunlight when
+terrain blocks it. Open-sky cuts keep sunlight. This is a bounded presentation approximation
+for runtime terrain without distance fields, not authoritative lighting or structural state.
+
+## D-060 — Bounded city transit and a shared boulevard/park reserve — 2026-09-21
+
+The capital gains a curved ring boulevard, four curved connections to its cardinal streets and
+eight planted parks. The same spatial mask excludes both exterior towers and promoted interiors.
+Roads, paths, benches and existing licensed broadleaf meshes are instanced into streamed cells.
+Distant city blocks use nine single-mesh silhouettes with footprints tied to close-building
+dimensions, rather than oversized district-wide boxes. The 24 coarse-cell budget is unchanged;
+these noncolliding proxies cost more instances than the old boxes, but do not carry close
+geometry, furniture, physics or extra actors. The final packaged benchmark measures the tradeoff.
+
+Ambient hovercars follow four separated closed lanes in the nearest service city. Air traffic
+uses three separate routes above the tower height band. Default limits are 40 cars and 12 ships;
+`urban_transit.json` configures counts within 64/24 hard limits. The opt-in benchmark stress flag
+uses those hard limits. The view has one actor and three mesh components, no per-vehicle actor,
+physics body or replicated transform. Integer 20 Hz route phase lives in the pure core; the Unreal
+layer interpolates and projects it onto the spherical ground. This is scheduled ambient transit,
+not drivable traffic, passenger logistics, or authoritative collision/combat. It is suppressed in
+the evacuated Cityfall mode. Existing security vehicles remain separate, authoritative combatants.
+
+`Benchmark Voyager City.cmd` runs five isolated 1080p scenes, including the park and full traffic
+budget, and records wall/game/render/GPU time, memory, draws, actors/components and vehicle count.
+It preserves the expedition save. It is a repeatable local benchmark, not four-player or mid-range
+hardware certification.

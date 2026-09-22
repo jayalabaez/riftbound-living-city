@@ -223,7 +223,7 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
         {
             const auto* Local=Damage->FindDamage(Run->System,0,0,10);const auto& S=Run->SupportBuilding;
             if(!Local||Local->Integrity!=600||Local->CollapsedFromFloor!=1||Run->RecycledPoseChecks<12)return;
-            if(Local->SupportDamage.Num()!=72||Local->SupportDamage[4]<18000||Local->SupportDamage[5]<18000||BreachCount(Local)!=3)
+            if(Local->SupportDamage.Num()!=72||Local->SupportDamage[4]<18000||Local->SupportDamage[6]<18000||Local->SupportDamage[7]<18000||BreachCount(Local)!=3)
             {Fail(TEXT("REMOTE_SUPPORT_DELTA_CONTENTS"));return;}
             Run->SupportPartial=City->VisiblePieceCount(0,0,10);FHitResult Hit;
             if(Run->SupportPartial>=Run->SupportBefore||TraceWall(World,S,S.FloorHeight+60,Hit))return;
@@ -368,13 +368,22 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
         }
         Entry=Damage->FindDamage(Run->System,0,0,0);LogCost(TEXT("wall_loss_collapse"),Damage,City,MaxPresent);
         const int32 Standing=AVoyagerDestruction::SurvivingFloors(Entry,B.FloorCount);
-        UE_LOG(LogTemp,Display,TEXT("VOYAGER DESTRUCTION AUDIT WALL LOSS opened=%d standing=%d expected=%d collapse_bodies=%d debris=%d"),
-            Opened,Standing,Run->CollapseFloor,CollapseBodies,Damage->DebrisCount());
+        const int32 Fragments=Damage->LastFragmentShower();
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER DESTRUCTION AUDIT WALL LOSS opened=%d standing=%d expected=%d collapse_bodies=%d fragments=%d debris=%d active=%d"),
+            Opened,Standing,Run->CollapseFloor,CollapseBodies,Fragments,Damage->DebrisCount(),Damage->ActiveDebrisCount());
         if(!Entry||Standing!=Run->CollapseFloor||!Entry->SupportDamage.IsEmpty()||Entry->Integrity!=1200)
         {Fail(TEXT("WALL_LOSS_COLLAPSE"));return;}
         Pass(TEXT("WALL_LOSS_COLLAPSES_ONLY_THE_OPENED_STOREY_AND_ABOVE"));
         if(CollapseBodies<8||Damage->DebrisCount()>AVoyagerDestruction::MaxDebrisBodies()){Fail(TEXT("COLLAPSE_SECTIONS"));return;}
         Pass(TEXT("FALLEN_STOREYS_BECOME_BOUNDED_CHAOS_SECTIONS"));
+        // The cheap tier rides along with the bodies: instances, no collision, no authority.
+        if(Fragments<=0){Fail(TEXT("COLLAPSE_FRAGMENT_SHOWER"));return;}
+        Pass(TEXT("COLLAPSE_ALSO_THROWS_A_COSMETIC_FRAGMENT_SHOWER"));
+        // The pool warms a few bodies a tick from world start, so how full it is by this step
+        // depends on how long the earlier steps took. Report it rather than gate on it; the
+        // bound itself is gated at DEBRIS_BOUND below, once the pool has certainly filled.
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER DESTRUCTION AUDIT POOL pooled=%d active=%d cap=%d"),
+            Damage->DebrisCount(),Damage->ActiveDebrisCount(),AVoyagerDestruction::MaxDebrisBodies());
         Next(Now,8);return;
     }
     case 8:
@@ -386,8 +395,9 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
         if(TraceWall(World,B,TopWall,Hit)){Fail(TEXT("REMOVED_UPPER_WALL_COLLISION"));return;}
         if(!TraceWall(World,B,60,Hit)||!Resolved(Hit,0)){Fail(TEXT("LOWER_STOREY_COLLISION"));return;}
         Pass(TEXT("COLLAPSED_UPPER_STOREY_HAS_NO_COLLISION"));Pass(TEXT("STANDING_STOREYS_KEEP_COLLISION"));
-        // A charge against the front wall at ground level brings the rest down.
-        if(!Damage->BlastBuilding(Run->System,0,0,0,750,B.Floor-B.Right*(B.Depth*.5+100)+B.Up*120,2200,nullptr))
+        // A charge at the ground-floor structural core loads all four regions.
+        // A single facade charge correctly leaves redundant supports standing.
+        if(!Damage->BlastBuilding(Run->System,0,0,0,750,B.Floor+B.Up*120,2200,nullptr))
         {Fail(TEXT("GROUND_BLAST"));return;}
         LogCost(TEXT("ground_blast_collapse"),Damage,City);
         Next(Now,9);return;
@@ -534,8 +544,8 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
             AVoyagerDestruction::SurvivingFloors(First,S.FloorCount)!=S.FloorCount)
         {Fail(TEXT("SINGLE_SUPPORT_REDUNDANCY"));return;}
         Pass(TEXT("ONE_FAILED_SUPPORT_RETAINS_STOREYS"));
-        if(!Damage->BlastBuilding(Run->System,0,0,10,300,CornerCharge(S,1,S.FloorHeight+60),1800,nullptr))
-        {Fail(TEXT("SECOND_LOCAL_SUPPORT"));return;}
+        if(!Damage->BlastBuilding(Run->System,0,0,10,300,S.Floor+S.Right*(S.Depth*.5+50)+S.Up*(S.FloorHeight+60),1800,nullptr))
+        {Fail(TEXT("REAR_PAIR_OF_SUPPORTS"));return;}
         Next(Now,18);return;
     }
     case 18:
@@ -543,7 +553,7 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
         if(Elapsed<1.2)return;
         const auto& S=Run->SupportBuilding;const auto* Local=Damage->FindDamage(Run->System,0,0,10);
         if(!Local||Local->Integrity!=600||Local->SupportDamage.Num()!=72||Local->CollapsedFromFloor!=1||BreachCount(Local)!=3||
-            Local->SupportDamage[4]<18000||Local->SupportDamage[5]<18000||
+            Local->SupportDamage[4]<18000||Local->SupportDamage[6]<18000||Local->SupportDamage[7]<18000||
             AVoyagerDestruction::SurvivingFloors(Local,S.FloorCount)!=1||City->VisiblePieceCount(0,0,10)>=Run->SupportBefore)
         {Fail(TEXT("REGIONAL_SUPPORT_COLLAPSE"));return;}
         FHitResult Hit;
@@ -606,14 +616,14 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
         if(Elapsed<1.2)return;
         const auto* Restored=Damage->FindDamage(Run->System,0,0,10);FHitResult Hit;
         if(!Restored||Restored->Integrity!=600||Restored->SupportDamage.Num()!=72||BreachCount(Restored)!=3||
-            Restored->SupportDamage[4]<18000||Restored->SupportDamage[5]<18000||Restored->CollapsedFromFloor!=1||
+            Restored->SupportDamage[4]<18000||Restored->SupportDamage[6]<18000||Restored->SupportDamage[7]<18000||Restored->CollapsedFromFloor!=1||
             AVoyagerDestruction::SurvivingFloors(Restored,Run->SupportBuilding.FloorCount)!=1||
             TraceWall(World,Run->SupportBuilding,Run->SupportBuilding.FloorHeight+60,Hit))
         {Fail(TEXT("SUPPORT_DISK_RESTORE"));return;}
         Pass(TEXT("SUPPORT_DISK_RESTORE_RETAINS_COLLAPSE_AND_OPENINGS"));
         const auto& S=Run->SupportBuilding;
-        if(!Damage->BlastBuilding(Run->System,0,0,10,250,CornerCharge(S,-1,60),1800,nullptr)||
-            !Damage->BlastBuilding(Run->System,0,0,10,250,CornerCharge(S,1,60),1800,nullptr))
+        if(!Damage->BlastBuilding(Run->System,0,0,10,250,S.Floor-S.Right*(S.Depth*.5+50)+S.Up*60,1800,nullptr)||
+            !Damage->BlastBuilding(Run->System,0,0,10,250,S.Floor+S.Right*(S.Depth*.5+50)+S.Up*60,1800,nullptr))
         {Fail(TEXT("GROUND_SUPPORT_IMPACTS"));return;}
         const auto* Ground=Damage->FindDamage(Run->System,0,0,10);
         if(!Ground||Ground->Integrity!=100||AVoyagerDestruction::SurvivingFloors(Ground,S.FloorCount)!=0)

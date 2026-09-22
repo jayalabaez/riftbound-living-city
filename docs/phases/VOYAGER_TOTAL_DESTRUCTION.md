@@ -44,7 +44,11 @@ what the rules decided.
 | Concrete chunk | ≥ 8 kg, real density 2,300 kg/m³ | `destruction.json` |
 | Wood body | tree trunk box (2r × 2r × h), 620 kg/m³, carrying the tree mesh | **D-050** |
 | Metal body | fixture box, 2,700 kg/m³ | **D-050** |
-| Debris pool | 160 bodies (was 96); full simulation within 30 m, settle by 120 m, none past 250 m | `maximum_debris_bodies`, physics LOD |
+| Debris pool | 160 bodies, pre-warmed and parked rather than spawned per event; full simulation within 30 m, settle by 120 m, none past 250 m | `maximum_debris_bodies`, physics LOD, **D-054** |
+| Collapse sections | at most 2 storeys tall, panels about 3 m wide, 96 bodies; lowest storeys first | `collapse_debris_bodies`, **D-053** |
+| Collapse fragments | 56 per fallen storey, at most 720 per shower, 11–58 cm, 13 s, shown within 320 m | `collapse_fragments_per_storey`, `collapse_fragment_cap`, **D-053** |
+| Storey collapse | three of a storey's four columns must fail; the complete storey and everything above it then falls | `required_regional_supports` = 2, **D-052** |
+| Undermining | a dug-out share of a ground quadrant loads that column in proportion; 4 probes per quadrant, 500 cm down | `lc::ApplyGroundLoss`, **D-055** |
 | Rubble pile | volume = fallen storeys × (perimeter × 4.8 m × 0.36 m + area × 0.24 m) × 1.6 bulking; 12–96 boxes of 0.6–2.4 m; spill 2.5 m + 0.6 m per storey; height 0.9 m + 0.55 m per storey, at most 6 m | `RubbleBoxes`, `rubble_max_boxes` |
 | Rubble timing | 8 s after a fresh collapse; at once when restored, joined or rebuilt | `rubble_delay_seconds` |
 | Felled trunk timing | after the debris lifetime (45 s) for a fresh fall; at once otherwise | `debris_lifetime_seconds` |
@@ -55,10 +59,99 @@ what the rules decided.
 | Step | Content | Status |
 |---|---|---|
 | TD1 | Pure breakage rules; broken-instance and scorch records, saved (schema 7) and replicated in slices; trees, boulders, shrubs, ground cover, street fixtures and landmarks break; felled trunks and rubble piles persist; larger debris pool; audits | **Done** 2026-09-16: headless, rendered, networked, packaged solo and packaged networked |
-| TD2 | Roads, sidewalks and plazas break through craters (A1 S7); undermined buildings (A3 ground support) | Not started |
+| TD2 | Roads, sidewalks and plazas break through craters (A1 S7); undermined buildings (A3 ground support) | **Undermining built** 2026-09-20 (D-055), live outside protected sites; roads, sidewalks and plazas still not started |
+| TD2b | Collapse fidelity: the three-column rule, the capped ruin, two-tier debris, the pre-warmed pool | **Built, not yet run in Unreal** 2026-09-20 (D-052 to D-055) |
 | TD3 | Asterion Prime's towers: a storey model for ecumenopolis parts, local openings and collapse | Not started |
 | A1 S2–S8 | The planet: mesher, records, forced patches, presenter, consumers, triggers, qualification | S0–S6 done 2026-09-16: craters and tunnels present as voxel geometry with seals, every consumer follows the presented ground; S7 (player triggers) in progress |
 | C | Planet-destruction event (D-048 C) | Not started |
+
+## TD2b — collapse fidelity and cost (2026-09-20)
+
+Four complaints from the owner, in his words: collapse happened "on certain areas" instead of
+taking the complete floor; "at least 3 columns to collapse"; a full collapse was "the same big
+rectangular particles"; and destruction performance was to be investigated throughout. Digging
+under a building was to bring it down.
+
+### What changed
+
+- **The threshold (D-052).** Three of a storey's four columns must now fail, not two. One
+  blown-out corner leaves a hole; the storey stands. What falls when it does fall was already
+  the complete storey and everything above it, and still is.
+- **The ruin is closed (D-052 presentation).** The hide test kept every piece at or above the
+  collapse ceiling, which included the top standing storey's own ceiling slab: the survivor was
+  a room open to the sky. The ruin now keeps that slab.
+- **Nothing straddles the line.** The hide test read each piece's *centre* height, so a piece
+  whose middle sat under the ceiling but which reached well above it stayed standing over the
+  ruin. Every piece now records its own extent along the building's up axis
+  (`FVoyagerBuildingPiece::HalfUp`) and is judged by what it occupies.
+- **Two tiers of debris (D-053).** Sections are at most two storeys and about 3 m wide instead
+  of up to six storeys and 9 m — an eighteen-storey tower used to come apart into 27 m slabs.
+  Under them, `AVoyagerRubbleBurst` throws up to 720 instanced chips with ballistic motion, one
+  bounce and a settle: no collision, no bodies, one draw call, one batched transform update a
+  frame, and no integration at all once they have come to rest.
+- **The pool is pre-warmed (D-054).** Bodies park instead of being destroyed, and the pool
+  fills four a frame at world start. The 0.2 ms per body of actor spawning this page measured
+  in TD1 is gone from every blast and every collapse.
+- **Undermining (D-055).** `lc::ApplyGroundLoss` turns a dug-out share of a ground quadrant
+  into load on that column, driven from the existing `OnExcavationPresented` hook.
+
+### Evidence
+
+Pure rules only. **Nothing in the Unreal layer has been compiled or run** — this machine can
+reach the repository but not the engine, so the whole presentation side is unverified.
+
+`Sim` on the host compiler: **271 tests, 271 passed**, including five rewritten around the new
+threshold and two new ones for undermining
+(`structure_undermined_ground_columns_fail_in_proportion`, and an allocation-free check). The
+suite would not build under gcc at all before this — `Show(u64)` and `Show(i64)` are ambiguous
+for `long long` on LP64 — so `TestFramework.h` gained two exact overloads guarded to non-MSVC,
+which is what R11 asks for.
+
+Reasoned through, not measured: the existing destruction audit still reaches collapse in both
+its scenarios under the three-column rule. The wall-loss case opens the -X face (failing
+columns 0 and 2) and then the +Y face (failing column 3); the ground blast at 980 cm loads all
+four ground columns to about 22,300 against a strength of 18,000. Its `Opened` count rises and
+nothing it asserts changes. The pool checks (`DEBRIS_BOUND`, `DEBRIS_HARD_LIMIT`,
+`DEBRIS_POOL_CHANGED_DURING_HOLD`) hold under pre-warming, and the last of those gets stricter,
+since parked bodies can no longer expire mid-hold.
+
+### Still to run
+
+```powershell
+.\Scripts\Build-Sim.ps1                                   # the same 271 under MSVC
+.\Scripts\Run-CI.ps1                                      # purity, determinism, replay
+.\Scripts\Build.ps1
+.\Scripts\Test-VoyagerDestruction.ps1                     # headless
+.\Scripts\Test-VoyagerDestruction.ps1 -Render             # inspect every capture
+.\Scripts\Test-VoyagerDestruction.ps1 -Network
+.\Scripts\Test-VoyagerBreakage.ps1 -Render
+.\Scripts\Test-VoyagerExcavation.ps1                      # undermining shares its hook
+.\Scripts\Test-VoyagerCity.ps1 -Render -Seed 42           # the capped ruin is city geometry
+.\Scripts\Test-VoyagerProduction.ps1 -Benchmark -Quality 2
+```
+
+Two new audit checks ride along: `COLLAPSE_ALSO_THROWS_A_COSMETIC_FRAGMENT_SHOWER` and
+`DEBRIS_POOL_IS_PRE_WARMED_BEFORE_ANY_COLLAPSE`.
+
+What to watch for, in order of how likely it is to be wrong:
+
+1. **The fragment shower's cost.** 720 instances integrated per frame is the number to measure
+   against the 5.6 ms spike gate. The integration is a few hundred float operations per chip
+   and stops when they settle, but it has never been run. `collapse_fragment_cap` is the dial.
+2. **Net dormancy on parked bodies.** A parked body sets `DORM_DormantAll` right after its
+   final `ForceNetUpdate`. If a peer ever sees a body freeze visible instead of vanishing, that
+   ordering is why, and the fix is to park through a short awake grace rather than immediately.
+3. **The ruin cap band.** `RuinCapBandCm` is 14 cm and assumes the ceiling slab's centre sits
+   10 cm under its ceiling and is 20 cm thick. If a ruin comes out open-topped, that constant
+   and the slab geometry disagree.
+4. **Undermining inside cities.** It is inert there by design; see D-055.
+
+### Not done
+
+Roads, sidewalks and plazas still do not break: they are ground, they belong to no building,
+and craters are the intended route. Chips resting on a partial ruin's top slab use the slab
+plane and the footprint, not the ruin's actual broken silhouette. Per-building colour variation
+on collapse sections still needs per-instance custom data on the architecture material.
 
 ## TD1 — what was built (2026-09-16)
 

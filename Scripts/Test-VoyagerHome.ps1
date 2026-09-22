@@ -20,8 +20,8 @@ try {
     while(!$process.HasExited -and $timer.Elapsed.TotalSeconds -lt 150){Start-Sleep -Milliseconds 500}
     if(!$process.HasExited){throw 'Home audit timed out.'}
     $text=Get-Content -LiteralPath $log -Raw
-    if($process.ExitCode -ne 0 -or $text -notmatch 'VOYAGER HOME COMPLETE checks=10' -or $text -match 'VOYAGER HOME FAIL|Fatal error|Assertion failed|Failed to compile Material|Ensure condition failed'){throw 'Home audit failed; inspect Home.log.'}
-    if($Render){foreach($name in @('SurfaceMap','CitySkyline','SystemMap','UrbanOrbit')){
+    if($process.ExitCode -ne 0 -or $text -notmatch 'VOYAGER HOME COMPLETE checks=13' -or $text -match 'VOYAGER HOME FAIL|Fatal error|Assertion failed|Failed to compile Material|Ensure condition failed'){throw 'Home audit failed; inspect Home.log.'}
+    if($Render){foreach($name in @('SurfaceMap','CitySkyline','SystemMap','UrbanOrbit','BoulevardPark','CityDirectory')){
         $file=Get-Item -LiteralPath (Join-Path $captureRoot "$name.png")
         if($file.LastWriteTimeUtc -lt $started -or $file.Length -lt 10000){throw "Missing fresh capture: $name"}
         Copy-Item -LiteralPath $file.FullName -Destination $evidence

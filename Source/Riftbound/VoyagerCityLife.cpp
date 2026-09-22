@@ -121,7 +121,7 @@ namespace
     }
     TUniquePtr<lc::PlanetaryCity> GenerateArchiveCity(int32 System,int32 Planet,int32 Site,const lc::PlanetaryCityConfig& Config)
     {
-        if(System<1||Planet<0||Planet>=Voyager::PlanetCount||Site<0||Site>=AVoyagerSettlement::SitesPerPlanet)return nullptr;
+        if(System<1||Planet<0||Planet>=Voyager::PlanetCount||Site<0||Site>=Voyager::CitySiteCount(System,Planet))return nullptr;
         std::vector<lc::PlanetaryBuilding> Layout;Layout.reserve(AVoyagerSettlement::BuildingCount());
         for(int32 Index=0;Index<AVoyagerSettlement::BuildingCount();++Index)
         {
@@ -131,7 +131,7 @@ namespace
             Layout.push_back({uint32(Index),Kind});
         }
         auto City=MakeUnique<lc::PlanetaryCity>();
-        const uint64 Seed=(uint64(uint32(System))<<32)|uint32(Voyager::Hash(uint32(Voyager::PlanetSeed(System,Planet))^uint32(Site+1)*73856093u));
+        const uint64 Seed=(uint64(uint32(System))<<32)|Voyager::CitySeed(System,Planet,Site);
         if(!City->Generate(Seed,Layout,Config))return nullptr;
         return City;
     }
@@ -166,7 +166,7 @@ public:
         const auto Config=ReadConfig();Cities.Reserve(CityCount);Inputs.Reserve(512);Results.Reserve(32);
         for(int32 Key=0;Key<CityCount;++Key)
         {
-            auto City=GenerateArchiveCity(System,Key/3,Key%3,Config);
+            auto City=GenerateArchiveCity(System,Voyager::CityPlanet(System,Key),Voyager::CitySite(System,Key),Config);
             if(!City)UE_LOG(LogTemp,Fatal,TEXT("Planetary settlement has no valid housing, jobs or shops."));
             for(const auto& Archive:Saved)if(Archive.System==System&&Archive.Planet==Key/3&&Archive.Site==Key%3&&(!Archive.State.IsEmpty()||!Archive.PackedState.IsEmpty()))
             {
@@ -361,13 +361,15 @@ int32 AVoyagerCityLife::PlayerCityKey(AController* Controller) const
 }
 bool AVoyagerCityLife::GetCitizen(int32 System,int32 Planet,int32 Site,int32 Ordinal,FVoyagerCitizenLifeView& Out) const
 {
-    Out={};if(!Host||System!=ActiveSystem||Planet<0||Planet>=5||Site<0||Site>=3)return false;
+    Out={};if(!Host||System!=ActiveSystem||Planet<0||Planet>=5||Site<0||Site>=Voyager::CitySiteCount(System,Planet))return false;
     FScopeLock Lock(&Host->Mutex);return FillResidentView(*Host->Cities[Planet*3+Site],Ordinal,Out);
 }
 bool AVoyagerCityLife::ValidateArchive(const FVoyagerCityArchive& Archive,int32 Ordinal,FVoyagerCitizenLifeView& OutResident,int64& TotalMinor,int64& IssuedMinor)
 {
     OutResident={};TotalMinor=0;IssuedMinor=0;
-    auto City=GenerateArchiveCity(Archive.System,Archive.Planet,Archive.Site,ReadConfig());
+    if(Archive.Planet<0||Archive.Planet>=5||Archive.Site<0||Archive.Site>=3)return false;
+    const int32 Key=Archive.Planet*3+Archive.Site;
+    auto City=GenerateArchiveCity(Archive.System,Voyager::CityPlanet(Archive.System,Key),Voyager::CitySite(Archive.System,Key),ReadConfig());
     if(!City)return false;
     TArray<uint8> Raw;
     if(!DecodeCityArchive(Archive,Raw)||!City->LoadDelta(std::span<const uint8>(Raw.GetData(),Raw.Num()))||!City->ConservationHolds())return false;
@@ -431,23 +433,23 @@ FVoyagerCityLifeView AVoyagerCityLife::BuildView(AController* Controller) const
     FVoyagerCityLifeView V;if(!Host||!Controller||!Controller->GetPawn())return V;
     const int32 Key=PlayerCityKey(Controller),Ordinal=PlayerOrdinal(Controller);const FVector Position=Controller->GetPawn()->GetActorLocation();
     V.bAvailable=true;V.CityKey=Key;V.ResidentId=Ordinal;V.bOnFoot=Cast<AVoyagerCharacter>(Controller->GetPawn())!=nullptr;
-    const FVector Center=Voyager::SurfacePoint(ActiveSystem,Key/3,AVoyagerSettlement::SiteDirection(ActiveSystem,Key/3,Key%3));
+    const FVector Center=Voyager::SurfacePoint(ActiveSystem,Voyager::CityPlanet(ActiveSystem,Key),AVoyagerSettlement::SiteDirection(ActiveSystem,Voyager::CityPlanet(ActiveSystem,Key),Voyager::CitySite(ActiveSystem,Key)));
     V.bAtCity=FVector::DistSquared(Position,Center)<FMath::Square(85000.);
-    V.CurrentBuilding=V.bAtCity?AVoyagerSettlement::FindBuildingAt(ActiveSystem,Key/3,Key%3,Position):INDEX_NONE;
-    V.CurrentBuildingName=BuildingTitle(ActiveSystem,Key/3,Key%3,V.CurrentBuilding);V.CityName=AVoyagerSettlement::SiteName(ActiveSystem,Key/3,Key%3);
+    V.CurrentBuilding=V.bAtCity?AVoyagerSettlement::FindBuildingAt(ActiveSystem,Voyager::CityPlanet(ActiveSystem,Key),Voyager::CitySite(ActiveSystem,Key),Position):INDEX_NONE;
+    V.CurrentBuildingName=BuildingTitle(ActiveSystem,Voyager::CityPlanet(ActiveSystem,Key),Voyager::CitySite(ActiveSystem,Key),V.CurrentBuilding);V.CityName=AVoyagerSettlement::SiteName(ActiveSystem,Voyager::CityPlanet(ActiveSystem,Key),Voyager::CitySite(ActiveSystem,Key));
     FScopeLock Lock(&Host->Mutex);const auto& City=*Host->Cities[Key];const auto C=City.Citizen(Ordinal);if(!C)return {};
     const auto Stats=City.Stats();V.Tick=int64(Stats.tick);V.ProcessedInput=Host->ProcessedInput;V.Population=int32(Stats.living);V.SystemPopulation=ReplicatedPopulation;
     V.CreditsMinor=City.Balance(Ordinal);V.GovernmentMinor=Stats.governmentMinor;V.WageMinor=City.Config().hourlyWageMinor;
     V.RentMinor=City.Config().dailyRentMinor;V.BillsMinor=C->billsDueMinor;V.FineMinor=C->fineMinor;V.CriminalRecord=int32(C->convictions);
     V.bEmployed=C->work!=lc::kPlanetaryInvalidBuilding;V.bRented=C->home!=lc::kPlanetaryInvalidBuilding;V.bUtilitiesConnected=C->utilitiesConnected;
     V.bWorking=C->activity==lc::PlanetaryActivity::Working;V.HomeBuilding=int32(C->home);V.WorkplaceBuilding=int32(C->work);
-    V.HomeName=BuildingTitle(ActiveSystem,Key/3,Key%3,V.HomeBuilding);V.WorkName=BuildingTitle(ActiveSystem,Key/3,Key%3,V.WorkplaceBuilding);V.Waste=int32(C->waste);V.TickMilliseconds=Host->TickMs;
+    V.HomeName=BuildingTitle(ActiveSystem,Voyager::CityPlanet(ActiveSystem,Key),Voyager::CitySite(ActiveSystem,Key),V.HomeBuilding);V.WorkName=BuildingTitle(ActiveSystem,Voyager::CityPlanet(ActiveSystem,Key),Voyager::CitySite(ActiveSystem,Key),V.WorkplaceBuilding);V.Waste=int32(C->waste);V.TickMilliseconds=Host->TickMs;
     V.ClockText=FString::Printf(TEXT("Day %llu  %02u:%02u"),1+Stats.tick/(City.Config().ticksPerMinute*1440ull),Stats.minuteOfDay/60,Stats.minuteOfDay%60);
     V.ShiftStatus=V.bWorking?TEXT("Working here / wages credited each completed hour"):TEXT("Enter your employer and start a shift to earn wages");
     V.LegalStatus=C->fineMinor>0?TEXT("Outstanding citation / pay at Civic Security"):TEXT("No outstanding city fines");
     for(auto N:C->needs)V.Needs.Add(int32(N));
     int32 Market=V.CurrentBuilding;
-    auto IsShop=[&](int32 Index){FVoyagerBuildingInfo Info;return AVoyagerSettlement::GetBuildingInfo(ActiveSystem,Key/3,Key%3,Index,Info)&&(Info.Role==0||Info.Role==2);};
+    auto IsShop=[&](int32 Index){FVoyagerBuildingInfo Info;return AVoyagerSettlement::GetBuildingInfo(ActiveSystem,Voyager::CityPlanet(ActiveSystem,Key),Voyager::CitySite(ActiveSystem,Key),Index,Info)&&(Info.Role==0||Info.Role==2);};
     if(!IsShop(Market))for(int32 Index=0;Index<AVoyagerSettlement::BuildingCount();++Index)if(IsShop(Index)){Market=Index;break;}
     static const TCHAR* Goods[]={TEXT("Food"),TEXT("Water"),TEXT("Fuel"),TEXT("Raw materials"),TEXT("Building materials"),TEXT("Consumer goods"),TEXT("Electronics"),TEXT("Medicine")};
     for(int32 Good=0;Good<8;++Good)
@@ -472,10 +474,10 @@ void AVoyagerCityLife::HandleAction(AController* Controller,uint8 Action,int32 A
     if(!Remote&&(!View.bAtCity||!View.bOnFoot)){PC->Notify(TEXT("Land and enter a city building to use this service."));return;}
     if(!Remote&&View.CurrentBuilding>=0)
         if(auto Destruction=AVoyagerDestruction::Find(GetWorld()))
-            if(const auto Damage=Destruction->FindDamage(State->SystemSeed,View.CityKey/3,View.CityKey%3,View.CurrentBuilding))
+            if(const auto Damage=Destruction->FindDamage(State->SystemSeed,Voyager::CityPlanet(State->SystemSeed,View.CityKey),Voyager::CitySite(State->SystemSeed,View.CityKey),View.CurrentBuilding))
             {
                 FVoyagerBuildingInfo Building;
-                if(!AVoyagerSettlement::GetBuildingInfo(State->SystemSeed,View.CityKey/3,View.CityKey%3,View.CurrentBuilding,Building))
+                if(!AVoyagerSettlement::GetBuildingInfo(State->SystemSeed,Voyager::CityPlanet(State->SystemSeed,View.CityKey),Voyager::CitySite(State->SystemSeed,View.CityKey),View.CurrentBuilding,Building))
                 {PC->Notify(TEXT("Building services are unavailable."));return;}
                 // Regional support loss can remove every floor while aggregate
                 // integrity remains positive. Services follow the surviving structure.
@@ -503,7 +505,7 @@ void AVoyagerCityLife::HandleAction(AController* Controller,uint8 Action,int32 A
     if(Type==EVoyagerCityAction::PayFine)
     {
         FVoyagerBuildingInfo Info;
-        if(!AVoyagerSettlement::GetBuildingInfo(State->SystemSeed,View.CityKey/3,View.CityKey%3,View.CurrentBuilding,Info)||Info.Role!=5)
+        if(!AVoyagerSettlement::GetBuildingInfo(State->SystemSeed,Voyager::CityPlanet(State->SystemSeed,View.CityKey),Voyager::CitySite(State->SystemSeed,View.CityKey),View.CurrentBuilding,Info)||Info.Role!=5)
         {PC->Notify(TEXT("Visit a Civic Security building to settle your citation."));return;}
     }
     int32 Minerals=0;
@@ -571,7 +573,7 @@ void AVoyagerCityLife::Tick(float D)
         if(Cast<AVoyagerCharacter>(C->GetPawn()))
         {
             const FVector Position=C->GetPawn()->GetActorLocation();const int32 Planet=Voyager::NearestPlanet(ActiveSystem,Position);
-            for(int32 Site=0;Site<3;++Site)
+            for(int32 Site=0;Site<Voyager::CitySiteCount(ActiveSystem,Planet);++Site)
             {
                 const int32 Destination=Planet*3+Site;if(Destination==Key)continue;
                 const FVector Center=Voyager::SurfacePoint(ActiveSystem,Planet,AVoyagerSettlement::SiteDirection(ActiveSystem,Planet,Site));

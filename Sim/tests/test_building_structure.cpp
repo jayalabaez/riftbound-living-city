@@ -49,12 +49,14 @@ LC_TEST(structure_local_support_failure_propagates_upwards_only) {
     LC_CHECK(ApplyStructuralImpact(state, 12, 4, 0, 17999, false));
     LC_CHECK(StandingFloors(state, 12) == 12);
     LC_CHECK(ApplyStructuralImpact(state, 12, 4, 0, 1, false));
-    LC_CHECK(StandingFloors(state, 12) == 12); // one regional support can fail
+    LC_CHECK(StandingFloors(state, 12) == 12); // one failed column still carries
     LC_CHECK(ApplyStructuralImpact(state, 12, 4, 1, 18000, false));
-    LC_CHECK(state.integrity == 84000); // above the old aggregate-collapse threshold
-    LC_CHECK(StandingFloors(state, 12) == 4);
+    LC_CHECK(StandingFloors(state, 12) == 12); // and so do two
+    LC_CHECK(ApplyStructuralImpact(state, 12, 4, 2, 18000, false));
+    LC_CHECK(state.integrity == 66000); // above the old aggregate-collapse threshold
+    LC_CHECK(StandingFloors(state, 12) == 4); // the third column takes the whole storey
     LC_CHECK(state.collapsedFromFloor == 4);
-    LC_CHECK(!ApplyStructuralImpact(state, 12, 4, 2, 100, false));
+    LC_CHECK(!ApplyStructuralImpact(state, 12, 4, 3, 100, false));
     LC_CHECK(ApplyStructuralImpact(state, 12, 1, 0, 100, false));
     LC_CHECK(StandingFloors(state, 12) == 4);
 }
@@ -62,6 +64,8 @@ LC_TEST(structure_ground_support_loss_collapses_all_storeys) {
     BuildingStructure state;
     LC_CHECK(ApplyStructuralImpact(state, 18, 0, 0, 18000, false));
     LC_CHECK(ApplyStructuralImpact(state, 18, 0, 3, 18000, false));
+    LC_CHECK(StandingFloors(state, 18) == 18); // two ground columns gone, still standing
+    LC_CHECK(ApplyStructuralImpact(state, 18, 0, 1, 18000, false));
     LC_CHECK(StandingFloors(state, 18) == 0);
     LC_CHECK(Condition(state, 18) == StructureCondition::MajorCollapse);
     LC_CHECK(!ApplyStructuralImpact(state, 18, 0, 1, 1, false));
@@ -72,9 +76,11 @@ LC_TEST(structure_save_delta_round_trip_continues_identical_damage) {
     LC_CHECK(ApplyStructuralImpact(a, 10, 1, 1, 3000, true));
     BuildingStructure b;
     LC_CHECK(RestoreStructure(b, a.integrity, a.brokenGlassFloors, a.supportDamage, a.collapsedFromFloor));
-    for (i32 hit = 0; hit < 8; ++hit) {
-        const bool resultA = ApplyStructuralImpact(a, 10, 2, hit % 2, 5000, false);
-        const bool resultB = ApplyStructuralImpact(b, 10, 2, hit % 2, 5000, false);
+    // Three of storey two's four columns have to fail before it goes, so the sequence walks
+    // all three; the record and its restored copy must agree at every step, collapse included.
+    for (i32 hit = 0; hit < 12; ++hit) {
+        const bool resultA = ApplyStructuralImpact(a, 10, 2, hit % 3, 5000, false);
+        const bool resultB = ApplyStructuralImpact(b, 10, 2, hit % 3, 5000, false);
         LC_CHECK(resultA == resultB);
         LC_CHECK(a.integrity == b.integrity && a.supportDamage == b.supportDamage);
         LC_CHECK(a.brokenGlassFloors == b.brokenGlassFloors && a.collapsedFromFloor == b.collapsedFromFloor);
@@ -145,27 +151,35 @@ LC_TEST(structure_glass_breach_never_loads_supports) {
     LC_CHECK_EQ(WallOpenPercent(state, shape, 0, 3), 0);
     LC_CHECK_EQ(StandingFloors(state, shape.floors), 4);
 }
-LC_TEST(structure_wall_loss_in_two_regions_collapses_that_storey_and_above) {
+LC_TEST(structure_wall_loss_in_three_regions_collapses_that_storey_and_above) {
     const StructureShape shape{6, 1200, 1200, 480};
     const StructureLimits limits;
     BuildingStructure state;
-    // Open the +X wall's +Y half on storey 2. One failed region leaves three supports.
+    // Open the +X wall's +Y half on storey 2. One failed column leaves three standing.
     for (const i32 z : {1080, 1320})
         for (const i32 y : {150, 450})
             LC_CHECK(ApplyBreach(state, shape, 610, y, z, 260, BreachKind::Structure, limits));
     LC_CHECK(WallOpenPercent(state, shape, 2, 3) >= limits.wallLossPercent);
     LC_CHECK(WallOpenPercent(state, shape, 2, 1) < limits.wallLossPercent);
     LC_CHECK_EQ(StandingFloors(state, shape.floors), 6);
-    // Opening the other half fails a second region: storey 2 and everything above fall.
+    // The other half of that wall fails a second column. A blown-out corner is a hole in the
+    // building, not a reason for the tower to come down: the storey still stands.
     for (const i32 z : {1080, 1320})
         for (const i32 y : {-150, -450})
             ApplyBreach(state, shape, 610, y, z, 260, BreachKind::Structure, limits);
+    LC_CHECK(WallOpenPercent(state, shape, 2, 1) >= limits.wallLossPercent);
+    LC_CHECK_EQ(StandingFloors(state, shape.floors), 6);
+    // The -Y wall fails a third column and the complete storey goes, with every storey above
+    // it. Collapse is never a quadrant: standing falls to the whole level below.
+    for (const i32 z : {1080, 1320})
+        for (const i32 x : {-150, -450})
+            ApplyBreach(state, shape, x, -610, z, 260, BreachKind::Structure, limits);
     LC_CHECK_EQ(StandingFloors(state, shape.floors), 2);
     LC_CHECK_EQ(state.collapsedFromFloor, 2);
     LC_CHECK(Unloaded(state));
     LC_CHECK_EQ(state.integrity, StructureFullIntegrity);
     // Openings wholly inside fallen storeys are released; those reaching storey 1 remain.
-    LC_CHECK_EQ(state.breachCount, 4);
+    LC_CHECK_EQ(state.breachCount, 6);
     for (i32 i = 0; i < state.breachCount; ++i) LC_CHECK_EQ(static_cast<i32>(state.breaches[static_cast<std::size_t>(i)].z), 1080);
     LC_CHECK(!ApplyBreach(state, shape, 610, 0, 1500, 46, BreachKind::Structure, limits));
     LC_CHECK(ApplyBreach(state, shape, -610, 0, 300, 46, BreachKind::Structure, limits));
@@ -320,6 +334,7 @@ LC_TEST(structure_ruins_keep_their_foundation_destructible) {
     BuildingStructure state;
     LC_CHECK(ApplyStructuralImpact(state, 5, 0, 0, 18000, false));
     LC_CHECK(ApplyStructuralImpact(state, 5, 0, 1, 18000, false));
+    LC_CHECK(ApplyStructuralImpact(state, 5, 0, 2, 18000, false));
     LC_CHECK_EQ(StandingFloors(state, shape.floors), 0);
     LC_CHECK(ApplyBreach(state, shape, 0, -800, -20, 46, BreachKind::Structure));
     LC_CHECK_EQ(state.breachCount, 1);
@@ -327,9 +342,59 @@ LC_TEST(structure_ruins_keep_their_foundation_destructible) {
     LC_CHECK(!ApplyBreach(state, shape, 0, -800, 600, 46, BreachKind::Structure));
     LC_CHECK(ApplyBlast(state, shape, StructureBlast{400, -900, 0, 400, -800, 0, 900, 240, 20000}));
     LC_CHECK_EQ(state.breachCount, 2);
-    LC_CHECK_EQ(state.integrity, StructureFullIntegrity - 36000 - 20000);
-    LC_CHECK_EQ(static_cast<i32>(state.supportDamage[2]), 0);
+    LC_CHECK_EQ(state.integrity, StructureFullIntegrity - 54000 - 20000);
+    LC_CHECK_EQ(static_cast<i32>(state.supportDamage[3]), 0); // a ruin's last column takes no more load
     LC_CHECK_EQ(StandingFloors(state, shape.floors), 0);
+}
+LC_TEST(structure_undermined_ground_columns_fail_in_proportion) {
+    const StructureShape shape{9, 2000, 2000, 480};
+    const StructureLimits limits;
+    BuildingStructure state;
+    // Half a quadrant dug out loads that column halfway; it still carries.
+    LC_CHECK(ApplyGroundLoss(state, shape, 0, 50, limits));
+    LC_CHECK_EQ(static_cast<i32>(state.supportDamage[0]), limits.supportStrength / 2);
+    LC_CHECK_EQ(StandingFloors(state, shape.floors), 9);
+    // Monotonic: re-reporting the same hole, or a smaller one, changes nothing at all.
+    LC_CHECK(!ApplyGroundLoss(state, shape, 0, 50, limits));
+    LC_CHECK(!ApplyGroundLoss(state, shape, 0, 20, limits));
+    LC_CHECK_EQ(static_cast<i32>(state.supportDamage[0]), limits.supportStrength / 2);
+    // Two quadrants fully undermined: the building is on two columns and still up.
+    LC_CHECK(ApplyGroundLoss(state, shape, 0, 100, limits));
+    LC_CHECK(ApplyGroundLoss(state, shape, 1, 100, limits));
+    LC_CHECK_EQ(StandingFloors(state, shape.floors), 9);
+    // The third takes the ground storey, and with it every storey above.
+    LC_CHECK(ApplyGroundLoss(state, shape, 2, 100, limits));
+    LC_CHECK_EQ(StandingFloors(state, shape.floors), 0);
+    LC_CHECK(Condition(state, shape.floors) == StructureCondition::MajorCollapse);
+    // A ruin has no ground storey left to undermine, and filling the hole repairs nothing.
+    LC_CHECK(!ApplyGroundLoss(state, shape, 3, 100, limits));
+    LC_CHECK_EQ(StandingFloors(state, shape.floors), 0);
+    // Undermining never touches integrity: it is a support rule, not a blast.
+    LC_CHECK_EQ(state.integrity, StructureFullIntegrity);
+    // Rejected inputs leave the record untouched.
+    BuildingStructure fresh;
+    const BuildingStructure before = fresh;
+    LC_CHECK(!ApplyGroundLoss(fresh, shape, -1, 100, limits));
+    LC_CHECK(!ApplyGroundLoss(fresh, shape, StructureSupportsPerFloor, 100, limits));
+    LC_CHECK(!ApplyGroundLoss(fresh, shape, 0, 0, limits));
+    LC_CHECK(!ApplyGroundLoss(fresh, shape, 0, -5, limits));
+    LC_CHECK(SameStructure(fresh, before));
+}
+LC_TEST(structure_undermining_allocates_nothing) {
+    if (!AllocTrackingEnabled()) return;
+    const StructureShape shape{6, 1800, 1600, 480};
+    BuildingStructure state;
+    u32 changes = 0;
+    bool clean = false;
+    {
+        const NoAllocScope guard("structure ground loss");
+        for (i32 percent = 1; percent <= 100; ++percent)
+            for (i32 region = 0; region < StructureSupportsPerFloor; ++region)
+                changes += ApplyGroundLoss(state, shape, region, percent) ? 1u : 0u;
+        clean = guard.Clean();
+    }
+    LC_CHECK(clean);
+    LC_CHECK(changes > 0);
 }
 LC_TEST(structure_breach_and_blast_allocate_nothing) {
     if (!AllocTrackingEnabled()) return;

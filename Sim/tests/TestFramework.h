@@ -102,6 +102,13 @@ inline std::string Show(i32 v)         { return std::to_string(v); }
 inline std::string Show(i64 v)         { return std::to_string(v); }
 // NOTE: no std::size_t overload. On 64-bit MSVC size_t IS u64, so declaring both is a
 // redefinition rather than an overload. size_t values match Show(u64) already.
+// On LP64 hosts (gcc, clang) u64 is unsigned long, so a literal or expression of type
+// long long is ambiguous between Show(u64) and Show(i64). These exact matches resolve it
+// and keep the suite buildable outside MSVC, which R11 asks for. MSVC already has them.
+#if !defined(_MSC_VER)
+inline std::string Show(long long v)          { return std::to_string(v); }
+inline std::string Show(unsigned long long v) { return std::to_string(v); }
+#endif
 inline std::string Show(const char* v) { return v ? std::string(v) : std::string("(null)"); }
 inline std::string Show(const std::string& v) { return v; }
 

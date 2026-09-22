@@ -1,0 +1,101 @@
+{
+  "status": "passed",
+  "kind": "Benchmark",
+  "variant": "Packaged",
+  "head": "ffb43d38eb72b9c8cb62300a5cb55d5323a11a26",
+  "working_tree": [
+    " M Art/Urban/PROVENANCE.md",
+    " M Content/CityData/destruction.json",
+    " M DECISIONS.md",
+    " M Scripts/CityPlanHarness/shim/CoreMinimal.h",
+    " M Scripts/Test-VoyagerCityNetwork.ps1",
+    " M Scripts/Test-VoyagerExcavation.ps1",
+    " M Scripts/Test-VoyagerHome.ps1",
+    " M Scripts/Test-VoyagerProduction.ps1",
+    " M Sim/include/livingcity/destruct/BuildingStructure.h",
+    " M Sim/tests/TestFramework.h",
+    " M Sim/tests/test_building_structure.cpp",
+    " M Source/Riftbound/VoyagerBenchmark.cpp",
+    " M Source/Riftbound/VoyagerBreakage.cpp",
+    " M Source/Riftbound/VoyagerCharacter.h",
+    " M Source/Riftbound/VoyagerCitizen.cpp",
+    " M Source/Riftbound/VoyagerCityAudit.cpp",
+    " M Source/Riftbound/VoyagerCityLife.cpp",
+    " M Source/Riftbound/VoyagerCityLifeAudit.cpp",
+    " M Source/Riftbound/VoyagerCityLifeUI.cpp",
+    " M Source/Riftbound/VoyagerCityNetworkAudit.cpp",
+    " M Source/Riftbound/VoyagerData.h",
+    " M Source/Riftbound/VoyagerDestruction.cpp",
+    " M Source/Riftbound/VoyagerDestruction.h",
+    " M Source/Riftbound/VoyagerDestructionAudit.cpp",
+    " M Source/Riftbound/VoyagerEcumenopolis.cpp",
+    " M Source/Riftbound/VoyagerEcumenopolis.h",
+    " M Source/Riftbound/VoyagerExcavationAudit.cpp",
+    " M Source/Riftbound/VoyagerGameMode.cpp",
+    " M Source/Riftbound/VoyagerHUD.cpp",
+    " M Source/Riftbound/VoyagerHomeAudit.cpp",
+    " M Source/Riftbound/VoyagerNavigation.cpp",
+    " M Source/Riftbound/VoyagerSettlement.cpp",
+    " M Source/Riftbound/VoyagerSettlement.h",
+    " M Source/Riftbound/VoyagerSurvival.cpp",
+    " M Source/Riftbound/VoyagerUrbanTests.cpp",
+    " M Source/Riftbound/VoyagerWorld.cpp",
+    " M Source/Riftbound/VoyagerWorld.h",
+    " M Source/Riftbound/VoyagerWorldExcavation.cpp",
+    " M VOYAGER.md",
+    " M docs/VOYAGER_WORLD_AUDIT.md",
+    " M docs/phases/VOYAGER_HOME_WORLD.md",
+    " M docs/phases/VOYAGER_TOTAL_DESTRUCTION.md",
+    "?? \"Benchmark Voyager City.cmd\"",
+    "?? \"Claude outputs/\"",
+    "?? Content/CityData/urban_transit.json",
+    "?? Scripts/TowerPlanHarness/",
+    "?? Sim/include/livingcity/world/UrbanTransit.h",
+    "?? Sim/tests/test_urban_transit.cpp",
+    "?? Source/Riftbound/VoyagerMetropolis.h",
+    "?? Source/Riftbound/VoyagerTowerInterior.cpp",
+    "?? Source/Riftbound/VoyagerTowerInterior.h",
+    "?? Source/Riftbound/VoyagerTowerPlan.h",
+    "?? Source/Riftbound/VoyagerTransitLayout.h",
+    "?? Source/Riftbound/VoyagerUrbanTraffic.cpp",
+    "?? Source/Riftbound/VoyagerUrbanTraffic.h",
+    "?? docs/benchmarks/asterion-consolidation-20260922/"
+  ],
+  "runs": [
+    {
+      "seed": 700001,
+      "seconds": 108.26,
+      "log": "C:\\Users\\jayal\\Documents\\GameProject\\Saved\\VoyagerProduction\\Benchmark-Packaged-20260922-041629-b161a056\\Seed-700001\\Game.log",
+      "evidence": [
+        "VOYAGER BENCHMARK SCENE Wilderness frames=600 gpu_samples=600",
+        "VOYAGER BENCHMARK SCENE CityExterior frames=600 gpu_samples=600",
+        "VOYAGER BENCHMARK SCENE Interior frames=600 gpu_samples=600",
+        "VOYAGER BENCHMARK SCENE Orbit frames=600 gpu_samples=600",
+        "VOYAGER BENCHMARK SCENE BoulevardPark frames=600 gpu_samples=600",
+        "VOYAGER BENCHMARK COMPLETE saved=1"
+      ]
+    }
+  ],
+  "normal_saves_preserved": true,
+  "before": [
+    {
+      "path": "Saved\\SaveGames\\Voyager-Expedition.sav",
+      "sha256": "BCC21C70E69AF7BAD3059B38F17FC6E073D43D9419E29526816786849AC0CF08"
+    },
+    {
+      "path": "Packaged\\Riftbound\\Windows\\Riftbound\\Saved\\SaveGames\\Voyager-Expedition.sav",
+      "sha256": "1A2805CF15F88A5ADA6C7C166885339D99B2852A05F55B6EBE2596EC32B8D638"
+    }
+  ],
+  "after": [
+    {
+      "path": "Saved\\SaveGames\\Voyager-Expedition.sav",
+      "sha256": "BCC21C70E69AF7BAD3059B38F17FC6E073D43D9419E29526816786849AC0CF08"
+    },
+    {
+      "path": "Packaged\\Riftbound\\Windows\\Riftbound\\Saved\\SaveGames\\Voyager-Expedition.sav",
+      "sha256": "1A2805CF15F88A5ADA6C7C166885339D99B2852A05F55B6EBE2596EC32B8D638"
+    }
+  ],
+  "failure": null
+}

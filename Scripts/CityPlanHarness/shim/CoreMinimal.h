@@ -25,5 +25,6 @@ struct FMath
     static double Sqrt(double V) { return std::sqrt(V); }
     static double Pow(double A, double B) { return std::pow(A,B); }
     static int32 CeilToInt(double V) { return int32(std::ceil(V)); }
+    static int32 RoundToInt(double V) { return int32(std::floor(V + 0.5)); }
     static int32 FloorToInt(double V) { return int32(std::floor(V)); }
 };

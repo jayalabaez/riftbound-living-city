@@ -47,7 +47,11 @@ struct StructureShape {
 };
 struct StructureLimits {
     i32 supportStrength = 18000;
-    i32 requiredSupports = 3;
+    // Columns that must still stand for a storey to carry itself. At 2, three of a storey's
+    // four columns have to fail before it goes; one blown corner leaves a hole, not a ruin.
+    // When it does go it goes whole: SettleStructure takes the complete storey and every
+    // storey above it, never a quadrant.
+    i32 requiredSupports = 2;
     i32 breachMaxRadiusCm = 260;
     i32 breachGrowthCm = 14;
     // A regional support also fails once this share of its two wall halves is open. Opening
@@ -404,6 +408,24 @@ inline bool ApplyBlast(BuildingStructure& state, const StructureShape& shape, co
     if (slot < 0 && level < 0) return false;
     SettleStructure(next, shape.floors, first, last, limits, &shape);
     state = next;
+    return true;
+}
+// Excavation under a building takes away what a ground-floor column stands on. The share of
+// one region's foundation footprint that has been dug out loads that column in proportion, so
+// a fully undermined quadrant fails it outright and three undermined quadrants bring the whole
+// building down through the ordinary chain. Monotonic: re-reporting the same hole changes
+// nothing, and filling a hole back in does not repair a column that already failed.
+inline bool ApplyGroundLoss(BuildingStructure& state, const StructureShape& shape, i32 region,
+    i32 lostPercent, const StructureLimits& limits = {}) {
+    if (!ValidStructure(state) || !ValidShape(shape) || !ValidLimits(limits) ||
+        region < 0 || region >= StructureSupportsPerFloor || lostPercent <= 0) return false;
+    if (StandingFloors(state, shape.floors) <= 0) return false;
+    auto& load = state.supportDamage[static_cast<std::size_t>(region)];
+    const i64 wanted = i64(limits.supportStrength) * std::min(lostPercent, 100) / 100;
+    if (wanted <= load) return false;
+    load = static_cast<u16>(std::min<i64>(65535, wanted));
+    // Only the ground storey has ground under it; the chain above follows from there.
+    SettleStructure(state, shape.floors, 0, 0, limits, &shape);
     return true;
 }
 // The support-only impact rule, kept for callers that have no footprint.

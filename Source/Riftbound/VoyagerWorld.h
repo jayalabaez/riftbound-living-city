@@ -222,6 +222,8 @@ private:
     float SkyDimming = 0.f, SunDimmingApplied = -1.f;
     UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> OceanShells;
     double Enclosure = 0;
+    double UndergroundSunOcclusion = 0, NextUndergroundSunProbe = 0;
+    bool bUndergroundSunBlocked = false;
     // S8: patch toggles per visibility pass; the rest of the tree waits for the next frame.
     int32 VisibilityToggles = 0; bool bVisibilityDeferred = false;
     int32 ForcedInstalls = 0, DroppedForcedColumns = 0;

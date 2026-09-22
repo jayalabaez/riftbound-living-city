@@ -11,6 +11,7 @@ param(
     [switch]$Packaged,
     [switch]$Benchmark,
     [switch]$HomeBase,
+    [switch]$TrafficStress,
     [ValidateRange(0,2)][int]$Quality=2,
     [int[]]$Seeds = @(1,42,9001),
     [ValidateRange(90,300)][int]$TimeoutSeconds = 180
@@ -40,6 +41,7 @@ function ReadLog([string]$path) {
 $before=@(SaveHashes);$failure=$null;$runs=@();$owned=$null
 if($Benchmark -and !$PSBoundParameters.ContainsKey('Seeds')){$Seeds=@(42)}
 if($HomeBase){$Seeds=@(700001)}
+if($TrafficStress -and (!$HomeBase -or !$Benchmark)){throw 'TrafficStress requires Benchmark and HomeBase.'}
 try {
     foreach($seed in $Seeds) {
         if($seed -lt 1){throw 'Seeds must be positive.'}
@@ -50,6 +52,7 @@ try {
             "-VoyagerAuditSeed=$seed",('-abslog="'+$log+'"'),'-ExecCmds="t.MaxFPS 60"')
         if($Packaged){$arguments=$arguments[1..($arguments.Length-1)]}
         if($HomeBase){$arguments+='-VoyagerHomeBase'}
+        if($TrafficStress){$arguments+='-VoyagerTrafficStress'}
         if($Benchmark){$arguments+=@('-VoyagerBenchmark',"-VoyagerQuality=$Quality",'-windowed','-ResX=1920','-ResY=1080',('-VoyagerBenchmarkOutput="'+$sceneFolder+'"'))}
         else{$arguments+=@('-VoyagerSafetyAudit','-NullRHI')}
         $owned=Start-Process -FilePath $exe -ArgumentList $arguments -WorkingDirectory $root -WindowStyle Hidden -PassThru
@@ -69,6 +72,10 @@ try {
             if($measurements.scenes.Count -ne 5 -or $measurements.width -ne 1920 -or $measurements.height -ne 1080){throw 'Incorrect scene count or resolution.'}
             foreach($scene in $measurements.scenes){
                 if($scene.frames -lt 100 -or $scene.view_alignment -lt .995 -or !(Test-Path -LiteralPath (Join-Path $sceneFolder ($scene.scene+'.png')))){throw 'Insufficient measured frames, moved camera, or missing image.'}
+                if($TrafficStress){
+                    $expected=if($scene.scene -eq 'Orbit'){0}else{88}
+                    if($scene.ambient_vehicles -ne $expected){throw "Traffic stress fixture has $($scene.ambient_vehicles) vehicles in $($scene.scene), expected $expected."}
+                }
             }
         } elseif($text -notmatch "VOYAGER SAFETY COMPLETE seed=$seed checks=9") {throw "Safety sequence incomplete: $log"}
         $runs += [pscustomobject]@{seed=$seed;seconds=[Math]::Round($timer.Elapsed.TotalSeconds,2);log=$log;evidence=@([regex]::Matches($text,'VOYAGER (?:SAFETY|BENCHMARK) (?:PASS|SCENE|COMPLETE)[^\r\n]*')|ForEach-Object{$_.Value})}

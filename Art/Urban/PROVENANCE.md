@@ -13,3 +13,12 @@ licensed engine primitives documented elsewhere.
 
 The navigation display draws actual world positions and generated streets in Canvas.
 It does not copy any game's map artwork or interface assets.
+
+2026-09-21 integration: `VoyagerTowerPlan.h` supplies original varied tower footprints,
+setbacks, crowns and interior floor plans. `VoyagerMetropolis.h` and the city presenter
+supply original curved roads, parks and street furniture. Park trees reuse the already
+licensed nature assets documented in `Art/Nature/PROVENANCE.md`; no new art was downloaded.
+Ambient vehicles reuse the original Vesper and Kestrel meshes documented in
+`Art/Security/PROVENANCE.md` and `Art/Ships/PROVENANCE.md`. The phone directory and map
+extensions are original Canvas UI code. No commercial marketplace plugin or franchise
+asset was installed or copied during this integration.

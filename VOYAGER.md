@@ -182,9 +182,27 @@ This remains a prototype with natural ground assets, clothed skeletal residents 
 ## Asterion home world and navigation
 
 Use **Play Voyager Home.cmd** to visit Asterion Prime with your current cargo and archives.
-New expeditions begin there. The city-covered exterior surrounds three detailed service
+New expeditions begin there. The city-covered exterior surrounds fifteen detailed service
 settlements. **M** opens a local street map on a planet and a perspective 3D system map in
 space. Use **arrows** to rotate the system view, **+/-** or the wheel to zoom, **[ / ]** to
 select a world and **Enter** to request cruise. **Home** requests a return to Asterion from
 space. Surface flight itself remains continuous. See
 [home-world scope and validation](docs/phases/VOYAGER_HOME_WORLD.md).
+
+## Asterion city consolidation — 2026-09-21
+
+The home system's fifteen cities now live on Asterion Prime. The capital, Meridian Port and
+Helix Commons keep their locations; twelve relocated boroughs retain their citizen identities,
+accounts, shops, roles, jobs and saved damage. Other star systems retain their colonies.
+
+Open **P**, use Left/Right to **Directory**, select a city with **1/2**, and press **3** to pin
+its destination. **4** clears the pin. The marker works on foot and aboard the ship. The existing
+**M** surface/space map remains available. The capital has a curved boulevard, connecting roads,
+eight parks and scheduled hovercar/air traffic. Civilian traffic is ambient and cannot be driven;
+security vehicles retain their existing combat behavior.
+
+Run **Benchmark Voyager City.cmd** after packaging for the isolated five-scene 1080p stress test.
+Measurements and screenshots are written under `Saved/VoyagerProduction`. The test never writes
+the normal expedition save. See D-058–D-060 and `docs/phases/VOYAGER_HOME_WORLD.md` for scope and
+validation. The game remains a procedural prototype; this pass does not claim photorealistic
+architecture, city-wide passenger logistics, or four-player performance qualification.

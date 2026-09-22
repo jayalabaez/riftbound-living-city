@@ -435,12 +435,30 @@ void AVoyagerBreakage::RestoreFrom(const UVoyagerSave* Save)
         }
         if(Entry.Kind>=uint8(lc::BreakKindCount)||Entry.Slice>=lc::BreakageSlices||!lc::ValidBrokenKeys(std::span<const lc::u64>(Entry.Keys.GetData(),Entry.Keys.Num()))){++Rejected;continue;}
         const uint64 Key=RecordKey(Entry.System,Entry.Planet,Entry.Kind,Entry.Slice);
-        if(Records.Contains(Key)){++Rejected;continue;}
+        if(Records.Contains(Key)&&!(Entry.System==Voyager::HomeSystem&&Entry.Kind==uint8(lc::BreakKind::Fixture))){++Rejected;continue;}
         // Every key must belong to the slice it is filed under, or two machines would disagree.
         bool bSliced=true;for(const uint64 K:Entry.Keys)if(lc::BreakageSliceOf(K)!=int32(Entry.Slice)){bSliced=false;break;}
         if(!bSliced){++Rejected;continue;}
+        if(Entry.System==Voyager::HomeSystem&&Entry.Kind==uint8(lc::BreakKind::Fixture))
+        {
+            // Preserve broken lamps and benches when their city is relocated. Repartition
+            // by the new key because the networking slice is a hash of that key.
+            for(uint64 Fixture:Entry.Keys)
+            {
+                if(Entry.Planet>0)
+                {
+                    const uint64 OldSite=Fixture>>48;
+                    if(OldSite>=3){++Rejected;continue;}
+                    Fixture=(Fixture&0x0000ffffffffffffull)|((uint64(Entry.Planet*3)+OldSite)<<48);
+                }
+                auto& Target=Records.FindOrAdd(RecordKey(Entry.System,0,Entry.Kind,uint8(lc::BreakageSliceOf(Fixture)))).Keys;
+                Target.AddUnique(Fixture);
+            }
+            ++Restored;continue;
+        }
         Records.Add(Key).Keys=Entry.Keys;++Restored;
     }
+    for(auto& Pair:Records)Pair.Value.Keys.Sort();
     if(Rejected>0)UE_LOG(LogTemp,Warning,TEXT("VOYAGER BREAKAGE RESTORE rejected=%d malformed, duplicate or over-budget records"),Rejected);
     ++AuthorityRevision;Tick(0);
     // Presenters already built re-read the records; nothing here is fresh.

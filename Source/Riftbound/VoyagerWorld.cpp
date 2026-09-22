@@ -3,6 +3,8 @@
 #include "VoyagerGameMode.h"
 #include "VoyagerSettlement.h"
 #include "VoyagerEcumenopolis.h"
+#include "VoyagerUrbanTraffic.h"
+#include "VoyagerTowerInterior.h"
 #include "VoyagerWildlife.h"
 #include "VoyagerCitizen.h"
 #include "VoyagerVegetation.h"
@@ -262,6 +264,9 @@ void AVoyagerWorld::BeginPlay()
     Vegetation=GetWorld()->SpawnActor<AVoyagerVegetation>(FVector::ZeroVector,FRotator::ZeroRotator);
     Cosmos=GetWorld()->SpawnActor<AVoyagerCosmos>(FVector::ZeroVector,FRotator::ZeroRotator);
     GetWorld()->SpawnActor<AVoyagerEcumenopolis>();
+    GetWorld()->SpawnActor<AVoyagerUrbanTraffic>();
+    // Promotes nearby skyline towers to enterable buildings; inert off the city planet.
+    GetWorld()->SpawnActor<AVoyagerTowerInterior>();
     if(HasAuthority())
     {
         FActorSpawnParameters Params;Params.Owner=this;
@@ -377,6 +382,7 @@ void AVoyagerWorld::ClearScene()
     Atmosphere = nullptr; Skylight = nullptr; Clouds=nullptr;CloudMaterial=nullptr;
     AtmosphereShells.Empty();CloudShells.Empty(); StarFields.Empty();
     OceanShells.Empty(); Ambient = nullptr; Enclosure = 0;
+    UndergroundSunOcclusion = NextUndergroundSunProbe = 0; bUndergroundSunBlocked = false;
     DesiredNodes.Empty(); DesiredOrder.Empty();
     HarvestedResources.Empty(); HarvestedOrder.Empty();
     AtmospherePlanet = INDEX_NONE;
@@ -543,6 +549,14 @@ bool AVoyagerWorld::IsColumnChainReady(uint64 ColumnKey) const
             const FVoyagerTerrainChunk* Chunk = Chunks.Find(Child(Parent(K), I));
             if (!Chunk || !IsPatchReady(*Chunk)) return false;
         }
+    // Cook completion alone is insufficient: a deferred LOD pass may still display
+    // an ancestor over this column. Wait for that cover to retire before opening a hole.
+    for(uint64 K=Parent(ColumnKey);;K=Parent(K))
+    {
+        const auto* Cover=Chunks.Find(K);
+        if(!Cover||Cover->bVisible)return false;
+        if(PatchLevel(K)==0)break;
+    }
     const FVoyagerTerrainChunk* Root = Chunks.Find(PatchKey(PatchPlanet(ColumnKey), PatchFace(ColumnKey), 0, 0, 0));
     return Root && IsPatchReady(*Root);
 }
@@ -830,7 +844,25 @@ void AVoyagerWorld::UpdateAtmosphere()
         Enclosure += (Target - Enclosure) * FMath::Clamp(double(GetWorld()->GetDeltaSeconds()) / .4, 0.0, 1.0);
         if (Skylight) Skylight->SetIntensity(float((1.0 - .92 * Enclosure) * (1.0 - .78 * SkyDimming)));
         if (Ambient) Ambient->SetIntensity(float(.12 * (1.0 - Enclosure) * (1.0 - .6 * SkyDimming)));
-        if (SunLight && SunDimmingApplied != SkyDimming) { SunDimmingApplied = SkyDimming; SunLight->SetIntensity(9.f * (1.f - .88f * SkyDimming)); }
+        // Runtime cavity meshes have no distance fields; cascaded shadows can leak
+        // through thin roofs at planetary coordinates. Like the local skylight
+        // fallback above, this affects presentation only and never simulation.
+        // Probe only underground, at 10 Hz, and preserve sunlight through openings.
+        if (Enclosure < .05) bUndergroundSunBlocked = false;
+        else if (GetWorld()->TimeSeconds >= NextUndergroundSunProbe)
+        {
+            NextUndergroundSunProbe = GetWorld()->TimeSeconds + .1;
+            FHitResult Roof;
+            FCollisionQueryParams Query(SCENE_QUERY_STAT(VoyagerUndergroundSun), true);
+            if (const auto* PC = GetWorld()->GetFirstPlayerController()) Query.AddIgnoredActor(PC->GetPawn());
+            const FVector Sunward = -FRotator(-32.f, -47.f, 0.f).Vector();
+            bUndergroundSunBlocked = GetWorld()->LineTraceSingleByChannel(Roof, Eye, Eye + Sunward * 20000., ECC_Visibility, Query) && Roof.GetActor() == this;
+        }
+        const double SunTarget = bUndergroundSunBlocked ? 1.0 : 0.0;
+        UndergroundSunOcclusion += (SunTarget - UndergroundSunOcclusion) * FMath::Clamp(double(GetWorld()->GetDeltaSeconds()) / .2, 0.0, 1.0);
+        const float SunTransmission = float((1.0 - .88 * SkyDimming) * (1.0 - UndergroundSunOcclusion));
+        if (SunLight && !FMath::IsNearlyEqual(SunDimmingApplied, SunTransmission, .0001f))
+        { SunDimmingApplied = SunTransmission; SunLight->SetIntensity(9.f * SunTransmission); }
         if (OceanShells.IsValidIndex(Nearest)) if (UProceduralMeshComponent* Ocean = OceanShells[Nearest])
         {
             const double SeaRadius = Voyager::PlanetRadius(BuiltSystem, Nearest) - 45000.0;

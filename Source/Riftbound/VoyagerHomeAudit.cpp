@@ -1,4 +1,7 @@
 #include "VoyagerEcumenopolis.h"
+#include "VoyagerUrbanTraffic.h"
+#include "VoyagerCityLife.h"
+#include "VoyagerMetropolis.h"
 #include "VoyagerUrbanLayout.h"
 #include "VoyagerCharacter.h"
 #include "VoyagerGameMode.h"
@@ -32,6 +35,18 @@ void Tick(UWorld* W,ELevelTick,float)
         AVoyagerEcumenopolis* City=nullptr;for(TActorIterator<AVoyagerEcumenopolis> It(W);It;++It){City=*It;break;}
         if(!City||City->ActiveCellCount()<=0||City->ActiveCellCount()>48||City->InstanceCount()<200){Fail(TEXT("BOUNDED_URBAN_STREAM"));return;}
         UE_LOG(LogTemp,Display,TEXT("VOYAGER HOME COUNTS cells=%d instances=%d"),City->ActiveCellCount(),City->InstanceCount());Pass(TEXT("BOUNDED_URBAN_STREAM"));
+        auto* Life=AVoyagerCityLife::Find(W);
+        if(!Life||Life->BuildView(PC).SystemPopulation!=54000){Fail(TEXT("CONSOLIDATED_POPULATION"));return;}
+        for(int32 Key=0;Key<15;++Key)
+        {
+            FVoyagerCitizenLifeView Resident;
+            if(!Life->GetCitizen(State->SystemSeed,0,Key,0,Resident)||!Resident.bReady){Fail(TEXT("CONSOLIDATED_POPULATION"));return;}
+            for(int32 Index=0;Index<60;++Index)
+            {FVoyagerBuildingInfo B;if(!AVoyagerSettlement::GetBuildingInfo(State->SystemSeed,0,Key,Index,B)||Voyager::NearestPlanet(State->SystemSeed,B.Floor)!=0){Fail(TEXT("CONSOLIDATED_POPULATION"));return;}}
+        }
+        Pass(TEXT("CONSOLIDATED_POPULATION"));
+        int32 Vehicles=0;for(TActorIterator<AVoyagerUrbanTraffic> It(W);It;++It)Vehicles+=It->VehicleCount();
+        if(Vehicles<1||Vehicles>88){Fail(TEXT("BOUNDED_TRANSIT"));return;}Pass(TEXT("BOUNDED_TRANSIT"));
         TArray<UInstancedStaticMeshComponent*> Meshes;City->GetComponents(Meshes);bool HitCity=false;
         for(auto* M:Meshes)if(M->GetCollisionEnabled()!=ECollisionEnabled::NoCollision&&M->GetInstanceCount()>0)
         {FTransform T;M->GetInstanceTransform(0,T,true);FVector Up=Voyager::SurfaceNormal(State->SystemSeed,0,T.GetLocation());FHitResult Hit;
@@ -56,7 +71,29 @@ void Tick(UWorld* W,ELevelTick,float)
         Stage=4;At=Now;return;
     }
     if(Stage==4){PC->ToggleNavigation();PC->MapNextTarget();const float Yaw=PC->MapYaw;PC->CityPhoneNextPage();if(PC->MapTarget!=1||PC->MapYaw==Yaw){Fail(TEXT("SYSTEM_MAP_CONTROLS"));return;}Pass(TEXT("SYSTEM_MAP_CONTROLS"));Capture(TEXT("SystemMap"));Stage=5;At=Now;return;}
-    if(Stage==5){PC->CloseNavigation();Capture(TEXT("UrbanOrbit"));Stage=6;At=Now;return;}
+    if(Stage==5){PC->CloseNavigation();Capture(TEXT("UrbanOrbit"));Stage=20;At=Now;return;}
+    if(Stage==20)
+    {
+        auto* Ship=Cast<AVoyagerShip>(PC->GetPawn());if(!Ship){Fail(TEXT("PARK_SHIP"));return;}
+        const FVector Up=VoyagerMetropolis::Direction(VoyagerMetropolis::Park(0));
+        Ship->ResetFlight(Voyager::SurfacePoint(State->SystemSeed,0,Up,3800),FRotator(-18,40,0),false);
+        Stage=21;At=Now;return;
+    }
+    if(Stage==21){Capture(TEXT("BoulevardPark"));Stage=22;At=Now;return;}
+    if(Stage==22)
+    {
+        PC->ToggleCityPhone();PC->CityPhonePage=5;PC->DirectoryCity=14;PC->CityPhoneAction(3);
+        if(PC->DirectoryWaypoint!=14){Fail(TEXT("DIRECTORY_PIN"));return;}Pass(TEXT("DIRECTORY_PIN"));
+        Capture(TEXT("CityDirectory"));Stage=23;At=Now;return;
+    }
+    if(Stage==23)
+    {
+        PC->ToggleCityPhone();
+        auto* Ship=Cast<AVoyagerShip>(PC->GetPawn());
+        if(!Ship){Fail(TEXT("DEPART_SHIP"));return;}
+        Ship->ResetFlight(Voyager::SurfacePoint(State->SystemSeed,0,FVector::UpVector,9000000),FRotator(-35,20,0),false);
+        Stage=6;At=Now;return;
+    }
     if(Stage==6){GM->NextSystem(PC);if(!State->bTransitioning){Fail(TEXT("DEPART_HOME"));return;}Stage=7;At=Now;return;}
     if(Stage==7){if(State->bTransitioning)return;if(State->SystemSeed!=Voyager::HomeSystem+1){Fail(TEXT("DEPART_ARRIVAL"));return;}Pass(TEXT("DEPART_HOME"));GM->ReturnHome(PC);Stage=8;At=Now;return;}
     if(Stage==8)

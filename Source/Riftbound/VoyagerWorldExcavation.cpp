@@ -259,6 +259,9 @@ UProceduralMeshComponent* AVoyagerWorld::CreateVoxelComponent(const FString& Nam
     Mesh->SetCanEverAffectNavigation(false);
     Mesh->bUseComplexAsSimpleCollision = true;
     Mesh->bUseAsyncCooking = true;
+    // Cavity triangles face the excavated air. Their back faces must still
+    // occlude sunlight arriving through the solid rock above a tunnel.
+    Mesh->bCastShadowAsTwoSided = true;
     Mesh->SetMobility(EComponentMobility::Static);
     Mesh->SetVisibility(false);
     Mesh->RegisterComponent();
@@ -612,6 +615,7 @@ void AVoyagerWorld::CommitPreShownGroup()
     const double Started = FPlatformTime::Seconds();
     int32 Flips = 0;
     FBox Changed(ForceInit);
+    const int32 ChangedPlanet=PatchPlanet(P.PreShownGroup[0]);
     for (uint64 Key : P.PreShownGroup)
     {
         FVoyagerExcavationColumn* C = P.Columns.Find(Key); if (!C) continue;
@@ -623,12 +627,20 @@ void AVoyagerWorld::CommitPreShownGroup()
         for (FVoyagerPendingChunk& Chunk : C->PendingChunks)
         {
             if (Chunk.bReused) Kept.Add(Chunk.Key);
-            if (auto* Mesh = Chunk.Mesh.Get()) { if (!Chunk.bReused) { Mesh->SetCollisionResponseToAllChannels(ECR_Block); ++Flips; } }
+            if (auto* Mesh = Chunk.Mesh.Get()) { if (!Chunk.bReused) { Mesh->SetVisibility(true); Mesh->SetCollisionResponseToAllChannels(ECR_Block); ++Flips; } }
         }
         for (auto& Old : C->PresentedChunks)
         {
             if (Kept.Contains(Old.Key)) continue;
             if (auto* Mesh = Old.Value.Get()) { Mesh->SetCollisionResponseToAllChannels(ECR_Ignore); Mesh->SetVisibility(false); P.DisposeQueue.Add(Mesh); ++Flips; P.ChunkBytes -= C->PresentedBytes.FindRef(Old.Key); }
+        }
+        // Swap the surface lid in the same transaction as its cooked voxel replacement.
+        // A generic LOD visibility budget must not leave a solid cap above an open crater.
+        if(auto* Lid=Chunks.Find(Key);Lid&&Lid->Terrain)
+        {
+            Lid->bVisible=C->bPendingLid;
+            Lid->Terrain->SetVisibility(C->bPendingLid);
+            Lid->Terrain->SetCollisionEnabled(C->bPendingLid&&Lid->bCollision?ECollisionEnabled::QueryAndPhysics:ECollisionEnabled::NoCollision);
         }
         C->PresentedChunks.Reset(); C->PresentedDigests.Reset(); C->PresentedBytes.Reset();
         for (const FVoyagerPendingChunk& Chunk : C->PendingChunks)
@@ -645,14 +657,15 @@ void AVoyagerWorld::CommitPreShownGroup()
         const double N = double(1 << VoyagerExcavation::ColumnLevel), Span = 2.0 / N;
         const FVector Dir = CubeDirection(PatchFace(Key), -1.0 + (PatchX(Key) + .5) * Span, -1.0 + (PatchY(Key) + .5) * Span);
         const FVector Surface = Voyager::SurfacePoint(BuiltSystem, C->Planet, Dir) - Voyager::PlanetCenter(BuiltSystem, C->Planet);
-        Changed += Surface; Changed = Changed.ExpandBy(Voyager::PlanetRadius(BuiltSystem, C->Planet) * Span);
+        const double Reach=Voyager::PlanetRadius(BuiltSystem,C->Planet)*Span;
+        Changed += FBox(Surface-FVector(Reach),Surface+FVector(Reach));
     }
     // Seals: the group's seals go live; seals whose wall no longer differs retire.
     for (auto& Entry : P.Seals)
     {
         FVoyagerVoxelSeal& Seal = Entry.Value;
         if (!P.PreShownGroup.Contains(Seal.Column) || !Seal.bReady) continue;
-        if (auto* Mesh = Seal.Mesh.Get()) { Mesh->SetCollisionResponseToAllChannels(ECR_Block); ++Flips; }
+        if (auto* Mesh = Seal.Mesh.Get()) { Mesh->SetVisibility(true); Mesh->SetCollisionResponseToAllChannels(ECR_Block); ++Flips; }
         Seal.bLive = true;
     }
     RetireStaleSeals();
@@ -662,7 +675,7 @@ void AVoyagerWorld::CommitPreShownGroup()
     UpdatePatchVisibility();
     const double Ms = (FPlatformTime::Seconds() - Started) * 1000.0;
     P.Stats.CommitMsTotal += Ms; P.Stats.WorstCommitMs = FMath::Max(P.Stats.WorstCommitMs, Ms);
-    if (Changed.IsValid) OnExcavationPresented.Broadcast(PatchPlanet(P.PreShownGroup.Num() ? P.PreShownGroup[0] : 0), Changed);
+    if (Changed.IsValid) OnExcavationPresented.Broadcast(ChangedPlanet, Changed);
 }
 void AVoyagerWorld::RetireStaleSeals()
 {
@@ -757,16 +770,16 @@ void AVoyagerWorld::PlanExcavationCommit()
         }
     }
     if (!bSealsReady) return;
-    // Pre-show: visible chunks and seals of the group appear this frame; commit next frame.
+    // Stage cooked resources; reveal and retire together next frame. Showing both
+    // generations here produces coplanar depth/AO artifacts across the untouched rim.
     const bool bLocalViewer = GetNetMode() != NM_DedicatedServer;
     int32 Triangles = 0;
     for (uint64 Key : Group)
     {
         FVoyagerExcavationColumn* C = P.Columns.Find(Key); if (!C) continue;
-        for (FVoyagerPendingChunk& Chunk : C->PendingChunks) if (!Chunk.bReused) if (auto* Mesh = Chunk.Mesh.Get()) { if (bLocalViewer) Mesh->SetVisibility(true); Triangles += Chunk.Triangles; }
+        for (FVoyagerPendingChunk& Chunk : C->PendingChunks) if (!Chunk.bReused) if (auto* Mesh = Chunk.Mesh.Get()) { Triangles += Chunk.Triangles; }
         C->bPreShown = true;
     }
-    for (auto& Entry : P.Seals) if (Group.Contains(Entry.Value.Column) && Entry.Value.bReady && !Entry.Value.bLive) if (auto* Mesh = Entry.Value.Mesh.Get()) if (bLocalViewer) Mesh->SetVisibility(true);
     P.PreShownGroup = Group; P.Stats.LastPreShowTriangles = Triangles;
     if (!bLocalViewer) CommitPreShownGroup();                       // nothing to show: commit now
 }

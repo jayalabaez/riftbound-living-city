@@ -166,7 +166,7 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
         if(!V.bAtCity)return;
         if(V.SystemPopulation!=54000||V.Population!=3600||V.CityKey<0||V.CityKey>=15||V.HomeName.IsEmpty()||V.WorkName.IsEmpty())
         {Fail(TEXT("CITY_SNAPSHOT_INVALID"));return;}
-        Run->InitialSystem=State->SystemSeed;Run->Planet=V.CityKey/3;Run->Site=V.CityKey%3;
+        Run->InitialSystem=State->SystemSeed;Run->Planet=Voyager::CityPlanet(State->SystemSeed,V.CityKey);Run->Site=Voyager::CitySite(State->SystemSeed,V.CityKey);
         // District zoning changes plot roles. Resolve actual services instead of
         // assuming the old repeating role/index pattern (2 market, 3 work, 5 civic).
         Run->Market=Run->Employer=Run->Civic=INDEX_NONE;

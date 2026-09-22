@@ -57,7 +57,11 @@ namespace
         // Supports feel a charge over this share of its damage radius.
         float BlastStructuralReach=.5f;
         int32 GlassBreachRadius=120,BlastBreachRadius=240;
-        int32 ImpactChunks=8,GlassChunks=6,BlastChunks=18,CollapseBodies=72;
+        int32 ImpactChunks=8,GlassChunks=6,BlastChunks=18,CollapseBodies=96;
+        // The cheap cosmetic tier. Fragments are instances, not bodies: they carry no collision
+        // and decide nothing, so their count is bounded by draw and update cost, not by physics.
+        int32 FragmentsPerStorey=56,FragmentCap=720,BlastFragments=90;
+        float FragmentLifetime=13.f,FragmentMinCm=11.f,FragmentMaxCm=58.f,FragmentRange=32000.f;
         // Physics level of detail: full simulation near a player, early sleep at middle range,
         // and beyond the far range small bodies are neither spawned nor kept.
         float FullRange=3000.f,FarRange=12000.f,CosmeticRange=25000.f,SmallBodyKg=200.f;
@@ -96,7 +100,14 @@ namespace
                 ReadInt(TEXT("impact_chunk_bodies"),S.ImpactChunks,0,24);
                 ReadInt(TEXT("glass_chunk_bodies"),S.GlassChunks,0,24);
                 ReadInt(TEXT("blast_chunk_bodies"),S.BlastChunks,0,48);
-                ReadInt(TEXT("collapse_debris_bodies"),S.CollapseBodies,8,96);
+                ReadInt(TEXT("collapse_debris_bodies"),S.CollapseBodies,8,160);
+                ReadInt(TEXT("collapse_fragments_per_storey"),S.FragmentsPerStorey,0,256);
+                ReadInt(TEXT("collapse_fragment_cap"),S.FragmentCap,0,2048);
+                ReadInt(TEXT("blast_fragments"),S.BlastFragments,0,512);
+                Read(TEXT("fragment_lifetime_seconds"),S.FragmentLifetime,2.f,45.f);
+                Read(TEXT("fragment_min_size_cm"),S.FragmentMinCm,4.f,120.f);
+                Read(TEXT("fragment_max_size_cm"),S.FragmentMaxCm,6.f,240.f);
+                { float Metres=S.FragmentRange*.01f;Read(TEXT("fragment_range_m"),Metres,20.f,1000.f);S.FragmentRange=Metres*100.f; }
                 Read(TEXT("debris_lifetime_seconds"),S.Lifetime,8.f,45.f);
                 float Full=S.FullRange*.01f,Far=S.FarRange*.01f,Cosmetic=S.CosmeticRange*.01f;
                 Read(TEXT("physics_full_range_m"),Full,5.f,200.f);Read(TEXT("physics_far_range_m"),Far,20.f,600.f);
@@ -135,7 +146,7 @@ namespace
     {
         lc::BuildingStructure Structure;
         return Entry.System>0&&Entry.Planet>=0&&Entry.Planet<Voyager::PlanetCount&&
-            Entry.Site>=0&&Entry.Site<AVoyagerSettlement::SitesPerPlanet&&Entry.Building>=0&&Entry.Building<AVoyagerSettlement::BuildingCount()&&
+            Entry.Site>=0&&Entry.Site<Voyager::CitySiteCount(Entry.System,Entry.Planet)&&Entry.Building>=0&&Entry.Building<AVoyagerSettlement::BuildingCount()&&
             ReadStructure(Entry,Structure);
     }
     uint64 DamageKey(const FVoyagerBuildingDamage& Entry)
@@ -214,6 +225,23 @@ void AVoyagerDebris::OnRep_Position()
     if(!bReceivedPosition&&!Position.ContainsNaN())SetActorLocationAndRotation(Position,Rotation);
     bReceivedPosition=true;
 }
+void AVoyagerDebris::Park()
+{
+    bActive=false;
+    Body->SetSimulatePhysics(false);
+    Body->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    SetActorHiddenInGame(true);
+    SetActorTickEnabled(false);
+    Age=0;SolidSince=-1.f;NextRangeCheck=0;
+    if(HasAuthority()){ForceNetUpdate();SetNetDormancy(DORM_DormantAll);}
+}
+void AVoyagerDebris::OnRep_Active()
+{
+    SetActorHiddenInGame(!bActive);
+    // A parked body has nothing to interpolate towards, so it stops ticking here too.
+    SetActorTickEnabled(bActive);
+    if(!bActive)bReceivedPosition=false;
+}
 void AVoyagerDebris::OnRep_Recycled()
 {
     // A reused body represents a new fragment. Never interpolate its old rubble
@@ -266,7 +294,7 @@ void AVoyagerDebris::InitializePiece(const FVoyagerDebrisSpec& Spec)
 {
     const FTransform& Transform=Spec.World;const FVector Impulse=Spec.Impulse,Velocity=Spec.Velocity;
     if(!HasAuthority()||Transform.ContainsNaN()||Impulse.ContainsNaN()||Velocity.ContainsNaN()||Spec.VisualScale.ContainsNaN()||!FMath::IsFinite(Spec.VisualOffsetCm)||
-        Spec.System<1||Spec.Planet<0||Spec.Planet>=Voyager::PlanetCount){Destroy();return;}
+        Spec.System<1||Spec.Planet<0||Spec.Planet>=Voyager::PlanetCount){Park();return;}
     const bool Glass=Spec.Material==EVoyagerDebrisMaterial::Glass;
     // Recycling resets the body rather than allocating beyond the shared pool cap.
     Body->SetSimulatePhysics(false);Age=0;System=Spec.System;Planet=Spec.Planet;Tint=Spec.Tint;BodyMaterial=uint8(Spec.Material);SurfaceType=Glass?255:Spec.SurfaceType;++PieceSerial;
@@ -287,20 +315,25 @@ void AVoyagerDebris::InitializePiece(const FVoyagerDebrisSpec& Spec)
     // Impulse is momentum (kg cm/s), so equally pushed large chunks move slower.
     Body->AddImpulse(Impulse.GetClampedToMaxSize(MassKg*2200.f),NAME_None,false);
     Body->SetPhysicsAngularVelocityInDegrees(Transform.GetRotation().RotateVector(Spec.AngularDegrees.GetClampedToMaxSize(720))*(Glass?2.f:.5f));
-    SetLifeSpan(Settings().Lifetime);ForceNetUpdate();
+    bActive=true;SetActorHiddenInGame(false);SetActorTickEnabled(true);FlushNetDormancy();ForceNetUpdate();
 }
 void AVoyagerDebris::Tick(float D)
 {
     Super::Tick(D);Age+=D;
     if(HasAuthority())
     {
-        if(auto State=GetWorld()->GetGameState<AVoyagerState>();!State||State->SystemSeed!=System){Destroy();return;}
+        // Its own lifetime, and every reason a piece stops representing rubble, park the body
+        // instead of destroying it. Destroying meant the next collapse had to spawn actors
+        // again, which is where a collapse spent almost all of its time.
+        if(!bActive){SetActorTickEnabled(false);return;}
+        if(Age>=Settings().Lifetime){Park();return;}
+        if(auto State=GetWorld()->GetGameState<AVoyagerState>();!State||State->SystemSeed!=System){Park();return;}
         if(Age>=NextRangeCheck){NextRangeCheck=Age+.5f;NearestPlayerCm=AVoyagerDestruction::NearestPlayerDistance(GetWorld(),GetActorLocation());}
         const auto& Lod=Settings();
         if(Body->IsSimulatingPhysics())
         {
             // Nobody sees a small chunk tumble beyond the far range; release its body.
-            if(NearestPlayerCm>Lod.FarRange&&Age>2&&Body->GetMass()<Lod.SmallBodyKg){Destroy();return;}
+            if(NearestPlayerCm>Lod.FarRange&&Age>2&&Body->GetMass()<Lod.SmallBodyKg){Park();return;}
             Body->AddForce(-Voyager::SurfaceNormal(System,Planet,GetActorLocation())*980.f,NAME_None,true);
             if(Body->GetPhysicsLinearVelocity().SizeSquared()>FMath::Square(5000.))Body->SetPhysicsLinearVelocity(Body->GetPhysicsLinearVelocity().GetClampedToMaxSize(5000));
             // D-048 A1 S6: a piece inside presented rock for a second, or below the record floor,
@@ -309,12 +342,12 @@ void AVoyagerDebris::Tick(float D)
                 const FVector L=GetActorLocation();const double Altitude=Voyager::SurfaceAltitude(System,Planet,L);
                 if(AVoyagerWorld* Terrain=AVoyagerWorld::Find(GetWorld()))
                 {
-                    if(FVector::Dist(L,Voyager::PlanetCenter(System,Planet))<Voyager::PlanetRadius(System,Planet)-297000.0){Destroy();return;}
-                    if(Terrain->ExcavationSolidDepth(Planet,L)>250){if(SolidSince<0)SolidSince=Age;else if(Age-SolidSince>1.f){Destroy();return;}}
+                    if(FVector::Dist(L,Voyager::PlanetCenter(System,Planet))<Voyager::PlanetRadius(System,Planet)-297000.0){Park();return;}
+                    if(Terrain->ExcavationSolidDepth(Planet,L)>250){if(SolidSince<0)SolidSince=Age;else if(Age-SolidSince>1.f){Park();return;}}
                     else SolidSince=-1.f;
-                    if(Altitude<-250&&!Terrain->IsColumnPresented(VoyagerExcavation::ColumnOf(Planet,Voyager::SurfaceNormal(System,Planet,L)))){Destroy();return;}
+                    if(Altitude<-250&&!Terrain->IsColumnPresented(VoyagerExcavation::ColumnOf(Planet,Voyager::SurfaceNormal(System,Planet,L)))){Park();return;}
                 }
-                else if(Altitude<-250){Destroy();return;}
+                else if(Altitude<-250){Park();return;}
             }
             const float SleepAge=NearestPlayerCm<=Lod.FullRange?10.f:NearestPlayerCm<=Lod.FarRange?4.f:2.f;
             if(Age>SleepAge&&Body->GetPhysicsLinearVelocity().SizeSquared()<FMath::Square(15.0)&&Body->GetPhysicsAngularVelocityInDegrees().SizeSquared()<FMath::Square(10.0))
@@ -326,7 +359,93 @@ void AVoyagerDebris::Tick(float D)
     {if(!bReceivedPosition||Position.ContainsNaN())return;SetActorLocation(FVector::DistSquared(GetActorLocation(),Position)>1.e10?Position:FMath::VInterpTo(GetActorLocation(),Position,D,18));SetActorRotation(FQuat::Slerp(GetActorQuat(),Rotation,FMath::Clamp(D*18.f,0.f,1.f)));}
 }
 void AVoyagerDebris::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
-{Super::GetLifetimeReplicatedProps(OutLifetimeProps);DOREPLIFETIME(AVoyagerDebris,Position);DOREPLIFETIME(AVoyagerDebris,Rotation);DOREPLIFETIME(AVoyagerDebris,Scale);DOREPLIFETIME(AVoyagerDebris,Tint);DOREPLIFETIME(AVoyagerDebris,BodyMaterial);DOREPLIFETIME(AVoyagerDebris,SurfaceType);DOREPLIFETIME(AVoyagerDebris,VisualMesh);DOREPLIFETIME(AVoyagerDebris,VisualScale);DOREPLIFETIME(AVoyagerDebris,VisualOffsetCm);DOREPLIFETIME(AVoyagerDebris,bGlowPiece);DOREPLIFETIME(AVoyagerDebris,PieceSerial);}
+{Super::GetLifetimeReplicatedProps(OutLifetimeProps);DOREPLIFETIME(AVoyagerDebris,Position);DOREPLIFETIME(AVoyagerDebris,Rotation);DOREPLIFETIME(AVoyagerDebris,Scale);DOREPLIFETIME(AVoyagerDebris,Tint);DOREPLIFETIME(AVoyagerDebris,BodyMaterial);DOREPLIFETIME(AVoyagerDebris,SurfaceType);DOREPLIFETIME(AVoyagerDebris,VisualMesh);DOREPLIFETIME(AVoyagerDebris,VisualScale);DOREPLIFETIME(AVoyagerDebris,VisualOffsetCm);DOREPLIFETIME(AVoyagerDebris,bGlowPiece);DOREPLIFETIME(AVoyagerDebris,PieceSerial);DOREPLIFETIME(AVoyagerDebris,bActive);}
+
+AVoyagerRubbleBurst::AVoyagerRubbleBurst()
+{
+    PrimaryActorTick.bCanEverTick=true;bReplicates=false;
+    Chips=CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("RubbleFragments"));SetRootComponent(Chips);
+    Chips->SetStaticMesh(LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Cube.Cube")));
+    Chips->SetMobility(EComponentMobility::Movable);Chips->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Chips->SetGenerateOverlapEvents(false);Chips->SetCanEverAffectNavigation(false);Chips->SetCastShadow(false);
+    // One draw call whatever the count, and no per-instance culling work while they fly.
+    Chips->SetCullDistances(0,60000);
+}
+void AVoyagerRubbleBurst::Launch(const FVector& ExtentCm,const FVector& FootprintCm,int32 Count,int32 Seed,
+    const FLinearColor& Tint,float LifeSeconds)
+{
+    Count=FMath::Clamp(Count,0,2048);
+    Life=FMath::Clamp(LifeSeconds,2.f,45.f);
+    if(Count<=0||ExtentCm.ContainsNaN()||FootprintCm.ContainsNaN()){Destroy();return;}
+    const FVector Extent=ExtentCm.GetAbs().BoundToBox(FVector(60.),FVector(20000.));
+    const FVector Footprint=FootprintCm.GetAbs().BoundToBox(FVector(0.),FVector(20000.));
+    Chips->SetMaterial(0,RiftVisual::Material(this,Tint,false));
+    Position.SetNum(Count);Velocity.SetNum(Count);SizeCm.SetNum(Count);
+    SpinAxis.SetNum(Count);Orientation.SetNum(Count);SpinRate.SetNum(Count);
+    RestHeight.SetNum(Count);Resting.SetNum(Count);Buffer.SetNum(Count);
+    FRandomStream Random(Seed);
+    const float MinCm=Settings().FragmentMinCm,MaxCm=FMath::Max(MinCm+1.f,Settings().FragmentMaxCm);
+    for(int32 I=0;I<Count;++I)
+    {
+        // Masonry, not cubes: each chip is its own slab, plate or splinter.
+        const float Base=Random.FRandRange(MinCm,MaxCm);
+        SizeCm[I]=FVector(Base,Base*Random.FRandRange(.35f,1.f),Base*Random.FRandRange(.22f,.8f));
+        const FVector Start(Random.FRandRange(-Extent.X,Extent.X),Random.FRandRange(-Extent.Y,Extent.Y),
+            Random.FRandRange(40.f,float(Extent.Z)));
+        Position[I]=Start;
+        // A storey pancaking spills outward; higher fragments carry further.
+        const FVector Outward=FVector(Start.X,Start.Y,0).GetSafeNormal(UE_SMALL_NUMBER,FVector::ForwardVector);
+        const float Lift=float(Start.Z/FMath::Max(1.,Extent.Z));
+        Velocity[I]=Outward*Random.FRandRange(60.f,300.f+320.f*Lift)
+            +FVector(0,0,Random.FRandRange(-150.f,90.f+220.f*Lift))
+            +Random.VRand()*Random.FRandRange(0.f,110.f);
+        SpinAxis[I]=Random.VRand();SpinRate[I]=Random.FRandRange(2.2f,11.f);
+        Orientation[I]=Random.VRand().ToOrientationQuat();
+        // On the ruin's top slab if it lands inside the footprint, on the ground if it is
+        // thrown clear of it. Two compares instead of a trace per fragment.
+        const bool bOverRuin=FMath::Abs(Start.X)<=Footprint.X&&FMath::Abs(Start.Y)<=Footprint.Y;
+        RestHeight[I]=float(SizeCm[I].GetMin())*.5f-(bOverRuin?0.f:float(Footprint.Z));
+        Resting[I]=0;
+        Buffer[I]=FTransform(Orientation[I],Position[I],SizeCm[I]*.01);
+        Chips->AddInstance(Buffer[I]);
+    }
+    Awake=Count;
+    SetLifeSpan(Life+.15f);
+}
+void AVoyagerRubbleBurst::Tick(float D)
+{
+    Super::Tick(D);Age+=D;
+    const int32 Count=Position.Num();if(Count<=0)return;
+    const float Fade=1.f-FMath::SmoothStep(Life-1.6f,Life,Age);
+    // Once everything has come to rest there is nothing to integrate; the pile just fades.
+    if(Awake<=0&&Fade>=1.f)return;
+    int32 Moving=0;
+    for(int32 I=0;I<Count;++I)
+    {
+        if(!Resting[I])
+        {
+            Velocity[I]+=FVector(0,0,-980.f)*D;
+            Velocity[I]*=1.f-FMath::Min(.5f,1.4f*D);
+            Position[I]+=Velocity[I]*D;
+            Orientation[I]=(FQuat(SpinAxis[I],SpinRate[I]*D)*Orientation[I]).GetNormalized();
+            if(Position[I].Z<=RestHeight[I])
+            {
+                Position[I].Z=RestHeight[I];
+                // One shallow bounce, then it lies where it fell. No trace, no query: the
+                // ruin's own ground datum is the floor, which is where a collapse lands.
+                if(Velocity[I].Z<-240.f)
+                {
+                    Velocity[I].Z*=-.32f;Velocity[I].X*=.55f;Velocity[I].Y*=.55f;SpinRate[I]*=.45f;++Moving;
+                }
+                else {Resting[I]=1;Velocity[I]=FVector::ZeroVector;SpinRate[I]=0.f;}
+            }
+            else ++Moving;
+        }
+        Buffer[I]=FTransform(Orientation[I],Position[I],SizeCm[I]*.01*Fade);
+    }
+    Awake=Moving;
+    Chips->BatchUpdateInstancesTransforms(0,Buffer,false,true,true);
+}
 
 AVoyagerBlastCloud::AVoyagerBlastCloud()
 {
@@ -423,8 +542,58 @@ int32 AVoyagerDestruction::ShardCount(){return Voyager::PlanetCount*AVoyagerSett
 int32 AVoyagerDestruction::ShardIndex(int32 Planet,int32 Site,int32 Building)
 {
     const int32 Buildings=AVoyagerSettlement::BuildingCount();
-    if(Planet<0||Planet>=Voyager::PlanetCount||Site<0||Site>=AVoyagerSettlement::SitesPerPlanet||Building<0||Building>=Buildings)return INDEX_NONE;
+    if(Planet<0||Planet>=Voyager::PlanetCount||Site<0||Site>=(Planet==0?Voyager::SystemCityCount:Voyager::CityAddressStride)||Building<0||Building>=Buildings)return INDEX_NONE;
     return (Planet*AVoyagerSettlement::SitesPerPlanet+Site)*ShardsPerCity+Building*ShardsPerCity/Buildings;
+}
+namespace
+{
+    /** How far under a building's ground datum the load-bearing ground is probed. The
+     * foundation itself reaches 450 cm down, so this samples the ground it rests on and not
+     * the building's own slab. */
+    constexpr double FoundationProbeCm=500.0;
+    /** Below this much solid the ground under that sample is not carrying anything. */
+    constexpr double SolidGroundCm=60.0;
+    /** How far from newly presented excavation a footprint is still worth probing. */
+    constexpr double UnderminingReachCm=1200.0;
+    /** A city's own span, for the cheap per-site reject before any building work. */
+    constexpr double CitySpanCm=40000.0;
+    constexpr int32 FoundationSamplesPerAxis=3;
+}
+bool AVoyagerDestruction::SettleUndermining(int32 S,int32 P,int32 C,int32 B)
+{
+    if(!HasAuthority()||S!=ActiveSystem||S<1||P<0||P>=Voyager::PlanetCount||
+        C<0||C>=Voyager::CitySiteCount(S,P)||B<0||B>=AVoyagerSettlement::BuildingCount())return false;
+    auto* Terrain=AVoyagerWorld::Find(GetWorld());if(!Terrain)return false;
+    FVoyagerBuildingInfo Info;if(!AVoyagerSettlement::GetBuildingInfo(S,P,C,B,Info))return false;
+    lc::BuildingStructure Structure;
+    if(const auto* Entry=FindDamage(S,P,C,B);Entry&&!ReadStructure(*Entry,Structure))return false;
+    const int32 Before=lc::StandingFloors(Structure,Info.FloorCount);
+    if(Before<=0)return false; // a ruin has no ground storey left to undermine
+    const lc::StructureShape Shape=ShapeOf(Info);
+    bool bChanged=false;
+    for(int32 Region=0;Region<lc::StructureSupportsPerFloor;++Region)
+    {
+        // The quadrant this column stands on, sampled on a small grid. The share of it that
+        // is no longer solid is the share of the column's support that has been dug away.
+        const double SignX=(Region&1)?1.:-1.,SignY=(Region&2)?1.:-1.;
+        int32 Hollow=0,Samples=0;
+        for(int32 IX=0;IX<FoundationSamplesPerAxis;++IX)for(int32 IY=0;IY<FoundationSamplesPerAxis;++IY)
+        {
+            const double LX=SignX*(IX+.5)/FoundationSamplesPerAxis*Info.Width*.5;
+            const double LY=SignY*(IY+.5)/FoundationSamplesPerAxis*Info.Depth*.5;
+            const FVector At=Info.Floor+Info.Rotation.RotateVector(FVector(LX,LY,0))-Info.Up*FoundationProbeCm;
+            ++Samples;
+            if(Terrain->ExcavationSolidDepth(P,At)<SolidGroundCm)++Hollow;
+        }
+        if(Hollow<=0)continue;
+        bChanged|=lc::ApplyGroundLoss(Structure,Shape,Region,FMath::Clamp(Hollow*100/FMath::Max(1,Samples),1,100),Settings().Structure);
+    }
+    if(!bChanged)return false;
+    const int32 After=lc::StandingFloors(Structure,Info.FloorCount);
+    UE_LOG(LogTemp,Display,TEXT("VOYAGER DESTRUCTION UNDERMINED system=%d planet=%d site=%d building=%d floors_before=%d floors_after=%d"),
+        S,P,C,B,Before,After);
+    // No opening and no chunk budget: nothing was shot, the ground simply left.
+    return CommitDamage(S,P,C,B,Info,Structure,Before,Info.Floor,0.f,nullptr,0,false,false);
 }
 void AVoyagerDestruction::OnExcavationPresented(int32 Planet,const FBox& Bounds)
 {
@@ -432,6 +601,25 @@ void AVoyagerDestruction::OnExcavationPresented(int32 Planet,const FBox& Bounds)
     const FBox World=Bounds.ShiftBy(Voyager::PlanetCenter(State->SystemSeed,Planet));
     for(AVoyagerDebris* Piece:Debris)
         if(IsValid(Piece)&&Piece->Body&&!Piece->Body->IsSimulatingPhysics()&&World.IsInsideOrOn(Piece->GetActorLocation()))Piece->Body->SetSimulatePhysics(true);
+    // Ground that has just gone may have been holding a building up. This is the only place
+    // undermining is checked: excavation is the one thing that removes ground, and it tells
+    // us where. No polling, and nothing at all to pay on a planet nobody is digging.
+    if(!HasAuthority()||Planet<0||Planet>=Voyager::PlanetCount)return;
+    const FBox Reach=World.ExpandBy(UnderminingReachCm);
+    const double SiteReachSq=FMath::Square(Reach.GetExtent().Size()+CitySpanCm);
+    for(int32 Site=0;Site<Voyager::CitySiteCount(State->SystemSeed,Planet);++Site)
+    {
+        const FVector SiteAt=Voyager::SurfacePoint(State->SystemSeed,Planet,
+            AVoyagerSettlement::SiteDirection(State->SystemSeed,Planet,Site));
+        if(FVector::DistSquared(SiteAt,Reach.GetCenter())>SiteReachSq)continue;
+        for(int32 Building=0;Building<AVoyagerSettlement::BuildingCount();++Building)
+        {
+            FVoyagerBuildingInfo Info;
+            if(!AVoyagerSettlement::GetBuildingInfo(State->SystemSeed,Planet,Site,Building,Info))continue;
+            if(!Reach.IsInsideOrOn(Info.Floor))continue;
+            SettleUndermining(State->SystemSeed,Planet,Site,Building);
+        }
+    }
 }
 void AVoyagerDestruction::BeginPlay()
 {
@@ -488,6 +676,9 @@ void AVoyagerDestruction::Tick(float D)
         ++DamageRevision;PublishAllShards();
     }
     Debris.RemoveAll([](const auto& Piece){return !IsValid(Piece);});
+    // This actor ticks at 5 Hz, so eight bodies a tick fills a 160 body pool in four seconds:
+    // long before a player can reach a city, and never the whole pool in one frame.
+    WarmDebrisPool(8);
 }
 const FVoyagerBuildingDamage* AVoyagerDestruction::FindDamage(int32 S,int32 P,int32 C,int32 B) const
 {
@@ -500,6 +691,7 @@ const FVoyagerBuildingDamage* AVoyagerDestruction::FindDamage(int32 S,int32 P,in
 int32 AVoyagerDestruction::SurvivingFloors(const FVoyagerBuildingDamage* Damage,int32 Floors)
 {return Damage?lc::StandingFloors(Damage->CollapsedFromFloor,Floors):Floors;}
 int32 AVoyagerDestruction::DebrisCount() const {int32 Count=0;for(const auto& Piece:Debris)if(IsValid(Piece))++Count;return Count;}
+int32 AVoyagerDestruction::ActiveDebrisCount() const {int32 Count=0;for(const auto& Piece:Debris)if(IsValid(Piece)&&Piece->IsPieceActive())++Count;return Count;}
 double AVoyagerDestruction::NearestPlayerDistance(const UWorld* World,const FVector& At)
 {
     double Nearest=TNumericLimits<double>::Max();
@@ -518,7 +710,7 @@ bool AVoyagerDestruction::DamageHit(const FHitResult& Hit,float Amount,AControll
 bool AVoyagerDestruction::DamageBuilding(int32 S,int32 P,int32 C,int32 B,float Amount,FVector Impact,AController* DamageInstigator,bool bGlass)
 {
     if(!HasAuthority()||!FMath::IsFinite(Amount)||Amount<=0||S!=ActiveSystem||S<1||P<0||P>=Voyager::PlanetCount||
-        C<0||C>=AVoyagerSettlement::SitesPerPlanet||B<0||B>=AVoyagerSettlement::BuildingCount()||Impact.ContainsNaN())return false;
+        C<0||C>=Voyager::CitySiteCount(S,P)||B<0||B>=AVoyagerSettlement::BuildingCount()||Impact.ContainsNaN())return false;
     FVoyagerBuildingInfo Info;if(!AVoyagerSettlement::GetBuildingInfo(S,P,C,B,Info))return false;
     lc::BuildingStructure Structure;
     if(const auto* Entry=FindDamage(S,P,C,B);Entry&&!ReadStructure(*Entry,Structure))return false;
@@ -532,7 +724,7 @@ bool AVoyagerDestruction::DamageBuilding(int32 S,int32 P,int32 C,int32 B,float A
 bool AVoyagerDestruction::BlastBuilding(int32 S,int32 P,int32 C,int32 B,float Amount,FVector Centre,float Radius,AController* DamageInstigator,float BreachRadius)
 {
     if(!HasAuthority()||!FMath::IsFinite(Amount)||Amount<=0||!FMath::IsFinite(Radius)||Radius<1||S!=ActiveSystem||S<1||P<0||P>=Voyager::PlanetCount||
-        C<0||C>=AVoyagerSettlement::SitesPerPlanet||B<0||B>=AVoyagerSettlement::BuildingCount()||Centre.ContainsNaN()||!FMath::IsFinite(BreachRadius))return false;
+        C<0||C>=Voyager::CitySiteCount(S,P)||B<0||B>=AVoyagerSettlement::BuildingCount()||Centre.ContainsNaN()||!FMath::IsFinite(BreachRadius))return false;
     FVoyagerBuildingInfo Info;if(!AVoyagerSettlement::GetBuildingInfo(S,P,C,B,Info))return false;
     lc::BuildingStructure Structure;
     if(const auto* Entry=FindDamage(S,P,C,B);Entry&&!ReadStructure(*Entry,Structure))return false;
@@ -572,13 +764,13 @@ bool AVoyagerDestruction::CommitDamage(int32 S,int32 P,int32 C,int32 B,const FVo
     const double PresentStarted=FPlatformTime::Seconds();
     for(TActorIterator<AVoyagerSettlement> It(GetWorld());It;++It)It->ApplyDestruction(&Request);
     const double EmitStarted=FPlatformTime::Seconds();LastPresentMs=(EmitStarted-PresentStarted)*1000.0;
-    LastCollapse=0;
+    LastCollapse=0;LastShower=0;
     if(After<Before)
     {
         LastCollapse=EmitCollapse(Info,S,P,C,B,After,Before);
         BlastEffect(Info.Floor+Info.Up*(After*Info.FloorHeight+200),1600);
-        UE_LOG(LogTemp,Display,TEXT("VOYAGER DESTRUCTION COLLAPSE system=%d planet=%d site=%d building=%d floors_before=%d floors_after=%d collapse_bodies=%d debris=%d"),
-            S,P,C,B,Before,After,LastCollapse,DebrisCount());
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER DESTRUCTION COLLAPSE system=%d planet=%d site=%d building=%d floors_before=%d floors_after=%d collapse_bodies=%d fragments=%d debris=%d"),
+            S,P,C,B,Before,After,LastCollapse,LastShower,DebrisCount());
     }
     FRandomStream Random(int32(Voyager::Hash(uint32(DamageRevision)*2246822519u^uint32(B))));
     for(const FVoyagerFragmentChunk& Chunk:Request.Chunks)
@@ -587,6 +779,14 @@ bool AVoyagerDestruction::CommitDamage(int32 S,int32 P,int32 C,int32 B,const FVo
         EmitFragment(Chunk.World,Chunk.Tint,Chunk.Direction*Impulse,FVector::ZeroVector,S,P,Chunk.bGlass,Chunk.SurfaceType);
     }
     LastChunks=Request.Chunks.Num();
+    // A blast that did not bring a storey down still spits masonry where it opened the wall.
+    if(bBlast&&LastCollapse==0&&Settings().BlastFragments>0)
+    {
+        LastShower=Settings().BlastFragments;
+        const double Reach=FMath::Max(160.0,double(OpeningRadius)*2.0);
+        CollapseBurst(Impact,Info.Up,FVector(Reach,Reach,Reach),FVector(Reach,Reach,0),LastShower,
+            int32(Voyager::Hash(uint32(DamageRevision)*2654435761u^uint32(B))&0x7fffffff),FLinearColor(.55f,.55f,.53f));
+    }
     // Settlement geometry is built only near players; elsewhere a hit still throws some rubble.
     if(LastChunks==0&&LastCollapse==0)EmitDebris(Impact,Info.Up,S,P,bBlast?6:bGlass?3:2,bGlass);
     LastEmitMs=(FPlatformTime::Seconds()-EmitStarted)*1000.0;
@@ -597,13 +797,40 @@ bool AVoyagerDestruction::CommitDamage(int32 S,int32 P,int32 C,int32 B,const FVo
 AVoyagerDebris* AVoyagerDestruction::AcquireDebris(FVector At)
 {
     Debris.RemoveAll([](const auto& Piece){return !IsValid(Piece);});
+    // A parked body first: no actor spawn, no allocation, and its pool slot is already paid
+    // for. The scan starts where the last one left off, so a burst walks the pool once.
+    for(int32 Step=0;Step<Debris.Num();++Step)
+    {
+        const int32 Index=(NextRecycledPiece+Step)%Debris.Num();
+        if(!Debris[Index]->IsPieceActive()){NextRecycledPiece=(Index+1)%Debris.Num();return Debris[Index];}
+    }
     if(Debris.Num()<Settings().MaxDebris)
     {
         FActorSpawnParameters Params;Params.SpawnCollisionHandlingOverride=ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
         auto* Piece=GetWorld()->SpawnActor<AVoyagerDebris>(At,FRotator::ZeroRotator,Params);if(Piece)Debris.Add(Piece);
         return Piece;
     }
+    // Every body is busy: the oldest becomes the newest, which is the pool's hard bound.
     NextRecycledPiece%=Debris.Num();return Debris[NextRecycledPiece++];
+}
+void AVoyagerDestruction::WarmDebrisPool(int32 Budget)
+{
+    if(!HasAuthority()||bPoolWarm||Budget<=0)return;
+    const int32 Cap=Settings().MaxDebris;
+    Debris.RemoveAll([](const auto& Piece){return !IsValid(Piece);});
+    FActorSpawnParameters Params;Params.SpawnCollisionHandlingOverride=ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+    const FVector At=GetActorLocation();
+    for(int32 Spawned=0;Spawned<Budget&&Debris.Num()<Cap;++Spawned)
+    {
+        auto* Piece=GetWorld()->SpawnActor<AVoyagerDebris>(At,FRotator::ZeroRotator,Params);
+        if(!Piece){bPoolWarm=true;return;}
+        Piece->Park();Debris.Add(Piece);
+    }
+    if(Debris.Num()>=Cap)
+    {
+        bPoolWarm=true;
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER DESTRUCTION DEBRIS POOL WARM bodies=%d"),Debris.Num());
+    }
 }
 void AVoyagerDestruction::EmitFragment(const FTransform& World,FLinearColor Color,FVector Impulse,FVector Velocity,int32 S,int32 P,bool bGlass,uint8 Surface)
 {
@@ -655,9 +882,16 @@ int32 AVoyagerDestruction::EmitCollapse(const FVoyagerBuildingInfo& Info,int32 S
     // Choose the finest panel grid, then the fewest storeys per section, that fits the budget.
     const int32 Budget=FMath::Min(Settings().CollapseBodies,Settings().MaxDebris),Levels=ToFloor-FromFloor;
     auto Bodies=[&](int32 Grid,int32 Span){return FMath::DivideAndRoundUp(Levels,Span)*(Grid*Grid+4*Grid);};
-    int32 Grid=FMath::Clamp(FMath::CeilToInt(FMath::Max(Info.Width,Info.Depth)/700.0),1,3),Span=1;
+    // Spend the budget on finer panels first, then on coarser ones, and only then on taller
+    // sections - and never let a section span more than two storeys. An unbounded span turned
+    // a tall collapse into a handful of twenty-seven-metre slabs toppling as single objects,
+    // which is what made every building come apart into the same few rectangles. The lowest
+    // storeys are emitted first, so when the budget runs out it is the storeys furthest from
+    // the eye that fall back on the fragment shower below.
+    constexpr int32 MaxCollapseSpan=2;
+    int32 Grid=FMath::Clamp(FMath::CeilToInt(FMath::Max(Info.Width,Info.Depth)/340.0),1,5),Span=1;
     while(Grid>1&&Bodies(Grid,Span)>Budget)--Grid;
-    while(Span<Levels&&Bodies(Grid,Span)>Budget)++Span;
+    while(Span<FMath::Min(Levels,MaxCollapseSpan)&&Bodies(Grid,Span)>Budget)++Span;
     FRandomStream Random(int32(Voyager::Hash(uint32(DamageRevision)*2654435761u^uint32(B*7919+C*131+P*17))));
     const double HalfW=Info.Width*.5,HalfD=Info.Depth*.5,InnerW=Info.Width-120.0,InnerD=Info.Depth-120.0;
     int32 Emitted=0;
@@ -689,6 +923,18 @@ int32 AVoyagerDestruction::EmitCollapse(const FVoyagerBuildingInfo& Info,int32 S
         for(int32 GX=0;GX<Grid;++GX)for(int32 GY=0;GY<Grid;++GY)
             Emit(FVector(-HalfW+60.0+(GX+.5)*InnerW/Grid,-HalfD+60.0+(GY+.5)*InnerD/Grid,Z1-12.0),FVector(InnerW/Grid*.96,InnerD/Grid*.96,24),Slab,0);
     }
+    // The cheap tier: one seeded shower for the whole collapsed volume. These carry no
+    // collision and decide nothing, so their count is bounded by draw and update cost rather
+    // than by the physics budget, and a tall collapse can throw hundreds of them.
+    LastShower=FMath::Min(Settings().FragmentCap,Levels*Settings().FragmentsPerStorey);
+    if(LastShower>0)
+    {
+        const FVector Cap=Info.Floor+Info.Up*(FromFloor*Info.FloorHeight);
+        const FVector Extent(Info.Width*.62,Info.Depth*.62,FMath::Max(240.0,Levels*Info.FloorHeight));
+        const FVector Footprint(HalfW,HalfD,FromFloor*Info.FloorHeight);
+        CollapseBurst(Cap,Info.Up,Extent,Footprint,LastShower,
+            int32(Voyager::Hash(uint32(DamageRevision)*374761393u^uint32(B*31+C*7+P))&0x7fffffff),Wall);
+    }
     return Emitted;
 }
 void AVoyagerDestruction::Explode(FVector Center,AController* DamageInstigator,const FVoyagerBlastProfile& Profile,const FVector& ImpactNormal)
@@ -696,7 +942,7 @@ void AVoyagerDestruction::Explode(FVector Center,AController* DamageInstigator,c
     if(!HasAuthority()||Center.ContainsNaN()||!FMath::IsFinite(Profile.Radius)||Profile.Radius<1)return;
     auto State=GetWorld()->GetGameState<AVoyagerState>();if(!State)return;
     const int32 P=Voyager::NearestPlanet(State->SystemSeed,Center);const float Radius=FMath::Min(Profile.Radius,20000.f);
-    for(int32 Site=0;Site<AVoyagerSettlement::SitesPerPlanet;++Site)for(int32 Building=0;Building<AVoyagerSettlement::BuildingCount();++Building)
+    for(int32 Site=0;Site<Voyager::CitySiteCount(State->SystemSeed,P);++Site)for(int32 Building=0;Building<AVoyagerSettlement::BuildingCount();++Building)
     {
         FVoyagerBuildingInfo Info;if(!AVoyagerSettlement::GetBuildingInfo(State->SystemSeed,P,Site,Building,Info))continue;
         const int32 Floors=SurvivingFloors(FindDamage(State->SystemSeed,P,Site,Building),Info.FloorCount);
@@ -730,6 +976,21 @@ void AVoyagerDestruction::Explode(FVector Center,AController* DamageInstigator,c
         Piece->Body->AddRadialImpulse(Center,Radius,Shove,ERadialImpulseFalloff::RIF_Linear,true);
     }
     BlastEffect(Center,Radius);
+}
+void AVoyagerDestruction::CollapseBurst_Implementation(FVector Centre,FVector Up,FVector ExtentCm,FVector FootprintCm,int32 Count,int32 Seed,FLinearColor Tint)
+{
+    if(GetNetMode()==NM_DedicatedServer||Centre.ContainsNaN()||Up.ContainsNaN()||ExtentCm.ContainsNaN()||FootprintCm.ContainsNaN()||Count<=0)return;
+    // Cosmetic only: a viewer too far away to read individual chips is shown none of them.
+    if(NearestPlayerDistance(GetWorld(),Centre)>Settings().FragmentRange)return;
+    Showers.RemoveAll([](const auto& Burst){return !IsValid(Burst);});
+    if(Showers.Num()>=4){Showers[0]->Destroy();Showers.RemoveAt(0);}
+    const FTransform Frame(Voyager::TangentRotation(Up.GetSafeNormal(UE_SMALL_NUMBER,FVector::UpVector)),Centre);
+    if(auto* Burst=GetWorld()->SpawnActorDeferred<AVoyagerRubbleBurst>(AVoyagerRubbleBurst::StaticClass(),Frame))
+    {
+        UGameplayStatics::FinishSpawningActor(Burst,Frame);
+        Burst->Launch(ExtentCm,FootprintCm,Count,Seed,Tint,Settings().FragmentLifetime);
+        if(IsValid(Burst))Showers.Add(Burst);
+    }
 }
 void AVoyagerDestruction::BlastEffect_Implementation(FVector Center,float Radius)
 {
@@ -781,8 +1042,12 @@ void AVoyagerDestruction::RestoreFrom(const UVoyagerSave* Save)
     // ceiling of every record it loaded, and schema 6 blasts load supports unless nothing stands.
     // An unmarked file cannot say which schema wrote it, so the test is per record.
     const bool bMaybeLegacy=Save&&Save->Schema()<LocalOpeningSaveVersion;
-    if(Save)for(const auto& Entry:Save->BuildingDamage)
+    if(Save)for(const auto& SavedEntry:Save->BuildingDamage)
     {
+        auto Entry=SavedEntry;
+        // Legacy home-system planets become boroughs; the stable city/damage key is unchanged.
+        if(Entry.System==Voyager::HomeSystem&&Entry.Planet>0&&Entry.Planet<Voyager::PlanetCount&&Entry.Site>=0&&Entry.Site<3)
+        {Entry.Site=Entry.Planet*3+Entry.Site;Entry.Planet=Voyager::HomePlanet;}
         if(Archived.Num()>=MaxSavedDamageRecords||!ValidDamage(Entry)){++Rejected;continue;}
         const uint64 Key=DamageKey(Entry);if(Seen.Contains(Key)){++Rejected;continue;}
         FVoyagerBuildingDamage Restored=Entry;

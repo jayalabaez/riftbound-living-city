@@ -4,6 +4,7 @@
 #include "VoyagerGameMode.h"
 #include "VoyagerSettlement.h"
 #include "VoyagerUrbanLayout.h"
+#include "VoyagerMetropolis.h"
 #include "VoyagerEcumenopolis.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/Canvas.h"
@@ -80,7 +81,7 @@ void AVoyagerHUD::DrawNavigation(AVoyagerController* PC)
     if(!bMapSpace)
     {
         int32 Site=0;double Best=DBL_MAX;
-        for(int32 I=0;I<AVoyagerSettlement::SitesPerPlanet;++I){double D=FVector::DistSquared(Position,Voyager::SurfacePoint(State->SystemSeed,Planet,AVoyagerSettlement::SiteDirection(State->SystemSeed,Planet,I)));if(D<Best){Best=D;Site=I;}}
+        for(int32 I=0;I<Voyager::CitySiteCount(State->SystemSeed,Planet);++I){double D=FVector::DistSquared(Position,Voyager::SurfacePoint(State->SystemSeed,Planet,AVoyagerSettlement::SiteDirection(State->SystemSeed,Planet,I)));if(D<Best){Best=D;Site=I;}}
         const FVector Up=Voyager::SurfaceNormal(State->SystemSeed,Planet,Position);const FRotator Frame=Voyager::TangentRotation(Up);
         const FVector North=Frame.Vector(),East=FRotationMatrix(Frame).GetScaledAxis(EAxis::Y);
         const double Range=((Full?45000.:35000.)+FMath::Clamp(Altitude*.15,0.,1500000.))/PC->MapZoom;
@@ -114,6 +115,13 @@ void AVoyagerHUD::DrawNavigation(AVoyagerController* PC)
             auto Grid=[&](int32 A,int32 B){return Point(Voyager::SurfacePoint(State->SystemSeed,Planet,VoyagerUrban::Direction(Face,-1+A*2./Count,-1+B*2./Count)));};
             for(int32 I=-18;I<=18;++I){Line(Grid(GX+I,GY-18),Grid(GX+I,GY+18),FLinearColor(.08f,.12f,.16f));Line(Grid(GX-18,GY+I),Grid(GX+18,GY+I),FLinearColor(.08f,.12f,.16f));}
         }
+        if(Voyager::IsCityPlanet(State->SystemSeed,Planet))
+        {
+            auto Metro=[&](FVector2D P){return Point(Voyager::SurfacePoint(State->SystemSeed,Planet,VoyagerMetropolis::Direction(P)));};
+            for(int32 I=0;I<192;++I)Line(Metro(VoyagerMetropolis::Ring(I*UE_TWO_PI/192)),Metro(VoyagerMetropolis::Ring((I+1)*UE_TWO_PI/192)),FLinearColor(.35f,.39f,.4f),2);
+            for(int32 B=0;B<4;++B)for(int32 I=0;I<40;++I)Line(Metro(VoyagerMetropolis::Connector(B,I/40.)),Metro(VoyagerMetropolis::Connector(B,(I+1)/40.)),FLinearColor(.35f,.39f,.4f),2);
+            for(int32 I=0;I<8;++I){const auto P=Metro(VoyagerMetropolis::Park(I));Disc(P,FMath::Clamp(float(VoyagerMetropolis::ParkRadius*Pixels),2.f,45.f),FLinearColor(.15f,.4f,.25f));}
+        }
         if(Best<FMath::Square(300000.))
         {
             for(int32 I=0;I<AVoyagerSettlement::StreetSpan;++I)
@@ -123,7 +131,7 @@ void AVoyagerHUD::DrawNavigation(AVoyagerController* PC)
             for(const auto& B:MapBuildings){for(int I=0;I<4;++I)Line(Point(B.Corners[I]),Point(B.Corners[(I+1)%4]),Colors[FMath::Clamp(B.Role,0,5)],Full?3:1);if(Full)Disc(Point(B.Door),2*Scale,Gold);}
         }
         for(const auto& B:MapUrbanBuildings)for(int I=0;I<4;++I)Line(Point(B.Corners[I]),Point(B.Corners[(I+1)%4]),FLinearColor(.25f,.34f,.40f),Full?2:1);
-        for(int32 I=0;I<3;++I)
+        for(int32 I=0;I<Voyager::CitySiteCount(State->SystemSeed,Planet);++I)
         {const FVector2D P=Point(Voyager::SurfacePoint(State->SystemSeed,Planet,AVoyagerSettlement::SiteDirection(State->SystemSeed,Planet,I)));if(Inside(P)){Disc(P,5*Scale,Gold);if(Full)Label(I==0&&Voyager::IsCityPlanet(State->SystemSeed,Planet)?TEXT("HOME / CAPITAL PLAZA"):AVoyagerSettlement::SiteName(State->SystemSeed,Planet,I),P.X+9*Scale,P.Y-25*Scale,1.1f,Gold);}}
         for(TActorIterator<AVoyagerShip> It(GetWorld());It;++It)if(It->GetOwner()==PC){const auto P=Point(It->GetActorLocation());Disc(P,4*Scale,Cyan);if(Full&&Inside(P))Label(TEXT("YOUR SHIP"),P.X+7*Scale,P.Y+6*Scale,1.f,Cyan);}
         const FVector Heading=Pawn->GetActorForwardVector();FVector2D Tip(FVector::DotProduct(Heading,East),-FVector::DotProduct(Heading,North));Tip.Normalize();const FVector2D Side(-Tip.Y,Tip.X);

@@ -80,7 +80,7 @@ void AVoyagerHUD::DrawHUD()
     {
         NextCitySample=SampleTime+.35;
         double CityDistance=DBL_MAX;
-        for(int32 Site=0;Site<AVoyagerSettlement::SitesPerPlanet;++Site)
+        for(int32 Site=0;Site<Voyager::CitySiteCount(State->SystemSeed,NearestPlanet);++Site)
         {
             const FVector CenterPoint=Voyager::SurfacePoint(State->SystemSeed,NearestPlanet,AVoyagerSettlement::SiteDirection(State->SystemSeed,NearestPlanet,Site));
             const double Distance=FVector::DistSquared(Position,CenterPoint);

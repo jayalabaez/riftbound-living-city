@@ -77,7 +77,7 @@ void AVoyagerCitizen::InitializeCitizen(int32 System,int32 Planet,int32 Site,int
 {
     if(!HasAuthority())return;
     Identity.System=System;Identity.Planet=Planet;Identity.Site=Site;Identity.Ordinal=Ordinal;Identity.Role=Ordinal%6;
-    Identity.Seed=int32(Voyager::Hash(uint32(Voyager::PlanetSeed(System,Planet))^uint32(Site*7717+Ordinal*104729+5371))&0x7fffffff);
+    Identity.Seed=int32(Voyager::Hash(uint32(Voyager::PlanetSeed(System,Voyager::CitySourcePlanet(System,Planet,Site)))^uint32(Voyager::CitySourceSite(System,Planet,Site)*7717+Ordinal*104729+5371))&0x7fffffff);
     Random.Initialize(Identity.Seed);Identity.Scale=Random.FRandRange(.94f,1.06f);
     Identity.Home=BuildingForRole(4,Ordinal);const int32 WorkplaceRoles[]={0,3,2,1,5,2};
     Identity.Workplace=BuildingForRole(WorkplaceRoles[Identity.Role],Ordinal/6);
@@ -712,7 +712,7 @@ void AVoyagerCitizenManager::Tick(float DeltaSeconds)
         const auto* Store=UVoyagerExcavationSubsystem::Find(GetWorld());
         const double Lower=Store&&Store->IsCarvedAuthoritative(ActiveSystem,Planet,Position-Voyager::PlanetCenter(ActiveSystem,Planet))?-41000.0:-1000.0;
         if(Altitude>40000.0||Altitude<Lower)continue;
-        for(int32 Site=0;Site<AVoyagerSettlement::SitesPerPlanet;++Site)
+        for(int32 Site=0;Site<Voyager::CitySiteCount(ActiveSystem,Planet);++Site)
         {
             const FVector Center=Voyager::SurfacePoint(ActiveSystem,Planet,AVoyagerSettlement::SiteDirection(ActiveSystem,Planet,Site));
             const double Distance=FVector::DistSquared(Position,Center);const int32 Key=Planet*AVoyagerSettlement::SitesPerPlanet+Site;
@@ -735,7 +735,7 @@ void AVoyagerCitizenManager::Tick(float DeltaSeconds)
     {
         const int32 Key=Keys[CityCursor++%Keys.Num()];int32 Existing=0;
         for(auto Citizen:Citizens)if(Citizen->PlanetIndex()*AVoyagerSettlement::SitesPerPlanet+Citizen->SiteIndex()==Key)++Existing;
-        if(Existing<PerCityQuota)SpawnCitizen(Key/AVoyagerSettlement::SitesPerPlanet,Key%AVoyagerSettlement::SitesPerPlanet);
+        if(Existing<PerCityQuota)SpawnCitizen(Voyager::CityPlanet(ActiveSystem,Key),Voyager::CitySite(ActiveSystem,Key));
     }
     UpdateCounts();
 }

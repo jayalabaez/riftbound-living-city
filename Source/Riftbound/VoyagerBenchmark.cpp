@@ -24,6 +24,8 @@
 #include "VoyagerWorld.h"
 #include "ProceduralMeshComponent.h"
 #include "VoyagerExcavation.h"
+#include "VoyagerUrbanTraffic.h"
+#include "VoyagerMetropolis.h"
 #include "UnrealClient.h"
 
 namespace VoyagerBenchmark {
@@ -41,6 +43,11 @@ void Place(UWorld* W,AVoyagerController* PC,AVoyagerCharacter* Pawn,int32 Scene)
     if(Scene==0)At=Voyager::SurfacePoint(S,P,FVector::UpVector)+FVector(-22000,12000,130);
     else if(Scene==1)At=AVoyagerSettlement::StreetPoint(S,P,0,4,3,120);
     else if(Scene==2){FVoyagerBuildingInfo Info;AVoyagerSettlement::GetBuildingInfo(S,P,0,0,Info);At=Info.InteriorPoint+Voyager::SurfaceNormal(S,P,Info.InteriorPoint)*110;}
+    else if(Scene==4&&Voyager::IsCityPlanet(S,P))
+    {
+        Up=VoyagerMetropolis::Direction(VoyagerMetropolis::Park(0));
+        At=Voyager::SurfacePoint(S,P,Up,130);Forward=FVector(1,0,0);
+    }
     else if(Scene==4)
     {
         // D-048 A1 S8: a seeded 300 m tunnel network and 16 craters 1.2 km from the pole, then the
@@ -109,6 +116,8 @@ void FinishScene(UWorld* W,AVoyagerController* PC) {
     Row->SetNumberField(TEXT("render_thread_mean_ms"),Run->RenderMs/FMath::Max(1,Run->Frames.Num()));
     Row->SetNumberField(TEXT("process_resident_mib"),FPlatformMemory::GetStats().UsedPhysical/1048576.0);
     int32 Actors=0,Components=0;for(TActorIterator<AActor> It(W);It;++It){++Actors;Components+=It->GetComponents().Num();}
+    int32 Vehicles=0;for(TActorIterator<AVoyagerUrbanTraffic> It(W);It;++It)Vehicles+=It->VehicleCount();
+    Row->SetNumberField(TEXT("ambient_vehicles"),Vehicles);
     Row->SetNumberField(TEXT("actors"),Actors);Row->SetNumberField(TEXT("components"),Components);
     Row->SetNumberField(TEXT("last_rhi_draw_calls"),GNumDrawCallsRHI[0]);
     FTextureMemoryStats Memory;RHIGetTextureMemoryStats(Memory);
@@ -151,7 +160,7 @@ void Tick(UWorld* W,ELevelTick,float) {
     if(!FParse::Param(FCommandLine::Get(),TEXT("VoyagerBenchmark"))||!W||!W->IsGameWorld()||W->GetNetMode()!=NM_Standalone)return;
     auto PC=Cast<AVoyagerController>(W->GetFirstPlayerController());auto Pawn=PC?Cast<AVoyagerCharacter>(PC->GetPawn()):nullptr;
     if(!Pawn||W->GetTimeSeconds()<9)return;
-    if(!Run){Run=MakeUnique<FRun>();Run->World=W;}
+    if(!Run){Run=MakeUnique<FRun>();Run->World=W;if(auto* S=W->GetGameState<AVoyagerState>();S&&Voyager::IsCityPlanet(S->SystemSeed,S->PlanetIndex))Names[4]=TEXT("BoulevardPark");}
     if(Run->World.Get()!=W||Run->Done)return;
     const double Now=FPlatformTime::Seconds();
     if(Run->Scene<0){Run->Scene=0;Run->Start=Run->Previous=Now;Place(W,PC,Pawn,0);}

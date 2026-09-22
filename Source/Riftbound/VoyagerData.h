@@ -9,6 +9,18 @@ namespace Voyager
     inline bool IsCityPlanet(int32 System,int32 Planet){return System==HomeSystem&&Planet==HomePlanet;}
     inline uint32 Hash(uint32 Value){Value^=Value>>16;Value*=0x7feb352d;Value^=Value>>15;Value*=0x846ca68b;return Value^(Value>>16);}
     inline int32 PlanetSeed(int32 System,int32 Planet){return int32(Hash(uint32(System)*7919u+uint32(Planet)*104729u+4829u)&0x7fffffff);}
+    // City keys and archive addresses are permanent; physical destinations may move.
+    constexpr int32 CityAddressStride=3, SystemCityCount=15;
+    inline int32 CitySiteCount(int32 System,int32 Planet)
+    {return Planet<0||Planet>=5?0:System==HomeSystem?(Planet==HomePlanet?SystemCityCount:0):CityAddressStride;}
+    inline int32 CityPlanet(int32 System,int32 Key){return System==HomeSystem?HomePlanet:Key/CityAddressStride;}
+    inline int32 CitySite(int32 System,int32 Key){return System==HomeSystem?Key:Key%CityAddressStride;}
+    inline int32 CitySourcePlanet(int32 System,int32 Planet,int32 Site)
+    {return IsCityPlanet(System,Planet)?Site/CityAddressStride:Planet;}
+    inline int32 CitySourceSite(int32 System,int32 Planet,int32 Site)
+    {return IsCityPlanet(System,Planet)?Site%CityAddressStride:Site;}
+    inline uint32 CitySeed(int32 System,int32 Planet,int32 Site)
+    {return Hash(uint32(PlanetSeed(System,CitySourcePlanet(System,Planet,Site))) ^ uint32(CitySourceSite(System,Planet,Site)+1)*73856093u);}
     // Each system contains all five climate families while the seed rotates their order.
     inline int32 Biome(int32 System,int32 Planet){return (PlanetSeed(System,0)%5+Planet)%5;}
     inline FString SystemName(int32 System)

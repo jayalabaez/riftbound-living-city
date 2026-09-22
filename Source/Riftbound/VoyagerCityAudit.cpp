@@ -17,10 +17,11 @@ void AVoyagerController::RunCityAudit(float DeltaSeconds)
     auto* Explorer=Cast<AVoyagerCharacter>(GetPawn());
     auto* State=GetWorld()->GetGameState<AVoyagerState>();
     if(!Explorer||!State)return;
+    const int32 RemotePlanet=Voyager::CityPlanet(State->SystemSeed,4),RemoteSite=Voyager::CitySite(State->SystemSeed,4);
     if(TestStage==24)bCityAuditSawIndoor=false;
     if(TestStage>=25&&TestStage<=29)
         for(TActorIterator<AVoyagerCitizen> It(GetWorld());It;++It)
-            if(It->PlanetIndex()==1&&It->SiteIndex()==1&&It->IsIndoors())bCityAuditSawIndoor=true;
+            if(It->PlanetIndex()==RemotePlanet&&It->SiteIndex()==RemoteSite&&It->IsIndoors())bCityAuditSawIndoor=true;
     const double Elapsed=TestTime-StageStarted;
     auto Advance=[this](){++TestStage;StageStarted=TestTime;};
     auto Fail=[this](const TCHAR* Why)
@@ -50,7 +51,7 @@ void AVoyagerController::RunCityAudit(float DeltaSeconds)
         const int32 Case=TestStage/4,Phase=TestStage%4;
         auto CaseBuilding=[&](int32 Which,int32& OutPlanet,int32& OutSite)
         {
-            OutPlanet=Which==6?1:0;OutSite=Which==6?1:0;
+            OutPlanet=Which==6?RemotePlanet:0;OutSite=Which==6?RemoteSite:0;
             for(int32 I=0;I<AVoyagerSettlement::BuildingCount();++I){FVoyagerBuildingInfo Candidate;if(AVoyagerSettlement::GetBuildingInfo(State->SystemSeed,OutPlanet,OutSite,I,Candidate)&&Candidate.Role==(Which==6?4:Which))return I;}
             return int32(INDEX_NONE);
         };
@@ -196,11 +197,11 @@ void AVoyagerController::RunCityAudit(float DeltaSeconds)
             {
                 if(FVector::Dist(Pair.Value,Citizen->GetActorLocation())>70)++Moving;
                 if(Citizen->IsIndoors())++Indoors;
-                else if(Citizen->PlanetIndex()==1&&Citizen->SiteIndex()==1)
+                else if(Citizen->PlanetIndex()==RemotePlanet&&Citizen->SiteIndex()==RemoteSite)
                 {
                     // Raised sidewalks stand above the 20 cm carriageway and ground clearance.
                     ++Outdoors;
-                    OnSidewalk+=AVoyagerSettlement::WalkingClearance(State->SystemSeed,1,1,Citizen->GetActorLocation())>25.0;
+                    OnSidewalk+=AVoyagerSettlement::WalkingClearance(State->SystemSeed,RemotePlanet,RemoteSite,Citizen->GetActorLocation())>25.0;
                 }
                 Roles.Add(Citizen->RoleName());
             }
@@ -225,7 +226,7 @@ void AVoyagerController::RunCityAudit(float DeltaSeconds)
     {
         AVoyagerCitizen* Subject=nullptr;
         for(TActorIterator<AVoyagerCitizen> It(GetWorld());It;++It)
-            if(It->PlanetIndex()==1&&It->SiteIndex()==1&&!It->IsIndoors()){Subject=*It;break;}
+            if(It->PlanetIndex()==RemotePlanet&&It->SiteIndex()==RemoteSite&&!It->IsIndoors()){Subject=*It;break;}
         if(!Subject){Fail(TEXT("CITIZEN_TO_TALK_TO"));return;}
         CityAuditCitizen=Subject;
         const FVector Up=Subject->GetActorUpVector();

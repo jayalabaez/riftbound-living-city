@@ -27,7 +27,7 @@ namespace
                 if(Ship->bLanded&&FVector::DistSquared(Explorer->GetActorLocation(),Ship->GetActorLocation())<=FMath::Square(1200.0))return true;
         const int32 Planet=Voyager::NearestPlanet(State->SystemSeed,Explorer->GetActorLocation());
         if(Voyager::SurfaceAltitude(State->SystemSeed,Planet,Explorer->GetActorLocation())>35000)return false;
-        for(int32 Site=0;Site<AVoyagerSettlement::SitesPerPlanet;++Site)
+        for(int32 Site=0;Site<Voyager::CitySiteCount(State->SystemSeed,Planet);++Site)
         {
             const int32 Index=AVoyagerSettlement::FindBuildingAt(State->SystemSeed,Planet,Site,Explorer->GetActorLocation());
             FVoyagerBuildingInfo Info;

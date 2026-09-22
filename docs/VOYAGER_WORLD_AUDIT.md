@@ -1,5 +1,20 @@
 # Voyager production audit
 
+**2026-09-22 home-city consolidation:** all fifteen home-system city cores now resolve
+to physical destinations on Asterion, preserving 54,000 identities, original archive seeds
+and exact building-role indices. The directory can pin every destination. Curved capital
+roads and eight parks share geometry exclusion rules with streamed towers. Ambient traffic
+uses one instanced view actor with 40/12 default cars/ships and 64/24 stress caps; it does
+not simulate passengers or driveable civilian vehicles. Existing police remain authoritative.
+The incoming tower/interior and Chaos work is integrated, with bounded coarse silhouettes.
+
+The excavation surface swap and refresh event were fixed, including nonzero planets.
+A rendered cross-planet test also found a sun-shadow leak underground; a 10 Hz occlusion
+probe now complements the existing view-local enclosure lighting fallback. Geometry, saves,
+navigation, economy and two-process replication have been exercised. See the dated evidence
+in [VOYAGER_HOME_WORLD](phases/VOYAGER_HOME_WORLD.md). These improvements do not qualify
+the whole production brief, four-player bandwidth, every seed, or mid-range hardware.
+
 **2026-09-14 city-world integration:** original Asterion Prime adds bounded spherical
 urban coverage and surface/3D navigation. The starting capital and seed-42 city walkthroughs,
 home economy/archive audit, native layout tests and two-process city replication pass.

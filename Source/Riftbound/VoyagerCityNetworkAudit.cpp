@@ -32,6 +32,7 @@ void AVoyagerController::RunCityNetworkAudit(float DeltaSeconds)
     if(!IsLocalController()||TestStage>=90||TestTime<5.f)return;
     auto* Explorer=Cast<AVoyagerCharacter>(GetPawn());auto* State=GetWorld()->GetGameState<AVoyagerState>();
     if(!Explorer||!State)return;
+    const int32 RemotePlanet=Voyager::CityPlanet(State->SystemSeed,4),RemoteSite=Voyager::CitySite(State->SystemSeed,4);
     auto& Audit=CityNetworkAudits.FindOrAdd(this);const int32 Net=int32(GetNetMode());
     if(Audit.InitialSystem==INDEX_NONE)Audit.InitialSystem=State->SystemSeed;
     auto Fail=[this,Net](const TCHAR* Why)
@@ -68,9 +69,9 @@ void AVoyagerController::RunCityNetworkAudit(float DeltaSeconds)
             if(!Audit.Remote.IsValid()){Audit.Remote=Remote;StageStarted=TestTime;return;}
             if(TestTime-StageStarted<5.f)return;
             const FVector HostAt=AVoyagerSettlement::StreetPoint(State->SystemSeed,0,0,4,4,120.f);
-            const FVector ClientAt=AVoyagerSettlement::StreetPoint(State->SystemSeed,1,1,4,4,120.f);
+            const FVector ClientAt=AVoyagerSettlement::StreetPoint(State->SystemSeed,RemotePlanet,RemoteSite,4,4,120.f);
             Place(this,Explorer,HostAt,Voyager::SurfaceNormal(State->SystemSeed,0,HostAt),FVector::ForwardVector);
-            Place(Remote,Cast<AVoyagerCharacter>(Remote->GetPawn()),ClientAt,Voyager::SurfaceNormal(State->SystemSeed,1,ClientAt),FVector::ForwardVector);
+            Place(Remote,Cast<AVoyagerCharacter>(Remote->GetPawn()),ClientAt,Voyager::SurfaceNormal(State->SystemSeed,RemotePlanet,ClientAt),FVector::ForwardVector);
             UE_LOG(LogTemp,Display,TEXT("VOYAGER CITY NETWORK AUDIT PASS TWO_PLANET_FIXTURE net=%d players=%d separation_km=%.1f"),Net,State->PlayerArray.Num(),FVector::Dist(HostAt,ClientAt)/100000.0);
             Advance();return;
         }
@@ -95,8 +96,8 @@ void AVoyagerController::RunCityNetworkAudit(float DeltaSeconds)
             AVoyagerCitizen* Subject=nullptr;
             for(TActorIterator<AVoyagerCitizen> It(GetWorld());It;++It)
             {
-                if(It->PlanetIndex()!=1||It->SiteIndex()!=1||It->IsIndoors()||It->GetVelocity().Size()<60.f)continue;
-                const FVector At=It->GetActorLocation(),Up=Voyager::SurfaceNormal(State->SystemSeed,1,At);
+                if(It->PlanetIndex()!=RemotePlanet||It->SiteIndex()!=RemoteSite||It->IsIndoors()||It->GetVelocity().Size()<60.f)continue;
+                const FVector At=It->GetActorLocation(),Up=Voyager::SurfaceNormal(State->SystemSeed,RemotePlanet,At);
                 Place(Remote,RemotePawn,At-It->GetActorForwardVector()*240.f+Up*95.f,Up,It->GetActorForwardVector());
                 if(RemotePawn->FocusedCitizen()!=*It)continue;
                 // Pause behavior for a stable fixture, but deliberately do not
@@ -116,7 +117,7 @@ void AVoyagerController::RunCityNetworkAudit(float DeltaSeconds)
         if(TestStage==3)
         {
             int32 Alarmed=0;
-            for(TActorIterator<AVoyagerCitizen> It(GetWorld());It;++It)if(It->PlanetIndex()==1&&It->SiteIndex()==1&&It->IsAlarmed())++Alarmed;
+            for(TActorIterator<AVoyagerCitizen> It(GetWorld());It;++It)if(It->PlanetIndex()==RemotePlanet&&It->SiteIndex()==RemoteSite&&It->IsAlarmed())++Alarmed;
             if(Alarmed>0)
             {
                 UE_LOG(LogTemp,Display,TEXT("VOYAGER CITY NETWORK AUDIT PASS CLIENT_ALARM_AUTHORITY net=%d alarmed=%d"),Net,Alarmed);
@@ -128,14 +129,14 @@ void AVoyagerController::RunCityNetworkAudit(float DeltaSeconds)
     }
 
     if(GetNetMode()!=NM_Client){Fail(TEXT("REQUIRES_NETWORK_CLIENT"));return;}
-    const FVector CityCenter=Voyager::SurfacePoint(State->SystemSeed,1,AVoyagerSettlement::SiteDirection(State->SystemSeed,1,1));
+    const FVector CityCenter=Voyager::SurfacePoint(State->SystemSeed,RemotePlanet,AVoyagerSettlement::SiteDirection(State->SystemSeed,RemotePlanet,RemoteSite));
     if(TestStage==0)
     {
-        if(Voyager::NearestPlanet(State->SystemSeed,Explorer->GetActorLocation())!=1||FVector::Dist(Explorer->GetActorLocation(),CityCenter)>70000.f)return;
+        if(Voyager::NearestPlanet(State->SystemSeed,Explorer->GetActorLocation())!=RemotePlanet||FVector::Dist(Explorer->GetActorLocation(),CityCenter)>70000.f)return;
         Audit.Positions.Empty();TSet<FString> Roles;
         for(TActorIterator<AVoyagerCitizen> It(GetWorld());It;++It)
         {
-            if(It->SystemIndex()!=State->SystemSeed||It->PlanetIndex()!=1||It->SiteIndex()!=1)continue;
+            if(It->SystemIndex()!=State->SystemSeed||It->PlanetIndex()!=RemotePlanet||It->SiteIndex()!=RemoteSite)continue;
             if(FVector::Dist(It->GetActorLocation(),CityCenter)>35000.f){Fail(TEXT("DOUBLE_COORDINATE_POSE"));return;}
             if(It->DisplayName().IsEmpty()){Fail(TEXT("CITIZEN_IDENTITY"));return;}
             Audit.Positions.Add(*It,It->GetActorLocation());Roles.Add(It->RoleName());
@@ -170,7 +171,7 @@ void AVoyagerController::RunCityNetworkAudit(float DeltaSeconds)
                 // from first observing this exact fixture, then issue ONE real RPC.
                 const float FixtureElapsed=TestTime-Audit.DialogueFixtureSeenAt;
                 if(FixtureElapsed<.8f)return;
-                SetControlRotation(Voyager::TangentRotation(Voyager::SurfaceNormal(State->SystemSeed,1,Explorer->GetActorLocation()),Subject->GetActorLocation()-Explorer->GetActorLocation()));
+                SetControlRotation(Voyager::TangentRotation(Voyager::SurfaceNormal(State->SystemSeed,RemotePlanet,Explorer->GetActorLocation()),Subject->GetActorLocation()-Explorer->GetActorLocation()));
                 UE_LOG(LogTemp,Display,TEXT("VOYAGER CITY NETWORK AUDIT INTERACT REQUEST net=%d citizen=%s fixture_wait=%.3f distance_cm=%.1f"),Net,*Subject->DisplayName(),FixtureElapsed,FVector::Dist(Explorer->GetActorLocation(),Subject->GetActorLocation()));
                 Explorer->ServerInteract();Advance();return;
             }
@@ -208,7 +209,7 @@ void AVoyagerController::RunCityNetworkAudit(float DeltaSeconds)
     if(TestStage==6&&Elapsed>2.f)
     {
         int32 Alarmed=0;
-        for(TActorIterator<AVoyagerCitizen> It(GetWorld());It;++It)if(It->PlanetIndex()==1&&It->SiteIndex()==1&&It->IsAlarmed())++Alarmed;
+        for(TActorIterator<AVoyagerCitizen> It(GetWorld());It;++It)if(It->PlanetIndex()==RemotePlanet&&It->SiteIndex()==RemoteSite&&It->IsAlarmed())++Alarmed;
         if(Alarmed<1){if(Elapsed>8.f)Fail(TEXT("ALARM_STATE_REPLICATION"));return;}
         UE_LOG(LogTemp,Display,TEXT("VOYAGER CITY NETWORK AUDIT PASS REPLICATED_ALARM net=%d alarmed=%d"),Net,Alarmed);
         UE_LOG(LogTemp,Display,TEXT("VOYAGER CITY NETWORK AUDIT COMPLETE PASS net=%d"),Net);TestStage=90;
