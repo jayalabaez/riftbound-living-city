@@ -58,7 +58,7 @@ try {
         $owned=Start-Process -FilePath $exe -ArgumentList $arguments -WorkingDirectory $root -WindowStyle Hidden -PassThru
         Write-Host "$kind $variant seed=$seed PID=$($owned.Id): $sceneFolder"
         $timer=[Diagnostics.Stopwatch]::StartNew()
-        $errors='VOYAGER SAFETY FAIL|Fatal error|LowLevelFatalError|Assertion failed|Ensure condition failed|Failed to compile Material|Failed to compile global shader'
+        $errors='VOYAGER SAFETY FAIL|Fatal error|LowLevelFatalError|Assertion failed|Ensure condition failed|Failed to compile Material|Failed to compile global shader|missing usage flag InstancedStaticMeshes'
         while(!$owned.HasExited -and $timer.Elapsed.TotalSeconds -lt $TimeoutSeconds) {
             if((ReadLog $log) -match $errors){throw "Engine/audit failure: $log"}
             Start-Sleep -Milliseconds 450

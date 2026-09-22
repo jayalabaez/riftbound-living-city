@@ -22,3 +22,24 @@ Ambient vehicles reuse the original Vesper and Kestrel meshes documented in
 `Art/Security/PROVENANCE.md` and `Art/Ships/PROVENANCE.md`. The phone directory and map
 extensions are original Canvas UI code. No commercial marketplace plugin or franchise
 asset was installed or copied during this integration.
+
+2026-09-22 apartment pass:
+- `asterion_concrete_albedo.png` was generated with the built-in imagegen tool for this project.
+  Original generated file: `exec-89dada06-8654-4e45-aede-5932dc0fe6a2.png`.
+  Prompt: "Create a square seamless tileable architectural PBR BASE COLOR texture, 2048x2048 if
+  possible: realistic warm gray fine exposed-aggregate architectural concrete, subtle tiny stone
+  pores, restrained mottled mineral variation, slight weathering, premium grounded near-future
+  apartment facade material. Orthographic straight-on flat surface filling entire image.
+  Completely even diffuse illumination, no directional shadows, no highlights, no perspective,
+  no objects, no letters, no frames, no panel seams. Moderate albedo uniform enough to tile
+  without recognizable features. This is a game-ready texture asset, NOT a building photograph."
+- `Scripts/bootstrap_asterion_residential_materials.py` imports that file as T_AsterionConcrete
+  and authors M_AsterionConcrete, with world-scale triplanar sampling, matte nonmetal response,
+  restrained derivative bump and instanced-mesh usage enabled. This is generated texture art,
+  not a scanned/calibrated photogrammetry material. No existing raster was edited.
+- Apartment layouts, furniture supports, metro cars/stations and navigation markers are original
+  code-built geometry using the installed licensed Engine basic meshes. No paid asset/plugin or
+  copied franchise model was used. This pass does not claim photorealistic finished art.
+
+The same pass enables the existing original Kestrel/security materials for instanced ambient
+traffic; no texture or model source is replaced by that shader-permutation fix.

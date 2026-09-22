@@ -5,6 +5,7 @@
 #include "VoyagerSettlement.h"
 #include "VoyagerUrbanLayout.h"
 #include "VoyagerMetropolis.h"
+#include "VoyagerMetroLayout.h"
 #include "VoyagerEcumenopolis.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/Canvas.h"
@@ -117,6 +118,9 @@ void AVoyagerHUD::DrawNavigation(AVoyagerController* PC)
         }
         if(Voyager::IsCityPlanet(State->SystemSeed,Planet))
         {
+            const FLinearColor TransitColor(.3f,.85f,.92f);
+            Line(Point(VoyagerMetroLayout::Point(FVector(0,-26000,0))),Point(VoyagerMetroLayout::Point(FVector(0,26000,0))),TransitColor,Full?3:1);
+            for(int32 Station=0;Station<2;++Station)Disc(Point(VoyagerMetroLayout::Point(VoyagerMetroLayout::Stairs(Station,0))),Full?6:3,TransitColor);
             auto Metro=[&](FVector2D P){return Point(Voyager::SurfacePoint(State->SystemSeed,Planet,VoyagerMetropolis::Direction(P)));};
             for(int32 I=0;I<192;++I)Line(Metro(VoyagerMetropolis::Ring(I*UE_TWO_PI/192)),Metro(VoyagerMetropolis::Ring((I+1)*UE_TWO_PI/192)),FLinearColor(.35f,.39f,.4f),2);
             for(int32 B=0;B<4;++B)for(int32 I=0;I<40;++I)Line(Metro(VoyagerMetropolis::Connector(B,I/40.)),Metro(VoyagerMetropolis::Connector(B,(I+1)/40.)),FLinearColor(.35f,.39f,.4f),2);

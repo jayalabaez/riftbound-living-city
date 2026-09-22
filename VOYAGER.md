@@ -206,3 +206,28 @@ Measurements and screenshots are written under `Saved/VoyagerProduction`. The te
 the normal expedition save. See D-058–D-060 and `docs/phases/VOYAGER_HOME_WORLD.md` for scope and
 validation. The game remains a procedural prototype; this pass does not claim photorealistic
 architecture, city-wide passenger logistics, or four-player performance qualification.
+
+## Apartments, venues and capital metro — 2026-09-22
+
+Asterion service-city residences have eight apartments per floor and eighteen floors. Four
+persistent tenants can share each apartment, with independent accounts. Your phone's Overview
+shows your apartment and resident line; Work & Home lists the actual household. Residents use
+corridors and stairs to reach their own apartment. Existing identities and home buildings survive
+migration from core save version 2 to version 3.
+
+Cafes/social bars retain actual food/water stock and transactions. Overview **6** buys a venue
+entertainment service at the displayed consumer-service price; it consumes stock and lowers
+social need. **5** washes at home, a shop or civic building. These remain building-level service
+interactions. Uncontrolled citizens can visit venues outside their work shift.
+
+The capital has a **520 m underground metro** connecting South Gate and North Gate. In **P →
+Directory**, **5** pins the south entrance and **6** pins the north entrance. Cyan markers and the
+line appear on the surface map. Follow the stairs, wait on the platform and press **E** during a
+stop. Press **E** at the next stop to leave. There are four player places; each end has a ten-second
+stop. Trains run on a fixed schedule. Other cities do not yet have metro connections. You cannot
+walk between moving carriages or drive the train.
+
+The new concrete texture is original generated artwork; interiors and vehicles remain procedural
+prototype art. Tests: `Scripts/Test-VoyagerMetro.ps1 -Render`, `Scripts/Test-VoyagerMetroNetwork.ps1`
+and the existing city, city-life, home and production checks. See D-061/D-062 and the home-world
+phase notes for current validation and limitations.

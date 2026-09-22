@@ -1873,3 +1873,67 @@ the evacuated Cityfall mode. Existing security vehicles remain separate, authori
 budget, and records wall/game/render/GPU time, memory, draws, actors/components and vehicle count.
 It preserves the expedition save. It is a repeatable local benchmark, not four-player or mid-range
 hardware certification.
+
+## D-061 — Persistent apartment tenancies and venue spending — 2026-09-22
+
+A home building previously had hundreds of residents but only a generic room. Preserve each
+resident's building index and identity, and give it a unique deterministic tenancy slot in that
+building. Four slots share an apartment; eight apartments share a floor. Asterion's ten residential
+buildings per service city now provide eighteen floors, with separate apartment portals, shared
+cross corridors and the existing stairwell. Footprints are fitted inside the existing road,
+foundation and entrance-apron bounds; role/index assignments and account ownership do not change.
+
+The alternative of assigning every skyline room a new citizen would multiply the population and
+break archive/economy assumptions. Skyline towers remain presentation/interior shells. The 54,000
+existing residents inhabit the fifteen service cities, with the existing embodiment limits.
+Apartment partitions, kitchens, bathrooms, beds and supported dining furniture are instanced and
+join the existing building damage capture; no actor per apartment or object is created.
+
+`PlanetaryCity` owns `homeSlot`, rental vacancy selection, money, needs and venue transactions.
+The Unreal view derives the address and a four-entry household directory. Phone lines identify
+city resident slots; this is an address directory, not a calling service or simulated telephone
+network. Roommates retain separate accounts. Tenancy is not a property-title/deed market.
+Embodied residents route through the front aisle, stairs, cross corridor and their assigned door.
+
+Core save version 3 writes the slot. Version 2 is validated with its original hash before ordinal-
+ordered slots are assigned to the saved building addresses. A fixture produced with a6048c5 tests
+real v2 bytes after a rent transaction and simulation advancement. No outer expedition schema or
+archive city key changes. Invalid saves remain transactional failures. Full homes reject rental
+before charging; the existing initial population stays unchanged.
+
+Entertainment consumes actual consumer-service stock using the same Purchase/Consume ledger
+path as citizens. It pays the business and sales tax, lowers social pressure and creates waste.
+Uncontrolled citizens choose a venue after work when social need and affordability justify it.
+Food and water keep their existing stock/price/inventory flow. Washing is available at home
+(subject to utilities) and at shops/civic facilities; it remains a coarse building-level service.
+
+## D-062 — Capital metro uses reviewed seed-derived tunnel construction — 2026-09-22
+
+The first transit slice is one 520 m line below the capital avenue, two edge stations and a
+three-car shuttle. Stations have real descending stairs, platforms and map/phone markers.
+The pure `MetroTransit.h` timetable uses integer 20 Hz phase, two ten-second dwells and two
+28-second runs with bounded acceleration. This is not a planet-wide passenger simulation.
+
+The existing excavation presenter supplies rock voids, collision cooking, lighting fallback,
+streaming and replicated cells. `ConstructMetroSegment(index)` accepts only indices into a fixed
+reviewed 121-cut plan; it has no arbitrary coordinate or client RPC input. Only authority may
+construct it, on Asterion. Ordinary tools still reject edits on the protected city planet. Two
+segments per 100 ms bound construction bursts. Seed-derived city infrastructure is excluded from
+player excavation save deltas and rebuilt on return/load; other planets' dig records are unchanged.
+Restore protection is retained, rather than trusting archived city cuts to bypass it.
+
+One replicated actor has instanced station/train geometry, at most four rider references and
+seven bounded lights. The server checks station position, dwell state, health and capacity before
+boarding. Riders are carried in reserved standing positions; this slice does not support walking
+between moving cars, train destruction, fares or autonomous citizen ridership. This follows the
+foreground transport boundary already used by spacecraft; city economy and citizen decisions
+remain in the core. A full network would need route scheduling and passenger demand in the core.
+
+Rejected alternatives were teleport-only stations and disabling protected excavation globally.
+Both obscure whether physical transit actually works. The solo audit walks the actual stairs,
+boards, rides the whole line, exits and checks for rescue teleports and protected tool behavior.
+The network audit uses one listen host and three remote processes issuing normal interaction RPCs.
+
+Final visual validation found that ambient traffic lacked cooked instancing permutations in the
+original Kestrel parents and security material instances. The authoring scripts now enable and
+save those permutations; the packaged benchmark rejects that warning to catch regressions.

@@ -12,7 +12,7 @@ UENUM()
 enum class EVoyagerCityAction : uint8
 {
     BuyGood, ConsumeGood, ApplyJob, StartWork, StopWork, Rest, Wash,
-    PayBills, RentHome, PayFine, SellMinerals, Recycle
+    PayBills, RentHome, PayFine, SellMinerals, Recycle, Leisure
 };
 
 USTRUCT()
@@ -32,6 +32,7 @@ struct FVoyagerCitizenLifeView
     UPROPERTY() bool bReady=false;
     UPROPERTY() bool bAlive=true;
     UPROPERTY() int32 Home=0;
+    UPROPERTY() int32 HomeSlot=0;
     UPROPERTY() int32 Workplace=0;
     UPROPERTY() int32 GoalBuilding=INDEX_NONE;
     UPROPERTY() int32 Activity=0;
@@ -60,6 +61,9 @@ struct FVoyagerCityLifeView
     UPROPERTY() int32 SystemPopulation=0;
     UPROPERTY() int32 CurrentBuilding=INDEX_NONE;
     UPROPERTY() int32 HomeBuilding=0;
+    UPROPERTY() int32 HomeSlot=0;
+    UPROPERTY() FString PhoneNumber;
+    UPROPERTY() TArray<FString> Household;
     UPROPERTY() int32 WorkplaceBuilding=0;
     UPROPERTY() int32 CriminalRecord=0;
     UPROPERTY() int64 Tick=0;

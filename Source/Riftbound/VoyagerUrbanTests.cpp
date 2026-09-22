@@ -2,6 +2,7 @@
 #include "VoyagerSettlement.h"
 #include "VoyagerTransitLayout.h"
 #include "VoyagerMetropolis.h"
+#include "VoyagerResidential.h"
 #include "Misc/AutomationTest.h"
 #if WITH_DEV_AUTOMATION_TESTS
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVoyagerUrbanRegression,"Riftbound.Voyager.Home.SpatialAddressAndMap",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
@@ -31,6 +32,7 @@ bool FVoyagerUrbanRegression::RunTest(const FString&)
         {
             FVoyagerBuildingInfo B;TestTrue(TEXT("Every destination has accessible building data"),AVoyagerSettlement::GetBuildingInfo(Voyager::HomeSystem,0,Key,Index,B));
             if(Key>=3)TestEqual(TEXT("Relocated archive role remains unchanged"),B.Role,Index%6);
+            if(B.Role==4){TestEqual(TEXT("Apartment floors"),B.FloorCount,18);for(int32 U=0;U<8;++U){const auto Unit=VoyagerResidential::Unit(B.Width,B.Depth,U);TestTrue(TEXT("Apartment is human scale"),Unit.MaxX-Unit.MinX>350&&Unit.MaxY-Unit.MinY>600);TestEqual(TEXT("Room address round trip"),VoyagerResidential::UnitAt(B.Width,B.Depth,FVector(Unit.X(),Unit.Y(),0)),U);TestTrue(TEXT("Stair strip is reserved"),Unit.MaxX<=B.Width*.5-720);}}
             TestEqual(TEXT("Relocated buildings lie on home planet"),Voyager::NearestPlanet(Voyager::HomeSystem,B.Floor),0);
             TestEqual(TEXT("Address inverse still finds the same building"),AVoyagerSettlement::FindBuildingAt(Voyager::HomeSystem,0,Key,B.InteriorPoint),Index);
         }

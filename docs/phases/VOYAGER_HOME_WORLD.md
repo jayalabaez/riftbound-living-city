@@ -281,3 +281,70 @@ Inspected final captures: [skyline](../benchmarks/asterion-consolidation-2026092
 [park](../benchmarks/asterion-consolidation-20260922/BoulevardPark.png),
 [directory](../benchmarks/asterion-consolidation-20260922/CityDirectory.png), and
 [excavation](../benchmarks/asterion-consolidation-20260922/Crater.png).
+
+## Apartment and transit redesign â€” 2026-09-22
+
+Implemented: persistent tenancy slots with v2-to-v3 migration; eight apartments per floor with
+four tenancies each; eighteen-floor Asterion residences fitted to the existing plot clearances;
+shared hall/stair routes; supported dining/bunk furniture, kitchens and bathrooms; real venue
+stock/money consumption and autonomous off-shift visits; household phone entries; original
+concrete material; two-station 520 m underground metro with four player places and directory/map
+wayfinding. See D-061/D-062 and `Art/Urban/PROVENANCE.md`.
+
+Scope remains explicit: the 54,000 residents belong to fifteen service cities, not every skyline
+window. Ambient hovercars remain separate from the player-carrying metro. There is no planet-wide
+rail network, simulated citizen train demand, callable phone service, property-title market or
+claim of finished photorealism. Public bathrooms/entertainment are building-level interactions.
+
+### Apartment/transit validation
+
+- Core CI: **277/277** invariants, purity, conservation, cross-process hashes and a replay of
+  **604,000 ticks / 100 checkpoints** passed. Legacy v2 bytes retain cash and addresses after
+  migration; unique tenancy, full-home rejection and idempotent venue spending are covered.
+- Unreal `Riftbound.Voyager.Home.SpatialAddressAndMap` passed all city-index, apartment-size,
+  address, stair-strip and preserved legacy role checks across the fifteen home-city sites.
+- [Packaged city walkthrough](../benchmarks/asterion-apartments-20260922/PackagedCity.json)
+  passed in 107.4 s, including actual doors, stairs, lobby circulation, citizen checks and
+  furniture orientation/support. This is representative traversal, not every apartment door.
+- [Packaged metro](../benchmarks/asterion-apartments-20260922/PackagedMetro.json) passed in
+  137.9 s: physical stair descent, boarding, full 520 m ride, exit, no rescue teleport,
+  protected player digging and omission of seed-derived tunnels from expedition deltas.
+- [Four-player metro](../benchmarks/asterion-apartments-20260922/FourPlayerMetro.json) passed
+  on one editor listen host plus three remote processes in 133.1 s. All four boarded through
+  normal interaction requests and left at the other platform. This is functional network
+  coverage, not four-player rendered performance qualification.
+- [City-life network](../benchmarks/asterion-apartments-20260922/CityLifeNetwork.json) passed
+  authority, money, stock, needs, UI and persistence checks. [Packaged home audit](../benchmarks/asterion-apartments-20260922/PackagedHome.json)
+  passed departure/return, directory, city counts, map transitions and save/load in 49.8 s.
+- Every isolated audit preserved both normal expedition save hashes. Builds and cooking passed.
+
+Failures found and fixed during validation: the old center-room audit point intersected the new
+apartments (it now uses the front lobby); rendered concrete initially lacked instancing support;
+remote metro proxies accessed an unowned controller while carried (orientation now occurs only
+at server boarding). The network fixture now preloads the station and bounds its headless clients
+at 60 FPS after connection. Initial failures are not counted as successful evidence.
+
+Reviewed captures: [apartment](../benchmarks/asterion-apartments-20260922/ApartmentEntrance.png),
+[station](../benchmarks/asterion-apartments-20260922/StationEntrance.png),
+[metro](../benchmarks/asterion-apartments-20260922/TrainInterior.png). These show the actual procedural
+art level, including utilitarian shared flats and exposed excavated tunnel walls.
+
+
+### Final apartment/metro package benchmark
+
+[Measurements](../benchmarks/asterion-apartments-20260922/Measurements.json),
+[gate](../benchmarks/asterion-apartments-20260922/BenchmarkReport.json) and
+[skyline](../benchmarks/asterion-apartments-20260922/Wilderness.png): 1080p, quality 2,
+60 FPS cap, 7800X3D/RX 7900 XT. The five scenes each settled eight seconds and sampled ten;
+no other Unreal process or build ran during sampling. Each city scene had 88 ambient vehicles.
+The final package emitted no missing-instancing material warning.
+
+Mean wall frames were 16.667 ms in all five scenes. Worst frame was **22.293 ms** on the street,
+so this is not a perfectly locked 60 FPS result. Mean GPU work was 3.19–7.39 ms; mean game-thread
+work 1.04–2.07 ms. Resident memory was **2,114–3,178 MiB**, 199–235 actors and 698–3,089 components.
+The additional full residence floors and near-station voxel tunnel cost memory and components
+compared with the earlier 1,525–1,876 MiB city build. Per-floor interior streaming and more compact
+tunnel representation remain useful optimization work; no budget was enlarged to hide this cost.
+This settled local test does not qualify mid-range hardware, streaming under rapid flight,
+destruction under load, or four-player frame rate. The four-player result above checks transit
+functionality only. The original-art surface remains visibly procedural rather than photorealistic.

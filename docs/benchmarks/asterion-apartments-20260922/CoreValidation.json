@@ -1,0 +1,14 @@
+{
+  "tests": 277,
+  "passed": 277,
+  "failed": 0,
+  "architecture_purity": "passed",
+  "cross_process_determinism": "passed",
+  "replay_ticks": 604000,
+  "replay_checkpoints": 100,
+  "core_step_54000_residents_ms": 0.0362,
+  "editor_test": "Riftbound.Voyager.Home.SpatialAddressAndMap",
+  "editor_test_result": "Success",
+  "package_build": "BuildCookRun ExitCode 0",
+  "note": "Timing is pure simulation, not rendered frame rate."
+}

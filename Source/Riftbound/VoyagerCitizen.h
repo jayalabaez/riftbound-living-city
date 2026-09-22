@@ -22,6 +22,7 @@ struct FVoyagerCitizenIdentity
     UPROPERTY() int32 Seed=1;
     UPROPERTY() int32 Role=0;
     UPROPERTY() int32 Home=0;
+    UPROPERTY() int32 HomeSlot=0;
     UPROPERTY() int32 Workplace=0;
     UPROPERTY() float Scale=1.f;
     UPROPERTY() bool bInitialized=false;
@@ -46,6 +47,7 @@ struct FVoyagerCitizenPose
 struct FVoyagerCitizenNavNode
 {
     FVector Position=FVector::ZeroVector;
+    int32 Building=INDEX_NONE;
     TArray<int32> Links;
 };
 

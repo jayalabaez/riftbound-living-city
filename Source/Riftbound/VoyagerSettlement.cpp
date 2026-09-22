@@ -1,4 +1,5 @@
 #include "VoyagerSettlement.h"
+#include "VoyagerResidential.h"
 #include "VoyagerData.h"
 #include "VoyagerCityPlan.h"
 #include "VoyagerCharacter.h"
@@ -62,7 +63,7 @@ namespace
 
     FString BuildingName(int32 Index, int32 Role, VoyagerCityPlan::EDistrict District)
     {
-        return FString::Printf(TEXT("%s  %02d"),VoyagerCityPlan::RoleName(Role,District),Index + 1);
+        return FString::Printf(TEXT("%s  %02d"),Role==0&&Index%2==0?TEXT("HORIZON SOCIAL BAR"):VoyagerCityPlan::RoleName(Role,District),Index + 1);
     }
     /** The site's single random stream, unchanged from the original settlement seed. */
     uint32 SiteSeed(int32 System, int32 Planet, int32 Site)
@@ -210,6 +211,18 @@ namespace
         B.District = P.District; B.Facade = P.Facade; B.WallFinish = P.WallFinish;
         return B;
     }
+    void FitResidence(FBuilding& B,const VoyagerCityPlan::FCityForm& Form)
+    {
+        double Left,Right,Front,Back;VoyagerCityPlan::CellLimits(B.Column,B.Row,Form,Left,Right,Front,Back);
+        B.Width=FMath::Min(3200.,Left+Right-4);B.Depth=FMath::Min(3400.,Front+Back-4);
+        const double CX=(B.Column-3.5)*PlotSpacing,CY=(B.Row-3.5)*PlotSpacing;
+        B.X=CX+FMath::Clamp(B.X-CX,B.Width*.5-Left+1,Right-B.Width*.5-1);
+        B.Y=CY+FMath::Clamp(B.Y-CY,B.Depth*.5-Front+1,Back-B.Depth*.5-1);
+        const double FaceToStreet=Front-(B.Depth*.5-(B.Y-CY));
+        B.Approach=FMath::Clamp(FaceToStreet+VoyagerCityPlan::DoorApronCm*.6,260.,VoyagerCityPlan::DoorApronCm+520.);
+        B.Kerb=FaceToStreet+VoyagerCityPlan::DoorApronCm+VoyagerCityPlan::PlotMarginCm+VoyagerCityPlan::RoadFormFor(B.Row,Form).SidewalkCm;
+        B.Storeys=VoyagerResidential::Floors;B.Height=B.Storeys*RoomHeight;B.Yaw=0;
+    }
     void SettlementRoles(int32 System,int32 Planet,int32 Site,uint32 Seed,int32* Roles)
     {
         // Existing city archives hash building kinds. Keep their role/index contract;
@@ -226,6 +239,7 @@ namespace
         VoyagerCityPlan::FPlot Plot;
         if (!VoyagerCityPlan::BuildPlot(Index,Seed,CityForm(),Roles,Plot)) return false;
         Out = FromPlot(Plot);
+        if(Voyager::IsCityPlanet(System,Planet)&&Out.Role==4)FitResidence(Out,CityForm());
         return true;
     }
     /** Top of a raised sidewalk strip above the sampled ground: the strip is centred at
@@ -251,7 +265,7 @@ namespace
         for (int32 Index = 0; Index < VoyagerCityPlan::PlotCount; ++Index)
         {
             VoyagerCityPlan::FPlot Plot;
-            if (VoyagerCityPlan::BuildPlot(Index,Seed,Form,Roles,Plot)) Result.Add(FromPlot(Plot));
+            if (VoyagerCityPlan::BuildPlot(Index,Seed,Form,Roles,Plot)){auto B=FromPlot(Plot);if(Voyager::IsCityPlanet(System,Planet)&&B.Role==4)FitResidence(B,Form);Result.Add(B);}
         }
         return Result;
     }
@@ -318,6 +332,10 @@ namespace
                 Material->SetScalarParameterValue(TEXT("SurfaceType"),float(SurfaceType));
                 Material->SetScalarParameterValue(TEXT("BumpStrength"),.10f);
             }
+        if(!Material && bArchitecture)
+            if(const auto* State=Owner->GetWorld()->GetGameState<AVoyagerState>();State&&State->SystemSeed==Voyager::HomeSystem)
+                if(auto* Base=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Materials/M_AsterionConcrete.M_AsterionConcrete")))
+                {Material=UMaterialInstanceDynamic::Create(Base,Owner);Material->SetVectorParameterValue(TEXT("Tint"),Tint);}
         if (!Material && bArchitecture)
             if (UMaterialInterface* Base = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Materials/M_VoyagerArchitecture.M_VoyagerArchitecture")))
             {
@@ -1324,6 +1342,7 @@ bool AVoyagerSettlement::GetBuildingInfo(int32 System, int32 Planet, int32 Site,
         bFound = Walkable(FMath::Lerp(KerbSide,Centreline,double(Step) / SearchSteps),VoyagerCityPlan::MaxEntranceStepGrade);
     Out.DoorInside = Out.Floor - Out.Right * (B.Depth * .5 - 180) + Out.Up * 2;
     Out.InteriorPoint = Out.Floor + Out.Up * 2;
+    if(Voyager::IsCityPlanet(System,Planet)&&Out.Role==4)Out.InteriorPoint+=Out.Right*(-Out.Depth*.5+280);
     return true;
 }
 bool AVoyagerSettlement::GetFloorLanding(int32 System,int32 Planet,int32 Site,int32 Index,int32 FloorIndex,FVector& Out)
@@ -1705,7 +1724,7 @@ void AVoyagerSettlement::BuildCity(int32 Key)
         if (!WallFinishes[Finish])
         {
             WallFinishes[Finish] = Instances(this,City,false,Name + FString::Printf(TEXT("RoomWalls%d"),Finish),TEXT("Cube"),
-                Frame.Origin,WallFinishColour(Finish),false,false,true,0);
+                Frame.Origin,WallFinishColour(Finish),false,Voyager::IsCityPlanet(BuiltSystem,Planet),true,Voyager::IsCityPlanet(BuiltSystem,Planet)?INDEX_NONE:0);
             WallFinishes[Finish]->ComponentTags.Add(BreakableTag);
         }
         return WallFinishes[Finish];
@@ -2159,6 +2178,7 @@ void AVoyagerSettlement::BuildDetails(int32 Key)
     auto* Wood = Instances(this,City,true,Name + TEXT("WoodFurniture"),TEXT("Cube"),Frame.Origin,FLinearColor(.28f,.14f,.067f),false,false,true,1);
     auto* Metal = Instances(this,City,true,Name + TEXT("MetalFurniture"),TEXT("Cube"),Frame.Origin,FLinearColor(.10f,.14f,.16f),false,false,true,2);
     auto* Fabric = Instances(this,City,true,Name + TEXT("Upholstery"),TEXT("Cube"),Frame.Origin,FLinearColor(.16f,.30f,.30f),false,false,true,3);
+    auto* Partitions = Instances(this,City,true,Name + TEXT("ApartmentPartitions"),TEXT("Cube"),Frame.Origin,FLinearColor(.65f,.63f,.58f),false,true,true);
     auto* Ceramic = Instances(this,City,true,Name + TEXT("CeramicFurniture"),TEXT("Cube"),Frame.Origin,FLinearColor(.76f,.74f,.66f),false,false,true,4);
     auto* Round = Instances(this,City,true,Name + TEXT("RoundFurniture"),TEXT("Cylinder"),Frame.Origin,FLinearColor(.23f,.16f,.09f),false,false,true,1);
     auto* Goods = Instances(this,City,true,Name + TEXT("Goods"),TEXT("Cube"),Frame.Origin,FLinearColor(.57f,.30f,.11f),false,false,false,0);
@@ -2166,7 +2186,7 @@ void AVoyagerSettlement::BuildDetails(int32 Key)
     auto* LightPanels = Instances(this,City,true,Name + TEXT("RoomLightPanels"),TEXT("Cube"),Frame.Origin,FLinearColor(.38f,.30f,.20f),true);
     // Furniture, fittings and rooftop plant break with the building. Street furniture stands
     // outside every building capture and stays whole.
-    for (UInstancedStaticMeshComponent* Mesh : {Frames,Equipment,Pipes,Signs,RoofGarden,Wood,Metal,Fabric,Ceramic,Round,Goods,Screen,LightPanels})
+    for (UInstancedStaticMeshComponent* Mesh : {Frames,Equipment,Pipes,Signs,RoofGarden,Wood,Metal,Fabric,Ceramic,Partitions,Round,Goods,Screen,LightPanels})
         Mesh->ComponentTags.Add(BreakableTag);
     // Shattered furniture must be hidden again, so every damaged building is presented afresh.
     City.PresentedDamage.Reset(); City.PresentedOpenings.Reset(); City.BreakableFor = INDEX_NONE; City.BuildingPiecesFor = INDEX_NONE;
@@ -2299,10 +2319,60 @@ void AVoyagerSettlement::BuildDetails(int32 Key)
             }
         };
         const double SideX = B.Width * .28, RearY = B.Depth * .28;
+        if(Voyager::IsCityPlanet(BuiltSystem,Planet)&&B.Role==4)
+        {
+            // Eight separate homes around a shared cross corridor. The right-hand
+            // strip and front cross aisle remain clear for the existing stairs.
+            for(int32 Level=0;Level<Floors;++Level)for(int32 Unit=0;Unit<8;++Unit)
+            {
+                const auto U=VoyagerResidential::Unit(B.Width,B.Depth,Unit);const double Z=Level*RoomHeight;
+                auto P=[&](UInstancedStaticMeshComponent* M,double A,double C,double H,FVector Size){Add(M,Floor+X*A+Y*C+F.Up*(Z+H),Size,F.Rotation);};
+                const double CX=U.X(),CY=U.Y(),W=U.MaxX-U.MinX,D=U.MaxY-U.MinY,Door=U.DoorY();
+                // Party walls, a real 130 cm apartment doorway and a full-height lintel.
+                P(Partitions,U.MinX,CY,RoomHeight*.5,FVector(16,D,RoomHeight));
+                P(Partitions,U.MaxX,CY,RoomHeight*.5,FVector(16,D,RoomHeight));
+                P(Partitions,CX,Unit<4?U.MinY:U.MaxY,RoomHeight*.5,FVector(W,16,RoomHeight));
+                for(int32 Side:{-1,1})P(Partitions,CX+Side*(W+130)*.25,Door,RoomHeight*.5,FVector((W-130)*.5,18,RoomHeight));
+                P(Partitions,CX,Door,370,FVector(130,18,220));
+                // Open, recessed door leaf leaves the full portal traversable.
+                P(Wood,CX+75,Door+(Unit<4?-65:65),130,FVector(10,120,260));
+                const double Outer=Unit<4?U.MinY+190:U.MaxY-190,Sign=Unit<4?-1.:1.;
+                // Sleeping room and two bunk sets support four named tenancies.
+                for(int32 Side:{-1,1})for(int32 Bunk=0;Bunk<2;++Bunk){P(Wood,CX+Side*135,Outer,35+Bunk*135,FVector(110,210,20));P(Fabric,CX+Side*135,Outer,55+Bunk*135,FVector(104,200,20));}
+                for(int32 Side:{-1,1})for(int32 A:{-1,1})for(int32 C:{-1,1})P(Wood,CX+Side*135+A*48,Outer+C*95,100,FVector(12,12,200));
+                // Bathroom has its own door, shower tray, WC and washbasin.
+                const double BathY=Outer-Sign*310,BathX=U.MaxX-120;
+                P(Ceramic,BathX,BathY,15,FVector(205,260,30));
+                P(Ceramic,U.MaxX-230,BathY,140,FVector(14,260,280));
+                P(Ceramic,BathX,BathY-Sign*135,350,FVector(220,14,260));
+                P(Ceramic,BathX,BathY+Sign*65,42,FVector(60,80,84));
+                P(Ceramic,BathX+45,BathY-Sign*75,85,FVector(80,60,12));P(Ceramic,BathX+45,BathY-Sign*75,40,FVector(35,45,80));
+                // Kitchen and dining face the living space, clear of the entrance.
+                P(Wood,U.MinX+65,CY,45,FVector(110,280,90));P(Ceramic,U.MinX+65,CY,94,FVector(116,288,8));
+                P(Metal,U.MinX+65,CY+90,100,FVector(80,70,4));
+                P(Wood,CX-25,Door+Sign*330,75,FVector(180,100,12));
+                P(Fabric,CX-25,Door+Sign*435,46,FVector(160,65,18));
+                for(int32 A:{-1,1})for(int32 C:{-1,1}){P(Metal,CX-25+A*75,Door+Sign*330+C*35,34,FVector(8,8,68));P(Wood,CX-25+A*65,Door+Sign*435+C*22,18,FVector(8,8,36));}
+                P(LightPanels,CX,CY,RoomHeight-25,FVector(170,280,6));
+                if(Level==0&&GetNetMode()!=NM_DedicatedServer)
+                    Label(this,City,Name+FString::Printf(TEXT("Apartment%d_%d"),BuildingIndex,Unit),VoyagerResidential::Address(Unit*4),Floor+X*(CX+100)+Y*(Door-Sign*14)+F.Up*220,Voyager::TangentRotation(F.Up,Y*(-Sign)).Quaternion(),22,FColor(215,208,182));
+            }
+            if(GetNetMode()!=NM_DedicatedServer)for(int32 Level=0;Level<Floors;++Level)
+                Label(this,City,Name+FString::Printf(TEXT("ResidenceFloor%d_%d"),BuildingIndex,Level),FString::Printf(TEXT("LEVEL %02d   /   APARTMENTS 01 - 08"),Level+1),Floor+X*VoyagerResidential::Spine(B.Width)+Y*(-B.Depth*.5+45)+F.Up*(Level*RoomHeight+280),Voyager::TangentRotation(F.Up,Y).Quaternion(),28,FColor(217,208,183));
+            continue;
+        }
         // Furnishings follow the building's role, which the district now decides.
         switch (FMath::Clamp(B.Role,0,5))
         {
-        case 0: // Cafe: working counter, individual tables, seating, crockery.
+        case 0: // Diner / social bar: actual shop economy, counter and seating.
+            // Public washroom at the back; the open doorway faces the main aisle.
+            Place(Ceramic,0,B.Depth*.5-240,18,FVector(440,390,36));
+            for(int32 Side:{-1,1})Place(Partitions,Side*225,B.Depth*.5-240,160,FVector(18,410,320));
+            Place(Partitions,0,B.Depth*.5-455,290,FVector(450,18,60));
+            Place(Ceramic,-100,B.Depth*.5-155,42,FVector(60,82,84));
+            Place(Ceramic,105,B.Depth*.5-130,84,FVector(130,65,14));
+            Place(Metal,105,B.Depth*.5-80,150,FVector(125,8,110));
+            if(GetNetMode()!=NM_DedicatedServer)Label(this,City,Name+FString::Printf(TEXT("Washroom%d"),BuildingIndex),TEXT("WC  /  WASH"),Floor+Y*(B.Depth*.5-468)+F.Up*265,Voyager::TangentRotation(F.Up,-Y).Quaternion(),24,FColor(220,213,192));
             Place(Wood,-B.Width * .5 + 170,0,53,FVector(190,B.Depth * .65,106));
             Place(Ceramic,-B.Width * .5 + 165,0,112,FVector(210,B.Depth * .65 + 20,12));
             for (int32 Row = 0; Row < 3; ++Row)

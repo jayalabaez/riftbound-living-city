@@ -1,4 +1,5 @@
 #include "VoyagerCityLife.h"
+#include "VoyagerResidential.h"
 #include "VoyagerGameMode.h"
 #include "VoyagerCharacter.h"
 #include "VoyagerCitizen.h"
@@ -89,6 +90,7 @@ namespace
     {
         switch(Result){
         case lc::PlanetaryResult::Accepted:return TEXT("Transaction completed.");
+        case lc::PlanetaryResult::NoHousing:return TEXT("This residence has no vacant tenancy. Try another apartment building.");
         case lc::PlanetaryResult::WrongLocation:return TEXT("Enter the appropriate building first. Your home and employer are listed in the phone.");
         case lc::PlanetaryResult::InsufficientFunds:return TEXT("Not enough credits. Work at your employer or sell mined minerals at a market.");
         case lc::PlanetaryResult::OutOfStock:return TEXT("This shop is out of stock. Check another market.");
@@ -138,7 +140,7 @@ namespace
     bool FillResidentView(const lc::PlanetaryCity& City,int32 Ordinal,FVoyagerCitizenLifeView& Out)
     {
         Out={};const auto* C=Ordinal>=0?City.Citizen(uint32(Ordinal)):nullptr;if(!C)return false;
-        Out.bReady=true;Out.bAlive=C->alive;Out.Home=int32(C->home);Out.Workplace=int32(C->work);Out.GoalBuilding=int32(C->goalBuilding);
+        Out.bReady=true;Out.bAlive=C->alive;Out.Home=int32(C->home);Out.HomeSlot=int32(C->homeSlot);Out.Workplace=int32(C->work);Out.GoalBuilding=int32(C->goalBuilding);
         Out.Activity=int32(C->activity);Out.Health=FMath::Clamp(100-int32(C->needs[4])/10,0,100);
         Out.ShiftStart=C->shiftStartMinute/60;Out.ShiftEnd=C->shiftEndMinute/60;Out.MoneyMinor=City.Balance(uint32(Ordinal));Out.FineMinor=C->fineMinor;
         for(auto N:C->needs)Out.Needs.Add(int32(N));return true;
@@ -442,8 +444,11 @@ FVoyagerCityLifeView AVoyagerCityLife::BuildView(AController* Controller) const
     V.CreditsMinor=City.Balance(Ordinal);V.GovernmentMinor=Stats.governmentMinor;V.WageMinor=City.Config().hourlyWageMinor;
     V.RentMinor=City.Config().dailyRentMinor;V.BillsMinor=C->billsDueMinor;V.FineMinor=C->fineMinor;V.CriminalRecord=int32(C->convictions);
     V.bEmployed=C->work!=lc::kPlanetaryInvalidBuilding;V.bRented=C->home!=lc::kPlanetaryInvalidBuilding;V.bUtilitiesConnected=C->utilitiesConnected;
-    V.bWorking=C->activity==lc::PlanetaryActivity::Working;V.HomeBuilding=int32(C->home);V.WorkplaceBuilding=int32(C->work);
-    V.HomeName=BuildingTitle(ActiveSystem,Voyager::CityPlanet(ActiveSystem,Key),Voyager::CitySite(ActiveSystem,Key),V.HomeBuilding);V.WorkName=BuildingTitle(ActiveSystem,Voyager::CityPlanet(ActiveSystem,Key),Voyager::CitySite(ActiveSystem,Key),V.WorkplaceBuilding);V.Waste=int32(C->waste);V.TickMilliseconds=Host->TickMs;
+    V.bWorking=C->activity==lc::PlanetaryActivity::Working;V.HomeBuilding=int32(C->home);V.HomeSlot=int32(C->homeSlot);V.PhoneNumber=FString::Printf(TEXT("%05d-%02d-%04d"),ActiveSystem,Key+1,V.ResidentId+1);V.WorkplaceBuilding=int32(C->work);
+    V.HomeName=BuildingTitle(ActiveSystem,Voyager::CityPlanet(ActiveSystem,Key),Voyager::CitySite(ActiveSystem,Key),V.HomeBuilding);if(ActiveSystem==Voyager::HomeSystem)V.HomeName+=TEXT(" / APARTMENT ")+VoyagerResidential::Address(V.HomeSlot);V.WorkName=BuildingTitle(ActiveSystem,Voyager::CityPlanet(ActiveSystem,Key),Voyager::CitySite(ActiveSystem,Key),V.WorkplaceBuilding);V.Waste=int32(C->waste);V.TickMilliseconds=Host->TickMs;
+    if(ActiveSystem==Voyager::HomeSystem)for(uint32 I=0;I<City.CitizenCount()&&V.Household.Num()<4;++I)
+    {const auto* Tenant=City.Citizen(I);if(Tenant->alive&&Tenant->home==C->home&&Tenant->homeSlot/4==C->homeSlot/4)
+        V.Household.Add(FString::Printf(TEXT("Resident %04u / %05d-%02d-%04u"),I+1,ActiveSystem,Key+1,I+1));}
     V.ClockText=FString::Printf(TEXT("Day %llu  %02u:%02u"),1+Stats.tick/(City.Config().ticksPerMinute*1440ull),Stats.minuteOfDay/60,Stats.minuteOfDay%60);
     V.ShiftStatus=V.bWorking?TEXT("Working here / wages credited each completed hour"):TEXT("Enter your employer and start a shift to earn wages");
     V.LegalStatus=C->fineMinor>0?TEXT("Outstanding citation / pay at Civic Security"):TEXT("No outstanding city fines");
@@ -464,7 +469,7 @@ FVoyagerCityLifeView AVoyagerCityLife::BuildView(AController* Controller) const
 
 void AVoyagerCityLife::HandleAction(AController* Controller,uint8 Action,int32 Argument)
 {
-    if(!HasAuthority()||!Host||!Controller||!PlayerSlots.Contains(Controller)||Action>uint8(EVoyagerCityAction::Recycle))return;
+    if(!HasAuthority()||!Host||!Controller||!PlayerSlots.Contains(Controller)||Action>uint8(EVoyagerCityAction::Leisure))return;
     auto PC=Cast<AVoyagerController>(Controller);auto State=GetWorld()->GetGameState<AVoyagerState>();if(!PC||!State||State->bTransitioning)return;
     if(auto Law=AVoyagerLaw::Find(GetWorld());Law&&Law->IsJailed(Controller)){PC->Notify(TEXT("Civic services resume after your sentence."));return;}
     const double Now=GetWorld()->GetTimeSeconds();if(Now-LastCommandTimes.FindRef(Controller)<.2)return;LastCommandTimes.Add(Controller,Now);
@@ -494,6 +499,7 @@ void AVoyagerCityLife::HandleAction(AController* Controller,uint8 Action,int32 A
     case EVoyagerCityAction::StopWork:Cmd.type=lc::PlanetaryCommandType::StopWork;break;
     case EVoyagerCityAction::Rest:Cmd.type=lc::PlanetaryCommandType::Rest;break;
     case EVoyagerCityAction::Wash:Cmd.type=lc::PlanetaryCommandType::Wash;break;
+    case EVoyagerCityAction::Leisure:Cmd.type=lc::PlanetaryCommandType::Leisure;break;
     case EVoyagerCityAction::PayBills:Cmd.type=lc::PlanetaryCommandType::PayBills;break;
     case EVoyagerCityAction::RentHome:Cmd.type=lc::PlanetaryCommandType::RentHome;break;
     case EVoyagerCityAction::PayFine:Cmd.type=lc::PlanetaryCommandType::PayFine;break;

@@ -143,6 +143,8 @@ public:
     bool QueueCut(const FVoyagerExcavationCutRequest& Request);
     /** Apply one cut now, on the same path the queue uses; true when the record changed. */
     bool CutNow(const FVoyagerExcavationCutRequest& Request,FVoyagerExcavationCutOutcome& Outcome);
+    // Authority-only construction of one fixed, reviewed capital metro segment. No arbitrary coordinates.
+    bool ConstructMetroSegment(int32 Segment);
     /** A conservative lower bound on the distance from a planet-relative point to the protected
      * volumes of D-048 A1: the whole city planet, settlement slabs and the north-pole clearing. */
     double ProtectionDistanceCm(int32 System,int32 Planet,const FVector& PlanetRelativeCm) const;
@@ -180,7 +182,7 @@ private:
     struct FDecoded { TArray<FVoyagerExcavationCellData> Cells; uint64 TerrainSignature=0; };
     static uint64 DedupKey(int32 System,uint32 Key){return (uint64(uint32(System))<<32)|Key;}
     bool IsAuthority() const;
-    bool ApplyCut(const FVoyagerExcavationCutRequest& Request,FVoyagerExcavationCutOutcome& Outcome);
+    bool ApplyCut(const FVoyagerExcavationCutRequest& Request,FVoyagerExcavationCutOutcome& Outcome,bool bMetro=false);
     /** Changed: the bounds listeners should invalidate; the cut itself for an edit, the whole cell otherwise. */
     void SetCell(int32 System,uint32 Key,TArray<int32>&& Fields,int32 Revision,bool bBroadcast,const FBox* Changed=nullptr);
     void InstallDecoded(int32 System,FDecoded& Decoded);

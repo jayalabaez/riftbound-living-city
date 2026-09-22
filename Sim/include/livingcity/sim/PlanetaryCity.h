@@ -10,13 +10,14 @@ namespace lc {
 constexpr u32 kPlanetaryInvalidBuilding = 0xffffffffu;
 constexpr u32 kPlanetaryGoodCount = 8;
 constexpr u32 kPlanetaryNeedCount = 9;
+constexpr u32 kPlanetaryHomeCapacity = 18 * 8 * 4;
 enum class PlanetaryBuildingKind : u8 { Home, Work, Shop, Clinic, Civic };
 enum class PlanetaryGood : u8 { Food, Water, Fuel, RawMaterials, BuildingMaterials, ConsumerGoods, Electronics, Medicine };
 // All nine values are pressures: zero satisfied/healthy, 1000 critical/dead.
 enum class PlanetaryNeed : u8 { Hunger, Thirst, Hygiene, Rest, Health, Energy, Social, Safety, Comfort };
 enum class PlanetaryActivity : u8 { Home, Working, Shopping, Resting, Socializing, SeekingCare, Dead };
-enum class PlanetaryCommandType : u8 { Purchase, Consume, ApplyJob, StartWork, StopWork, Rest, PayFine, RentHome, PayBills, Wash, Recycle, SellRawMaterials };
-enum class PlanetaryResult : u8 { Accepted, InvalidCitizen, Dead, Duplicate, InvalidCommand, WrongLocation, InsufficientFunds, OutOfStock, NoInventory, NoJob, UtilitiesDisconnected };
+enum class PlanetaryCommandType : u8 { Purchase, Consume, ApplyJob, StartWork, StopWork, Rest, PayFine, RentHome, PayBills, Wash, Recycle, SellRawMaterials, Leisure };
+enum class PlanetaryResult : u8 { Accepted, InvalidCitizen, Dead, Duplicate, InvalidCommand, WrongLocation, InsufficientFunds, OutOfStock, NoInventory, NoJob, UtilitiesDisconnected, NoHousing };
 enum class PlanetaryOffense : u8 { Assault, Homicide, PropertyDamage, PatrolAttack };
 
 struct PlanetaryBuilding {
@@ -41,6 +42,7 @@ struct PlanetaryCitizen {
     u64 identity = 0;
     u32 ordinal = 0;
     u32 home = kPlanetaryInvalidBuilding;
+    u32 homeSlot = 0; // Four persistent tenancies share an apartment; eight apartments per floor.
     u32 work = kPlanetaryInvalidBuilding; // Invalid means explicitly unemployed.
     u32 presence = kPlanetaryInvalidBuilding;
     u32 goalBuilding = kPlanetaryInvalidBuilding;
@@ -141,6 +143,7 @@ private:
     std::vector<AccountId> accounts_;
     std::vector<Firm> firms_;
     std::vector<u32> homes_, workplaces_, shops_;
+    std::vector<u32> initialHomeSlots_;
     i64 wagesPaidMinor_ = 0, retailSalesMinor_ = 0, taxesCollectedMinor_ = 0, finesCollectedMinor_ = 0;
     u32 recycledUnits_ = 0;
     const Firm* FindFirm(u32 building) const;
@@ -151,6 +154,6 @@ private:
     void Reprice(Firm& firm);
     bool Purchase(u32 citizen, Firm& firm, u32 good, u32 quantity);
     void Consume(PlanetaryCitizen& citizen, u32 good);
-    void HashInto(Hasher& hash) const;
+    void HashInto(Hasher& hash, bool housing = true) const;
 };
 } // namespace lc

@@ -410,6 +410,7 @@ def build_assets(hull_only=False):
         name="M_Kestrel"+slot;path=DIRECTORY+"/Materials/"+name
         mat=assets.load_asset(path) if assets.does_asset_exist(path) else tools.create_asset(name,DIRECTORY+"/Materials",unreal.Material,unreal.MaterialFactoryNew())
         editing.delete_all_material_expressions(mat)
+        editing.set_base_material_usage(mat,unreal.MaterialUsage.MATUSAGE_INSTANCED_STATIC_MESHES,True)
         mat.set_editor_property("blend_mode",unreal.BlendMode.BLEND_TRANSLUCENT if slot=="CanopyGlass" else unreal.BlendMode.BLEND_OPAQUE)
         mat.set_editor_property("shading_model",unreal.MaterialShadingModel.MSM_DEFAULT_LIT)
         mat.set_editor_property("two_sided",slot=="CanopyGlass")

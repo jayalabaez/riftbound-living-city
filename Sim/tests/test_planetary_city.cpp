@@ -194,3 +194,55 @@ LC_TEST(planetary_city_field_supplies_restore_needs_without_minting_or_resurrect
     city.Kill(1); LC_CHECK_FALSE(city.RelieveNeeds(1, 500, 100, 1000));
     LC_CHECK_FALSE(city.Citizen(1)->alive); LC_CHECK(city.ConservationHolds());
 }
+
+
+#include "fixtures/planetary_city_v2.h"
+LC_TEST(planetary_housing_legacy_v2_migrates_without_losing_money_or_tenancies) {
+    auto city=TestPlanetaryCity(91,12);
+    LC_CHECK(city.LoadDelta(kPlanetaryCityV2));
+    LC_CHECK_EQ(city.Citizen(1)->home,115u);
+    LC_CHECK_EQ(city.Citizen(1)->lastSequence,1ull);
+    LC_CHECK_EQ(city.Balance(1),19100ll);
+    LC_CHECK(city.ConservationHolds());
+    const auto bytes=city.SaveDelta();auto restored=TestPlanetaryCity(91,12);
+    LC_CHECK(restored.LoadDelta(bytes));LC_CHECK_EQ(restored.Hash(),city.Hash());
+    for(u32 i=0;i<city.CitizenCount();++i)for(u32 j=0;j<i;++j)
+        LC_CHECK(city.Citizen(i)->home!=city.Citizen(j)->home||city.Citizen(i)->homeSlot!=city.Citizen(j)->homeSlot);
+}
+LC_TEST(planetary_housing_assignments_are_unique_and_renting_preserves_other_tenants) {
+    auto city=TestPlanetaryCity(555,3600);const auto& before=*city.Citizen(1);
+    const auto oldHome=before.home;city.SetControlled(1,true);
+    const u32 target=oldHome==100?115:100;city.SetPresence(1,target);
+    LC_CHECK(city.Apply(CityCommand(city,1,PlanetaryCommandType::RentHome,target))==PlanetaryResult::Accepted);
+    LC_CHECK_EQ(city.Citizen(1)->home,target);
+    for(u32 i=0;i<city.CitizenCount();++i){const auto* a=city.Citizen(i);LC_CHECK(a->homeSlot<kPlanetaryHomeCapacity);
+        for(u32 j=0;j<i;++j){const auto* b=city.Citizen(j);LC_CHECK(a->home!=b->home||a->homeSlot!=b->homeSlot);}}
+    auto restored=TestPlanetaryCity(555,3600);LC_CHECK(restored.LoadDelta(city.SaveDelta()));LC_CHECK_EQ(city.Hash(),restored.Hash());
+}
+LC_TEST(planetary_venue_service_spends_stock_and_money_once_and_requires_arrival) {
+    auto city=TestPlanetaryCity();city.SetControlled(1,true);city.SetPresence(1,kPlanetaryInvalidBuilding);
+    const auto request=CityCommand(city,1,PlanetaryCommandType::Leisure,106);
+    LC_CHECK(city.Apply(request)==PlanetaryResult::WrongLocation);
+    city.SetPresence(1,106);const auto balance=city.Balance(1),price=city.Price(106,PlanetaryGood::ConsumerGoods);
+    const auto stock=city.Stock(106,PlanetaryGood::ConsumerGoods);const auto social=city.Citizen(1)->needs[6];
+    LC_CHECK(city.Apply(request)==PlanetaryResult::Accepted);
+    LC_CHECK_EQ(city.Balance(1),balance-price);LC_CHECK_EQ(city.Stock(106,PlanetaryGood::ConsumerGoods),stock-1);
+    LC_CHECK(city.Citizen(1)->needs[6]<=social);LC_CHECK(city.Apply(request)==PlanetaryResult::Duplicate);
+    LC_CHECK(city.Apply(CityCommand(city,1,PlanetaryCommandType::Wash,106))==PlanetaryResult::Accepted);
+    LC_CHECK_EQ(city.Citizen(1)->needs[2],0);LC_CHECK(city.ConservationHolds());
+}
+
+#include "livingcity/world/MetroTransit.h"
+LC_TEST(capital_metro_dwell_speed_direction_and_wrap_are_bounded) {
+    for(u64 t=0;t<3040;++t){const auto a=CapitalMetroPhase(t),b=CapitalMetroPhase(t+1);LC_CHECK(a.positionCm>=-26000&&a.positionCm<=26000);LC_CHECK(std::abs(b.positionCm-a.positionCm)<=109);if(a.station>=0)LC_CHECK(a.positionCm==(a.station==0?-26000:26000));}
+    LC_CHECK_EQ(CapitalMetroPhase(0).station,0);LC_CHECK_EQ(CapitalMetroPhase(199).station,0);
+    LC_CHECK_EQ(CapitalMetroPhase(760).station,1);LC_CHECK_EQ(CapitalMetroPhase(1520).positionCm,-26000);
+}
+LC_TEST(planetary_housing_full_building_rejects_rent_without_charging) {
+    PlanetaryCity city;PlanetaryCityConfig config;config.population=1600;
+    const PlanetaryBuilding layout[]={{0,PlanetaryBuildingKind::Home},{1,PlanetaryBuildingKind::Home},{2,PlanetaryBuildingKind::Work},{3,PlanetaryBuildingKind::Shop}};
+    LC_CHECK(city.Generate(123,layout,config));const u32 target=city.Citizen(0)->home==0?1:0;
+    city.SetControlled(0,true);city.SetPresence(0,target);const auto before=city.Hash();
+    LC_CHECK(city.Apply(CityCommand(city,0,PlanetaryCommandType::RentHome,target))==PlanetaryResult::NoHousing);
+    LC_CHECK_EQ(city.Hash(),before);LC_CHECK(city.ConservationHolds());
+}

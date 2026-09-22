@@ -1,4 +1,5 @@
 #include "VoyagerHUD.h"
+#include "VoyagerMetro.h"
 #include "VoyagerExcavation.h"
 #include "VoyagerCityfall.h"
 #include "GameFramework/PlayerState.h"
@@ -540,6 +541,7 @@ void AVoyagerHUD::DrawHUD()
             }
         }
     }
+    if(Explorer)if(auto* Metro=AVoyagerMetro::Find(GetWorld())){const FString Transit=Metro->Prompt(Explorer);if(!Transit.IsEmpty()){Action=Transit;SubAction=TEXT("SOUTH GATE / NORTH GATE  -  CAPITAL LINE");}}
     if (!Action.IsEmpty())
     {
         const float ActionWidth = FMath::Min(790.f, VW - 760.f);

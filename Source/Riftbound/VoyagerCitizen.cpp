@@ -1,4 +1,5 @@
 #include "VoyagerCitizen.h"
+#include "VoyagerResidential.h"
 #include "VoyagerCityfall.h"
 #include "VoyagerExcavation.h"
 #include "VoyagerCityLife.h"
@@ -28,8 +29,9 @@ namespace
     constexpr int32 NodesPerBuilding=5;
     enum EBuildingNode : int32 { FrontSidewalk=0,Approach=1,RampLip=2,Doorway=3,Room=4 };
     int32 BuildingNode(int32 Building,int32 Offset=Room) { return StreetNodes+Building*NodesPerBuilding+Offset; }
-    bool IsStreetNode(int32 Node) { return Node<StreetNodes||(Node-StreetNodes)%NodesPerBuilding<=Approach; }
-    bool IsIndoorNode(int32 Node) { return Node>=StreetNodes&&(Node-StreetNodes)%NodesPerBuilding>=Doorway; }
+    int32 BaseNodes(){return StreetNodes+AVoyagerSettlement::BuildingCount()*NodesPerBuilding;}
+    bool IsStreetNode(int32 Node) { return Node<BaseNodes()&&(Node<StreetNodes||(Node-StreetNodes)%NodesPerBuilding<=Approach); }
+    bool IsIndoorNode(int32 Node) { return Node>=BaseNodes()||(Node>=StreetNodes&&(Node-StreetNodes)%NodesPerBuilding>=Doorway); }
     int32 RoleForWorkplace(int32 System,int32 Planet,int32 Site,int32 Workplace,int32 Ordinal)
     {
         FVoyagerBuildingInfo Info;
@@ -85,7 +87,7 @@ void AVoyagerCitizen::InitializeCitizen(int32 System,int32 Planet,int32 Site,int
     FVoyagerCitizenLifeView Life;
     if(CityLife.IsValid()&&CityLife->GetCitizen(System,Planet,Site,Ordinal,Life)&&Life.bReady)
     {
-        Identity.Home=Life.Home;Identity.Workplace=Life.Workplace;Identity.Role=RoleForWorkplace(System,Planet,Site,Life.Workplace,Ordinal);Health=Life.bAlive?float(Life.Health):0.f;
+        Identity.Home=Life.Home;Identity.HomeSlot=Life.HomeSlot;Identity.Workplace=Life.Workplace;Identity.Role=RoleForWorkplace(System,Planet,Site,Life.Workplace,Ordinal);Health=Life.bAlive?float(Life.Health):0.f;
         bCityLifeBound=true;CityLife->SetEmbodied(System,Planet,Site,Ordinal,true);
     }
     Identity.bInitialized=true;BuildNavigation();CurrentNode=FMath::Clamp(StartNode,0,Navigation.Num()-1);
@@ -95,7 +97,7 @@ void AVoyagerCitizen::InitializeCitizen(int32 System,int32 Planet,int32 Site,int
     ArrivalActivity=Pose.Activity=Ordinal%6==4?Patrol:Social;
     if(IsIndoorNode(CurrentNode))
     {
-        Pose.Building=(CurrentNode-StreetNodes)/NodesPerBuilding;
+        Pose.Building=Navigation[CurrentNode].Building;
         ArrivalActivity=Pose.Activity=Work;IdleRemaining=Random.FRandRange(18.f,30.f);
     }
     if(bCityLifeBound)
@@ -176,7 +178,7 @@ int32 AVoyagerCitizen::BuildingForRole(int32 DesiredRole,int32 Variation) const
 
 void AVoyagerCitizen::BuildNavigation()
 {
-    Navigation.SetNum(StreetNodes+AVoyagerSettlement::BuildingCount()*NodesPerBuilding);
+    Navigation.Reset();Navigation.SetNum(BaseNodes());
     auto Connect=[this](int32 A,int32 B){Navigation[A].Links.AddUnique(B);Navigation[B].Links.AddUnique(A);};
     // The walking topology comes from the settlement. Each undirected edge is added once,
     // from the higher node.
@@ -198,9 +200,40 @@ void AVoyagerCitizen::BuildNavigation()
         // Along the sidewalk to the point opposite the door, then straight in.
         Navigation[N+Approach].Position=Info.DoorOutside;Navigation[N+RampLip].Position=Info.DoorThreshold;
         Navigation[N+Doorway].Position=Info.DoorInside;
+        Navigation[N+Doorway].Building=Navigation[N+Room].Building=Building;
         Navigation[N+Room].Position=Info.InteriorPoint+Info.Forward*double((Identity.Ordinal%5-2)*55)+Info.Right*double(((Identity.Ordinal/5)%5-2)*55);
         Connect(N,CornerA);Connect(N,CornerB);
-        for(int32 Step=FrontSidewalk;Step<Room;++Step)Connect(N+Step,N+Step+1);
+        for(int32 Step=FrontSidewalk;Step<Doorway;++Step)Connect(N+Step,N+Step+1);
+        if(Voyager::IsCityPlanet(Identity.System,Identity.Planet)&&Info.Role==4)
+        {
+            int32 Previous=N+Doorway;
+            auto Node=[&](FVector P){const int32 Index=Navigation.AddDefaulted();Navigation[Index].Position=P;Navigation[Index].Building=Building;Connect(Previous,Index);Previous=Index;};
+            auto Local=[&](double X,double Y,int32 Level){return Info.Floor+Info.Forward*X+Info.Right*Y+Info.Up*(Level*Info.FloorHeight+2);};
+            const int32 Floor=Building==Identity.Home?Identity.HomeSlot/32:0;
+            const double Front=-Info.Depth*.5+270,Spine=VoyagerResidential::Spine(Info.Width);
+            Node(Local(0,Front,0));
+            if(Floor>0)
+            {
+                Node(Local(Info.Width*.5-480,Front,0));
+                for(int32 Level=0;Level<Floor;++Level)
+                {
+                    TArray<FVector> Stairs;AVoyagerSettlement::GetStairRoute(Identity.System,Identity.Planet,Identity.Site,Building,Level,Stairs);
+                    for(FVector P:Stairs)Node(P);
+                    Node(Local(Info.Width*.5-200,Front,Level+1));
+                    if(Level+1<Floor)Node(Local(Info.Width*.5-480,Front,Level+1));
+                }
+            }
+            Node(Local(Spine,Front,Floor));Node(Local(Spine,0,Floor));
+            if(Building==Identity.Home)
+            {
+                const auto Unit=VoyagerResidential::Unit(Info.Width,Info.Depth,(Identity.HomeSlot/4)%8);
+                Node(Local(Unit.X(),0,Floor));Node(Local(Unit.X(),Unit.DoorY(),Floor));
+                Navigation[N+Room].Position=Local(Unit.X()+((Identity.HomeSlot%4)-1.5)*24,Unit.DoorY()+(Unit.Index<4?-170:170),Floor);
+            }
+            else Navigation[N+Room].Position=Local(Spine,0,0);
+            Connect(Previous,N+Room);
+        }
+        else Connect(N+Doorway,N+Room);
     }
 }
 
@@ -296,8 +329,10 @@ void AVoyagerCitizen::RefreshCityLife()
     if(!bCityLifeBound||!CityLife.IsValid()||!IsAlive())return;
     FVoyagerCitizenLifeView Life;
     if(!CityLife->GetCitizen(Identity.System,Identity.Planet,Identity.Site,Identity.Ordinal,Life)||!Life.bReady)return;
-    bool Changed=Identity.Home!=Life.Home||Identity.Workplace!=Life.Workplace;
-    Identity.Home=Life.Home;Identity.Workplace=Life.Workplace;
+    const bool AddressChanged=Identity.Home!=Life.Home||Identity.HomeSlot!=Life.HomeSlot;
+    bool Changed=AddressChanged||Identity.Workplace!=Life.Workplace;
+    Identity.Home=Life.Home;Identity.HomeSlot=Life.HomeSlot;Identity.Workplace=Life.Workplace;
+    if(AddressChanged){BuildNavigation();CurrentNode=NearestStreetNode(PathPosition);Route.Reset();RouteCursor=0;}
     const int32 Occupation=RoleForWorkplace(Identity.System,Identity.Planet,Identity.Site,Life.Workplace,Identity.Ordinal);
     if(Identity.Role!=Occupation){Identity.Role=Occupation;Changed=true;if(HasActorBegunPlay())BuildVisuals();}
     int32 NextHealth=Life.bAlive?FMath::Clamp(Life.Health,0,100):0;
@@ -343,6 +378,7 @@ FString AVoyagerCitizen::TalkTo(APawn* Player,int32 Topic)
         FVoyagerBuildingInfo Home,Workplace;
         const bool HasHome=AVoyagerSettlement::GetBuildingInfo(Identity.System,Identity.Planet,Identity.Site,Life.Home,Home);
         const bool HasWork=AVoyagerSettlement::GetBuildingInfo(Identity.System,Identity.Planet,Identity.Site,Life.Workplace,Workplace);
+        if(HasHome&&Voyager::IsCityPlanet(Identity.System,Identity.Planet))Home.Name+=TEXT(" / apartment ")+VoyagerResidential::Address(Life.HomeSlot);
         if(Topic==0)
             return FString::Printf(TEXT("Hello, I'm %s. My home is %s. I have %s in my account. %s"),*DisplayName(),HasHome?*Home.Name:TEXT("awaiting an address"),*CreditsText(Life.MoneyMinor),*NeedSummary(Life.Needs));
         if(Topic==1)
@@ -534,7 +570,7 @@ void AVoyagerCitizen::Simulate(float D)
     if(Distance<=FMath::Max(4.f,Speed*D))
     {
         NewPosition=Destination;CurrentNode=NextNode;++RouteCursor;
-        if(IsIndoorNode(CurrentNode))Pose.Building=(CurrentNode-StreetNodes)/NodesPerBuilding;
+        if(IsIndoorNode(CurrentNode))Pose.Building=Navigation[CurrentNode].Building;
         else if(IsStreetNode(CurrentNode))Pose.Building=INDEX_NONE;
         ReportCityPresence();
         if(!Route.IsValidIndex(RouteCursor))

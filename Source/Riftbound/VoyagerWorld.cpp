@@ -4,6 +4,7 @@
 #include "VoyagerSettlement.h"
 #include "VoyagerEcumenopolis.h"
 #include "VoyagerUrbanTraffic.h"
+#include "VoyagerMetro.h"
 #include "VoyagerTowerInterior.h"
 #include "VoyagerWildlife.h"
 #include "VoyagerCitizen.h"
@@ -270,6 +271,7 @@ void AVoyagerWorld::BeginPlay()
     if(HasAuthority())
     {
         FActorSpawnParameters Params;Params.Owner=this;
+        GetWorld()->SpawnActor<AVoyagerMetro>();
         GetWorld()->SpawnActor<AVoyagerSettlement>(FVector::ZeroVector,FRotator::ZeroRotator,Params);
         GetWorld()->SpawnActor<AVoyagerWildlifeManager>(FVector::ZeroVector,FRotator::ZeroRotator,Params);
         GetWorld()->SpawnActor<AVoyagerCitizenManager>(FVector::ZeroVector,FRotator::ZeroRotator,Params);

@@ -1,4 +1,5 @@
 #include "VoyagerCharacter.h"
+#include "VoyagerMetro.h"
 #include "VoyagerCityfall.h"
 #include "Components/SpotLightComponent.h"
 #include "VoyagerExcavationField.h"
@@ -402,6 +403,7 @@ void AVoyagerCharacter::ServerInteract_Implementation()
 {
     if(!CanAct())return;
     if(auto* Siege=AVoyagerCityfall::Find(GetWorld()))if(Siege->TryRevive(this)||Siege->TryLoot(this))return;
+    if(auto* Metro=AVoyagerMetro::Find(GetWorld());Metro&&Metro->TryInteract(this))return;
     if(auto* Animal=FocusedAnimal()){Animal->Harvest(Controller);return;}
     if(auto* Citizen=FocusedCitizen()){TalkPartner=Citizen;ServerTalk_Implementation(0);return;}
     if(auto* GM=GetWorld()->GetAuthGameMode<AVoyagerGameMode>())GM->BoardShip(this);

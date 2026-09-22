@@ -4,6 +4,7 @@
 #include "VoyagerGameMode.h"
 #include "VoyagerSettlement.h"
 #include "VoyagerData.h"
+#include "VoyagerMetroLayout.h"
 #include "Components/InputComponent.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
@@ -91,7 +92,7 @@ void AVoyagerController::CityPhoneAction(int32 Number)
         case 3:Send(EVoyagerCityAction::ConsumeGood,7);break;
         case 4:Send(EVoyagerCityAction::Rest);break;
         case 5:Send(EVoyagerCityAction::Wash);break;
-        case 6:Send(EVoyagerCityAction::ConsumeGood,5);break;
+        case 6:Send(EVoyagerCityAction::Leisure);break;
         case 7:Send(EVoyagerCityAction::ConsumeGood,6);break;
         case 8:Send(EVoyagerCityAction::Recycle);break;
         }
@@ -116,6 +117,7 @@ void AVoyagerController::CityPhoneAction(int32 Number)
         else if(Number==2)DirectoryCity=(DirectoryCity+1)%15;
         else if(Number==3){DirectoryWaypoint=DirectoryCity;Notice=TEXT("City destination pinned. Follow the marker on foot or aboard your ship.");NoticeTime=6;}
         else if(Number==4)DirectoryWaypoint=INDEX_NONE;
+        else if((Number==5||Number==6)&&GetWorld()->GetGameState<AVoyagerState>()->SystemSeed==Voyager::HomeSystem){DirectoryWaypoint=15+Number-5;Notice=TEXT("Metro entrance pinned. Walk down the stairs, wait on the platform and press E to board.");NoticeTime=8;}
         break;
     default:break;
     }
@@ -188,12 +190,13 @@ void AVoyagerHUD::DrawCityPhone(AVoyagerController* PC)
         Text(V.bWorking?TEXT("On shift"):V.bEmployed?TEXT("Employed"):TEXT("Seeking work"),X,Y+30,1.05f,White);
         Wrap(V.ShiftStatus,X,Y+72,660,2,Muted);
         Text(TEXT("HOME"),X,Y+132,.50f,Muted);
-        Text(V.HomeName,X,Y+153,.76f,White,625);
+        Text(V.HomeName,X,Y+153,.70f,White,625);
+        Text(TEXT("RESIDENT LINE  ")+V.PhoneNumber,X,Y+204,.50f,Muted,625);
         Text(V.bRented?TEXT("Tenancy active"):TEXT("Visit your residence to arrange tenancy"),X,Y+183,.55f,V.bRented?Mint:Amber,625);
         Text(TEXT("WORKPLACE"),X,Y+220,.50f,Muted);
         Text(V.WorkName,X,Y+241,.76f,White,625);
         Text(TEXT("PERSONAL CARE  /  USE ITEMS FROM YOUR BAG"),X,Y+295,.53f,Muted);
-        static const TCHAR* Care[]={TEXT("1  Eat food"),TEXT("2  Drink water"),TEXT("3  Take medicine"),TEXT("4  Rest at home"),TEXT("5  Wash at home"),TEXT("6  Use consumer goods"),TEXT("7  Use electronics"),TEXT("8  Recycle waste")};
+        const FString Care[]={TEXT("1  Eat food"),TEXT("2  Drink water"),TEXT("3  Take medicine"),TEXT("4  Rest at home"),TEXT("5  Use bathroom / wash"),FString::Printf(TEXT("6  Entertainment / %s cr"),V.Goods.IsValidIndex(5)?*CityCredits(V.Goods[5].PriceMinor):TEXT("--")),TEXT("7  Use electronics"),TEXT("8  Recycle waste")};
         for(int32 I=0;I<8;++I)
         {
             const float AX=X+(I%2)*330,AY=Y+326+(I/2)*35;
@@ -241,7 +244,7 @@ void AVoyagerHUD::DrawCityPhone(AVoyagerController* PC)
         Wrap(V.ShiftStatus,X,Y+106,655,2,Muted);
         Text(TEXT("HOME ADDRESS"),X,Y+177,.50f,Muted);
         Text(V.HomeName,X,Y+200,.75f,White,655);
-        Text(V.bRented?TEXT("Tenancy active"):TEXT("Tenancy available at this residence"),X,Y+232,.56f,V.bRented?Mint:Amber,655);
+        Text(FString::Join(V.Household,TEXT("   |   ")),X,Y+236,.45f,Muted,655);
         const float RX=Left+780;
         Text(TEXT("WAGE / PER SHIFT HOUR"),RX,Y+8,.50f,Muted);
         Text(CityCredits(V.WageMinor)+TEXT(" cr"),RX,Y+32,.96f,White);
@@ -301,7 +304,7 @@ void AVoyagerHUD::DrawCityPhone(AVoyagerController* PC)
                 Text(Voyager::PlanetName(State->SystemSeed,Planet),DX+9,DY+32,.43f,Muted,340);
             }
             Text(TEXT("1 PREVIOUS CITY    2 NEXT CITY    3 PIN DESTINATION    4 CLEAR PIN"),X,Y+423,.59f,Mint,1100);
-            Text(TEXT("Residents retain their schedules and accounts when a district is out of view."),X,Y+462,.51f,Muted,1100);
+            Text(State->SystemSeed==Voyager::HomeSystem?TEXT("5 PIN SOUTH METRO ENTRANCE    6 PIN NORTH METRO ENTRANCE"):TEXT("Residents retain their schedules and accounts when a district is out of view."),X,Y+462,.51f,Muted,1100);
         }
     }
     Rule(Top+683);
@@ -313,17 +316,18 @@ void AVoyagerHUD::DrawCityPhone(AVoyagerController* PC)
 void AVoyagerHUD::DrawCityGuide(AVoyagerController* PC)
 {
     if(!PC||!Canvas||!GEngine||PC->bMenuVisible)return;
-    if(PC->DirectoryWaypoint>=0&&PC->DirectoryWaypoint<Voyager::SystemCityCount&&PC->GetPawn())
+    if(PC->DirectoryWaypoint>=0&&PC->DirectoryWaypoint<17&&PC->GetPawn())
     {
         if(const auto* S=GetWorld()->GetGameState<AVoyagerState>())
         {
-            const int32 P=Voyager::CityPlanet(S->SystemSeed,PC->DirectoryWaypoint),Site=Voyager::CitySite(S->SystemSeed,PC->DirectoryWaypoint);
+            const bool bMetro=PC->DirectoryWaypoint>=15; if(bMetro&&S->SystemSeed!=Voyager::HomeSystem)return;
+            const int32 P=Voyager::CityPlanet(S->SystemSeed,bMetro?0:PC->DirectoryWaypoint),Site=Voyager::CitySite(S->SystemSeed,bMetro?0:PC->DirectoryWaypoint);
             const FVector Up=AVoyagerSettlement::SiteDirection(S->SystemSeed,P,Site);
-            const FVector Dest=Voyager::SurfacePoint(S->SystemSeed,P,Up,250);
+            const FVector Dest=bMetro?VoyagerMetroLayout::Point(VoyagerMetroLayout::Stairs(PC->DirectoryWaypoint-15,0)):Voyager::SurfacePoint(S->SystemSeed,P,Up,250);
             const double Km=FVector::Dist(PC->GetPawn()->GetActorLocation(),Dest)/Voyager::CentimetersPerKm;
             const float UI=FMath::Max(.1f,FMath::Min(Canvas->SizeX/1600.f,Canvas->SizeY/900.f));
             const FLinearColor Tint(.4f,.9f,1.f);
-            const FString Name=AVoyagerSettlement::SiteName(S->SystemSeed,P,Site);
+            const FString Name=bMetro?(PC->DirectoryWaypoint==15?TEXT("SOUTH GATE METRO"):TEXT("NORTH GATE METRO")):AVoyagerSettlement::SiteName(S->SystemSeed,P,Site);
             DrawText(FString::Printf(TEXT("DESTINATION  %s / %.1f km"),*Name,Km),Tint,32*UI,276*UI,GEngine->GetMediumFont(),.85f*UI);
             FVector2D Screen;
             if(PC->ProjectWorldLocationToScreen(Dest,Screen,true)&&Screen.X>30&&Screen.X<Canvas->SizeX-180&&Screen.Y>90&&Screen.Y<Canvas->SizeY-180)

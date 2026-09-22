@@ -1,5 +1,10 @@
 # Voyager production audit
 
+**2026-09-22 apartments/metro:** service-city residences now have deterministic apartment
+tenancies and shared-room navigation; the existing economy supplies paid venue recreation.
+The capital has a physically excavated two-station metro. Validation and limitations are
+recorded in [VOYAGER_HOME_WORLD](phases/VOYAGER_HOME_WORLD.md), D-061 and D-062.
+
 **2026-09-22 home-city consolidation:** all fifteen home-system city cores now resolve
 to physical destinations on Asterion, preserving 54,000 identities, original archive seeds
 and exact building-role indices. The directory can pin every destination. Curved capital

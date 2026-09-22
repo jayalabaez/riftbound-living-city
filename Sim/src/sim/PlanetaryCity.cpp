@@ -30,7 +30,8 @@ void HashConfig(Hasher& h, const PlanetaryCityConfig& c) {
     h.I64(c.hourlyWageMinor); h.I64(c.dailyRentMinor); h.I64(c.dailyUtilitiesMinor);
     h.I32(c.salesTaxBasisPoints); h.I32(c.incomeTaxBasisPoints);
 }
-void HashCitizen(Hasher& h, const PlanetaryCitizen& c) {
+void HashCitizen(Hasher& h, const PlanetaryCitizen& c, bool housing = true) {
+    if (housing) h.U32(c.homeSlot);
     h.U64(c.identity); h.U32(c.ordinal); h.U32(c.home); h.U32(c.work); h.U32(c.presence); h.U32(c.goalBuilding); h.U32(c.shiftStartMinute); h.U32(c.shiftEndMinute); h.U8(static_cast<u8>(c.activity));
     for (u16 n : c.needs) h.U32(n);
     for (u16 i : c.inventory) h.U32(i);
@@ -42,7 +43,7 @@ struct Writer {
     std::vector<u8> bytes;
     void U(u64 v, u32 n = 8) { for (u32 i = 0; i < n; ++i) bytes.push_back(static_cast<u8>(v >> (i * 8))); }
     void Citizen(const PlanetaryCitizen& c) {
-        U(c.identity); U(c.home, 4); U(c.work, 4); U(c.presence, 4); U(c.goalBuilding, 4); U(c.shiftStartMinute, 2); U(c.shiftEndMinute, 2); U(static_cast<u8>(c.activity), 1);
+        U(c.identity); U(c.home, 4); U(c.homeSlot, 4); U(c.work, 4); U(c.presence, 4); U(c.goalBuilding, 4); U(c.shiftStartMinute, 2); U(c.shiftEndMinute, 2); U(static_cast<u8>(c.activity), 1);
         for (u16 n : c.needs) U(n, 2);
         for (u16 i : c.inventory) U(i, 2);
         U(static_cast<u64>(c.fineMinor)); U(static_cast<u64>(c.billsDueMinor)); U(c.convictions, 4); U(c.waste, 4); U(c.workMinutes, 4);
@@ -58,8 +59,8 @@ struct Reader {
         u64 v = 0; for (u32 i = 0; i < n; ++i) v |= static_cast<u64>(bytes[pos++]) << (i * 8);
         return v;
     }
-    void Citizen(PlanetaryCitizen& c) {
-        c.identity = U(); c.home = static_cast<u32>(U(4)); c.work = static_cast<u32>(U(4)); c.presence = static_cast<u32>(U(4)); c.goalBuilding = static_cast<u32>(U(4)); c.shiftStartMinute = static_cast<u16>(U(2)); c.shiftEndMinute = static_cast<u16>(U(2)); c.activity = static_cast<PlanetaryActivity>(U(1));
+    void Citizen(PlanetaryCitizen& c, bool housing) {
+        c.identity = U(); c.home = static_cast<u32>(U(4)); if (housing) c.homeSlot = static_cast<u32>(U(4)); c.work = static_cast<u32>(U(4)); c.presence = static_cast<u32>(U(4)); c.goalBuilding = static_cast<u32>(U(4)); c.shiftStartMinute = static_cast<u16>(U(2)); c.shiftEndMinute = static_cast<u16>(U(2)); c.activity = static_cast<PlanetaryActivity>(U(1));
         for (u16& n : c.needs) n = static_cast<u16>(U(2));
         for (u16& i : c.inventory) i = static_cast<u16>(U(2));
         c.fineMinor = static_cast<i64>(U()); c.billsDueMinor = static_cast<i64>(U()); c.convictions = static_cast<u32>(U(4)); c.waste = static_cast<u32>(U(4)); c.workMinutes = static_cast<u32>(U(4));
@@ -98,6 +99,10 @@ bool PlanetaryCity::Generate(u64 seed, std::span<const PlanetaryBuilding> buildi
         next.Reprice(f);
     }
     next.citizens_.reserve(config.population); next.accounts_.reserve(config.population);
+    next.initialHomeSlots_.resize(config.population);
+    std::vector<u32> homeCounts(next.homes_.size(), 0);
+    for (u32 i = 0; i < config.population; ++i)
+        next.initialHomeSlots_[i] = homeCounts[static_cast<std::size_t>(planetary_detail::Mix(seed + i)) % next.homes_.size()]++;
     for (u32 i = 0; i < config.population; ++i) {
         next.citizens_.push_back(next.InitialCitizen(i));
         next.accounts_.push_back(next.ledger_.OpenAccount(Money(config.initialCitizenCashMinor)));
@@ -107,6 +112,7 @@ bool PlanetaryCity::Generate(u64 seed, std::span<const PlanetaryBuilding> buildi
 }
 PlanetaryCitizen PlanetaryCity::InitialCitizen(u32 ordinal) const {
     PlanetaryCitizen c;
+    c.homeSlot = initialHomeSlots_[ordinal];
     c.ordinal = ordinal; c.identity = planetary_detail::Mix(seed_ ^ (static_cast<u64>(ordinal) << 32));
     if (c.identity == 0) c.identity = 1;
     c.home = homes_[static_cast<std::size_t>(planetary_detail::Mix(seed_ + ordinal)) % homes_.size()];
@@ -162,8 +168,10 @@ bool PlanetaryCity::SwapResident(PlanetaryCity& destination, u32 citizen, u32 de
         const bool credited = receiving->ledger_.Transfer(receiving->ledger_.CentralBank(), receiving->accounts_[receiver], Money(amount)); LC_ASSERT(credited);
     }
     auto& a = citizens_[citizen]; auto& b = destination.citizens_[destinationCitizen];
+    const u32 aSlot = a.homeSlot, bSlot = b.homeSlot;
     const u32 aHome = a.home, aWork = a.work, bHome = b.home, bWork = b.work;
     std::swap(a, b);
+    a.homeSlot = aSlot; b.homeSlot = bSlot;
     a.ordinal = citizen; a.home = aHome; a.work = aWork; a.presence = aHome; a.goalBuilding = aHome; a.activity = PlanetaryActivity::Home; a.workMinutes = 0;
     b.ordinal = destinationCitizen; b.home = bHome; b.work = bWork; b.presence = bHome; b.goalBuilding = bHome; b.activity = PlanetaryActivity::Home; b.workMinutes = 0;
     return true;
@@ -281,18 +289,36 @@ PlanetaryResult PlanetaryCity::Apply(const PlanetaryCommand& command) {
         if (!located || f->building.kind != PlanetaryBuildingKind::Civic) return PlanetaryResult::WrongLocation;
         if (!ledger_.Transfer(accounts_[command.citizen], ledger_.CentralBank(), Money(c.fineMinor))) return PlanetaryResult::InsufficientFunds;
         finesCollectedMinor_ += c.fineMinor; c.fineMinor = 0; break;
-    case PlanetaryCommandType::RentHome:
+    case PlanetaryCommandType::RentHome: {
         if (!located || f->building.kind != PlanetaryBuildingKind::Home) return PlanetaryResult::WrongLocation;
+        u32 slot = c.homeSlot;
+        if (c.home != command.building) {
+            std::array<bool, kPlanetaryHomeCapacity> occupied{};
+            for (const auto& resident : citizens_) if (resident.home == command.building && resident.homeSlot < occupied.size()) occupied[resident.homeSlot] = true;
+            slot = 0; while (slot < occupied.size() && occupied[slot]) ++slot;
+            if (slot == occupied.size()) return PlanetaryResult::NoHousing;
+        }
         if (!ledger_.Transfer(accounts_[command.citizen], f->account, Money(config_.dailyRentMinor))) return PlanetaryResult::InsufficientFunds;
-        c.home = command.building; c.needs[N(PlanetaryNeed::Comfort)] = Lower(c.needs[N(PlanetaryNeed::Comfort)], 400); break;
+        c.home = command.building; c.homeSlot = slot; c.needs[N(PlanetaryNeed::Comfort)] = Lower(c.needs[N(PlanetaryNeed::Comfort)], 400); break;
+    }
     case PlanetaryCommandType::PayBills:
         if (c.presence != c.home) return PlanetaryResult::WrongLocation;
         if (!ledger_.Transfer(accounts_[command.citizen], ledger_.CentralBank(), Money(c.billsDueMinor))) return PlanetaryResult::InsufficientFunds;
         c.billsDueMinor = 0; c.utilitiesConnected = true; break;
     case PlanetaryCommandType::Wash:
-        if (c.presence != c.home) return PlanetaryResult::WrongLocation;
-        if (!c.utilitiesConnected) return PlanetaryResult::UtilitiesDisconnected;
+        if (c.presence != c.home && (!located || (f->building.kind != PlanetaryBuildingKind::Shop && f->building.kind != PlanetaryBuildingKind::Civic))) return PlanetaryResult::WrongLocation;
+        if (c.presence == c.home && !c.utilitiesConnected) return PlanetaryResult::UtilitiesDisconnected;
         c.needs[N(PlanetaryNeed::Hygiene)] = 0; break;
+    case PlanetaryCommandType::Leisure:
+        if (!located || f->building.kind != PlanetaryBuildingKind::Shop) return PlanetaryResult::WrongLocation;
+        // A venue admission is a consumer service supplied from real inventory.
+        if (f->stock[G(PlanetaryGood::ConsumerGoods)] == 0) return PlanetaryResult::OutOfStock;
+        if (c.inventory[G(PlanetaryGood::ConsumerGoods)] == 65535) return PlanetaryResult::InvalidCommand;
+        if (!Purchase(command.citizen, *f, G(PlanetaryGood::ConsumerGoods), 1)) return PlanetaryResult::InsufficientFunds;
+        Consume(c, G(PlanetaryGood::ConsumerGoods));
+        c.needs[N(PlanetaryNeed::Social)] = Lower(c.needs[N(PlanetaryNeed::Social)], 650);
+        c.activity = PlanetaryActivity::Socializing;
+        break;
     case PlanetaryCommandType::Recycle: {
         if (!located || (f->building.kind != PlanetaryBuildingKind::Civic && f->building.kind != PlanetaryBuildingKind::Shop)) return PlanetaryResult::WrongLocation;
         if (c.waste == 0) return PlanetaryResult::NoInventory;
@@ -339,7 +365,17 @@ void PlanetaryCity::Minute(u32 index) {
         c.activity = PlanetaryActivity::Home; c.goalBuilding = c.home;
         if (minute >= c.shiftStartMinute && minute < c.shiftEndMinute && c.work != kPlanetaryInvalidBuilding) { c.activity = PlanetaryActivity::Working; c.goalBuilding = c.work; }
         else if (minute >= 22 * 60 || minute < 6 * 60) c.activity = PlanetaryActivity::Resting;
-        else { c.activity = PlanetaryActivity::Socializing; n[N(PlanetaryNeed::Social)] = Lower(n[N(PlanetaryNeed::Social)], 10); }
+        else {
+            c.activity = PlanetaryActivity::Socializing;
+            Firm* venue = FindFirm(shops_[index % shops_.size()]);
+            if (n[N(PlanetaryNeed::Social)] >= 300 && venue->stock[G(PlanetaryGood::ConsumerGoods)] > 0 && Balance(index) >= Price(venue->building.index, PlanetaryGood::ConsumerGoods)) {
+                c.goalBuilding = venue->building.index;
+                if (!c.embodied) c.presence = c.goalBuilding;
+                if (c.presence == c.goalBuilding && c.inventory[G(PlanetaryGood::ConsumerGoods)] < 65535 && Purchase(index,*venue,G(PlanetaryGood::ConsumerGoods),1)) {
+                    Consume(c,G(PlanetaryGood::ConsumerGoods));n[N(PlanetaryNeed::Social)] = Lower(n[N(PlanetaryNeed::Social)],650);
+                }
+            } else if(c.presence==c.home) n[N(PlanetaryNeed::Social)] = Lower(n[N(PlanetaryNeed::Social)], 10);
+        }
         if (!c.embodied) c.presence = c.goalBuilding;
         for (u32 g = 0; g < 2; ++g) {
             const u32 need = g == 0 ? N(PlanetaryNeed::Hunger) : N(PlanetaryNeed::Thirst);
@@ -425,9 +461,9 @@ PlanetaryCityStats PlanetaryCity::Stats() const {
     }
     return s;
 }
-void PlanetaryCity::HashInto(Hasher& h) const {
+void PlanetaryCity::HashInto(Hasher& h, bool housing) const {
     h.U64(seed_); h.U64(tick_); planetary_detail::HashConfig(h, config_); ledger_.HashInto(h);
-    for (const auto& c : citizens_) planetary_detail::HashCitizen(h, c);
+    for (const auto& c : citizens_) planetary_detail::HashCitizen(h, c, housing);
     for (const auto& f : firms_) {
         h.U32(f.building.index); h.U8(static_cast<u8>(f.building.kind));
         for (u32 s : f.stock) h.U32(s);
@@ -441,7 +477,7 @@ std::vector<u8> PlanetaryCity::SaveDelta() const {
     using namespace planetary_detail;
     Writer w;
     w.bytes.reserve(citizens_.size() * 128 + firms_.size() * 128 + 256);
-    w.U(0x5043495459444c54ull); w.U(2, 4); w.U(seed_); w.U(tick_); w.U(static_cast<u64>(ledger_.TotalIssued().Raw()));
+    w.U(0x5043495459444c54ull); w.U(3, 4); w.U(seed_); w.U(tick_); w.U(static_cast<u64>(ledger_.TotalIssued().Raw()));
     Hasher layout; HashConfig(layout, config_);
     for (const auto& f : firms_) { layout.U32(f.building.index); layout.U8(static_cast<u8>(f.building.kind)); }
     w.U(layout.Value()); w.U(Hash());
@@ -478,7 +514,9 @@ bool PlanetaryCity::LoadDelta(std::span<const u8> bytes) {
     Hasher checksum; checksum.Bytes(bytes.data(), bytes.size() - 8);
     Reader tail{bytes.subspan(bytes.size() - 8)}; if (tail.U() != checksum.Value()) return false;
     Reader r{bytes.first(bytes.size() - 8)};
-    if (r.U() != 0x5043495459444c54ull || r.U(4) != 2 || r.U() != seed_) return false;
+    if (r.U() != 0x5043495459444c54ull) return false;
+    const u32 version = static_cast<u32>(r.U(4));
+    if ((version != 2 && version != 3) || r.U() != seed_) return false;
     const u64 tick = r.U();
     const i64 issued = static_cast<i64>(r.U()); if (issued < 0) return false;
     Hasher layout; HashConfig(layout, config_);
@@ -497,7 +535,7 @@ bool PlanetaryCity::LoadDelta(std::span<const u8> bytes) {
     for (u32 i = 0; i < count; ++i) {
         const u32 ordinal = static_cast<u32>(r.U(4));
         if (ordinal >= CitizenCount() || (i > 0 && ordinal <= prior)) return false;
-        prior = ordinal; auto& c = next.citizens_[ordinal]; r.Citizen(c);
+        prior = ordinal; auto& c = next.citizens_[ordinal]; r.Citizen(c, version >= 3);
         const Firm* home = next.FindFirm(c.home); const Firm* work = next.FindFirm(c.work);
         if (!home || home->building.kind != PlanetaryBuildingKind::Home || (c.work != kPlanetaryInvalidBuilding && (!work || work->building.kind == PlanetaryBuildingKind::Home))) return false;
         if (c.presence != kPlanetaryInvalidBuilding && !next.FindFirm(c.presence)) return false;
@@ -535,7 +573,20 @@ bool PlanetaryCity::LoadDelta(std::span<const u8> bytes) {
     const AccountId bank = restored.OpenAccount(); restored.SetCentralBank(bank); restored.Mint(Money(issued));
     for (u32 i = 1; i < balances.size(); ++i) { const AccountId id = restored.OpenAccount(); if (!restored.Transfer(bank, id, Money(balances[i]))) return false; }
     next.ledger_ = std::move(restored);
-    if (next.Hash() != expectedHash || !next.ConservationHolds()) return false;
+    Hasher stateHash; next.HashInto(stateHash, version >= 3);
+    if (stateHash.Value() != expectedHash || !next.ConservationHolds()) return false;
+    if (version == 2) {
+        std::vector<u32> counts(next.homes_.size(), 0);
+        for (auto& c : next.citizens_) {
+            const auto index = static_cast<std::size_t>(std::lower_bound(next.homes_.begin(), next.homes_.end(), c.home) - next.homes_.begin());
+            c.homeSlot = counts[index]++;
+        }
+    }
+    // Persisted tenancy slots are unique within a building, including deceased residents.
+    std::vector<std::pair<u32,u32>> slots; slots.reserve(next.citizens_.size());
+    for (const auto& c : next.citizens_) { if (c.homeSlot >= config_.population) return false; slots.emplace_back(c.home,c.homeSlot); }
+    std::sort(slots.begin(),slots.end());
+    if (std::adjacent_find(slots.begin(),slots.end()) != slots.end()) return false;
     *this = std::move(next); return true;
 }
 } // namespace lc

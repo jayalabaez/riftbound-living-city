@@ -1,4 +1,5 @@
 #include "VoyagerExcavation.h"
+#include "VoyagerMetroLayout.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "VoyagerData.h"
 #include "VoyagerGameMode.h"
@@ -264,7 +265,15 @@ bool UVoyagerExcavationSubsystem::CutNow(const FVoyagerExcavationCutRequest& Req
     if(!IsAuthority())return false;
     return ApplyCut(Request,Outcome);
 }
-bool UVoyagerExcavationSubsystem::ApplyCut(const FVoyagerExcavationCutRequest& Request,FVoyagerExcavationCutOutcome& Outcome)
+bool UVoyagerExcavationSubsystem::ConstructMetroSegment(int32 Segment)
+{
+    if(!IsAuthority()||ActiveSystem!=Voyager::HomeSystem)return false;
+    FVoyagerExcavationCutRequest Cut;double Radius;
+    if(!VoyagerMetroLayout::Cut(Segment,Cut.WorldCentre,Radius))return false;
+    Cut.RadiusCm=Radius;Cut.Kind=1;FVoyagerExcavationCutOutcome Result;
+    return ApplyCut(Cut,Result,true)||(Result.Outcome==2&&!Result.bRecordFull&&!Result.bUnreadable&&!Result.bProtected);
+}
+bool UVoyagerExcavationSubsystem::ApplyCut(const FVoyagerExcavationCutRequest& Request,FVoyagerExcavationCutOutcome& Outcome,bool bMetro)
 {
     const double Started=FPlatformTime::Seconds();
     Outcome=FVoyagerExcavationCutOutcome();
@@ -274,12 +283,12 @@ bool UVoyagerExcavationSubsystem::ApplyCut(const FVoyagerExcavationCutRequest& R
     const int32 System=ActiveSystem;
     if(Unreadable.Contains(System)){Outcome.bUnreadable=true;return Finish(false);}
     const int32 Planet=Voyager::NearestPlanet(System,Request.WorldCentre);Outcome.Planet=Planet;
-    if(Voyager::IsCityPlanet(System,Planet)){Outcome.bProtected=true;++Protected;return Finish(false);}
+    if(Voyager::IsCityPlanet(System,Planet)&&!bMetro){Outcome.bProtected=true;++Protected;return Finish(false);}
     const FVector Relative=Request.WorldCentre-Voyager::PlanetCenter(System,Planet);
     if(Relative.GetAbsMax()>2.0e9||Request.Kind>uint8(lc::ExcavationKind::Tunnel))return Finish(false);
     // The protected-volume shrink (§4.2), then the host's quantization (§2.6).
     double Radius=FMath::Min(Request.RadiusCm,double(lc::ExcavationMaxCutRadiusCm));
-    const double Distance=ProtectionDistanceCm(System,Planet,Relative);
+    const double Distance=bMetro?1.e12:ProtectionDistanceCm(System,Planet,Relative);
     if(Distance<Radius){Radius=FMath::Floor(Distance);Outcome.bProtected=true;}
     if(Radius<lc::ExcavationMinRadiusCm){if(Outcome.bProtected)++Protected;return Finish(false);}
     const int32 PlanetRadius=PlanetRadiusCm(System,Planet);
@@ -337,6 +346,7 @@ bool UVoyagerExcavationSubsystem::ApplyCut(const FVoyagerExcavationCutRequest& R
     SetCell(System,Key,MoveTemp(Fields),NextRevision++,true,&CutBounds);
     ++Applied;
     if(PrimitiveCount()>Settings().SoftPrimitiveCap)CompactOnce(System,Planet,Key);
+    if(bMetro)return Finish(true); // Seed-derived infrastructure is reconstructed, never a player edit.
     UndermineCrystals(System,Planet,Request.WorldCentre,Result.radiusCm);
     bSaveOwed=true;
     const double Now=FPlatformTime::Seconds();
@@ -452,7 +462,7 @@ void UVoyagerExcavationSubsystem::SwitchSystem(int32 NewSystem)
         if(!Unreadable.Contains(ActiveSystem))
         {
             TArray<FVoyagerExcavationCellData> Cells;
-            for(const auto& Entry:Registry)if(Entry.Value.System==ActiveSystem)Cells.Add(Entry.Value);
+            for(const auto& Entry:Registry)if(Entry.Value.System==ActiveSystem&&!Voyager::IsCityPlanet(ActiveSystem,lc::ExcavationKeyPlanet(Entry.Value.Key)))Cells.Add(Entry.Value);
             Cells.Sort([](const FVoyagerExcavationCellData& A,const FVoyagerExcavationCellData& B){return A.Key<B.Key;});
             if(Cells.Num()>0)Archived.Add(ActiveSystem,MakeShared<const FString>(EncodeSystem(ActiveSystem,TerrainSignature(ActiveSystem),Cells)));
             else Archived.Remove(ActiveSystem);
@@ -631,7 +641,7 @@ void UVoyagerExcavationSubsystem::CaptureSaveInput(FVoyagerExcavationSaveInput& 
     {
         if(const uint64* Cached=SignatureCache.Find(ActiveSystem))Out.ActiveTerrainSignature=*Cached;
         else{Out.ActiveTerrainSignature=TerrainSignature(ActiveSystem);SignatureCache.Add(ActiveSystem,Out.ActiveTerrainSignature);}
-        for(const auto& Entry:Registry)if(Entry.Value.System==ActiveSystem)Out.ActiveCells.Add(Entry.Value);
+        for(const auto& Entry:Registry)if(Entry.Value.System==ActiveSystem&&!Voyager::IsCityPlanet(ActiveSystem,lc::ExcavationKeyPlanet(Entry.Value.Key)))Out.ActiveCells.Add(Entry.Value);
         Out.ActiveCells.Sort([](const FVoyagerExcavationCellData& A,const FVoyagerExcavationCellData& B){return A.Key<B.Key;});
     }
     for(const auto& Entry:Archived)if(Entry.Key!=ActiveSystem||Unreadable.Contains(Entry.Key))Out.Archives.Add(Entry.Key,Entry.Value);

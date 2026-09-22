@@ -1,0 +1,112 @@
+{
+  "status": "passed",
+  "kind": "Benchmark",
+  "variant": "Packaged",
+  "head": "a6048c5b76d2c608b825756c18f83518644a0ea2",
+  "working_tree": [
+    "M  Art/Urban/PROVENANCE.md",
+    "A  Art/Urban/asterion_concrete_albedo.png",
+    "M  BUILDING.md",
+    "A  Content/Materials/M_AsterionConcrete.uasset",
+    "M  Content/Security/MI_Blue.uasset",
+    "M  Content/Security/MI_Glass.uasset",
+    "M  Content/Security/MI_Light.uasset",
+    "M  Content/Security/MI_Metal.uasset",
+    "M  Content/Security/MI_Paint.uasset",
+    "M  Content/Security/MI_Red.uasset",
+    "M  Content/Security/MI_Rubber.uasset",
+    "M  Content/Security/MI_Trim.uasset",
+    "M  Content/Ships/Materials/M_KestrelBeacon.uasset",
+    "M  Content/Ships/Materials/M_KestrelBrushedMetal.uasset",
+    "M  Content/Ships/Materials/M_KestrelCanopyGlass.uasset",
+    "M  Content/Ships/Materials/M_KestrelDarkPanels.uasset",
+    "M  Content/Ships/Materials/M_KestrelHullPaint.uasset",
+    "M  Content/Ships/Materials/M_KestrelInstrument.uasset",
+    "M  Content/Ships/Materials/M_KestrelInterior.uasset",
+    "M  Content/Ships/Materials/M_KestrelLivery.uasset",
+    "M  Content/Ships/Materials/M_KestrelThruster.uasset",
+    "A  Content/Urban/Textures/T_AsterionConcrete.uasset",
+    "M  DECISIONS.md",
+    "M  Scripts/Build.ps1",
+    "A  Scripts/Test-VoyagerMetro.ps1",
+    "A  Scripts/Test-VoyagerMetroNetwork.ps1",
+    "M  Scripts/Test-VoyagerProduction.ps1",
+    "A  Scripts/bootstrap_asterion_residential_materials.py",
+    "M  Scripts/bootstrap_voyager_ships.py",
+    "M  Sim/include/livingcity/sim/PlanetaryCity.h",
+    "A  Sim/include/livingcity/world/MetroTransit.h",
+    "M  Sim/src/sim/PlanetaryCity.cpp",
+    "A  Sim/tests/fixtures/planetary_city_v2.h",
+    "M  Sim/tests/test_planetary_city.cpp",
+    "M  Source/Riftbound/VoyagerCharacter.cpp",
+    "M  Source/Riftbound/VoyagerCitizen.cpp",
+    "M  Source/Riftbound/VoyagerCitizen.h",
+    "M  Source/Riftbound/VoyagerCityLife.cpp",
+    "M  Source/Riftbound/VoyagerCityLife.h",
+    "M  Source/Riftbound/VoyagerCityLifeUI.cpp",
+    "M  Source/Riftbound/VoyagerExcavation.cpp",
+    "M  Source/Riftbound/VoyagerExcavation.h",
+    "M  Source/Riftbound/VoyagerGameMode.cpp",
+    "M  Source/Riftbound/VoyagerHUD.cpp",
+    "A  Source/Riftbound/VoyagerMetro.cpp",
+    "A  Source/Riftbound/VoyagerMetro.h",
+    "A  Source/Riftbound/VoyagerMetroAudit.cpp",
+    "A  Source/Riftbound/VoyagerMetroLayout.h",
+    "A  Source/Riftbound/VoyagerMetroNetworkAudit.cpp",
+    "M  Source/Riftbound/VoyagerNavigation.cpp",
+    "A  Source/Riftbound/VoyagerResidential.h",
+    "M  Source/Riftbound/VoyagerSettlement.cpp",
+    "M  Source/Riftbound/VoyagerUrbanTests.cpp",
+    "M  Source/Riftbound/VoyagerWorld.cpp",
+    "M  VOYAGER.md",
+    "M  docs/VOYAGER_WORLD_AUDIT.md",
+    "A  docs/benchmarks/asterion-apartments-20260922/ApartmentEntrance.png",
+    "A  docs/benchmarks/asterion-apartments-20260922/CityLifeNetwork.json",
+    "A  docs/benchmarks/asterion-apartments-20260922/CoreValidation.json",
+    "A  docs/benchmarks/asterion-apartments-20260922/FourPlayerMetro.json",
+    "A  docs/benchmarks/asterion-apartments-20260922/PackagedCity.json",
+    "A  docs/benchmarks/asterion-apartments-20260922/PackagedHome.json",
+    "A  docs/benchmarks/asterion-apartments-20260922/PackagedMetro.json",
+    "A  docs/benchmarks/asterion-apartments-20260922/StationEntrance.png",
+    "A  docs/benchmarks/asterion-apartments-20260922/TrainInterior.png",
+    "M  docs/phases/VOYAGER_HOME_WORLD.md",
+    "?? \"Claude outputs/\""
+  ],
+  "runs": [
+    {
+      "seed": 700001,
+      "seconds": 111.53,
+      "log": "C:\\Users\\jayal\\Documents\\GameProject\\Saved\\VoyagerProduction\\Benchmark-Packaged-20260922-054451-87f03be5\\Seed-700001\\Game.log",
+      "evidence": [
+        "VOYAGER BENCHMARK SCENE Wilderness frames=600 gpu_samples=600",
+        "VOYAGER BENCHMARK SCENE CityExterior frames=600 gpu_samples=600",
+        "VOYAGER BENCHMARK SCENE Interior frames=600 gpu_samples=600",
+        "VOYAGER BENCHMARK SCENE Orbit frames=600 gpu_samples=600",
+        "VOYAGER BENCHMARK SCENE BoulevardPark frames=600 gpu_samples=600",
+        "VOYAGER BENCHMARK COMPLETE saved=1"
+      ]
+    }
+  ],
+  "normal_saves_preserved": true,
+  "before": [
+    {
+      "path": "Saved\\SaveGames\\Voyager-Expedition.sav",
+      "sha256": "BCC21C70E69AF7BAD3059B38F17FC6E073D43D9419E29526816786849AC0CF08"
+    },
+    {
+      "path": "Packaged\\Riftbound\\Windows\\Riftbound\\Saved\\SaveGames\\Voyager-Expedition.sav",
+      "sha256": "39771732952366983904E45CACD26E4BE0DF154402A4F72C0DC932C66B4BD74C"
+    }
+  ],
+  "after": [
+    {
+      "path": "Saved\\SaveGames\\Voyager-Expedition.sav",
+      "sha256": "BCC21C70E69AF7BAD3059B38F17FC6E073D43D9419E29526816786849AC0CF08"
+    },
+    {
+      "path": "Packaged\\Riftbound\\Windows\\Riftbound\\Saved\\SaveGames\\Voyager-Expedition.sav",
+      "sha256": "39771732952366983904E45CACD26E4BE0DF154402A4F72C0DC932C66B4BD74C"
+    }
+  ],
+  "failure": null
+}
