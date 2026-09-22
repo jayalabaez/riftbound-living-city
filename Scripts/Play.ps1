@@ -13,7 +13,7 @@ $projectRoot = Split-Path -Parent $PSScriptRoot
 $engineRoot = 'C:\Program Files\Epic Games\UE_5.8'
 $editor = Join-Path $engineRoot 'Engine\Binaries\Win64\UnrealEditor.exe'
 $project = Join-Path $projectRoot 'Riftbound.uproject'
-$standalone = Join-Path $projectRoot 'Packaged\Riftbound\Windows\Riftbound.exe'
+$standalone = Join-Path $projectRoot 'Packaged\Riftbound\Windows\Riftbound\Binaries\Win64\Riftbound.exe'
 $useStandalone = Test-Path -LiteralPath $standalone
 if (-not $useStandalone -and -not (Test-Path -LiteralPath $editor)) { throw 'Unreal Engine 5.8 was not found. Update engineRoot in Scripts/Play.ps1.' }
 if (-not $useStandalone -and -not (Test-Path -LiteralPath (Join-Path $projectRoot 'Binaries\Win64\UnrealEditor-Riftbound.dll'))) {
