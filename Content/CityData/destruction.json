@@ -22,6 +22,8 @@
   "fragment_max_size_cm": 58,
   "fragment_range_m": 320,
   "debris_lifetime_seconds": 45,
+  "debris_rest_hold_seconds": 0.6,
+  "debris_support_check_seconds": 1.0,
   "physics_full_range_m": 30,
   "physics_far_range_m": 120,
   "physics_cosmetic_range_m": 250,

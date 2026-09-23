@@ -283,6 +283,8 @@ bool AVoyagerBreakage::Break(const FVoyagerBreakTarget& Target,AController* Dama
 void AVoyagerBreakage::Emit(const FVoyagerBreakTarget& Target,const FVector& From)
 {
     auto* Destruction=bBatching&&BatchDestruction.IsValid()?BatchDestruction.Get():AVoyagerDestruction::Find(GetWorld());if(!Destruction)return;
+    // Rubble frozen on the piece that just broke falls with it (D-066).
+    Destruction->WakeDebris(FTransform(Target.Rotation,Target.Position),Target.SizeCm.GetAbs()*.5+FVector(150.));
     FVector Away=Target.Position-From;Away-=Target.Up*FVector::DotProduct(Away,Target.Up);
     Away=Away.GetSafeNormal(UE_SMALL_NUMBER,Target.Rotation.GetAxisX());
     FRandomStream Random(int32(Voyager::Hash(uint32(Target.Key)^uint32(Target.Key>>32)^uint32(AuthorityRevision)*2654435761u)));

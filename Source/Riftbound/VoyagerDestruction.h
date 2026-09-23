@@ -1,6 +1,7 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "VoyagerRuinGround.h"
 #include "VoyagerDestruction.generated.h"
 class UStaticMeshComponent;
 class UVoyagerSave;
@@ -103,6 +104,12 @@ public:
      * body is not destroyed, so the next collapse costs no actor spawn. */
     void Park();
     bool IsPieceActive() const{return bActive;}
+    /** A resting body has stopped simulating to save the physics budget. */
+    bool IsFrozen() const;
+    /** Authority: a frozen body simulates again, because what it lay on may have gone. */
+    void Wake();
+    /** Static geometry lies under the body, close enough to hold it: the only place it may freeze. */
+    bool HasSupport() const;
     virtual void Tick(float D) override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Body;
@@ -132,7 +139,34 @@ private:
     bool bReceivedPosition=false;
     int32 System=1,Planet=0;
     float Age=0,NextRangeCheck=0,SolidSince=-1.f;
+    // Rest is judged over time, not in one frame: when the body went still, and when its support
+    // is next looked at. The phase spreads those looks across bodies that froze together.
+    float StillSince=-1.f,NextSupportCheck=0.f,CheckPhase=0.f;
     double NearestPlayerCm=0;
+};
+
+/** One cosmetic fragment shower, described in the building's own frame (+Z up, origin on its
+ * ground datum). The server multicasts this; every machine builds the identical shower. */
+USTRUCT()
+struct FVoyagerRubbleShower
+{
+    GENERATED_BODY()
+    UPROPERTY() FVector Origin=FVector::ZeroVector;       // the building's ground datum
+    UPROPERTY() FQuat Rotation=FQuat::Identity;           // the building's frame
+    UPROPERTY() FVector SpawnCentre=FVector::ZeroVector;  // local cm: where the fragments start
+    UPROPERTY() FVector SpawnExtent=FVector(100.);        // local half extents of that volume
+    UPROPERTY() FVector Outward=FVector::ZeroVector;      // local face normal they leave by; zero spills from the middle
+    UPROPERTY() float HalfWidth=0.f;
+    UPROPERTY() float HalfDepth=0.f;
+    UPROPERTY() float FloorHeight=480.f;
+    UPROPERTY() int32 StandingFloors=0;                   // storeys standing once this change is presented
+    UPROPERTY() int32 System=1;
+    UPROPERTY() int32 Planet=0;
+    UPROPERTY() int32 Site=0;
+    UPROPERTY() int32 Building=0;
+    UPROPERTY() int32 Count=0;
+    UPROPERTY() int32 Seed=0;
+    UPROPERTY() FLinearColor Tint=FLinearColor(.55f,.55f,.53f);
 };
 
 /** A shower of small cosmetic fragments from a collapse or a heavy blast.
@@ -140,9 +174,14 @@ private:
  * Chaos bodies are the expensive tier and stay bounded: they are what a player can be hit by
  * or stand on. This is the cheap tier that makes a collapse look like masonry coming apart
  * rather than a handful of slabs falling. Hundreds of instances of one mesh, integrated
- * ballistically on the game thread in the actor's own tangent frame, no collision queries,
- * no physics bodies and no simulation authority (R7). The server multicasts a seed, so every
+ * ballistically on the game thread in the building's own frame, one line trace where each one
+ * lands, no physics bodies and no simulation authority (R7). The server multicasts a seed, so every
  * machine builds the identical shower without replicating a transform per fragment.
+ *
+ * A fragment comes to rest only on something (D-066): the ruin's standing storeys by rule inside
+ * its walls, the apron and the ground outside, each confirmed by one line trace where it lands.
+ * A trace that finds the surface lower, a hole in the top slab or a drop in the ground, lets the
+ * fragment fall on to it. When the ruin falls further, fragments lying on it fall with it.
  */
 UCLASS()
 class RIFTBOUND_API AVoyagerRubbleBurst : public AActor
@@ -151,24 +190,36 @@ class RIFTBOUND_API AVoyagerRubbleBurst : public AActor
 public:
     AVoyagerRubbleBurst();
     virtual void Tick(float DeltaSeconds) override;
-    /** The actor's own frame has +Z along the surface up and its origin on the ruin's top
-     * slab. ExtentCm is the half width, half depth and height of the volume that came apart.
-     * FootprintCm is the building's half width and half depth in X and Y, and in Z how far
-     * below the origin the ground is, so a chip thrown clear of the ruin lands on the ground
-     * instead of resting in the air at slab height. */
-    void Launch(const FVector& ExtentCm,const FVector& FootprintCm,int32 Count,int32 Seed,
-        const FLinearColor& Tint,float LifeSeconds);
+    /** The actor already stands at Shower.Origin in Shower.Rotation: the building's frame. */
+    void Launch(const FVoyagerRubbleShower& Shower,float LifeSeconds);
     int32 FragmentCount() const{return Position.Num();}
     int32 MovingCount() const{return Awake;}
+    /** Fragments lying still: world positions and how far each one's centre sits above what it lies on. */
+    void GetRestingFragments(TArray<FVector>& WorldPositions,TArray<float>& RestHeights) const;
+    /** Landing traces spent so far, for the audit's cost report. */
+    int32 SupportTraces() const{return Traces;}
+    /** Audit diagnostics: the state of up to Max fragments still in flight. */
+    void DescribeMoving(TArray<FString>& Out,int32 Max) const;
 private:
+    /** Where a fragment landing at Local really lies: false when no static geometry is found under it. */
+    bool TraceSupport(const FTransform& Frame,const FVector& Local,double& OutZ) const;
+    /** The ruin fell further: what lay on its old top falls on to the new one. */
+    void Restand(int32 StandingFloors);
     UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> Chips;
+    FVoyagerRubbleShower Shower;
+    FVoyagerRuinGround Surface;
     TArray<FVector> Position,Velocity,SizeCm,SpinAxis;
     TArray<FQuat> Orientation;
-    TArray<float> SpinRate,RestHeight;
+    // RestHeight: how far a lying fragment's centre sits above its surface. Traced: the surface a
+    // landing trace really found, higher or lower than the rule's, and TracedAt where; it stands
+    // in for the rule until the fragment drifts off it.
+    TArray<float> SpinRate,RestHeight,Traced;
+    TArray<FVector2D> TracedAt;
     TArray<uint8> Resting;
     TArray<FTransform> Buffer;
+    TWeakObjectPtr<AVoyagerDestruction> Source;
     float Age=0,Life=12.f;
-    int32 Awake=0;
+    int32 Awake=0,Traces=0,SeenRevision=INDEX_NONE;
 };
 
 /** Short-lived local dust; no gameplay collision or simulation decisions. */
@@ -274,7 +325,10 @@ public:
     static int32 SurvivingFloors(const FVoyagerBuildingDamage* Damage,int32 Floors);
     UFUNCTION(NetMulticast,Unreliable) void BlastEffect(FVector Center,float Radius);
     /** The cosmetic fragment shower. Seeded, so no fragment is ever replicated. */
-    UFUNCTION(NetMulticast,Unreliable) void CollapseBurst(FVector Centre,FVector Up,FVector ExtentCm,FVector FootprintCm,int32 Count,int32 Seed,FLinearColor Tint);
+    UFUNCTION(NetMulticast,Unreliable) void CollapseBurst(const FVoyagerRubbleShower& Shower);
+    /** Authority: frozen rubble inside a box (Frame, HalfExtent) simulates again, because
+     * whatever held it up there may just have gone. Returns the bodies woken. */
+    int32 WakeDebris(const FTransform& Frame,const FVector& HalfExtent);
     UFUNCTION(NetMulticast,Unreliable) void ImpactEffect(FVector Center,bool bGlass);
 private:
     bool CommitDamage(int32 System,int32 Planet,int32 Site,int32 Building,const FVoyagerBuildingInfo& Info,const lc::BuildingStructure& Structure,

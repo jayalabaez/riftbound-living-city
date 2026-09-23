@@ -327,6 +327,11 @@ Living City mode remains available; it does not run behind Voyager.
   walking and running roll on the soles with planted feet, and the death collapses and lies on
   the floor; police gear rides the chest bone. Clips remain single procedural animations with
   no blending. Evidence: [VOYAGER_CHARACTER_MOTION.md](docs/phases/VOYAGER_CHARACTER_MOTION.md).
+- The same day's report of debris stuck in the air (D-066): blast and collapse fragments land
+  on the ruin, apron or ground under them, confirmed by one trace each; the rubble heap is
+  stacked on a height field instead of scattered through the air; Chaos bodies freeze only on
+  support and wake when the building, tree or ground under them changes. Evidence:
+  [VOYAGER_DEBRIS_REST.md](docs/phases/VOYAGER_DEBRIS_REST.md).
 - Current milestone and verification checklist: [VOYAGER_PRODUCTION.md](docs/phases/VOYAGER_PRODUCTION.md).
   Version 0.9.1 evidence is retained in [VOYAGER_SECURITY.md](docs/phases/VOYAGER_SECURITY.md).
   Version 0.9 evidence is retained in [VOYAGER_FRONTIERS.md](docs/phases/VOYAGER_FRONTIERS.md).

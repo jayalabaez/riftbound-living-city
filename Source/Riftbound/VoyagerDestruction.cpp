@@ -35,6 +35,17 @@
 namespace
 {
     constexpr int32 MaxSavedDamageRecords=65536;
+    /** How far under a body its support is looked for, beyond the slack of the slimmer probe. */
+    constexpr double SupportProbeCm=15.0;
+    /** Landing traces one fragment shower may spend in a frame; a fragment waits a frame for one. */
+    constexpr int32 MaxLandingTraces=48;
+    /** How far under a landing fragment a trace looks for what it really lies on. */
+    constexpr double LandingTraceDepthCm=8000.0;
+    /** No surface found lower than the rule's. */
+    constexpr float NoSurface=-1.e30f;
+    /** A fragment still in flight this long after its shower began is laid where a trace finds
+     * ground under it; a long frame is integrated in steps no longer than the second value. */
+    constexpr float MaxFlightSeconds=8.f,MaxFlightStep=1.f/30.f;
     struct FDebrisSurface
     {
         float Density=2300.f,Friction=.8f,Restitution=.08f,LinearDamping=.28f,AngularDamping=.7f,Impulse=18000.f;
@@ -65,6 +76,9 @@ namespace
         // Physics level of detail: full simulation near a player, early sleep at middle range,
         // and beyond the far range small bodies are neither spawned nor kept.
         float FullRange=3000.f,FarRange=12000.f,CosmeticRange=25000.f,SmallBodyKg=200.f;
+        // A body freezes only after staying still this long on support, and a frozen body looks
+        // for its support again at this interval (D-066).
+        float RestHoldSeconds=.6f,SupportCheckSeconds=1.f;
     };
     const FDestructionSettings& Settings()
     {
@@ -109,6 +123,8 @@ namespace
                 Read(TEXT("fragment_max_size_cm"),S.FragmentMaxCm,6.f,240.f);
                 { float Metres=S.FragmentRange*.01f;Read(TEXT("fragment_range_m"),Metres,20.f,1000.f);S.FragmentRange=Metres*100.f; }
                 Read(TEXT("debris_lifetime_seconds"),S.Lifetime,8.f,45.f);
+                Read(TEXT("debris_rest_hold_seconds"),S.RestHoldSeconds,.1f,5.f);
+                Read(TEXT("debris_support_check_seconds"),S.SupportCheckSeconds,.25f,10.f);
                 float Full=S.FullRange*.01f,Far=S.FarRange*.01f,Cosmetic=S.CosmeticRange*.01f;
                 Read(TEXT("physics_full_range_m"),Full,5.f,200.f);Read(TEXT("physics_far_range_m"),Far,20.f,600.f);
                 Read(TEXT("physics_cosmetic_range_m"),Cosmetic,40.f,2000.f);Read(TEXT("physics_small_body_kg"),S.SmallBodyKg,1.f,1500.f);
@@ -216,6 +232,7 @@ namespace
 void AVoyagerDebris::BeginPlay()
 {
     Super::BeginPlay();OnRep_Appearance();
+    CheckPhase=FMath::Frac(float(GetUniqueID())*.61803398875f);
     // Clients interpolate authoritative rubble poses; running local collision or
     // local Chaos would create a different obstacle course for each player.
     if(!HasAuthority())Body->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -232,7 +249,7 @@ void AVoyagerDebris::Park()
     Body->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     SetActorHiddenInGame(true);
     SetActorTickEnabled(false);
-    Age=0;SolidSince=-1.f;NextRangeCheck=0;
+    Age=0;SolidSince=-1.f;NextRangeCheck=0;StillSince=-1.f;NextSupportCheck=0.f;
     if(HasAuthority()){ForceNetUpdate();SetNetDormancy(DORM_DormantAll);}
 }
 void AVoyagerDebris::OnRep_Active()
@@ -297,7 +314,7 @@ void AVoyagerDebris::InitializePiece(const FVoyagerDebrisSpec& Spec)
         Spec.System<1||Spec.Planet<0||Spec.Planet>=Voyager::PlanetCount){Park();return;}
     const bool Glass=Spec.Material==EVoyagerDebrisMaterial::Glass;
     // Recycling resets the body rather than allocating beyond the shared pool cap.
-    Body->SetSimulatePhysics(false);Age=0;System=Spec.System;Planet=Spec.Planet;Tint=Spec.Tint;BodyMaterial=uint8(Spec.Material);SurfaceType=Glass?255:Spec.SurfaceType;++PieceSerial;
+    Body->SetSimulatePhysics(false);Age=0;StillSince=-1.f;NextSupportCheck=0.f;System=Spec.System;Planet=Spec.Planet;Tint=Spec.Tint;BodyMaterial=uint8(Spec.Material);SurfaceType=Glass?255:Spec.SurfaceType;++PieceSerial;
     VisualMesh=uint8(Spec.Visual);VisualScale=Spec.VisualScale.GetAbs().BoundToBox(FVector(.01),FVector(50));VisualOffsetCm=FMath::Clamp(Spec.VisualOffsetCm,-5000.f,5000.f);bGlowPiece=Spec.bGlow;
     Scale=Transform.GetScale3D().GetAbs().BoundToBox(FVector(.004),FVector(20));
     SetActorTransform(FTransform(Transform.GetRotation(),Transform.GetLocation(),Scale),false,nullptr,ETeleportType::TeleportPhysics);
@@ -349,14 +366,57 @@ void AVoyagerDebris::Tick(float D)
                 }
                 else if(Altitude<-250){Park();return;}
             }
+            // Freeze a body only once it has stayed still for a moment and lies on something (D-066).
+            // One slow frame is not rest: at the top of its flight a thrown piece is still for an
+            // instant in mid-air, and a piece balanced on an edge is still for a frame as it tips.
+            const bool bStill=Body->GetPhysicsLinearVelocity().SizeSquared()<FMath::Square(15.0)&&
+                Body->GetPhysicsAngularVelocityInDegrees().SizeSquared()<FMath::Square(10.0);
+            if(!bStill)StillSince=-1.f;else if(StillSince<0.f)StillSince=Age;
             const float SleepAge=NearestPlayerCm<=Lod.FullRange?10.f:NearestPlayerCm<=Lod.FarRange?4.f:2.f;
-            if(Age>SleepAge&&Body->GetPhysicsLinearVelocity().SizeSquared()<FMath::Square(15.0)&&Body->GetPhysicsAngularVelocityInDegrees().SizeSquared()<FMath::Square(10.0))
-                Body->SetSimulatePhysics(false);
+            if(bStill&&Age>SleepAge&&Age-StillSince>=Lod.RestHoldSeconds&&Age>=NextSupportCheck)
+            {
+                if(HasSupport()){Body->SetSimulatePhysics(false);NextSupportCheck=Age+Lod.SupportCheckSeconds*(1.f+CheckPhase);}
+                else NextSupportCheck=Age+.25f;
+            }
+        }
+        else if(Age>=NextSupportCheck)
+        {
+            // A frozen body looks again now and then: the storey, tree or heap it lay on may have
+            // gone without anything telling it. Beyond the far range nobody sees it, and settlement
+            // collision may have streamed out there, so it stays as it is.
+            NextSupportCheck=Age+Lod.SupportCheckSeconds*(1.f+CheckPhase*.5f);
+            if(NearestPlayerCm<=Lod.FarRange&&!HasSupport())Wake();
         }
         Position=GetActorLocation();Rotation=GetActorQuat();
     }
     else
     {if(!bReceivedPosition||Position.ContainsNaN())return;SetActorLocation(FVector::DistSquared(GetActorLocation(),Position)>1.e10?Position:FMath::VInterpTo(GetActorLocation(),Position,D,18));SetActorRotation(FQuat::Slerp(GetActorQuat(),Rotation,FMath::Clamp(D*18.f,0.f,1.f)));}
+}
+bool AVoyagerDebris::IsFrozen() const{return bActive&&Body&&!Body->IsSimulatingPhysics();}
+void AVoyagerDebris::Wake()
+{
+    if(!HasAuthority()||!bActive||!Body||Body->IsSimulatingPhysics())return;
+    Body->SetSimulatePhysics(true);StillSince=-1.f;NextSupportCheck=Age+.25f;
+}
+bool AVoyagerDebris::HasSupport() const
+{
+    const UWorld* World=GetWorld();if(!World||!Body)return false;
+    const FVector At=GetActorLocation();const FQuat Pose=Body->GetComponentQuat();
+    const FVector Up=Voyager::SurfaceNormal(System,Planet,At);
+    // The body is the engine's unit cube scaled to size, fifty centimetres of half extent a unit.
+    // The probe is a slimmer box swept down, so a wall the body leans on is not taken for a floor.
+    const FVector Half=Scale*50.,Probe=(Half*.85).ComponentMax(FVector(.5)),Slack=Half-Probe;
+    const double Rise=FMath::Abs(FVector::DotProduct(Pose.GetAxisX(),Up))*Slack.X+
+        FMath::Abs(FVector::DotProduct(Pose.GetAxisY(),Up))*Slack.Y+FMath::Abs(FVector::DotProduct(Pose.GetAxisZ(),Up))*Slack.Z;
+    // What the body itself collides with: static geometry and bodies, never other rubble.
+    FCollisionObjectQueryParams Objects;
+    for(const ECollisionChannel Channel:{ECC_WorldStatic,ECC_PhysicsBody,ECC_Vehicle,ECC_Destructible})
+        if(Body->GetCollisionResponseToChannel(Channel)==ECR_Block)Objects.AddObjectTypesToQuery(Channel);
+    if(!Objects.IsValid())return false;
+    FHitResult Hit;const FCollisionQueryParams Query(SCENE_QUERY_STAT(VoyagerDebrisSupport),false,this);
+    if(!World->SweepSingleByObjectType(Hit,At,At-Up*(Rise+SupportProbeCm),Pose,Objects,FCollisionShape::MakeBox(Probe),Query))return false;
+    // Wedged in static geometry, or lying on a surface that faces up enough to hold it.
+    return Hit.bStartPenetrating||FVector::DotProduct(Hit.ImpactNormal,Up)>.2;
 }
 void AVoyagerDebris::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {Super::GetLifetimeReplicatedProps(OutLifetimeProps);DOREPLIFETIME(AVoyagerDebris,Position);DOREPLIFETIME(AVoyagerDebris,Rotation);DOREPLIFETIME(AVoyagerDebris,Scale);DOREPLIFETIME(AVoyagerDebris,Tint);DOREPLIFETIME(AVoyagerDebris,BodyMaterial);DOREPLIFETIME(AVoyagerDebris,SurfaceType);DOREPLIFETIME(AVoyagerDebris,VisualMesh);DOREPLIFETIME(AVoyagerDebris,VisualScale);DOREPLIFETIME(AVoyagerDebris,VisualOffsetCm);DOREPLIFETIME(AVoyagerDebris,bGlowPiece);DOREPLIFETIME(AVoyagerDebris,PieceSerial);DOREPLIFETIME(AVoyagerDebris,bActive);}
@@ -371,75 +431,182 @@ AVoyagerRubbleBurst::AVoyagerRubbleBurst()
     // One draw call whatever the count, and no per-instance culling work while they fly.
     Chips->SetCullDistances(0,60000);
 }
-void AVoyagerRubbleBurst::Launch(const FVector& ExtentCm,const FVector& FootprintCm,int32 Count,int32 Seed,
-    const FLinearColor& Tint,float LifeSeconds)
+void AVoyagerRubbleBurst::Launch(const FVoyagerRubbleShower& InShower,float LifeSeconds)
 {
-    Count=FMath::Clamp(Count,0,2048);
+    Shower=InShower;
+    const int32 Count=FMath::Clamp(Shower.Count,0,2048);
     Life=FMath::Clamp(LifeSeconds,2.f,45.f);
-    if(Count<=0||ExtentCm.ContainsNaN()||FootprintCm.ContainsNaN()){Destroy();return;}
-    const FVector Extent=ExtentCm.GetAbs().BoundToBox(FVector(60.),FVector(20000.));
-    const FVector Footprint=FootprintCm.GetAbs().BoundToBox(FVector(0.),FVector(20000.));
-    Chips->SetMaterial(0,RiftVisual::Material(this,Tint,false));
-    Position.SetNum(Count);Velocity.SetNum(Count);SizeCm.SetNum(Count);
-    SpinAxis.SetNum(Count);Orientation.SetNum(Count);SpinRate.SetNum(Count);
-    RestHeight.SetNum(Count);Resting.SetNum(Count);Buffer.SetNum(Count);
-    FRandomStream Random(Seed);
+    if(Count<=0||Shower.SpawnCentre.ContainsNaN()||Shower.SpawnExtent.ContainsNaN()||Shower.Outward.ContainsNaN()||
+        !FMath::IsFinite(Shower.HalfWidth)||!FMath::IsFinite(Shower.HalfDepth)||!FMath::IsFinite(Shower.FloorHeight)){Destroy();return;}
+    const FVector Centre=Shower.SpawnCentre.BoundToBox(FVector(-30000.),FVector(30000.));
+    const FVector Extent=Shower.SpawnExtent.GetAbs().BoundToBox(FVector(10.),FVector(20000.));
+    const FVector Outward=Shower.Outward.GetSafeNormal();
+    // Sideways speed dies away within about eight metres; the ground is wanted a little further.
+    Surface.Init(Shower.System,Shower.Planet,GetActorLocation(),GetActorQuat(),Shower.HalfWidth,Shower.HalfDepth,
+        Shower.FloorHeight,Shower.StandingFloors,FMath::Max(Extent.X,Extent.Y)+1500.);
+    Source=AVoyagerDestruction::Find(GetWorld());
+    if(Source.IsValid())SeenRevision=Source->Revision();
+    Chips->SetMaterial(0,RiftVisual::Material(this,Shower.Tint,false));
+    Position.SetNum(Count);Velocity.SetNum(Count);SizeCm.SetNum(Count);SpinAxis.SetNum(Count);Orientation.SetNum(Count);
+    SpinRate.SetNum(Count);RestHeight.SetNum(Count);Traced.Init(NoSurface,Count);TracedAt.SetNumZeroed(Count);
+    Resting.SetNumZeroed(Count);Buffer.SetNum(Count);
+    FRandomStream Random(Shower.Seed);
     const float MinCm=Settings().FragmentMinCm,MaxCm=FMath::Max(MinCm+1.f,Settings().FragmentMaxCm);
     for(int32 I=0;I<Count;++I)
     {
         // Masonry, not cubes: each chip is its own slab, plate or splinter.
         const float Base=Random.FRandRange(MinCm,MaxCm);
         SizeCm[I]=FVector(Base,Base*Random.FRandRange(.35f,1.f),Base*Random.FRandRange(.22f,.8f));
-        const FVector Start(Random.FRandRange(-Extent.X,Extent.X),Random.FRandRange(-Extent.Y,Extent.Y),
-            Random.FRandRange(40.f,float(Extent.Z)));
-        Position[I]=Start;
-        // A storey pancaking spills outward; higher fragments carry further.
-        const FVector Outward=FVector(Start.X,Start.Y,0).GetSafeNormal(UE_SMALL_NUMBER,FVector::ForwardVector);
-        const float Lift=float(Start.Z/FMath::Max(1.,Extent.Z));
-        Velocity[I]=Outward*Random.FRandRange(60.f,300.f+320.f*Lift)
-            +FVector(0,0,Random.FRandRange(-150.f,90.f+220.f*Lift))
-            +Random.VRand()*Random.FRandRange(0.f,110.f);
+        const FVector Offset(Random.FRandRange(-1.f,1.f)*Extent.X,Random.FRandRange(-1.f,1.f)*Extent.Y,Random.FRandRange(-1.f,1.f)*Extent.Z);
+        Position[I]=Centre+Offset;
+        if(Outward.IsNearlyZero())
+        {
+            // A storey pancaking spills outward from the middle; higher fragments carry further.
+            const FVector Away=FVector(Offset.X,Offset.Y,0).GetSafeNormal(UE_SMALL_NUMBER,FVector::ForwardVector);
+            const float Lift=float((Offset.Z+Extent.Z)/(2.*Extent.Z));
+            Velocity[I]=Away*Random.FRandRange(60.f,300.f+320.f*Lift)+FVector(0,0,Random.FRandRange(-150.f,90.f+220.f*Lift))
+                +Random.VRand()*Random.FRandRange(0.f,110.f);
+        }
+        // Masonry blown out of an opening leaves along the wall's normal and fans out, rather than
+        // back into the rooms behind it.
+        else Velocity[I]=Outward*Random.FRandRange(180.f,650.f)+Random.VRand()*Random.FRandRange(60.f,260.f)
+            +FVector(0,0,Random.FRandRange(-60.f,220.f));
         SpinAxis[I]=Random.VRand();SpinRate[I]=Random.FRandRange(2.2f,11.f);
         Orientation[I]=Random.VRand().ToOrientationQuat();
-        // On the ruin's top slab if it lands inside the footprint, on the ground if it is
-        // thrown clear of it. Two compares instead of a trace per fragment.
-        const bool bOverRuin=FMath::Abs(Start.X)<=Footprint.X&&FMath::Abs(Start.Y)<=Footprint.Y;
-        RestHeight[I]=float(SizeCm[I].GetMin())*.5f-(bOverRuin?0.f:float(Footprint.Z));
-        Resting[I]=0;
+        // It lies on its broadest face: its centre half its thinnest side above what it lies on.
+        RestHeight[I]=float(SizeCm[I].GetMin())*.5f;
         Buffer[I]=FTransform(Orientation[I],Position[I],SizeCm[I]*.01);
         Chips->AddInstance(Buffer[I]);
     }
     Awake=Count;
     SetLifeSpan(Life+.15f);
 }
+bool AVoyagerRubbleBurst::TraceSupport(const FTransform& Frame,const FVector& Local,double& OutZ) const
+{
+    const UWorld* World=GetWorld();if(!World)return false;
+    FHitResult Hit;const FCollisionQueryParams Query(SCENE_QUERY_STAT(VoyagerRubbleSupport),false,this);
+    const FVector From=Frame.TransformPositionNoScale(Local+FVector(0,0,FVoyagerRuinGround::StepCm));
+    const FVector To=Frame.TransformPositionNoScale(Local-FVector(0,0,LandingTraceDepthCm));
+    // Static geometry only: settlement, terrain and heaps. Chaos rubble and people come and go.
+    if(!World->LineTraceSingleByObjectType(Hit,From,To,FCollisionObjectQueryParams(ECC_WorldStatic),Query)||Hit.bStartPenetrating)return false;
+    OutZ=Frame.InverseTransformPositionNoScale(Hit.ImpactPoint).Z;
+    return true;
+}
+void AVoyagerRubbleBurst::Restand(int32 Standing)
+{
+    Standing=FMath::Clamp(Standing,0,64);if(Standing>=Surface.Standing)return;
+    Surface.Standing=Standing;
+    const double Crown=Surface.Top();
+    for(int32 I=0;I<Position.Num();++I)
+    {
+        // What lay on the old top, or on a floor that is no longer there, falls; the rest stays.
+        if(!Resting[I]||!Surface.IsInside(Position[I].X,Position[I].Y)||Position[I].Z-RestHeight[I]<Crown+1.)continue;
+        Resting[I]=0;Traced[I]=NoSurface;Velocity[I]=FVector::ZeroVector;SpinRate[I]=1.f;++Awake;
+    }
+}
+void AVoyagerRubbleBurst::DescribeMoving(TArray<FString>& Out,int32 Max) const
+{
+    for(int32 I=0;I<Position.Num()&&Out.Num()<Max;++I)
+    {
+        if(Resting[I])continue;
+        const FVector& P=Position[I];
+        Out.Add(FString::Printf(TEXT("local=(%.0f,%.0f,%.0f) velocity=(%.0f,%.0f,%.0f) rule=%.0f traced=%s inside=%d crown=%.0f"),
+            P.X,P.Y,P.Z,Velocity[I].X,Velocity[I].Y,Velocity[I].Z,Surface.Below(P.X,P.Y,P.Z),
+            Traced[I]>NoSurface?*FString::Printf(TEXT("%.0f"),Traced[I]):TEXT("none"),Surface.IsInside(P.X,P.Y)?1:0,Surface.Top()));
+    }
+}
+void AVoyagerRubbleBurst::GetRestingFragments(TArray<FVector>& WorldPositions,TArray<float>& RestHeights) const
+{
+    const FTransform Frame=GetActorTransform();
+    for(int32 I=0;I<Position.Num();++I)if(Resting[I]){WorldPositions.Add(Frame.TransformPositionNoScale(Position[I]));RestHeights.Add(RestHeight[I]);}
+}
 void AVoyagerRubbleBurst::Tick(float D)
 {
     Super::Tick(D);Age+=D;
     const int32 Count=Position.Num();if(Count<=0)return;
+    // The ruin fell further since the last look: what lay on its old top comes down with it.
+    if(const AVoyagerDestruction* Destruction=Source.Get();Destruction&&Destruction->Revision()!=SeenRevision)
+    {
+        SeenRevision=Destruction->Revision();
+        Restand(AVoyagerDestruction::SurvivingFloors(Destruction->FindDamage(Shower.System,Shower.Planet,Shower.Site,Shower.Building),Surface.Standing));
+    }
     const float Fade=1.f-FMath::SmoothStep(Life-1.6f,Life,Age);
     // Once everything has come to rest there is nothing to integrate; the pile just fades.
     if(Awake<=0&&Fade>=1.f)return;
-    int32 Moving=0;
+    const FTransform Frame=GetActorTransform();
+    const double Crown=Surface.Top(),Step=FVoyagerRuinGround::StepCm;
+    // A long frame is flown in one short step: fragments slow down in a hitch rather than
+    // plunging a metre past what they should land on.
+    const float Dt=FMath::Min(D,MaxFlightStep);
+    const bool bOverdue=Age>MaxFlightSeconds;
+    int32 Moving=0,Budget=MaxLandingTraces;
     for(int32 I=0;I<Count;++I)
     {
         if(!Resting[I])
         {
-            Velocity[I]+=FVector(0,0,-980.f)*D;
-            Velocity[I]*=1.f-FMath::Min(.5f,1.4f*D);
-            Position[I]+=Velocity[I]*D;
-            Orientation[I]=(FQuat(SpinAxis[I],SpinRate[I]*D)*Orientation[I]).GetNormalized();
-            if(Position[I].Z<=RestHeight[I])
+            const FVector Was=Position[I];FVector& P=Position[I];
+            Velocity[I]+=FVector(0,0,-980.f)*Dt;
+            Velocity[I]*=1.f-FMath::Min(.5f,1.4f*Dt);
+            P+=Velocity[I]*Dt;
+            Orientation[I]=(FQuat(SpinAxis[I],SpinRate[I]*Dt)*Orientation[I]).GetNormalized();
+            // A surface a landing trace found holds only near where it was found.
+            if(Traced[I]>NoSurface&&FVector2D::DistSquared(FVector2D(P.X,P.Y),TracedAt[I])>FMath::Square(60.))Traced[I]=NoSurface;
+            const bool bTraced=Traced[I]>NoSurface;
+            double Under=bTraced?double(Traced[I]):Surface.Below(P.X,P.Y,Was.Z);
+            // It cannot pass into the ruin through a wall below its top, nor move across on to
+            // something more than a step above both its underside and what it was just over: it
+            // glances back off either. A fragment that sank below its own surface is lifted back.
+            const double Before=bTraced?double(Traced[I]):Surface.Below(Was.X,Was.Y,Was.Z);
+            const bool bWall=(!Surface.IsInside(Was.X,Was.Y)&&Surface.IsInside(P.X,P.Y)&&Was.Z<Crown-Step)||
+                Under>FMath::Max(Before,Was.Z-RestHeight[I])+Step;
+            if(bOverdue&&Budget<=0)++Moving;
+            else if(bOverdue)
             {
-                Position[I].Z=RestHeight[I];
-                // One shallow bounce, then it lies where it fell. No trace, no query: the
-                // ruin's own ground datum is the floor, which is where a collapse lands.
-                if(Velocity[I].Z<-240.f)
-                {
-                    Velocity[I].Z*=-.32f;Velocity[I].X*=.55f;Velocity[I].Y*=.55f;SpinRate[I]*=.45f;++Moving;
-                }
-                else {Resting[I]=1;Velocity[I]=FVector::ZeroVector;SpinRate[I]=0.f;}
+                // Still in flight long after the rest: lay it on whatever a trace finds under it.
+                double Real=0;--Budget;++Traces;
+                if(TraceSupport(Frame,FVector(P.X,P.Y,FMath::Max(double(P.Z),Under+RestHeight[I])+Step),Real))Under=Real;
+                P.Z=Under+RestHeight[I];Resting[I]=1;Velocity[I]=FVector::ZeroVector;SpinRate[I]=0.f;
             }
-            else ++Moving;
+            else if(bWall){P.X=Was.X;P.Y=Was.Y;Velocity[I].X*=-.3f;Velocity[I].Y*=-.3f;++Moving;}
+            else if(P.Z>Under+RestHeight[I])++Moving;
+            else
+            {
+                bool bLand=true;
+                // A surface found a few centimetres away is where it lands; one further off only
+                // guided its fall, and is looked at again here, so nothing lies past an edge.
+                if(!bTraced||FVector2D::DistSquared(FVector2D(P.X,P.Y),TracedAt[I])>FMath::Square(10.))
+                {
+                    // One trace where it lands. The rule knows the ruin, the apron and the ground,
+                    // not a hole in a slab, a kerb or a heap. Out of traces this frame, it holds on
+                    // the surface for a frame rather than sinking through it.
+                    double Real=0;
+                    if(Budget<=0){bLand=false;P.Z=Under+RestHeight[I];}
+                    else
+                    {
+                        --Budget;++Traces;
+                        // What is really there stands in for the rule near here, higher or lower,
+                        // so a fragment that bounces comes down on the kerb it hit instead of
+                        // falling through it to the ground the rule knows and bouncing again. A
+                        // lower surface it falls on to; where nothing is found, the rule stands.
+                        if(TraceSupport(Frame,FVector(P.X,P.Y,Under+RestHeight[I]),Real)&&Real<=Under+Step)
+                        {
+                            if(Real<Under-3.&&P.Z>Real+RestHeight[I])bLand=false;
+                            else Under=Real;
+                            Traced[I]=float(Real);
+                        }
+                        else Traced[I]=float(Under);
+                        TracedAt[I]=FVector2D(P.X,P.Y);
+                    }
+                }
+                if(bLand)
+                {
+                    P.Z=Under+RestHeight[I];
+                    // One shallow bounce, then it lies where it fell.
+                    if(Velocity[I].Z<-240.f){Velocity[I].Z*=-.32f;Velocity[I].X*=.55f;Velocity[I].Y*=.55f;SpinRate[I]*=.45f;++Moving;}
+                    else{Resting[I]=1;Velocity[I]=FVector::ZeroVector;SpinRate[I]=0.f;}
+                }
+                else ++Moving;
+            }
         }
         Buffer[I]=FTransform(Orientation[I],Position[I],SizeCm[I]*.01*Fade);
     }
@@ -600,7 +767,7 @@ void AVoyagerDestruction::OnExcavationPresented(int32 Planet,const FBox& Bounds)
     auto State=GetWorld()->GetGameState<AVoyagerState>();if(!State||!Bounds.IsValid)return;
     const FBox World=Bounds.ShiftBy(Voyager::PlanetCenter(State->SystemSeed,Planet));
     for(AVoyagerDebris* Piece:Debris)
-        if(IsValid(Piece)&&Piece->Body&&!Piece->Body->IsSimulatingPhysics()&&World.IsInsideOrOn(Piece->GetActorLocation()))Piece->Body->SetSimulatePhysics(true);
+        if(IsValid(Piece)&&Piece->IsFrozen()&&World.IsInsideOrOn(Piece->GetActorLocation()))Piece->Wake();
     // Ground that has just gone may have been holding a building up. This is the only place
     // undermining is checked: excavation is the one thing that removes ground, and it tells
     // us where. No polling, and nothing at all to pay on a planet nobody is digging.
@@ -746,6 +913,17 @@ bool AVoyagerDestruction::BlastBuilding(int32 S,int32 P,int32 C,int32 B,float Am
     return CommitDamage(S,P,C,B,Info,Structure,Before,Info.Floor+Info.Rotation.RotateVector(Surface),float(Blast.breachRadiusCm),DamageInstigator,
         Settings().BlastChunks,false,true);
 }
+namespace
+{
+    /** A fragment shower in a building's own frame, knowing the storeys that stand once presented. */
+    FVoyagerRubbleShower ShowerFor(const FVoyagerBuildingInfo& Info,int32 S,int32 P,int32 C,int32 B,int32 Standing)
+    {
+        FVoyagerRubbleShower Shower;Shower.Origin=Info.Floor;Shower.Rotation=Info.Rotation;
+        Shower.HalfWidth=float(Info.Width*.5);Shower.HalfDepth=float(Info.Depth*.5);Shower.FloorHeight=float(Info.FloorHeight);
+        Shower.StandingFloors=Standing;Shower.System=S;Shower.Planet=P;Shower.Site=C;Shower.Building=B;
+        return Shower;
+    }
+}
 bool AVoyagerDestruction::CommitDamage(int32 S,int32 P,int32 C,int32 B,const FVoyagerBuildingInfo& Info,const lc::BuildingStructure& Structure,
     int32 Before,FVector Impact,float OpeningRadius,AController* DamageInstigator,int32 ChunkBudget,bool bGlass,bool bBlast)
 {
@@ -763,6 +941,8 @@ bool AVoyagerDestruction::CommitDamage(int32 S,int32 P,int32 C,int32 B,const FVo
     Request.Impact=Impact;Request.ImpactRadius=OpeningRadius;
     const double PresentStarted=FPlatformTime::Seconds();
     for(TActorIterator<AVoyagerSettlement> It(GetWorld());It;++It)It->ApplyDestruction(&Request);
+    // Rubble frozen on what was just removed, a fallen storey or an opened slab, falls (D-066).
+    WakeDebris(FTransform(Info.Rotation,Info.Floor+Info.Up*(Info.Height*.5)),FVector(Info.Width*.5+300.,Info.Depth*.5+300.,Info.Height*.5+300.));
     const double EmitStarted=FPlatformTime::Seconds();LastPresentMs=(EmitStarted-PresentStarted)*1000.0;
     LastCollapse=0;LastShower=0;
     if(After<Before)
@@ -784,8 +964,25 @@ bool AVoyagerDestruction::CommitDamage(int32 S,int32 P,int32 C,int32 B,const FVo
     {
         LastShower=Settings().BlastFragments;
         const double Reach=FMath::Max(160.0,double(OpeningRadius)*2.0);
-        CollapseBurst(Impact,Info.Up,FVector(Reach,Reach,Reach),FVector(Reach,Reach,0),LastShower,
-            int32(Voyager::Hash(uint32(DamageRevision)*2654435761u^uint32(B))&0x7fffffff),FLinearColor(.55f,.55f,.53f));
+        FVoyagerRubbleShower Shower=ShowerFor(Info,S,P,C,B,After);
+        // The face the opening is in: masonry leaves along its normal, out of the building rather
+        // than back into its rooms. A blast inside the walls spills every way.
+        const FVector Local=Info.Rotation.UnrotateVector(Impact-Info.Floor);
+        const double ToSide=FMath::Abs(Info.Width*.5-FMath::Abs(Local.X)),ToEnd=FMath::Abs(Info.Depth*.5-FMath::Abs(Local.Y)),
+            ToTop=FMath::Abs(After*Info.FloorHeight-Local.Z),Nearest=FMath::Min3(ToSide,ToEnd,ToTop);
+        FVector Outward=FVector::ZeroVector,Extent(Reach*.5);
+        if(Nearest<=30.)
+        {
+            if(Nearest==ToSide){Outward=FVector(Local.X<0.?-1.:1.,0.,0.);Extent.X=25.;}
+            else if(Nearest==ToEnd){Outward=FVector(0.,Local.Y<0.?-1.:1.,0.);Extent.Y=25.;}
+            else{Outward=FVector(0.,0.,1.);Extent.Z=25.;}
+        }
+        FVector Centre=Local+Outward*35.;
+        // Nothing starts below the floor datum, which stands on the plot's highest corner.
+        if(Centre.Z-Extent.Z<20.){const double High=FMath::Max(Centre.Z+Extent.Z,60.);Centre.Z=(20.+High)*.5;Extent.Z=(High-20.)*.5;}
+        Shower.SpawnCentre=Centre;Shower.SpawnExtent=Extent;Shower.Outward=Outward;Shower.Count=LastShower;
+        Shower.Seed=int32(Voyager::Hash(uint32(DamageRevision)*2654435761u^uint32(B))&0x7fffffff);Shower.Tint=FLinearColor(.55f,.55f,.53f);
+        CollapseBurst(Shower);
     }
     // Settlement geometry is built only near players; elsewhere a hit still throws some rubble.
     if(LastChunks==0&&LastCollapse==0)EmitDebris(Impact,Info.Up,S,P,bBlast?6:bGlass?3:2,bGlass);
@@ -846,6 +1043,19 @@ bool AVoyagerDestruction::EmitBody(const FVoyagerDebrisSpec& Spec)
     if(Kg<Settings().SmallBodyKg&&NearestPlayerDistance(GetWorld(),Spec.World.GetLocation())>Settings().CosmeticRange)return false;
     auto* Piece=AcquireDebris(Spec.World.GetLocation());if(!Piece)return false;
     Piece->InitializePiece(Spec);return true;
+}
+int32 AVoyagerDestruction::WakeDebris(const FTransform& Frame,const FVector& HalfExtent)
+{
+    if(!HasAuthority()||Frame.ContainsNaN()||HalfExtent.ContainsNaN())return 0;
+    int32 Woken=0;
+    for(AVoyagerDebris* Piece:Debris)
+    {
+        if(!IsValid(Piece)||!Piece->IsFrozen())continue;
+        const FVector Local=Frame.InverseTransformPositionNoScale(Piece->GetActorLocation());
+        if(FMath::Abs(Local.X)>HalfExtent.X||FMath::Abs(Local.Y)>HalfExtent.Y||FMath::Abs(Local.Z)>HalfExtent.Z)continue;
+        Piece->Wake();++Woken;
+    }
+    return Woken;
 }
 int32 AVoyagerDestruction::MaxDebrisBodies(){return Settings().MaxDebris;}
 float AVoyagerDestruction::DebrisLifetimeSeconds(){return Settings().Lifetime;}
@@ -929,11 +1139,13 @@ int32 AVoyagerDestruction::EmitCollapse(const FVoyagerBuildingInfo& Info,int32 S
     LastShower=FMath::Min(Settings().FragmentCap,Levels*Settings().FragmentsPerStorey);
     if(LastShower>0)
     {
-        const FVector Cap=Info.Floor+Info.Up*(FromFloor*Info.FloorHeight);
-        const FVector Extent(Info.Width*.62,Info.Depth*.62,FMath::Max(240.0,Levels*Info.FloorHeight));
-        const FVector Footprint(HalfW,HalfD,FromFloor*Info.FloorHeight);
-        CollapseBurst(Cap,Info.Up,Extent,Footprint,LastShower,
-            int32(Voyager::Hash(uint32(DamageRevision)*374761393u^uint32(B*31+C*7+P))&0x7fffffff),Wall);
+        // The volume that came apart, from just above the ruin's top slab and a little wider than
+        // its walls, in the building's own frame so the ruin and its apron are where the rule says.
+        const double Cap=FromFloor*Info.FloorHeight,Fall=FMath::Max(240.0,Levels*Info.FloorHeight);
+        FVoyagerRubbleShower Shower=ShowerFor(Info,S,P,C,B,FromFloor);
+        Shower.SpawnCentre=FVector(0.,0.,Cap+40.+(Fall-40.)*.5);Shower.SpawnExtent=FVector(HalfW*1.1,HalfD*1.1,(Fall-40.)*.5);
+        Shower.Count=LastShower;Shower.Seed=int32(Voyager::Hash(uint32(DamageRevision)*374761393u^uint32(B*31+C*7+P))&0x7fffffff);Shower.Tint=Wall;
+        CollapseBurst(Shower);
     }
     return Emitted;
 }
@@ -972,23 +1184,25 @@ void AVoyagerDestruction::Explode(FVector Center,AController* DamageInstigator,c
     for(AVoyagerDebris* Piece:Debris)
     {
         if(!IsValid(Piece)||!Piece->Body||FVector::DistSquared(Piece->GetActorLocation(),Center)>=FMath::Square(Radius))continue;
-        if(!Piece->Body->IsSimulatingPhysics())Piece->Body->SetSimulatePhysics(true);
+        Piece->Wake();
         Piece->Body->AddRadialImpulse(Center,Radius,Shove,ERadialImpulseFalloff::RIF_Linear,true);
     }
     BlastEffect(Center,Radius);
 }
-void AVoyagerDestruction::CollapseBurst_Implementation(FVector Centre,FVector Up,FVector ExtentCm,FVector FootprintCm,int32 Count,int32 Seed,FLinearColor Tint)
+void AVoyagerDestruction::CollapseBurst_Implementation(const FVoyagerRubbleShower& Shower)
 {
-    if(GetNetMode()==NM_DedicatedServer||Centre.ContainsNaN()||Up.ContainsNaN()||ExtentCm.ContainsNaN()||FootprintCm.ContainsNaN()||Count<=0)return;
+    if(GetNetMode()==NM_DedicatedServer||Shower.Count<=0||Shower.Origin.ContainsNaN()||Shower.Rotation.ContainsNaN()||
+        Shower.Rotation.SizeSquared()<.25||Shower.SpawnCentre.ContainsNaN())return;
+    // The shower lives in the building's frame, where the ruin, its apron and the ground are known.
+    const FTransform Frame(Shower.Rotation.GetNormalized(),Shower.Origin);
     // Cosmetic only: a viewer too far away to read individual chips is shown none of them.
-    if(NearestPlayerDistance(GetWorld(),Centre)>Settings().FragmentRange)return;
+    if(NearestPlayerDistance(GetWorld(),Frame.TransformPositionNoScale(Shower.SpawnCentre))>Settings().FragmentRange)return;
     Showers.RemoveAll([](const auto& Burst){return !IsValid(Burst);});
     if(Showers.Num()>=4){Showers[0]->Destroy();Showers.RemoveAt(0);}
-    const FTransform Frame(Voyager::TangentRotation(Up.GetSafeNormal(UE_SMALL_NUMBER,FVector::UpVector)),Centre);
     if(auto* Burst=GetWorld()->SpawnActorDeferred<AVoyagerRubbleBurst>(AVoyagerRubbleBurst::StaticClass(),Frame))
     {
         UGameplayStatics::FinishSpawningActor(Burst,Frame);
-        Burst->Launch(ExtentCm,FootprintCm,Count,Seed,Tint,Settings().FragmentLifetime);
+        Burst->Launch(Shower,Settings().FragmentLifetime);
         if(IsValid(Burst))Showers.Add(Burst);
     }
 }

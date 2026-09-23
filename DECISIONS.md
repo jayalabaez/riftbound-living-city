@@ -2039,3 +2039,60 @@ rather than the ankle, and exempts the run's flight frames from floor contact.
 Fallback: the previous script and generated files in history restore the old clips; both
 checkers identify the regression. Still open: blending between clips, per-citizen gait
 variation, and finger motion within a clip. Evidence: `docs/phases/VOYAGER_CHARACTER_MOTION.md`.
+
+## D-066 — Rubble comes to rest only on something, and falls when that goes — 2026-09-23
+
+The owner reported destruction particles stuck in the air. Measured on a port of the shipped
+presentation code (`Saved/ClaudeDebris` evidence, `docs/phases/VOYAGER_DEBRIS_REST.md`), four
+different things left debris in the air:
+
+- A blast that did not bring a storey down rested every one of its 90 fragments at the height
+  of the opening: 5.4 m up for a blast on the second storey, 15 m for one near the roof.
+- A collapse shower chose each fragment's rest height from where it started, not where it
+  landed, and in a frame not turned with the building: 52 % of the fragments thrown past the
+  walls lay at the ruin's roof height beside it.
+- The lasting heap filled its volume at random, so 15-52 % of its concrete boxes, which carry
+  collision, stood on nothing; on a slope the downhill spill floated further.
+- A Chaos body froze after one slow frame with no look at what was under it, and nothing woke
+  a frozen body when the storey, tree or heap under it went.
+
+What changes, all presentation (R7); no record, rule or save changes:
+
+- `FVoyagerRuinGround` states, without a query, where rubble lies around a building: the top
+  of the storeys still standing inside its walls (or the floor of the storey something is
+  already inside), the foundation apron, and the analytic ground beyond, the surface the
+  city's roads are laid on. Every machine computes the same answer.
+- Fragment showers are described in the building's own frame (`FVoyagerRubbleShower`, one
+  multicast). A fragment falls to that surface under its current position, and where it first
+  lands one line trace confirms what is really there: a hole in a slab or a drop lets it fall
+  on, a kerb it sits on. It glances off the ruin's walls and off steps taller than 40 cm. A
+  blast's masonry leaves along the opened face's normal instead of back into the rooms. When
+  the ruin falls further, fragments on its old top fall with it. A long frame is flown in
+  thirtieth-of-a-second steps, and anything still in flight after 8 s is laid on what a trace
+  finds under it.
+- The heap is stacked: each box drops on to a 40 cm height field of what is already there
+  (standing storeys, apron, ground, openings through those floors, earlier boxes), rests on
+  the highest point under its tilted bottom face, a little sunk in, and raises the field under
+  its top face. Of three seeded places it takes the one furthest below a mound's profile. An
+  older heap goes when the ruin falls further or a restore stands storeys back up.
+- A body freezes only after staying still for `debris_rest_hold_seconds` (0.6 s) and only when
+  a slimmer box swept down finds static geometry under it. A frozen body looks again every
+  `debris_support_check_seconds` (1 s, phased) within the far range, and any damage to a
+  building, any broken tree or fixture and any presented excavation wakes frozen bodies in
+  its volume.
+
+Alternatives. Collision on every fragment (Chaos or per-instance sweeps) would cost hundreds
+of bodies or sweeps a frame for a cosmetic tier. A traced height field under the heap would
+depend on each machine's streamed collision, and the heap is walked on. Keeping bodies
+simulating instead of freezing them spends the physics budget the pool exists to protect.
+
+Cost: about one landing trace per fragment, at most 48 a shower in a frame; one box sweep when
+a body freezes and one per frozen body a second; the heap's height field is built once per heap.
+The audit's collapse and blast present and emit times stay inside the frame's spike headroom.
+
+Fallback: the previous presentation is in history; the audit's new checks
+(`COLLAPSE_FRAGMENTS_REST_ON_SURFACES`, `BLAST_FRAGMENTS_REST_ON_SURFACES`,
+`RESTING_DEBRIS_IS_SUPPORTED`, `FROZEN_DEBRIS_WAKES_WHEN_ITS_SUPPORT_FALLS`,
+`WOKEN_DEBRIS_FALLS_WITH_THE_RUIN`, `RUBBLE_HEAP_BOXES_REST_ON_SUPPORT`) identify a regression.
+Still open: fragments lying on a ruin top that a later opening holes stay for their 13 s; the
+heap ignores neighbouring buildings and street furniture in its spill.

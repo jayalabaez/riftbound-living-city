@@ -46,10 +46,11 @@ what the rules decided.
 | Metal body | fixture box, 2,700 kg/m³ | **D-050** |
 | Debris pool | 160 bodies, pre-warmed and parked rather than spawned per event; full simulation within 30 m, settle by 120 m, none past 250 m | `maximum_debris_bodies`, physics LOD, **D-054** |
 | Collapse sections | at most 2 storeys tall, panels about 3 m wide, 96 bodies; lowest storeys first | `collapse_debris_bodies`, **D-053** |
-| Collapse fragments | 56 per fallen storey, at most 720 per shower, 11–58 cm, 13 s, shown within 320 m | `collapse_fragments_per_storey`, `collapse_fragment_cap`, **D-053** |
+| Collapse fragments | 56 per fallen storey, at most 720 per shower, 11–58 cm, 13 s, shown within 320 m; each rests on the ruin, apron or ground under where it lands, confirmed by one trace | `collapse_fragments_per_storey`, `collapse_fragment_cap`, **D-053**, **D-066** |
 | Storey collapse | three of a storey's four columns must fail; the complete storey and everything above it then falls | `required_regional_supports` = 2, **D-052** |
 | Undermining | a dug-out share of a ground quadrant loads that column in proportion; 4 probes per quadrant, 500 cm down | `lc::ApplyGroundLoss`, **D-055** |
-| Rubble pile | volume = fallen storeys × (perimeter × 4.8 m × 0.36 m + area × 0.24 m) × 1.6 bulking; 12–96 boxes of 0.6–2.4 m; spill 2.5 m + 0.6 m per storey; height 0.9 m + 0.55 m per storey, at most 6 m | `RubbleBoxes`, `rubble_max_boxes` |
+| Rubble pile | volume = fallen storeys × (perimeter × 4.8 m × 0.36 m + area × 0.24 m) × 1.6 bulking; 12–96 boxes of 0.6–2.4 m; spill 2.5 m + 0.6 m per storey; stacked on a 40 cm height field of ruin, apron, ground, floor openings and earlier boxes, highest where the mound profile (0.9 m + 0.55 m per storey, at most 6 m) leaves room | `RubbleBoxes`, `rubble_max_boxes`, **D-066** |
+| Debris rest | a body freezes after 0.6 s still and only on support; frozen bodies look again every second and wake when the building, tree or ground under them changes | `debris_rest_hold_seconds`, `debris_support_check_seconds`, **D-066** |
 | Rubble timing | 8 s after a fresh collapse; at once when restored, joined or rebuilt | `rubble_delay_seconds` |
 | Felled trunk timing | after the debris lifetime (45 s) for a fresh fall; at once otherwise | `debris_lifetime_seconds` |
 | Records | 4,096 keys per (planet, kind, slice) × 8 slices; 2,048 scorches per planet, merging the closest pair when full | `lc` `world/Breakage.h` |
@@ -61,6 +62,7 @@ what the rules decided.
 | TD1 | Pure breakage rules; broken-instance and scorch records, saved (schema 7) and replicated in slices; trees, boulders, shrubs, ground cover, street fixtures and landmarks break; felled trunks and rubble piles persist; larger debris pool; audits | **Done** 2026-09-16: headless, rendered, networked, packaged solo and packaged networked |
 | TD2 | Roads, sidewalks and plazas break through craters (A1 S7); undermined buildings (A3 ground support) | **Undermining built** 2026-09-20 (D-055), live outside protected sites; roads, sidewalks and plazas still not started |
 | TD2b | Collapse fidelity: the three-column rule, the capped ruin, two-tier debris, the pre-warmed pool | **Built, not yet run in Unreal** 2026-09-20 (D-052 to D-055) |
+| TD2c | Nothing rests in the air: fragments, the heap and frozen bodies lie on something, and fall when it goes | **Done** 2026-09-23 (D-066): editor solo and host-and-client audits, [evidence](VOYAGER_DEBRIS_REST.md) |
 | TD3 | Asterion Prime's towers: a storey model for ecumenopolis parts, local openings and collapse | Not started |
 | A1 S2–S8 | The planet: mesher, records, forced patches, presenter, consumers, triggers, qualification | S0–S6 done 2026-09-16: craters and tunnels present as voxel geometry with seals, every consumer follows the presented ground; S7 (player triggers) in progress |
 | C | Planet-destruction event (D-048 C) | Not started |

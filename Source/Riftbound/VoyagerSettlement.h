@@ -289,6 +289,8 @@ public:
     bool IsFixtureHidden(int32 Planet,uint64 Key) const;
     /** Rubble boxes standing in for one building's fallen storeys. */
     int32 RubbleInstanceCount(int32 Planet,int32 Site,int32 Building) const;
+    /** The world transforms of those boxes; false when the city or heap is not presented. */
+    bool GetRubbleBoxes(int32 Planet,int32 Site,int32 Building,TArray<FTransform>& Out) const;
     /** Audits: present every pending rubble pile now instead of after the settling delay. */
     void PresentRubbleNow();
 

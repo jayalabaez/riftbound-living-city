@@ -62,6 +62,8 @@ try{
         'WALL_LOSS_COLLAPSES_ONLY_THE_OPENED_STOREY_AND_ABOVE','FALLEN_STOREYS_BECOME_BOUNDED_CHAOS_SECTIONS',
         'COLLAPSED_UPPER_STOREY_HAS_NO_COLLISION','STANDING_STOREYS_KEEP_COLLISION','GROUND_BLAST_BRINGS_DOWN_THE_REST',
         'FULL_COLLAPSE_PERSISTS_FOUNDATION','COLLAPSE_LEAVES_A_RUBBLE_PILE_WITH_COLLISION','DEBRIS_HARD_LIMIT','CHAOS_POOL_REUSES_BODIES_WITHOUT_ACTOR_GROWTH',
+        'COLLAPSE_FRAGMENTS_REST_ON_SURFACES','RESTING_DEBRIS_IS_SUPPORTED','FROZEN_DEBRIS_WAKES_WHEN_ITS_SUPPORT_FALLS',
+        'RUBBLE_HEAP_BOXES_REST_ON_SUPPORT','WOKEN_DEBRIS_FALLS_WITH_THE_RUIN','BLAST_FRAGMENTS_REST_ON_SURFACES',
         'BUILDING_DAMAGE_AND_OPENINGS_WRITTEN_TO_DISK','CLEAN_RESTORE_REBUILDS_INTACT_COLLISION','DISK_RESTORE_REAPPLIES_DAMAGE_AND_COLLISION',
         'BACKPACK_ACTION_PLACES_AND_CONSUMES_CHARGE','ARMED_CHARGE_OBSERVES_FUSE','TIMED_CHARGE_EXPLODES_AND_DAMAGES_REAL_BUILDING',
         'ONE_FAILED_SUPPORT_RETAINS_STOREYS','LOCAL_SUPPORT_LOSS_COLLAPSES_ONLY_UPPER_STOREYS','SUPPORT_COLLAPSE_UPDATES_REAL_COLLISION',
@@ -84,7 +86,7 @@ try{
     $checks['NORMAL_SAVES_UNCHANGED']=$preserved
     if($Render){
         Add-Type -AssemblyName System.Drawing
-        foreach($name in @('Intact','GlassBroken','WallOpening','Collapse','Rubble')){
+        foreach($name in @('Intact','GlassBroken','WallOpening','Collapse','FragmentsSettled','Rubble')){
             $path=Join-Path $directory ($name+'.png');$valid=Test-Path -LiteralPath $path -PathType Leaf
             $width=0;$height=0;$hash=$null
             if($valid){
@@ -100,7 +102,7 @@ try{
     $report=[ordered]@{status=$(if($failure){'failed'}else{'passed'});variant=$variant;elapsed_seconds=[Math]::Round($clock.Elapsed.TotalSeconds,3);
         failure=$failure;checks=$checks;log=$logPath;peer_log=$peerLog;normal_saves_before=$before;normal_saves_after=$after;screenshots=$captures;
         evidence=@([regex]::Matches($log,'VOYAGER DESTRUCTION AUDIT PASS[^\r\n]*')|ForEach-Object{$_.Value});
-        coverage='Real instanced wall/window traces; a local glass break that clears one pane and keeps the others; a real shot that opens a local hole, removes only that collision, keeps rim fragments resolvable and every storey standing; widening to the reviewed limit; wall-loss collapse of exactly the opened storey and above, presented as bounded falling Chaos sections; ground blast total collapse; native glass/concrete mass and contact settings; moving Chaos bodies; recycling within 96 actors; intact, schema-5 legacy, schema-6, malformed support and malformed opening disk saves; charge placement/fuse/explosion; and service refusal at positive-integrity ruins. Network mode also observes replicated openings, wall-loss and ground-storey collapse, authority rejection and recycled fragment poses on the first client frame receiving a new serial; it never invokes OnRep manually. Resource-cleanup overwrite warnings fail the run. Screenshots require visual inspection.'}
+        coverage='Every resting fragment of a collapse or a blast, every frozen Chaos body and every rubble-heap box lies on static geometry, and bodies frozen on a ruin fall when it does (D-066); real instanced wall/window traces; a local glass break that clears one pane and keeps the others; a real shot that opens a local hole, removes only that collision, keeps rim fragments resolvable and every storey standing; widening to the reviewed limit; wall-loss collapse of exactly the opened storey and above, presented as bounded falling Chaos sections; ground blast total collapse; native glass/concrete mass and contact settings; moving Chaos bodies; recycling within 96 actors; intact, schema-5 legacy, schema-6, malformed support and malformed opening disk saves; charge placement/fuse/explosion; and service refusal at positive-integrity ruins. Network mode also observes replicated openings, wall-loss and ground-storey collapse, authority rejection and recycled fragment poses on the first client frame receiving a new serial; it never invokes OnRep manually. Resource-cleanup overwrite warnings fail the run. Screenshots require visual inspection.'}
     $json=$report|ConvertTo-Json -Depth 8;[IO.File]::WriteAllText((Join-Path $directory 'Report.json'),$json)
     [IO.File]::WriteAllText((Join-Path $projectRoot ('Saved\VoyagerDestruction'+$variant+'Report.json')),$json)
 }

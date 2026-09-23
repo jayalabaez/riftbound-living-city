@@ -1,4 +1,5 @@
 #include "VoyagerDestruction.h"
+#include "VoyagerRuinGround.h"
 #include "VoyagerCityPlan.h"
 #include "VoyagerSettlement.h"
 #include "VoyagerCharacter.h"
@@ -6,6 +7,7 @@
 #include "VoyagerCityLife.h"
 #include "VoyagerData.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
 #include "Engine/OverlapResult.h"
 #include "Engine/World.h"
@@ -38,6 +40,11 @@ struct FRun
     double Started=0,StageStarted=0,NextPoll=0;
     int32 Stage=0,Checks=0,Before=0,OtherBefore=0,AfterGlass=0,AfterOpening=0,AfterPartial=0,AfterFull=0,System=1;
     int32 SupportBefore=0,SupportPartial=0,RecycledPoseChecks=0,CollapseFloor=0;
+    // D-066: bodies dropped on the ruin's top slab, with the serial each had, and that slab's height.
+    TArray<TPair<TWeakObjectPtr<AVoyagerDebris>,uint16>> TestPieces;
+    double RuinCap=0;
+    int32 BlastFragments=0;
+    bool bFragmentsChecked=false,bLoggedMoving=false;
     bool Finished=false;
 };
 TUniquePtr<FRun> Run;
@@ -81,8 +88,13 @@ bool TraceWall(UWorld* World,const FVoyagerBuildingInfo& B,double Height,FHitRes
     const FVector At=B.Floor+B.Right*FacadeAlong(B,Height,Fraction,OffsetCm)+B.Up*Height;
     FCollisionQueryParams Query(SCENE_QUERY_STAT(VoyagerDestructionTrace),false);
     // Query actual building collision. Dynamic fragments and pedestrians must
-    // not conceal whether the original wall still exists.
-    for(TActorIterator<AActor> It(World);It;++It)if(!Cast<AVoyagerSettlement>(*It))Query.AddIgnoredActor(*It);
+    // not conceal whether the original wall still exists, and nor may a rubble heap.
+    for(TActorIterator<AActor> It(World);It;++It)
+    {
+        if(!Cast<AVoyagerSettlement>(*It)){Query.AddIgnoredActor(*It);continue;}
+        TInlineComponentArray<UInstancedStaticMeshComponent*> Meshes(*It);
+        for(UInstancedStaticMeshComponent* Mesh:Meshes)if(Mesh->GetName().Contains(TEXT("Rubble")))Query.AddIgnoredComponent(Mesh);
+    }
     return World->LineTraceSingleByChannel(Hit,At-B.Forward*(B.Width*.5+500),At-B.Forward*(B.Width*.5-110),ECC_Visibility,Query);
 }
 bool Resolved(const FHitResult& Hit,int32 Building)
@@ -150,6 +162,187 @@ bool ObserveReplicatedRecycling(UWorld* World)
             ++Run->RecycledPoseChecks;
         }
         Run->ObservedPieceSerials.Add(*It,Serial);
+    }
+    return true;
+}
+/** How far above static geometry a resting fragment's underside, or a frozen body's lowest
+ * corner, may be before it counts as lying in the air. */
+constexpr double FragmentToleranceCm=15.0,DebrisToleranceCm=20.0,RubbleToleranceCm=10.0;
+/** Static geometry under a point: a line from 40 cm above it to Tolerance below it. */
+bool GroundUnder(UWorld* World,const FVector& At,const FVector& Up,double Tolerance,const FCollisionQueryParams& Query)
+{
+    FHitResult Hit;
+    return World->LineTraceSingleByObjectType(Hit,At+Up*40.,At-Up*Tolerance,FCollisionObjectQueryParams(ECC_WorldStatic),Query);
+}
+/** Logs what is still in flight, when fragments take too long to settle. */
+void LogMoving(UWorld* World,const FVector& Near)
+{
+    for(TActorIterator<AVoyagerRubbleBurst> It(World);It;++It)
+    {
+        if(FVector::DistSquared(It->GetActorLocation(),Near)>=FMath::Square(8000.))continue;
+        TArray<FString> Lines;It->DescribeMoving(Lines,8);
+        for(const FString& Line:Lines)UE_LOG(LogTemp,Error,TEXT("VOYAGER DESTRUCTION AUDIT FRAGMENT STILL MOVING %s"),*Line);
+    }
+}
+int32 ShowersNear(UWorld* World,const FVector& Near,int32* Moving=nullptr)
+{
+    int32 Count=0;if(Moving)*Moving=0;
+    for(TActorIterator<AVoyagerRubbleBurst> It(World);It;++It)
+        if(FVector::DistSquared(It->GetActorLocation(),Near)<FMath::Square(8000.)){++Count;if(Moving)*Moving+=It->MovingCount();}
+    return Count;
+}
+/** Every resting fragment of the showers near a building lies on static geometry: under its
+ * centre, or under one of four points its own thickness out, within tolerance of its underside. */
+bool FragmentsRest(UWorld* World,const FVector& Near,const TCHAR* Event)
+{
+    const FCollisionQueryParams Query(SCENE_QUERY_STAT(VoyagerAuditFragmentSupport),false);
+    int32 Showers=0,Resting=0,Floating=0,Traces=0;
+    for(TActorIterator<AVoyagerRubbleBurst> It(World);It;++It)
+    {
+        if(FVector::DistSquared(It->GetActorLocation(),Near)>=FMath::Square(8000.))continue;
+        ++Showers;Traces+=It->SupportTraces();
+        TArray<FVector> Points;TArray<float> Heights;It->GetRestingFragments(Points,Heights);
+        const FQuat Frame=It->GetActorQuat();const FVector Up=Frame.GetAxisZ(),AX=Frame.GetAxisX(),AY=Frame.GetAxisY();
+        for(int32 I=0;I<Points.Num();++I)
+        {
+            ++Resting;const FVector Bottom=Points[I]-Up*Heights[I];bool bHeld=false;
+            for(const FVector2D Offset:{FVector2D(0,0),FVector2D(1,0),FVector2D(-1,0),FVector2D(0,1),FVector2D(0,-1)})
+                if(GroundUnder(World,Bottom+(AX*Offset.X+AY*Offset.Y)*(2.*Heights[I]),Up,FragmentToleranceCm,Query)){bHeld=true;break;}
+            if(bHeld)continue;
+            if(++Floating<=6)UE_LOG(LogTemp,Error,TEXT("VOYAGER DESTRUCTION AUDIT FRAGMENT IN THE AIR event=%s at=%s rest_cm=%.1f"),Event,*Points[I].ToString(),Heights[I]);
+        }
+    }
+    UE_LOG(LogTemp,Display,TEXT("VOYAGER DESTRUCTION AUDIT FRAGMENTS event=%s showers=%d resting=%d floating=%d landing_traces=%d"),Event,Showers,Resting,Floating,Traces);
+    return Showers>0&&Resting>0&&Floating==0;
+}
+/** Every frozen body lies on static geometry: some point of a 5 x 5 grid over its lowest face,
+ * the face turned most nearly down, has something within tolerance under it, or the body itself
+ * touches static geometry. A slab lying over a holed floor rests on the rims between the holes,
+ * and one jammed tilted into a hole rests on its rim, which a grid under one face can miss; a
+ * body in the air touches nothing. Returns false when any body neither. */
+bool FrozenDebrisRests(UWorld* World,const FVoyagerBuildingInfo& Near,int32& Frozen)
+{
+    const auto* State=World->GetGameState<AVoyagerState>();if(!State)return false;
+    const FCollisionQueryParams Query(SCENE_QUERY_STAT(VoyagerAuditDebrisSupport),false);
+    int32 Floating=0;Frozen=0;
+    for(TActorIterator<AVoyagerDebris> It(World);It;++It)
+    {
+        if(!It->IsFrozen()||!It->Body)continue;
+        ++Frozen;
+        const FVector At=It->GetActorLocation();
+        const FVector Up=Voyager::SurfaceNormal(State->SystemSeed,Voyager::NearestPlanet(State->SystemSeed,At),At);
+        // The body is the engine's unit cube, scaled: its faces are fifty units out.
+        const FTransform Pose=It->Body->GetComponentTransform();
+        const FQuat Turn=Pose.GetRotation();const FVector Half=Pose.GetScale3D().GetAbs()*50.;
+        const FVector Axes[3]={Turn.GetAxisX(),Turn.GetAxisY(),Turn.GetAxisZ()};
+        int32 Down=0;for(int32 A=1;A<3;++A)if(FMath::Abs(FVector::DotProduct(Axes[A],Up))>FMath::Abs(FVector::DotProduct(Axes[Down],Up)))Down=A;
+        const double Sign=FVector::DotProduct(Axes[Down],Up)>0.?-1.:1.;
+        const int32 U=(Down+1)%3,V=(Down+2)%3;
+        const FVector Face=At+Axes[Down]*(Sign*Half[Down]);
+        bool bHeld=World->OverlapAnyTestByObjectType(At,Turn,FCollisionObjectQueryParams(ECC_WorldStatic),
+            FCollisionShape::MakeBox(Half+FVector(3.)),Query);
+        for(int32 IU=0;IU<5&&!bHeld;++IU)for(int32 IV=0;IV<5&&!bHeld;++IV)
+            bHeld=GroundUnder(World,Face+Axes[U]*(Half[U]*(IU*.5-1.))+Axes[V]*(Half[V]*(IV*.5-1.)),Up,DebrisToleranceCm,Query);
+        if(bHeld)continue;
+        if(++Floating<=8)
+        {
+            FHitResult Below;const bool bAny=World->LineTraceSingleByObjectType(Below,At,At-Up*20000.,FCollisionObjectQueryParams(ECC_WorldStatic),Query);
+            const FVector Local=Near.Rotation.UnrotateVector(At-Near.Floor);
+            UE_LOG(LogTemp,Error,TEXT("VOYAGER DESTRUCTION AUDIT FROZEN BODY IN THE AIR local=%s size=%s ground_below_cm=%.0f"),
+                *Local.ToCompactString(),*(Half*2.).ToCompactString(),bAny?FVector::Dist(At,Below.ImpactPoint):-1.);
+        }
+    }
+    UE_LOG(LogTemp,Display,TEXT("VOYAGER DESTRUCTION AUDIT FROZEN DEBRIS frozen=%d floating=%d"),Frozen,Floating);
+    return Floating==0;
+}
+/** Every box of a building's heap rests on the ground, the ruin, the apron or another box: some
+ * point of a 13 x 13 grid over its underside lies within tolerance of one. */
+bool RubbleRests(UWorld* World,AVoyagerSettlement* City,int32 Building,const FVector& Up,int32& Boxes,const FVoyagerBuildingInfo* Info=nullptr)
+{
+    TArray<FTransform> Heap;Boxes=0;
+    if(!City->GetRubbleBoxes(0,0,Building,Heap)||Heap.IsEmpty())return false;
+    Boxes=Heap.Num();
+    FCollisionQueryParams Query(SCENE_QUERY_STAT(VoyagerAuditRubbleSupport),false);
+    // Traces find the ground and the ruin; the heap's own boxes are tested as boxes, below.
+    TInlineComponentArray<UInstancedStaticMeshComponent*> Meshes(City);
+    for(UInstancedStaticMeshComponent* Mesh:Meshes)if(Mesh->GetName().Contains(TEXT("Rubble")))Query.AddIgnoredComponent(Mesh);
+    int32 Floating=0;
+    for(int32 I=0;I<Heap.Num();++I)
+    {
+        bool bHeld=false;
+        for(int32 U=0;U<13&&!bHeld;++U)for(int32 V=0;V<13&&!bHeld;++V)
+        {
+            const FVector Point=Heap[I].TransformPosition(FVector(-50.+U*100./12.,-50.+V*100./12.,-50.));
+            if(GroundUnder(World,Point,Up,RubbleToleranceCm,Query)){bHeld=true;break;}
+            const FVector Probe=Point-Up*(RubbleToleranceCm*.5);
+            for(int32 J=0;J<Heap.Num()&&!bHeld;++J)
+            {
+                if(J==I)continue;
+                const FVector Local=Heap[J].GetRotation().UnrotateVector(Probe-Heap[J].GetLocation());
+                const FVector Half=Heap[J].GetScale3D()*50.+FVector(RubbleToleranceCm*.5);
+                bHeld=FMath::Abs(Local.X)<=Half.X&&FMath::Abs(Local.Y)<=Half.Y&&FMath::Abs(Local.Z)<=Half.Z;
+            }
+        }
+        if(bHeld)continue;
+        if(++Floating<=6)
+        {
+            FHitResult Below;const FVector At=Heap[I].GetLocation();
+            const bool bAny=World->LineTraceSingleByObjectType(Below,At,At-Up*20000.,FCollisionObjectQueryParams(ECC_WorldStatic),Query);
+            UE_LOG(LogTemp,Error,TEXT("VOYAGER DESTRUCTION AUDIT RUBBLE BOX IN THE AIR at=%s size=%s tilt_cos=%.3f ground_below_cm=%.0f"),
+                *At.ToCompactString(),*(Heap[I].GetScale3D()*100.).ToCompactString(),FVector::DotProduct(Heap[I].GetRotation().GetAxisZ(),Up),
+                bAny?FVector::Dist(At,Below.ImpactPoint):-1.);
+            if(Info)
+            {
+                // Where it is on the plot, what the placement rule believed lay under it, and what does.
+                const auto* State=World->GetGameState<AVoyagerState>();
+                FVoyagerRuinGround Rule;Rule.Init(State?State->SystemSeed:1,0,Info->Floor,Info->Rotation,Info->Width*.5,Info->Depth*.5,Info->FloorHeight,0,3000.);
+                const FVector Local=Info->Rotation.UnrotateVector(At-Info->Floor);
+                UE_LOG(LogTemp,Error,TEXT("VOYAGER DESTRUCTION AUDIT RUBBLE BOX local=%s inside=%d apron=%d rule_cm=%.1f real_cm=%.1f"),*Local.ToCompactString(),
+                    Rule.IsInside(Local.X,Local.Y)?1:0,Rule.IsOnApron(Local.X,Local.Y)?1:0,Rule.Below(Local.X,Local.Y,1.e9),
+                    bAny?FVector::DotProduct(Below.ImpactPoint-Info->Floor,Info->Up):-1.e9);
+                for(int32 J=0;J<Heap.Num();++J)
+                {
+                    if(J==I)continue;
+                    const FVector Other=Info->Rotation.UnrotateVector(Heap[J].GetLocation()-Info->Floor);
+                    if(FVector2D::Distance(FVector2D(Other.X,Other.Y),FVector2D(Local.X,Local.Y))>200.)continue;
+                    UE_LOG(LogTemp,Error,TEXT("VOYAGER DESTRUCTION AUDIT RUBBLE BOX neighbour local=%s size=%s rotation=%s"),*Other.ToCompactString(),
+                        *(Heap[J].GetScale3D()*100.).ToCompactString(),*(Info->Rotation.Inverse()*Heap[J].GetRotation()).Rotator().ToCompactString());
+                }
+                UE_LOG(LogTemp,Error,TEXT("VOYAGER DESTRUCTION AUDIT RUBBLE BOX self rotation=%s"),*(Info->Rotation.Inverse()*Heap[I].GetRotation()).Rotator().ToCompactString());
+            }
+        }
+    }
+    UE_LOG(LogTemp,Display,TEXT("VOYAGER DESTRUCTION AUDIT RUBBLE HEAP boxes=%d floating=%d"),Boxes,Floating);
+    return Floating==0;
+}
+/** Test bodies still representing what the audit dropped (same serial), and how many are frozen. */
+void TestPieceState(int32& Tracked,int32& Frozen)
+{
+    Tracked=Frozen=0;
+    const auto* SerialProperty=FindFProperty<FUInt16Property>(AVoyagerDebris::StaticClass(),TEXT("PieceSerial"));if(!SerialProperty)return;
+    for(const auto& Piece:Run->TestPieces)
+    {
+        AVoyagerDebris* Body=Piece.Key.Get();
+        if(!Body||!Body->IsPieceActive()||SerialProperty->GetPropertyValue_InContainer(Body)!=Piece.Value)continue;
+        ++Tracked;if(Body->IsFrozen())++Frozen;
+    }
+}
+/** Three concrete blocks let go just above the ruin's top slab, where rubble lands in play. */
+bool DropTestPieces(UWorld* World,AVoyagerDestruction* Damage,const FVoyagerBuildingInfo& B)
+{
+    const auto* SerialProperty=FindFProperty<FUInt16Property>(AVoyagerDebris::StaticClass(),TEXT("PieceSerial"));if(!SerialProperty)return false;
+    Run->RuinCap=AVoyagerDestruction::SurvivingFloors(Damage->FindDamage(Run->System,0,0,0),B.FloorCount)*B.FloorHeight;
+    Run->TestPieces.Reset();
+    for(const FVector2D Spot:{FVector2D(0,0),FVector2D(.25,0),FVector2D(0,.25)})
+    {
+        const FVector At=B.Floor+B.Forward*(B.Width*Spot.X)+B.Right*(B.Depth*Spot.Y)+B.Up*(Run->RuinCap+45.);
+        FVoyagerDebrisSpec Spec;Spec.World=FTransform(B.Rotation,At,FVector(.6,.6,.4));Spec.System=Run->System;Spec.Planet=0;
+        Spec.AngularDegrees=FVector::ZeroVector;
+        if(!Damage->EmitBody(Spec))return false;
+        AVoyagerDebris* Found=nullptr;
+        for(TActorIterator<AVoyagerDebris> It(World);It;++It)if(It->IsPieceActive()&&FVector::DistSquared(It->GetActorLocation(),At)<1.){Found=*It;break;}
+        if(!Found)return false;
+        Run->TestPieces.Emplace(Found,SerialProperty->GetPropertyValue_InContainer(Found));
     }
     return true;
 }
@@ -395,16 +588,52 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
         if(TraceWall(World,B,TopWall,Hit)){Fail(TEXT("REMOVED_UPPER_WALL_COLLISION"));return;}
         if(!TraceWall(World,B,60,Hit)||!Resolved(Hit,0)){Fail(TEXT("LOWER_STOREY_COLLISION"));return;}
         Pass(TEXT("COLLAPSED_UPPER_STOREY_HAS_NO_COLLISION"));Pass(TEXT("STANDING_STOREYS_KEEP_COLLISION"));
+        // D-066: blocks dropped on the ruin's top slab must rest there, freeze on it, and fall when
+        // the rest of the building goes from under them.
+        if(!DropTestPieces(World,Damage,B)){Fail(TEXT("TEST_PIECES_ON_RUIN"));return;}
+        Next(Now,80);return;
+    }
+    case 80:
+    {
+        if(!Run->bFragmentsChecked)
+        {
+            // D-066: the collapse's fragments settle within seconds, and every one lies on something.
+            int32 Moving=0;
+            if(ShowersNear(World,B.Floor,&Moving)<1){Fail(TEXT("COLLAPSE_FRAGMENTS_MISSING"));return;}
+            if(Moving>0)
+            {
+                // Fragments normally settle within about three seconds; say what is still flying.
+                if(Elapsed>3.0&&!Run->bLoggedMoving){Run->bLoggedMoving=true;LogMoving(World,B.Floor);}
+                if(Elapsed>10.0){LogMoving(World,B.Floor);Fail(TEXT("COLLAPSE_FRAGMENTS_NEVER_SETTLE"));}
+                return;
+            }
+            UE_LOG(LogTemp,Display,TEXT("VOYAGER DESTRUCTION AUDIT FRAGMENTS SETTLED event=collapse after_s=%.1f"),Elapsed+2.4);
+            if(!FragmentsRest(World,B.Floor,TEXT("collapse"))){Fail(TEXT("COLLAPSE_FRAGMENTS_REST_IN_THE_AIR"));return;}
+            Pass(TEXT("COLLAPSE_FRAGMENTS_REST_ON_SURFACES"));Run->bFragmentsChecked=true;
+            // The settled fragments on camera; the ground blast waits for a later poll.
+            Capture(TEXT("FragmentsSettled"));return;
+        }
+        // The dropped blocks freeze once they have lain still on the slab for a moment.
+        int32 Tracked=0,Frozen=0;TestPieceState(Tracked,Frozen);
+        if(Tracked<1){Fail(TEXT("TEST_PIECES_RECYCLED"));return;}
+        if(Frozen<Tracked){if(Elapsed>12.0)Fail(TEXT("TEST_PIECES_NEVER_FREEZE"));return;}
+        int32 FrozenBodies=0;
+        if(!FrozenDebrisRests(World,B,FrozenBodies)||FrozenBodies<Tracked){Fail(TEXT("FROZEN_DEBRIS_IN_THE_AIR"));return;}
+        Pass(TEXT("RESTING_DEBRIS_IS_SUPPORTED"));
         // A charge at the ground-floor structural core loads all four regions.
         // A single facade charge correctly leaves redundant supports standing.
         if(!Damage->BlastBuilding(Run->System,0,0,0,750,B.Floor+B.Up*120,2200,nullptr))
         {Fail(TEXT("GROUND_BLAST"));return;}
         LogCost(TEXT("ground_blast_collapse"),Damage,City);
+        // Their slab has just gone: they simulate again in the same frame, not when they time out.
+        TestPieceState(Tracked,Frozen);
+        if(Tracked<1||Frozen>0){UE_LOG(LogTemp,Error,TEXT("VOYAGER DESTRUCTION AUDIT test_pieces=%d frozen=%d"),Tracked,Frozen);Fail(TEXT("FROZEN_DEBRIS_STAYS_WHEN_ITS_SUPPORT_FALLS"));return;}
+        Pass(TEXT("FROZEN_DEBRIS_WAKES_WHEN_ITS_SUPPORT_FALLS"));
         Next(Now,9);return;
     }
     case 9:
     {
-        if(Elapsed<1.5)return;
+        if(Elapsed<3.0)return;
         Run->AfterFull=City->VisiblePieceCount(0,0,0);
         if(!Entry||Entry->Integrity!=450||AVoyagerDestruction::SurvivingFloors(Entry,B.FloorCount)!=0||Run->AfterFull<=0||Run->AfterFull>=Run->AfterPartial)
         {Fail(TEXT("FINAL_COLLAPSE"));return;}
@@ -423,6 +652,25 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
             if(!bRubble){UE_LOG(LogTemp,Error,TEXT("VOYAGER DESTRUCTION AUDIT rubble overlaps=%d instances=%d"),Overlaps.Num(),City->RubbleInstanceCount(0,0,0));Fail(TEXT("RUBBLE_PILE_COLLISION"));return;}
         }
         Pass(TEXT("COLLAPSE_LEAVES_A_RUBBLE_PILE_WITH_COLLISION"));
+        {
+            // D-066: the heap is stacked, not scattered through the air above the plot.
+            int32 Boxes=0;
+            if(!RubbleRests(World,City,0,B.Up,Boxes,&B)){Fail(TEXT("RUBBLE_HEAP_BOXES_IN_THE_AIR"));return;}
+            Pass(TEXT("RUBBLE_HEAP_BOXES_REST_ON_SUPPORT"));
+            // The blocks that lay on the ruin's top slab came down with it.
+            const auto* SerialProperty=FindFProperty<FUInt16Property>(AVoyagerDebris::StaticClass(),TEXT("PieceSerial"));
+            int32 Tracked=0;
+            for(const auto& Piece:Run->TestPieces)
+            {
+                AVoyagerDebris* Body=Piece.Key.Get();
+                if(!SerialProperty||!Body||!Body->IsPieceActive()||SerialProperty->GetPropertyValue_InContainer(Body)!=Piece.Value)continue;
+                ++Tracked;const double Height=FVector::DotProduct(Body->GetActorLocation()-B.Floor,B.Up);
+                if(Height>Run->RuinCap-150.)
+                {UE_LOG(LogTemp,Error,TEXT("VOYAGER DESTRUCTION AUDIT test piece height_cm=%.1f ruin_cap_cm=%.1f"),Height,Run->RuinCap);Fail(TEXT("WOKEN_DEBRIS_STAYS_UP"));return;}
+            }
+            if(Tracked<1){Fail(TEXT("TEST_PIECES_RECYCLED_BEFORE_LANDING"));return;}
+            Pass(TEXT("WOKEN_DEBRIS_FALLS_WITH_THE_RUIN"));
+        }
         Capture(TEXT("Rubble"));
         Next(Now,10);return;
     }
@@ -539,6 +787,11 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
         if(!Damage->DamageBuilding(Run->System,0,0,10,34,S.Floor+S.Up*215,nullptr,true)||
             !Damage->BlastBuilding(Run->System,0,0,10,300,CornerCharge(S,-1,S.FloorHeight+60),1800,nullptr))
         {Fail(TEXT("FIRST_LOCAL_SUPPORT"));return;}
+        // D-066: that blast opened the wall a storey up without a collapse, which is where the old
+        // shower left all its masonry in the air at the height of the opening.
+        Run->BlastFragments=Damage->LastFragmentShower();
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER DESTRUCTION AUDIT BLAST SHOWER fragments=%d camera_distance_m=%.1f"),Run->BlastFragments,
+            FVector::Dist(Pawn->GetActorLocation(),S.Floor)*.01);
         const auto* First=Damage->FindDamage(Run->System,0,0,10);
         if(!First||First->Integrity!=900||First->SupportDamage.Num()!=72||First->SupportDamage[4]<18000||First->SupportDamage[5]>=18000||
             AVoyagerDestruction::SurvivingFloors(First,S.FloorCount)!=S.FloorCount)
@@ -561,6 +814,18 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
         {Fail(TEXT("SUPPORT_COLLAPSE_COLLISION"));return;}
         Pass(TEXT("LOCAL_SUPPORT_LOSS_COLLAPSES_ONLY_UPPER_STOREYS"));
         Pass(TEXT("SUPPORT_COLLAPSE_UPDATES_REAL_COLLISION"));
+        Next(Now,180);return;
+    }
+    case 180:
+    {
+        // D-066: the blast's masonry and the partial collapse's fragments all come to rest on
+        // something: the apron, the ground, the ruin's top slab.
+        int32 Moving=0;const int32 Showers=ShowersNear(World,Run->SupportBuilding.Floor,&Moving);
+        if(Run->BlastFragments<=0||Showers<2)
+        {UE_LOG(LogTemp,Error,TEXT("VOYAGER DESTRUCTION AUDIT blast_fragments=%d showers=%d"),Run->BlastFragments,Showers);Fail(TEXT("BLAST_FRAGMENTS_MISSING"));return;}
+        if(Moving>0){if(Elapsed>10.0){LogMoving(World,Run->SupportBuilding.Floor);Fail(TEXT("BLAST_FRAGMENTS_NEVER_SETTLE"));}return;}
+        if(!FragmentsRest(World,Run->SupportBuilding.Floor,TEXT("blast_and_partial_collapse"))){Fail(TEXT("BLAST_FRAGMENTS_REST_IN_THE_AIR"));return;}
+        Pass(TEXT("BLAST_FRAGMENTS_REST_ON_SURFACES"));
         PC->ServerSave();Next(Now,19);return;
     }
     case 19:

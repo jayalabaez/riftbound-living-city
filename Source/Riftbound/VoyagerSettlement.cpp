@@ -8,6 +8,7 @@
 #include "VoyagerPolice.h"
 #include "VoyagerGameMode.h"
 #include "VoyagerDestruction.h"
+#include "VoyagerRuinGround.h"
 #include "VoyagerFurnitureLayout.h"
 #include "VoyagerFurnitureValidation.h"
 #include "RiftVisual.h"
@@ -421,8 +422,16 @@ namespace
     }
     /** The heap of boxes a building's fallen storeys leave, in world space, the same on every
      * machine: seeded by the building and how much of it fell. Volume follows the walls and slabs
-     * that came down, bulked as rubble; boxes crowd the centre and thin out over the spill. */
-    void RubbleBoxes(int32 System,int32 Planet,int32 Site,int32 Building,const FVoyagerBuildingInfo& Info,int32 FallenFloors,TArray<FTransform>& Out)
+     * that came down, bulked as rubble.
+     *
+     * Every box is dropped on to what is already there (D-066): the top of the storeys still
+     * standing, the foundation apron, the ground beyond it or boxes placed before it, sampled on a
+     * height field over the heap. It rests on the highest of those under it, a little sunk in, so no
+     * box stands on air, on a slope or on a partial ruin. Of three seeded places each box goes where
+     * the heap is furthest below a mound's profile, which makes the heap highest in the middle.
+     * Record is the building's damage: its openings hole the floors the heap would lie on. */
+    void RubbleBoxes(int32 System,int32 Planet,int32 Site,int32 Building,const FVoyagerBuildingInfo& Info,int32 FallenFloors,
+        const FVoyagerBuildingDamage* Record,TArray<FTransform>& Out)
     {
         const double PerimeterM=(Info.Width+Info.Depth)*2.0/100.0,AreaM2=Info.Width*Info.Depth/10000.0,StoreyM=Info.FloorHeight/100.0;
         const double VolumeM3=FallenFloors*(PerimeterM*StoreyM*.36+AreaM2*.24)*1.6;
@@ -430,15 +439,89 @@ namespace
         const double Spill=FMath::Min(250.0+FallenFloors*60.0,800.0);
         const double HalfW=Info.Width*.5+Spill,HalfD=Info.Depth*.5+Spill;
         const double PileHeight=FMath::Min(90.0+FallenFloors*55.0,600.0);
+        FVoyagerRuinGround Ground;
+        Ground.Init(System,Planet,Info.Floor,Info.Rotation,Info.Width*.5,Info.Depth*.5,Info.FloorHeight,FMath::Max(0,Info.FloorCount-FallenFloors),Spill+300.0);
+        // The height field. Boxes are at least 60 cm a side, and a 60 cm square however it is
+        // turned covers a point of any grid finer than 42 cm, so every box has a cell under it.
+        const double Cell=FMath::Max(40.0,FMath::Max(HalfW,HalfD)*2.0/256.0);
+        const int32 NX=FMath::CeilToInt(2.0*HalfW/Cell)+1,NY=FMath::CeilToInt(2.0*HalfD/Cell)+1;
+        TArray<double> Height;Height.SetNumUninitialized(NX*NY);
+        // An opening through the floor the heap would lie on - a shot slab, a blasted foundation -
+        // leaves a hole: what lies there is the storey floor below it, or under the ground floor
+        // the ground itself. Glass openings are panes, not floors.
+        TArray<lc::StructureBreach,TInlineAllocator<32>> Holes;
+        if(Record)for(int32 Field=0;Field+lc::StructureBreachFields<=Record->Breaches.Num();Field+=lc::StructureBreachFields)
+        {
+            const lc::StructureBreach Breach=lc::UnpackBreach(&Record->Breaches[Field]);
+            if(Breach.kind!=lc::BreachKind::Glass)Holes.Add(Breach);
+        }
+        auto Open=[&Holes](double X,double Y,double Z)
+        {
+            for(const lc::StructureBreach& Hole:Holes)
+                if(FMath::Square(X-Hole.x)+FMath::Square(Y-Hole.y)+FMath::Square(Z-Hole.z)<FMath::Square(double(Hole.radius)))return true;
+            return false;
+        };
+        for(int32 IX=0;IX<NX;++IX)for(int32 IY=0;IY<NY;++IY)
+        {
+            const double X=-HalfW+IX*Cell,Y=-HalfD+IY*Cell;double Z=Ground.Below(X,Y,1.e9);
+            if(Ground.IsOnApron(X,Y))while(Open(X,Y,Z))
+            {
+                if(Z>.5){Z=FMath::Max(0.,Z-Info.FloorHeight);continue;}
+                Z=FMath::Min(0.,Ground.Ground(X,Y));break;
+            }
+            Height[IX*NY+IY]=Z;
+        }
+        // A cell under a box's top face, and how far that face stands above the box's centre there.
+        struct FTop{int32 Cell;double Rise;};
+        TArray<FTop> Top,BestTop;
         FRandomStream Random(int32(Voyager::Hash(uint32(Voyager::PlanetSeed(System,Planet))^uint32(Site*7717+Building*104729+FallenFloors*31)^0x2b7e1516u)));
         for(int32 Index=0;Index<Count;++Index)
         {
-            const double R=FMath::Sqrt(Random.FRand()),A=Random.FRandRange(0.f,float(UE_TWO_PI));
-            const double X=R*HalfW*FMath::Cos(A),Y=R*HalfD*FMath::Sin(A),H=PileHeight*(1.0-R*R);
-            const FVector Size(Random.FRandRange(60.f,240.f),Random.FRandRange(60.f,240.f),Random.FRandRange(40.f,140.f));
-            const double Z=Random.FRandRange(0.f,float(FMath::Max(H-Size.Z*.5,0.0)))+Size.Z*.3;
-            const FQuat Tilt=FRotator(Random.FRandRange(-14.f,14.f),Random.FRandRange(0.f,360.f),Random.FRandRange(-14.f,14.f)).Quaternion();
-            Out.Add(FTransform(Info.Rotation*Tilt,Info.Floor+Info.Rotation.RotateVector(FVector(X,Y,Z)),Size/100.0));
+            double BestRoom=-TNumericLimits<double>::Max(),BestZ=0,BestX=0,BestY=0;FVector BestSize(100.);FQuat BestTurn=FQuat::Identity;
+            for(int32 Candidate=0;Candidate<3;++Candidate)
+            {
+                const double R=FMath::Sqrt(Random.FRand()),A=Random.FRandRange(0.f,float(UE_TWO_PI));
+                const double X=R*HalfW*FMath::Cos(A),Y=R*HalfD*FMath::Sin(A);
+                const FVector Size(Random.FRandRange(60.f,240.f),Random.FRandRange(60.f,240.f),Random.FRandRange(40.f,140.f));
+                const float Yaw=Random.FRandRange(0.f,360.f),Pitch=Random.FRandRange(-10.f,10.f),Roll=Random.FRandRange(-10.f,10.f);
+                const FQuat Turn=FQuat(FVector::UpVector,FMath::DegreesToRadians(Yaw))*FRotator(Pitch,0.f,Roll).Quaternion();
+                const FVector N=Turn.GetAxisZ(),AX=Turn.GetAxisX(),AY=Turn.GetAxisY();
+                // Where a cell centre falls on the bottom (Side -1) or top (+1) face, in that face's
+                // own coordinates: a tilted box's faces sit to either side of its centre.
+                const double Det=AX.X*AY.Y-AY.X*AX.Y;
+                auto OnFace=[&](double QX,double QY,double Side,double& Along,double& Across)
+                {
+                    const double FX=QX-(X+N.X*Size.Z*.5*Side),FY=QY-(Y+N.Y*Size.Z*.5*Side);
+                    Along=(FX*AY.Y-FY*AY.X)/Det;Across=(AX.X*FY-AX.Y*FX)/Det;
+                    return FMath::Abs(Along)<=Size.X*.5&&FMath::Abs(Across)<=Size.Y*.5;
+                };
+                const double ExtX=FMath::Abs(AX.X)*Size.X*.5+FMath::Abs(AY.X)*Size.Y*.5+FMath::Abs(N.X)*Size.Z*.5;
+                const double ExtY=FMath::Abs(AX.Y)*Size.X*.5+FMath::Abs(AY.Y)*Size.Y*.5+FMath::Abs(N.Y)*Size.Z*.5;
+                const int32 I0=FMath::Max(0,FMath::FloorToInt((X-ExtX+HalfW)/Cell)),I1=FMath::Min(NX-1,FMath::CeilToInt((X+ExtX+HalfW)/Cell));
+                const int32 J0=FMath::Max(0,FMath::FloorToInt((Y-ExtY+HalfD)/Cell)),J1=FMath::Min(NY-1,FMath::CeilToInt((Y+ExtY+HalfD)/Cell));
+                // The lowest centre height at which its underside clears every cell under it, and
+                // the cells its top face will cover.
+                Top.Reset();double Need=-TNumericLimits<double>::Max();
+                for(int32 IX=I0;IX<=I1;++IX)for(int32 IY=J0;IY<=J1;++IY)
+                {
+                    const double QX=-HalfW+IX*Cell,QY=-HalfD+IY*Cell;double Along=0,Across=0;
+                    if(OnFace(QX,QY,-1.,Along,Across))Need=FMath::Max(Need,Height[IX*NY+IY]+N.Z*Size.Z*.5-AX.Z*Along-AY.Z*Across);
+                    if(OnFace(QX,QY,1.,Along,Across))Top.Add({IX*NY+IY,N.Z*Size.Z*.5+AX.Z*Along+AY.Z*Across});
+                }
+                if(Need<=-TNumericLimits<double>::Max())
+                {
+                    // Too small to cover a cell centre: it stands on the cell its centre is in.
+                    const int32 IX=FMath::Clamp(FMath::RoundToInt((X+HalfW)/Cell),0,NX-1),IY=FMath::Clamp(FMath::RoundToInt((Y+HalfD)/Cell),0,NY-1);
+                    Need=Height[IX*NY+IY]+Size.Z*.5;Top.Reset();Top.Add({IX*NY+IY,Size.Z*.5});
+                }
+                const double Room=PileHeight*(1.0-R*R)+Ground.Below(X,Y,1.e9)-(Need-Size.Z*.5);
+                if(Room<=BestRoom)continue;
+                BestRoom=Room;BestZ=Need;BestX=X;BestY=Y;BestSize=Size;BestTurn=Turn;BestTop=Top;
+            }
+            // Settled a little into what it lies on, then the heap is higher under its top face.
+            const double Z=BestZ-FMath::Min(12.0,BestSize.Z*.12);
+            for(const FTop& T:BestTop)Height[T.Cell]=FMath::Max(Height[T.Cell],Z+T.Rise);
+            Out.Add(FTransform(Info.Rotation*BestTurn,Info.Floor+Info.Rotation.RotateVector(FVector(BestX,BestY,Z)),BestSize/100.0));
         }
     }
 }
@@ -632,14 +715,21 @@ void AVoyagerSettlement::ApplyDestruction(FVoyagerChunkRequest* Request)
             // was already down when this city was built, or restored, leaves it at once.
             const int32 Fallen=City.BuildingInfo[Building].FloorCount-Standing[Building];
             const int32 Previous=City.PresentedStanding[Building];
-            if(Fallen>0)
+            FVoyagerRubblePile* Pile=City.Rubble.Find(Building);
+            if(!Pile&&Fallen>0)Pile=&City.Rubble.Add(Building);
+            if(Pile&&Pile->Wanted!=Fallen)
             {
-                FVoyagerRubblePile& Pile=City.Rubble.FindOrAdd(Building);
-                if(Pile.Wanted<Fallen)
+                // The old heap lay on storeys that have just fallen from under it, or covers storeys a
+                // restore stood back up (D-066). It goes now, not when the new one is due; a fresh
+                // fall's sections stand in for it while they land.
+                if(auto* Mesh=City.RubbleMesh.Get();Mesh&&!Pile->Instances.IsEmpty())
                 {
-                    Pile.Wanted=Fallen;
-                    Pile.Due=Previous>Standing[Building]?Now+AVoyagerDestruction::RubbleDelaySeconds():Now;
+                    const FTransform Hidden=HiddenInstance(FTransform::Identity);
+                    for(const int32 Instance:Pile->Instances)Mesh->UpdateInstanceTransform(Instance,Hidden,false,false,true);
+                    Mesh->MarkRenderStateDirty();Pile->Instances.Reset();
                 }
+                Pile->Wanted=Fallen;Pile->FallenFloors=0;
+                Pile->Due=Previous>Standing[Building]?Now+AVoyagerDestruction::RubbleDelaySeconds():Now;
             }
             City.PresentedStanding[Building]=Standing[Building];
         }
@@ -2714,11 +2804,13 @@ void AVoyagerSettlement::PresentRubble(double Now)
         {
             FVoyagerRubblePile& Pile=Entry.Value;
             if(Pile.Wanted<=Pile.FallenFloors||Pile.Due>Now||!City.BuildingInfo.IsValidIndex(Entry.Key))continue;
-            // A larger fall replaces the pile; the old boxes shrink away in place.
+            // Anything still standing in for an earlier fall shrinks away in place first.
             const FTransform Hidden=HiddenInstance(FTransform::Identity);
             for(const int32 Instance:Pile.Instances)Mesh->UpdateInstanceTransform(Instance,Hidden,false,false,true);
             Pile.Instances.Reset();
-            TArray<FTransform> Boxes;RubbleBoxes(BuiltSystem,Planet,Site,Entry.Key,City.BuildingInfo[Entry.Key],Pile.Wanted,Boxes);
+            const AVoyagerDestruction* Damage=AVoyagerDestruction::Find(GetWorld());
+            TArray<FTransform> Boxes;RubbleBoxes(BuiltSystem,Planet,Site,Entry.Key,City.BuildingInfo[Entry.Key],Pile.Wanted,
+                Damage?Damage->FindDamage(BuiltSystem,Planet,Site,Entry.Key):nullptr,Boxes);
             for(const FTransform& Box:Boxes)
                 Pile.Instances.Add(Mesh->AddInstance(FTransform(Box.GetRotation(),Box.GetLocation()-Mesh->GetComponentLocation(),Box.GetScale3D()),false));
             Mesh->MarkRenderStateDirty();
@@ -2730,6 +2822,14 @@ void AVoyagerSettlement::PresentRubbleNow()
 {
     for(auto& Pair:Cities)for(auto& Entry:Pair.Value.Rubble)Entry.Value.Due=0;
     PresentRubble(GetWorld()->GetTimeSeconds());
+}
+bool AVoyagerSettlement::GetRubbleBoxes(int32 Planet,int32 Site,int32 Building,TArray<FTransform>& Out) const
+{
+    Out.Reset();
+    const auto* City=Cities.Find(Planet*SitesPerPlanet+Site);if(!City)return false;
+    const auto* Pile=City->Rubble.Find(Building);const auto* Mesh=City->RubbleMesh.Get();if(!Pile||!Mesh)return false;
+    for(const int32 Instance:Pile->Instances){FTransform Box;if(Mesh->GetInstanceTransform(Instance,Box,true))Out.Add(Box);}
+    return true;
 }
 int32 AVoyagerSettlement::RubbleInstanceCount(int32 Planet,int32 Site,int32 Building) const
 {
