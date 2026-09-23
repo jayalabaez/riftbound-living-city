@@ -5,6 +5,7 @@
 #include "VoyagerBreakage.h"
 #include "VoyagerSettlement.generated.h"
 
+class AVoyagerLifts;
 class UActorComponent;
 class UPrimitiveComponent;
 struct FVoyagerBuildingDamage;
@@ -293,6 +294,8 @@ public:
 
 private:
     void Refresh();
+    void RefreshLifts(const TArray<FVector>& Views);
+    UPROPERTY() TArray<TObjectPtr<AVoyagerLifts>> Lifts;
     void BuildCity(int32 Key);
     void BuildDetails(int32 Key);
     void RemoveDetails(FVoyagerSettlementRecord& City);

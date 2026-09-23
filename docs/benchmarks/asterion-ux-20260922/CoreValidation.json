@@ -1,0 +1,13 @@
+{
+  "tests": 278,
+  "passed": 278,
+  "failed": 0,
+  "architecture_purity": "passed",
+  "cross_process_determinism": "passed",
+  "replay_ticks": 524000,
+  "replay_checkpoints": 40,
+  "quick_ci_seconds": 51.6,
+  "seed_1337_hash": "04dd8e6fd57b43dc",
+  "other_seed_9001_hash": "1f4a5334c387c1f3",
+  "note": "Simulation validation; not a rendered performance measurement."
+}

@@ -1,5 +1,10 @@
 # Voyager production audit
 
+**2026-09-22 excavation/UX/lifts:** identified the noncolliding scorch-disc lid visible from above.
+The fix omits overlays over cuts, including restored records. Buried deposits, contextual collection,
+an eight-slot hotbar and paired service-tower elevators are integrated. Capital districts now form
+a compact region; persistent households are retained. See D-063/D-064 and the current phase report.
+
 **2026-09-22 apartments/metro:** service-city residences now have deterministic apartment
 tenancies and shared-room navigation; the existing economy supplies paid venue recreation.
 The capital has a physically excavated two-station metro. Validation and limitations are

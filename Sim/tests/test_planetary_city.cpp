@@ -246,3 +246,17 @@ LC_TEST(planetary_housing_full_building_rejects_rent_without_charging) {
     LC_CHECK(city.Apply(CityCommand(city,0,PlanetaryCommandType::RentHome,target))==PlanetaryResult::NoHousing);
     LC_CHECK_EQ(city.Hash(),before);LC_CHECK(city.ConservationHolds());
 }
+
+#include "livingcity/world/LiftTransit.h"
+LC_TEST(lift_travel_is_monotonic_bounded_and_reversible) {
+    for(i32 floor: {1,7,17,109}) {
+        const auto up=StartLift(0,floor*480,100),down=StartLift(floor*480,0,100);
+        LC_CHECK_EQ(LiftPosition(up,100),0);LC_CHECK_EQ(LiftPosition(up,up.arriveTick),floor*480);
+        LC_CHECK_EQ(LiftPosition(down,down.arriveTick+100),0);
+        i32 previous=0;
+        for(u64 tick=100;tick<=up.arriveTick;++tick){const auto p=LiftPosition(up,tick);
+            LC_CHECK(p>=previous&&p<=floor*480);LC_CHECK(p-previous<=31);
+            LC_CHECK_EQ(p+LiftPosition(down,tick),floor*480);previous=p;}
+    }
+    const auto same=StartLift(960,960,0);LC_CHECK_EQ(LiftPosition(same,999),960);
+}

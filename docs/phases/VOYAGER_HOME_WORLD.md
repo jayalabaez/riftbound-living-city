@@ -340,11 +340,85 @@ no other Unreal process or build ran during sampling. Each city scene had 88 amb
 The final package emitted no missing-instancing material warning.
 
 Mean wall frames were 16.667 ms in all five scenes. Worst frame was **22.293 ms** on the street,
-so this is not a perfectly locked 60 FPS result. Mean GPU work was 3.19�7.39 ms; mean game-thread
-work 1.04�2.07 ms. Resident memory was **2,114�3,178 MiB**, 199�235 actors and 698�3,089 components.
+so this is not a perfectly locked 60 FPS result. Mean GPU work was 3.19–7.39 ms; mean game-thread
+work 1.04–2.07 ms. Resident memory was **2,114–3,178 MiB**, 199–235 actors and 698–3,089 components.
 The additional full residence floors and near-station voxel tunnel cost memory and components
-compared with the earlier 1,525�1,876 MiB city build. Per-floor interior streaming and more compact
+compared with the earlier 1,525–1,876 MiB city build. Per-floor interior streaming and more compact
 tunnel representation remain useful optimization work; no budget was enlarged to hide this cost.
 This settled local test does not qualify mid-range hardware, streaming under rapid flight,
 destruction under load, or four-player frame rate. The four-player result above checks transit
 functionality only. The original-art surface remains visibly procedural rather than photorealistic.
+
+
+## 2026-09-22 – Excavation visibility, quick slots and twin lifts
+
+D-063 fixes the separate scorch overlay that remained above an otherwise correctly excavated
+hole. Such a mark is noncolliding, so earlier downward traces missed the visual defect. The
+presenter now omits any planar scorch meeting excavation geometry, including saved marks when
+the cell is rebuilt. Burn records and removed vegetation persist. Top-down render validation
+is required in addition to collision checks.
+
+Wilderness detail cells can now contain buried deposits 5–20 m below the original surface.
+The server refuses collection through intact rock; the crystal only becomes visible after local
+terrain presentation catches up. F scanning shows nearby buried ore, LMB excavates and E collects
+an exposed deposit. The bottom bar provides 1–8 / wheel selection with real inventory quantities,
+LMB supply use, and protection against invalid slots or phone/map input conflicts. Ammunition
+use equips the sidearm and starts the established reload transaction. Existing surface deposits
+remain. Harvest memory retains the existing bounded session semantics; this slice does not add
+a permanent universe mineral archive.
+
+Asterion's fifteen service districts occupy one compact capital region. Archive keys, existing
+households and apartment numbers, credits, roles, jobs and phone contacts remain unchanged.
+There is no destructive expedition reset. Up to 72 residents may be embodied in one district,
+within the unchanged global 72-actor crowd limit. Most residents remain persistent simulation
+records, and NPC promotion now preserves the initialized apartment position.
+
+Detailed high-rise facades have two usable lift ports per floor. The existing settlement streamer
+promotes at most four pairs; each pair uses instanced geometry and two independently controlled
+cars. E calls/boards, the wheel selects, E departs and E exits. Four passengers fit in each car;
+only the lead passenger selects the destination. The pure fixed-tick trajectory is interpolated
+for smooth presentation. Idle geometry is not resubmitted every frame. Landing doors block empty
+shafts. Surviving structural floors constrain service and trim damaged shaft geometry. Distant
+skyline towers are still coarse fabric; this is not a claim of simulated apartments/elevators in
+every visible tower, or NPC passenger scheduling.
+
+Validation evidence for this slice is stored in
+[asterion-ux-20260922](../benchmarks/asterion-ux-20260922/).
+
+The final packaged render gates passed: excavation/hotbar/ore in **74.40 s**, both
+elevators in **145.40 s**, and capital home/directory validation in **76.89 s**.
+The four-player packaged lift gate passed in **62.68 s** using the normal boarding,
+floor-selection and exit RPCs. The two-process breakage gate passed in **58.46 s**,
+including remote scorch presentation, fallen-body presentation, save restoration and
+malformed-record rejection. Normal expedition hashes were unchanged in all these runs.
+Native `Riftbound.Voyager.Home.SpatialAddressAndMap` passed, as did **278/278** core
+tests and deterministic replay (40 checkpoints / 524,000 ticks; quick CI **51.6 s**).
+The final package completed with zero compiler/cook warnings or errors; existing
+Chaos triangulation diagnostic displays remain outside this excavation-overlay fix.
+
+The first lift network attempt exposed grouped `UPROPERTY` declarations that did not
+reflect every field. Each replicated field now has its own annotation. Fixture startup
+also now waits for the normal multiplayer join placement and caps all four headless
+clients after connection. The passing evidence above comes from the corrected package.
+An intermediate scorch-stamp experiment produced visible dots; the final implementation
+omits intersecting planar overlays instead. Only the final clear-hole captures are retained
+here. These tests establish the named behavior, not photorealistic art or production-wide
+multiplayer/performance certification.
+
+The final packaged city walkthrough passed in **94.81 s**, including doors, stairs,
+furniture alignment/support/circulation, citizen navigation and danger reactions.
+The isolated five-scene rendered benchmark used 1080p, quality 2, a 60 FPS cap and
+88 ambient vehicles in each surface scene. Mean wall frames were **16.667–16.675 ms**;
+the worst was **21.963 ms** on the street. This is approximately 60 FPS on the local
+7800X3D/RX 7900 XT, with occasional longer frames, not a locked-60 guarantee.
+Mean GPU work was **3.84–7.33 ms**, game-thread work **1.06–2.38 ms**, and resident
+memory **2,506–3,723 MiB**. Actor counts were 199–272; components 698–7,052.
+The compact district layout streams more city geometry simultaneously than the previous
+spread-out capital (previous maximum 3,089 components / 3,178 MiB). This cost is recorded,
+not concealed by a larger budget. City batching and floor-level interior LOD remain
+optimization needs. These settled samples exclude traversal/loading hitches and do not
+establish performance on mid-range hardware or with four rendered clients.
+See [measurements](../benchmarks/asterion-ux-20260922/Measurements.json),
+[benchmark gate](../benchmarks/asterion-ux-20260922/BenchmarkReport.json),
+[street](../benchmarks/asterion-ux-20260922/CityExterior.png) and
+[interior](../benchmarks/asterion-ux-20260922/Interior.png).

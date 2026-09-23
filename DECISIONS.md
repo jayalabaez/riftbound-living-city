@@ -1937,3 +1937,58 @@ The network audit uses one listen host and three remote processes issuing normal
 Final visual validation found that ambient traffic lacked cooked instancing permutations in the
 original Kestrel parents and security material instances. The authoring scripts now enable and
 save those permutations; the packaged benchmark rejects that warning to catch regressions.
+
+
+## D-063 – Excavation-safe scorch presentation and buried resource interaction – 2026-09-22
+
+The remaining top-down black lid was independent of terrain collision: the vegetation presenter
+replayed a solid black, noncolliding cylinder over each burn record at the original surface height.
+Consequently collision probes could report an open hole while the player still saw a lid.
+Scorch presentation now queries nearby authoritative excavation primitives before adding geometry.
+A burn overlapping a cut retains its saved burn/vegetation state but omits its planar overlay.
+The same predicate runs on streaming and save restoration. A tiled-disc alternative was rejected
+after visual inspection because it left artificial black dots around a correct hole. A projected
+material decal would allow shaped charred rims later; no new plugin or asset dependency is needed
+for the current fix. Cost is bounded by the existing cells and burn records; no extra debris actors.
+
+Each resource detail cell can generate a third, seed-derived deposit 5–20 m underground, within
+the existing 80-resource cap. It is invisible and uncollectible until the authority's excavation
+exposes its centre; presentation waits for the local terrain cook too. F scans mark buried deposits,
+LMB excavates/mines and E performs a 4.5 m obstructable server trace to collect exposed ore once.
+Random draws happen before harvested-slot rejection, keeping neighbouring deposits stable on
+restream. The pre-existing bounded session harvest cache is not promoted to a new permanent
+universe resource archive by this change.
+
+A fixed eight-slot HUD routes number keys and mouse wheel through the existing server supply
+commands. Empty/invalid slots cannot grant equipment; phone/conversation/map input retains
+priority. Selecting cells and using them equips the sidearm and starts the existing reload path.
+The UX audit inspects noncolliding scorch geometry, restores burn records, captures the hole
+from outside above it, digs to a generated deposit, uses E, checks one reward, and tests hotbar
+modal/invalid-selection/consumption/reload behavior. Its save slot is isolated.
+
+## D-064 – Compact capital districts and bounded paired apartment lifts – 2026-09-22
+
+Asterion's fifteen service districts now occupy a contiguous 5-by-3 capital region with 1.3 km
+centre spacing. City keys, residents, building roles, apartment addresses, accounts and archives
+are retained. This is a geometry/layout refresh, not deletion of the user's expedition. The
+existing global 72-person embodiment budget can now concentrate in one city; it is still shared
+across co-op viewpoints. Deferred citizen spawn completion preserves the initialized home pose.
+
+Detailed high-rises (eight or more storeys and sufficient facade width) have two external lift
+ports on each floor. Existing stairs and apartments remain intact. The settlement streamer
+promotes at most four replicated lift pairs, one nearest pair per player, and retains occupied
+pairs. Each pair uses instanced shafts, landing doors and cabins, with four passengers per car;
+no per-floor actors. Distant skyline-only towers do not receive simulated households or lifts.
+
+The pure integer 20 Hz LiftTransit journey defines acceleration and braking without Chaos.
+Authority checks proximity, health, floor bounds, occupancy and who controls a car before
+accepting call/selection/boarding commands. The first passenger selects a floor with the wheel;
+E departs, then E exits on arrival. Remote passengers use the same character RPCs. Closed landing
+doors have collision; idle cars open their own floor. Structural collapse trims shafts/doors to
+surviving floors and returns riders to a surviving landing. Cabin motion is transient, like the
+metro: no new save schema. Persistent residents/economy remain owned by LivingCitySim.
+
+The pure regression checks monotonic/reversible bounded motion through 110-storey height ranges.
+The engine audit rides both cars from street to floor 18 and back, calls the second car from above,
+exits and resumes walking. The network audit uses one host and three independent clients. These
+are foreground passenger elevators, not a building-wide NPC elevator scheduling simulation.

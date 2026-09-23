@@ -1,4 +1,5 @@
 #include "VoyagerSettlement.h"
+#include "VoyagerLifts.h"
 #include "VoyagerResidential.h"
 #include "VoyagerData.h"
 #include "VoyagerCityPlan.h"
@@ -1212,11 +1213,13 @@ void AVoyagerSettlement::AnimateDoors(float DeltaSeconds)
 
 FVector AVoyagerSettlement::SiteDirection(int32 System, int32 Planet, int32 Site)
 {
-    if(Voyager::IsCityPlanet(System,Planet)&&Site>=3)
+    if(Voyager::IsCityPlanet(System,Planet))
     {
-        const double Angle=(Site-3)*UE_TWO_PI/12.0;
-        const double Radius=600000.0+double(Voyager::Hash(uint32(Site)*7717u)%5)*120000.0;
-        return FVector(30000+FMath::Cos(Angle)*Radius,12000+FMath::Sin(Angle)*Radius,Voyager::PlanetRadius(System,Planet)).GetSafeNormal();
+        // One contiguous capital region: stable district keys, refreshed physical addresses.
+        // 1.3 km centres preserve each district's road/plot clearance and city-service identity.
+        static const FIntPoint Blocks[]={{0,0},{-1,0},{1,0},{-2,0},{2,0},{-2,-1},{-1,-1},{0,-1},{1,-1},{2,-1},{-2,1},{-1,1},{0,1},{1,1},{2,1}};
+        const auto B=Blocks[FMath::Clamp(Site,0,14)];
+        return FVector(30000+B.X*130000.,12000+B.Y*130000.,Voyager::PlanetRadius(System,Planet)).GetSafeNormal();
     }
     if (Site <= 0) return FVector(30000,12000,Voyager::PlanetRadius(System,Planet)).GetSafeNormal();
     FRandomStream Random{int32(Voyager::Hash(uint32(Voyager::PlanetSeed(System,Planet)) + uint32(Site) * 104729u))};
@@ -1685,6 +1688,28 @@ void AVoyagerSettlement::Refresh()
             BuildDetails(Candidate.Key); bBuiltDetails = true;
         }
     }
+    RefreshLifts(Views);
+}
+
+void AVoyagerSettlement::RefreshLifts(const TArray<FVector>& Views)
+{
+    if(GetNetMode()==NM_Client)return;
+    TArray<FIntPoint> Wanted;
+    if(BuiltSystem==Voyager::HomeSystem)for(const FVector& View:Views){
+        double Best=30000.;FIntPoint Key(INDEX_NONE,INDEX_NONE);
+        for(const auto& City:Cities)for(const auto& B:City.Value.BuildingInfo)if(AVoyagerLifts::Supports(B)){
+            const FVector Local=B.Rotation.UnrotateVector(View-B.Floor);
+            const double DX=FMath::Max(0.,FMath::Abs(Local.X)-B.Width*.5),DY=FMath::Max(0.,FMath::Abs(Local.Y)-B.Depth*.5);
+            const double DZ=FMath::Max(0.,FMath::Max(-Local.Z,Local.Z-B.Height));const double Distance=FVector(DX,DY,DZ).Size();
+            const FIntPoint Candidate(City.Key,B.Index);
+            if(Distance<Best||(Distance==Best&&(Candidate.X<Key.X||(Candidate.X==Key.X&&Candidate.Y<Key.Y)))){Best=Distance;Key=Candidate;}}
+        if(Key.X!=INDEX_NONE)Wanted.AddUnique(Key);}
+    for(int32 I=Lifts.Num()-1;I>=0;--I){auto* Lift=Lifts[I].Get();if(!IsValid(Lift)){Lifts.RemoveAt(I);continue;}
+        if(!Wanted.Contains(FIntPoint(Lift->City,Lift->Building))&&!Lift->Occupied()){Lift->Destroy();Lifts.RemoveAt(I);}}
+    for(const FIntPoint Key:Wanted){if(Lifts.Num()>=4)break;bool Exists=false;for(auto Lift:Lifts)if(Lift->City==Key.X&&Lift->Building==Key.Y)Exists=true;if(Exists)continue;
+        FVoyagerBuildingInfo B;if(!GetBuildingInfo(BuiltSystem,0,Key.X,Key.Y,B))continue;
+        const FTransform Transform(B.Rotation,B.Floor);auto* Lift=GetWorld()->SpawnActorDeferred<AVoyagerLifts>(AVoyagerLifts::StaticClass(),Transform,this,nullptr,ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+        Lift->City=Key.X;Lift->Building=Key.Y;Lift->FinishSpawning(Transform);Lifts.Add(Lift);}
 }
 
 void AVoyagerSettlement::BuildCity(int32 Key)
@@ -1829,7 +1854,19 @@ void AVoyagerSettlement::BuildCity(int32 Key)
             const bool bShopFloor=Level==0&&Facade==VoyagerCityPlan::EFacade::Shopfront;
             for(int32 Side:{-1,1})WindowWall(false,0,B.Depth,Side*B.Width*.5,bShopFloor);
             WindowWall(true,0,B.Width,B.Depth*.5,false);
-            if(Level==0)
+            if(Voyager::IsCityPlanet(BuiltSystem,Planet)&&AVoyagerLifts::Supports(Info))
+            {
+                // Twin external shafts open onto the clear front aisle on every apartment
+                // floor. The lift presenter supplies interlocked, colliding landing doors.
+                TArray<FVector2D> Openings;Openings.Add(FVector2D(-698,-502));
+                if(Level==0)Openings.Add(FVector2D(-DoorWidth*.5,DoorWidth*.5));
+                Openings.Add(FVector2D(502,698));double From=-B.Width*.5;
+                for(const auto& Opening:Openings){const double Span=Opening.X-From;if(Span>1)WindowWall(true,(From+Opening.X)*.5,Span,-B.Depth*.5,bShopFloor);
+                    const double Height=Level==0&&FMath::Abs(Opening.X)<300?DoorHeight:290;
+                    Place(InteriorWalls,(Opening.X+Opening.Y)*.5,-B.Depth*.5,Z+(RoomHeight+Height)*.5,FVector(Opening.Y-Opening.X,36,RoomHeight-Height));From=Opening.Y;}
+                WindowWall(true,(From+B.Width*.5)*.5,B.Width*.5-From,-B.Depth*.5,bShopFloor);
+            }
+            else if(Level==0)
             {
                 const double Wing=(B.Width-DoorWidth)*.5;
                 for(int32 Side:{-1,1})

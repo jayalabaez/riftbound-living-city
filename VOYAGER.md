@@ -68,7 +68,7 @@ Each planet has three deterministic settlement sites: one near the north landing
 
 Six furnished layouts provide cafe seating and counters, clinic beds, market shelves, workshop benches, residential lounges and security dispatch desks. Original procedural materials add plaster, wood, metal, fabric and ceramic finishes. Nearby rooms receive warm lighting from a pool of at most eight active lights, with four more lights illuminating nearby streets. The multitool is lowered while you explore a city; using it brings it back up.
 
-The system keeps **54,000 persistent resident records** across its 15 cities, with up to **36 humanoid residents** embodied near a city and a shared **72-person visual cap** across co-op players. Residents retain names, homes, employment, money, inventory, needs and health while offscreen. Their utility goals come from the city simulation; visible actors take real street and doorway routes and report arrivals before location-dependent actions can complete. Occupations and guard clothing match actual workplaces. Mining tools and nearby ship weapons can make civilians seek shelter and guards investigate. Conversations use the resident's actual address, shift, balance, needs and destination; optional local Ollama rewrites remain validated. The default clock advances one game minute per real second. This is a routine/economy clock, not a planetary day/night lighting simulation. City archives preserve dead residents across streaming and save/load; active patrol pursuit remains session state.
+The system keeps **54,000 persistent resident records** across its 15 cities, with up to **72 humanoid residents** embodied near a city and a shared **72-person visual cap** across co-op players. Residents retain names, homes, employment, money, inventory, needs and health while offscreen. Their utility goals come from the city simulation; visible actors take real street and doorway routes and report arrivals before location-dependent actions can complete. Occupations and guard clothing match actual workplaces. Mining tools and nearby ship weapons can make civilians seek shelter and guards investigate. Conversations use the resident's actual address, shift, balance, needs and destination; optional local Ollama rewrites remain validated. The default clock advances one game minute per real second. This is a routine/economy clock, not a planetary day/night lighting simulation. City archives preserve dead residents across streaming and save/load; active patrol pursuit remains session state.
 
 Five biome species graze, wander, and flee from approaching explorers: crestback grazers, dune sailrunners, tundra tuskbeasts, ashwing striders, and lanternback browsers. Their articulated bodies animate as they move over the spherical ground. The server manages a shared population of up to 24 nearby animals; distant animals and city detail stream out to keep runtime memory bounded.
 
@@ -231,3 +231,19 @@ The new concrete texture is original generated artwork; interiors and vehicles r
 prototype art. Tests: `Scripts/Test-VoyagerMetro.ps1 -Render`, `Scripts/Test-VoyagerMetroNetwork.ps1`
 and the existing city, city-life, home and production checks. See D-061/D-062 and the home-world
 phase notes for current validation and limitations.
+
+
+### Excavation, quick slots and high-rise access
+
+- **1–8 / mouse wheel:** select extraction tool, sidearm, cooked food, raw meat, medicine,
+  demolition charge, ammunition or hide. **LMB** uses the selection; **I** opens recipes.
+- **F:** briefly mark nearby buried crystals. Dig down with the extraction tool; **E** collects
+  an exposed crystal within reach. Surface deposits remain alongside deeper deposits.
+- On Asterion's detailed high-rises, approach **Lift A or B** inside the front aisle. **E** calls
+  or boards it, **wheel** chooses the destination, **E** starts travel, and **E** exits after arrival.
+  The first passenger controls the destination in co-op. Existing stairs remain usable.
+- The fifteen city districts are now grouped around the capital. The phone directory follows their
+  new positions; residents, household numbers, accounts and existing progress are retained.
+
+Only nearby detailed towers have passenger lifts. Distant skyline fabric and far residents remain
+coarse representations. The global active citizen cap remains 72, shared across players.

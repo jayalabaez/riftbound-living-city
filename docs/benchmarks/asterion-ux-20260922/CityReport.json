@@ -1,0 +1,241 @@
+{
+  "status": "passed",
+  "elapsed_seconds": 94.81,
+  "rendered": false,
+  "packaged": true,
+  "seed": 700001,
+  "started_utc": "2026-09-23T00:46:48.8513288Z",
+  "process_id": 9104,
+  "screenshots": [],
+  "screenshot_checks": [],
+  "evidence": [
+    "VOYAGER FURNITURE AUDIT PASS seed=700001 planet=0 site=0 buildings=60 assemblies=698 parts=9808 orientation=1 support=1 circulation=1 radial_instances=1",
+    "VOYAGER FURNITURE AUDIT PASS seed=700001 planet=0 site=1 buildings=60 assemblies=665 parts=9260 orientation=1 support=1 circulation=1 radial_instances=1",
+    "VOYAGER FURNITURE AUDIT PASS seed=700001 planet=0 site=7 buildings=60 assemblies=642 parts=8752 orientation=1 support=1 circulation=1 radial_instances=1",
+    "VOYAGER FURNITURE AUDIT PASS seed=700001 planet=0 site=12 buildings=60 assemblies=629 parts=8484 orientation=1 support=1 circulation=1 radial_instances=1",
+    "VOYAGER FURNITURE AUDIT PASS seed=700001 planet=0 site=2 buildings=60 assemblies=683 parts=9508 orientation=1 support=1 circulation=1 radial_instances=1",
+    "VOYAGER FURNITURE AUDIT PASS seed=700001 planet=0 site=6 buildings=60 assemblies=623 parts=8468 orientation=1 support=1 circulation=1 radial_instances=1",
+    "VOYAGER CITY AUDIT PASS DOOR_OPENED case=0 building=16 openness=1.000",
+    "VOYAGER CITY AUDIT PASS DOOR_ENTRY case=0 role=0 planet=0 site=0 walked_cm=625.9",
+    "VOYAGER CITY AUDIT PASS WALKABLE_ROOM case=0 name=HORIZON SOCIAL BAR  17",
+    "VOYAGER CITY AUDIT PASS DOOR_EXIT case=0 grounded=1",
+    "VOYAGER FURNITURE AUDIT PASS seed=700001 planet=0 site=8 buildings=60 assemblies=630 parts=8600 orientation=1 support=1 circulation=1 radial_instances=1",
+    "VOYAGER CITY AUDIT PASS DOOR_CLOSED case=0 building=16 openness=0.000",
+    "VOYAGER CITY AUDIT PASS DOOR_OPENED case=1 building=13 openness=0.978",
+    "VOYAGER CITY AUDIT PASS DOOR_ENTRY case=1 role=1 planet=0 site=0 walked_cm=684.8",
+    "VOYAGER CITY AUDIT PASS WALKABLE_ROOM case=1 name=FRONTIER CLINIC  14",
+    "VOYAGER CITY AUDIT PASS DOOR_EXIT case=1 grounded=1",
+    "VOYAGER FURNITURE AUDIT PASS seed=700001 planet=0 site=6 buildings=60 assemblies=623 parts=8468 orientation=1 support=1 circulation=1 radial_instances=1",
+    "VOYAGER CITY AUDIT PASS DOOR_CLOSED case=1 building=13 openness=0.000",
+    "VOYAGER CITY AUDIT PASS DOOR_OPENED case=2 building=9 openness=1.000",
+    "VOYAGER CITY AUDIT PASS DOOR_ENTRY case=2 role=2 planet=0 site=0 walked_cm=920.8",
+    "VOYAGER CITY AUDIT PASS WALKABLE_ROOM case=2 name=ORBITAL MARKET  10",
+    "VOYAGER CITY AUDIT PASS DOOR_EXIT case=2 grounded=1",
+    "VOYAGER FURNITURE AUDIT PASS seed=700001 planet=0 site=11 buildings=60 assemblies=621 parts=8416 orientation=1 support=1 circulation=1 radial_instances=1",
+    "VOYAGER CITY AUDIT PASS DOOR_CLOSED case=2 building=9 openness=0.000",
+    "VOYAGER CITY AUDIT PASS DOOR_OPENED case=3 building=30 openness=0.978",
+    "VOYAGER CITY AUDIT PASS DOOR_ENTRY case=3 role=3 planet=0 site=0 walked_cm=745.6",
+    "VOYAGER CITY AUDIT PASS WALKABLE_ROOM case=3 name=FABRICATION HALL  31",
+    "VOYAGER CITY AUDIT PASS DOOR_EXIT case=3 grounded=1",
+    "VOYAGER FURNITURE AUDIT PASS seed=700001 planet=0 site=6 buildings=60 assemblies=623 parts=8468 orientation=1 support=1 circulation=1 radial_instances=1",
+    "VOYAGER CITY AUDIT PASS DOOR_CLOSED case=3 building=30 openness=0.000",
+    "VOYAGER CITY AUDIT PASS DOOR_OPENED case=4 building=0 openness=1.000",
+    "VOYAGER CITY AUDIT PASS DOOR_ENTRY case=4 role=4 planet=0 site=0 walked_cm=426.6",
+    "VOYAGER CITY AUDIT PASS WALKABLE_ROOM case=4 name=EXPLORER RESIDENCES  01",
+    "VOYAGER CITY AUDIT PASS CONNECTED_STAIRS capsule_height_cm=570.3",
+    "VOYAGER CITY AUDIT PASS DOOR_EXIT case=4 grounded=1",
+    "VOYAGER CITY AUDIT PASS DOOR_CLOSED case=4 building=0 openness=0.000",
+    "VOYAGER CITY AUDIT PASS DOOR_OPENED case=5 building=18 openness=0.990",
+    "VOYAGER CITY AUDIT PASS DOOR_ENTRY case=5 role=5 planet=0 site=0 walked_cm=575.2",
+    "VOYAGER CITY AUDIT PASS WALKABLE_ROOM case=5 name=CIVIC SECURITY  19",
+    "VOYAGER CITY AUDIT PASS DOOR_EXIT case=5 grounded=1",
+    "VOYAGER FURNITURE AUDIT PASS seed=700001 planet=0 site=4 buildings=60 assemblies=643 parts=8848 orientation=1 support=1 circulation=1 radial_instances=1",
+    "VOYAGER FURNITURE AUDIT PASS seed=700001 planet=0 site=9 buildings=60 assemblies=654 parts=8944 orientation=1 support=1 circulation=1 radial_instances=1",
+    "VOYAGER FURNITURE AUDIT PASS seed=700001 planet=0 site=14 buildings=60 assemblies=636 parts=8616 orientation=1 support=1 circulation=1 radial_instances=1",
+    "VOYAGER FURNITURE AUDIT PASS seed=700001 planet=0 site=8 buildings=60 assemblies=630 parts=8600 orientation=1 support=1 circulation=1 radial_instances=1",
+    "VOYAGER CITY AUDIT PASS DOOR_CLOSED case=5 building=18 openness=-1.000",
+    "VOYAGER CITY AUDIT PASS DOOR_OPENED case=6 building=4 openness=1.000",
+    "VOYAGER CITY AUDIT PASS DOOR_ENTRY case=6 role=4 planet=0 site=4 walked_cm=426.7",
+    "VOYAGER CITY AUDIT PASS WALKABLE_ROOM case=6 name=EXPLORER RESIDENCES  05",
+    "VOYAGER CITY AUDIT PASS DOOR_EXIT case=6 grounded=1",
+    "VOYAGER CITY AUDIT PASS RESIDENTS_ON_SIDEWALKS outdoors=43 on_sidewalk=36",
+    "VOYAGER CITY AUDIT PASS CITIZEN_ROUTINES citizens=51 moving=51 indoors=8 roles=7 observed_indoor=1",
+    "VOYAGER CITY AUDIT PASS CONVERSATION name=Kai Sato reply=Hello, I'm Kai Sato. My home is EXPLORER RESIDENCES  11 / apartment 01-01. I have 200.00 credits in my account. I could use something to eat.",
+    "VOYAGER CITY AUDIT PASS INTERACTION_VALIDATION",
+    "VOYAGER CITY AUDIT PASS DANGER_REACTION alerted=12"
+  ],
+  "performance": {
+    "interpretation": "NullRHI headless engine tick rate; FPS values do not measure rendering performance.",
+    "samples": [
+      {
+        "fps": 933.6,
+        "worst_frame_ms": 3186.85,
+        "process_ram_mb": 2564.0,
+        "peak_ram_mb": 2596.0
+      },
+      {
+        "fps": 2102.2,
+        "worst_frame_ms": 14.49,
+        "process_ram_mb": 2890.0,
+        "peak_ram_mb": 2929.0
+      },
+      {
+        "fps": 2224.3,
+        "worst_frame_ms": 8.33,
+        "process_ram_mb": 2976.0,
+        "peak_ram_mb": 2983.0
+      },
+      {
+        "fps": 2191.8,
+        "worst_frame_ms": 57.71,
+        "process_ram_mb": 2997.0,
+        "peak_ram_mb": 3089.0
+      },
+      {
+        "fps": 2184.0,
+        "worst_frame_ms": 6.58,
+        "process_ram_mb": 3004.0,
+        "peak_ram_mb": 3110.0
+      },
+      {
+        "fps": 2171.2,
+        "worst_frame_ms": 58.7,
+        "process_ram_mb": 3094.0,
+        "peak_ram_mb": 3187.0
+      },
+      {
+        "fps": 2238.5,
+        "worst_frame_ms": 6.44,
+        "process_ram_mb": 3107.0,
+        "peak_ram_mb": 3213.0
+      },
+      {
+        "fps": 2079.3,
+        "worst_frame_ms": 62.65,
+        "process_ram_mb": 3271.0,
+        "peak_ram_mb": 3331.0
+      },
+      {
+        "fps": 2071.6,
+        "worst_frame_ms": 6.91,
+        "process_ram_mb": 3325.0,
+        "peak_ram_mb": 3371.0
+      },
+      {
+        "fps": 2050.7,
+        "worst_frame_ms": 62.39,
+        "process_ram_mb": 3402.0,
+        "peak_ram_mb": 3472.0
+      },
+      {
+        "fps": 2489.1,
+        "worst_frame_ms": 6.44,
+        "process_ram_mb": 3413.0,
+        "peak_ram_mb": 3520.0
+      },
+      {
+        "fps": 2371.3,
+        "worst_frame_ms": 6.0,
+        "process_ram_mb": 3429.0,
+        "peak_ram_mb": 3537.0
+      },
+      {
+        "fps": 2353.5,
+        "worst_frame_ms": 7.34,
+        "process_ram_mb": 3507.0,
+        "peak_ram_mb": 3568.0
+      },
+      {
+        "fps": 2128.5,
+        "worst_frame_ms": 14.27,
+        "process_ram_mb": 2641.0,
+        "peak_ram_mb": 3616.0
+      },
+      {
+        "fps": 2127.6,
+        "worst_frame_ms": 6.25,
+        "process_ram_mb": 2672.0,
+        "peak_ram_mb": 3616.0
+      },
+      {
+        "fps": 730.1,
+        "worst_frame_ms": 3228.37,
+        "process_ram_mb": 2742.0,
+        "peak_ram_mb": 3616.0
+      },
+      {
+        "fps": 2657.8,
+        "worst_frame_ms": 6.95,
+        "process_ram_mb": 2752.0,
+        "peak_ram_mb": 3616.0
+      },
+      {
+        "fps": 2702.0,
+        "worst_frame_ms": 2.87,
+        "process_ram_mb": 2754.0,
+        "peak_ram_mb": 3616.0
+      },
+      {
+        "fps": 2581.8,
+        "worst_frame_ms": 7.37,
+        "process_ram_mb": 2796.0,
+        "peak_ram_mb": 3616.0
+      },
+      {
+        "fps": 2785.0,
+        "worst_frame_ms": 1.41,
+        "process_ram_mb": 2796.0,
+        "peak_ram_mb": 3616.0
+      }
+    ],
+    "log_lines": [
+      "VOYAGER PERFORMANCE fps=933.6 worst_frame_ms=3186.85 process_ram_mb=2564 peak_ram_mb=2596",
+      "VOYAGER PERFORMANCE fps=2102.2 worst_frame_ms=14.49 process_ram_mb=2890 peak_ram_mb=2929",
+      "VOYAGER PERFORMANCE fps=2224.3 worst_frame_ms=8.33 process_ram_mb=2976 peak_ram_mb=2983",
+      "VOYAGER PERFORMANCE fps=2191.8 worst_frame_ms=57.71 process_ram_mb=2997 peak_ram_mb=3089",
+      "VOYAGER PERFORMANCE fps=2184.0 worst_frame_ms=6.58 process_ram_mb=3004 peak_ram_mb=3110",
+      "VOYAGER PERFORMANCE fps=2171.2 worst_frame_ms=58.70 process_ram_mb=3094 peak_ram_mb=3187",
+      "VOYAGER PERFORMANCE fps=2238.5 worst_frame_ms=6.44 process_ram_mb=3107 peak_ram_mb=3213",
+      "VOYAGER PERFORMANCE fps=2079.3 worst_frame_ms=62.65 process_ram_mb=3271 peak_ram_mb=3331",
+      "VOYAGER PERFORMANCE fps=2071.6 worst_frame_ms=6.91 process_ram_mb=3325 peak_ram_mb=3371",
+      "VOYAGER PERFORMANCE fps=2050.7 worst_frame_ms=62.39 process_ram_mb=3402 peak_ram_mb=3472",
+      "VOYAGER PERFORMANCE fps=2489.1 worst_frame_ms=6.44 process_ram_mb=3413 peak_ram_mb=3520",
+      "VOYAGER PERFORMANCE fps=2371.3 worst_frame_ms=6.00 process_ram_mb=3429 peak_ram_mb=3537",
+      "VOYAGER PERFORMANCE fps=2353.5 worst_frame_ms=7.34 process_ram_mb=3507 peak_ram_mb=3568",
+      "VOYAGER PERFORMANCE fps=2128.5 worst_frame_ms=14.27 process_ram_mb=2641 peak_ram_mb=3616",
+      "VOYAGER PERFORMANCE fps=2127.6 worst_frame_ms=6.25 process_ram_mb=2672 peak_ram_mb=3616",
+      "VOYAGER PERFORMANCE fps=730.1 worst_frame_ms=3228.37 process_ram_mb=2742 peak_ram_mb=3616",
+      "VOYAGER PERFORMANCE fps=2657.8 worst_frame_ms=6.95 process_ram_mb=2752 peak_ram_mb=3616",
+      "VOYAGER PERFORMANCE fps=2702.0 worst_frame_ms=2.87 process_ram_mb=2754 peak_ram_mb=3616",
+      "VOYAGER PERFORMANCE fps=2581.8 worst_frame_ms=7.37 process_ram_mb=2796 peak_ram_mb=3616",
+      "VOYAGER PERFORMANCE fps=2785.0 worst_frame_ms=1.41 process_ram_mb=2796 peak_ram_mb=3616"
+    ]
+  },
+  "expedition_save_preserved": true,
+  "expedition_saves_before": [
+    {
+      "path": "C:\\Users\\jayal\\Documents\\GameProject\\Saved\\SaveGames\\Voyager-Expedition.sav",
+      "exists": true,
+      "sha256": "BCC21C70E69AF7BAD3059B38F17FC6E073D43D9419E29526816786849AC0CF08"
+    },
+    {
+      "path": "C:\\Users\\jayal\\Documents\\GameProject\\Packaged\\Riftbound\\Windows\\Riftbound\\Saved\\SaveGames\\Voyager-Expedition.sav",
+      "exists": true,
+      "sha256": "2EB34440BABA340D5739D64E5975299B0E346AF6AD8AE1DFE44C87867C395AD0"
+    }
+  ],
+  "expedition_saves_after": [
+    {
+      "path": "C:\\Users\\jayal\\Documents\\GameProject\\Saved\\SaveGames\\Voyager-Expedition.sav",
+      "exists": true,
+      "sha256": "BCC21C70E69AF7BAD3059B38F17FC6E073D43D9419E29526816786849AC0CF08"
+    },
+    {
+      "path": "C:\\Users\\jayal\\Documents\\GameProject\\Packaged\\Riftbound\\Windows\\Riftbound\\Saved\\SaveGames\\Voyager-Expedition.sav",
+      "exists": true,
+      "sha256": "2EB34440BABA340D5739D64E5975299B0E346AF6AD8AE1DFE44C87867C395AD0"
+    }
+  ],
+  "failure": null,
+  "log": "C:\\Users\\jayal\\Documents\\GameProject\\Saved\\Logs\\VoyagerCityPackagedAudit.log"
+}

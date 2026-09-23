@@ -720,7 +720,8 @@ bool AVoyagerCitizenManager::SpawnCitizen(int32 Planet,int32 Site)
     const FTransform Transform(Voyager::TangentRotation(Up),Position);
     auto Citizen=GetWorld()->SpawnActorDeferred<AVoyagerCitizen>(AVoyagerCitizen::StaticClass(),Transform,this,nullptr,ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
     if(!Citizen)return false;
-    Citizen->InitializeCitizen(ActiveSystem,Planet,Site,Ordinal,StartNode);Citizen->FinishSpawning(Transform);Citizens.Add(Citizen);return true;
+    Citizen->InitializeCitizen(ActiveSystem,Planet,Site,Ordinal,StartNode);
+    Citizen->FinishSpawning(Citizen->GetActorTransform());Citizens.Add(Citizen);return true;
 }
 
 void AVoyagerCitizenManager::ReportDisturbance(const FVector& Position)

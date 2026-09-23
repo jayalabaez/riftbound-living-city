@@ -1419,7 +1419,7 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
         const FVector Pawn=PC->GetPawn()->GetActorLocation();
         for(TActorIterator<AVoyagerResource> It(World);It;++It)
         {
-            if(It->bHarvested)continue;
+            if(It->bHarvested||It->bBuried)continue;
             const double D=FVector::Dist(It->GetActorLocation(),Pawn);
             if(D<BestDistance&&Store->ProtectionDistanceCm(System,Planet,It->GetActorLocation()-Voyager::PlanetCenter(System,Planet))>1000.0){BestDistance=D;Best=*It;}
         }

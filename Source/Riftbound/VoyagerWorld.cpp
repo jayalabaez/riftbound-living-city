@@ -1100,24 +1100,29 @@ void AVoyagerWorld::BuildDetailCell(uint64 K)
     for (const auto& Pair : DetailCells)
         for (AVoyagerResource* Resource : Pair.Value.Resources) if (IsValid(Resource)) ++ResourceCount;
     FRandomStream ResourceRandom(int32(Seed ^ 0x31857a91u));
-    for (int32 I = 0; I < 2 && ResourceCount < MaxResources; ++I)
+    for (int32 I = 0; I < 3 && ResourceCount < MaxResources; ++I)
     {
         const uint64 ResourceID = (K << 2) | uint64(I + 1);
-        if (HarvestedResources.Contains(ResourceID)) continue;
         FVector Up = CubeDirection(F, U0 + Span * ResourceRandom.FRandRange(.15f, .85f), V0 + Span * ResourceRandom.FRandRange(.15f, .85f));
+        const int32 ResourceValue=12+ResourceRandom.RandRange(0,12);
+        if(HarvestedResources.Contains(ResourceID))continue;
         if (F == 4 && PatchX(K) == (1 << (DetailLevel - 1)) - 1 && PatchY(K) == (1 << (DetailLevel - 1)))
             Up = FVector(-700.0 - I * 210.0, 500.0 + I * 230.0, Radius).GetSafeNormal();
         else if ((Up - FVector::UpVector).Size() * Radius < 900.0) continue;
         if(AVoyagerSettlement::IsWithinSite(BuiltSystem,P,Up,600.0))continue;
-        const FVector Location = Voyager::SurfacePoint(BuiltSystem, P, Up, 120.0);
-        if (const auto* Store = UVoyagerExcavationSubsystem::Find(GetWorld()))
+        if(Voyager::IsCityPlanet(BuiltSystem,P))continue;
+        const bool Buried=I==2;
+        const double Depth=500.+double(Voyager::Hash(Seed^0x75bd19u)%1501);
+        const FVector Location = Voyager::SurfacePoint(BuiltSystem, P, Up, Buried?-Depth:120.0);
+        if (!Buried) if (const auto* Store = UVoyagerExcavationSubsystem::Find(GetWorld()))
             if (Store->IsCarvedAuthoritative(BuiltSystem, P, Location - Voyager::PlanetCenter(BuiltSystem, P) - Up * 180.0)) continue;
         const FTransform Transform(Voyager::TangentRotation(Up), Location);
         AVoyagerResource* Resource = GetWorld()->SpawnActorDeferred<AVoyagerResource>(AVoyagerResource::StaticClass(),
             Transform, this, nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
         if (!Resource) continue;
         Resource->Kind = (B + I) % 3;
-        Resource->Value = 12 + ResourceRandom.RandRange(0, 12);
+        Resource->bBuried=Buried;
+        Resource->Value = ResourceValue*(Buried?3:1);
         Resource->ResourceKey = ResourceID;
         UGameplayStatics::FinishSpawningActor(Resource, Transform);
         Cell.Resources.Add(Resource);
@@ -1278,6 +1283,7 @@ bool AVoyagerWorld::IsLandmarkCollisionEnabled(uint64 Key) const
 
 AVoyagerResource::AVoyagerResource()
 {
+    PrimaryActorTick.bCanEverTick=true;PrimaryActorTick.TickInterval=.25f;
     bReplicates = true;
     SetReplicateMovement(false);
     SetNetCullDistanceSquared(FMath::Square(35000.f));
@@ -1300,15 +1306,34 @@ AVoyagerResource::AVoyagerResource()
         Shards.Add(Shard);
     }
 }
-void AVoyagerResource::BeginPlay() { Super::BeginPlay(); OnRep_State(); }
+void AVoyagerResource::BeginPlay() { Super::BeginPlay(); RefreshExposure();OnRep_State(); }
+void AVoyagerResource::RefreshExposure()
+{
+    if(!HasAuthority()||!bBuried||bHarvested)return;
+    const auto* State=GetWorld()->GetGameState<AVoyagerState>();const auto* Store=UVoyagerExcavationSubsystem::Find(GetWorld());if(!State||!Store)return;
+    const int32 Planet=Voyager::NearestPlanet(State->SystemSeed,GetActorLocation());
+    const bool Exposed=Store->IsCarvedAuthoritative(State->SystemSeed,Planet,GetActorLocation()-Voyager::PlanetCenter(State->SystemSeed,Planet));
+    if(bExposed!=Exposed){bExposed=Exposed;OnRep_State();ForceNetUpdate();}
+}
+void AVoyagerResource::Tick(float DeltaSeconds)
+{
+    Super::Tick(DeltaSeconds);if(!bBuried)return;RefreshExposure();
+    // Replication can precede the local terrain cook. Do not draw crystals through rock.
+    bool Visible=CanCollect();
+    if(Visible)if(auto* Terrain=AVoyagerWorld::Find(GetWorld()))if(auto* State=GetWorld()->GetGameState<AVoyagerState>())
+        Visible=Terrain->ExcavationSolidDepth(Voyager::NearestPlanet(State->SystemSeed,GetActorLocation()),GetActorLocation())<=0;
+    SetActorHiddenInGame(!Visible);SetActorEnableCollision(Visible);
+}
 void AVoyagerResource::OnRep_State()
 {
     static const FLinearColor Colors[] = {FLinearColor(.17f, .92f, 1.f), FLinearColor(1.f, .46f, .1f), FLinearColor(.73f, .28f, 1.f)};
     UMaterialInstanceDynamic* Material = RiftVisual::Material(this, Colors[FMath::Clamp(Kind, 0, 2)], true);
     Crystal->SetMaterial(0, Material);
     for (UStaticMeshComponent* Shard : Shards) Shard->SetMaterial(0, Material);
-    SetActorHiddenInGame(bHarvested);
-    SetActorEnableCollision(!bHarvested);
+    bool Visible=CanCollect();
+    if(bBuried&&Visible)if(auto* Terrain=AVoyagerWorld::Find(GetWorld()))if(auto* State=GetWorld()->GetGameState<AVoyagerState>())
+        Visible=Terrain->ExcavationSolidDepth(Voyager::NearestPlanet(State->SystemSeed,GetActorLocation()),GetActorLocation())<=0;
+    SetActorHiddenInGame(!Visible);SetActorEnableCollision(Visible);
 }
 FString AVoyagerResource::ResourceName() const
 {
@@ -1318,6 +1343,7 @@ FString AVoyagerResource::ResourceName() const
 void AVoyagerResource::Undermine()
 {
     if (!HasAuthority() || bHarvested) return;
+    if(bBuried){RefreshExposure();return;}
     bHarvested = true; Value = 0;
     if (AVoyagerWorld* Builder = Cast<AVoyagerWorld>(GetOwner())) Builder->MarkResourceHarvested(ResourceKey);
     OnRep_State();
@@ -1332,7 +1358,7 @@ bool AVoyagerWorld::ColumnOf(const FVector& Direction, int32& Face, double& U, d
 float AVoyagerResource::TakeDamage(float DamageAmount, const FDamageEvent& DamageEvent,
     AController* EventInstigator, AActor* DamageCauser)
 {
-    if (!HasAuthority() || bHarvested || DamageAmount <= 0.f) return 0.f;
+    if (!HasAuthority() || !CanCollect() || !FMath::IsFinite(DamageAmount) || DamageAmount <= 0.f) return 0.f;
     Health -= DamageAmount;
     if (Health <= 0.f)
     {
@@ -1349,6 +1375,8 @@ float AVoyagerResource::TakeDamage(float DamageAmount, const FDamageEvent& Damag
 void AVoyagerResource::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+    DOREPLIFETIME(AVoyagerResource, bBuried);
+    DOREPLIFETIME(AVoyagerResource, bExposed);
     DOREPLIFETIME(AVoyagerResource, Value);
     DOREPLIFETIME(AVoyagerResource, Kind);
     DOREPLIFETIME(AVoyagerResource, bHarvested);

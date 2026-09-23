@@ -1,5 +1,7 @@
 #include "VoyagerCharacter.h"
+#include "Engine/DamageEvents.h"
 #include "VoyagerMetro.h"
+#include "VoyagerLifts.h"
 #include "VoyagerCityfall.h"
 #include "Components/SpotLightComponent.h"
 #include "VoyagerExcavationField.h"
@@ -195,6 +197,7 @@ void AVoyagerCharacter::ServerUseHeldSupply_Implementation(int32 ExpectedItem)
     if(!PC||!PS)return;
     if(PS->ItemCount(EVoyagerItem(HeldSupply))<=0){RefreshHeldSupply();return;}
     static constexpr uint8 Actions[]={1,3,0,0,5,7,0};
+    if(HeldSupply==int32(EVoyagerItem::EnergyCell)){HeldSupply=-1;bWeaponMode=true;OnRep_HeldSupply();ForceNetUpdate();PC->ServerReload();return;}
     if(Actions[HeldSupply])PC->ServerSurvivalAction(Actions[HeldSupply]);
     else PC->Notify(TEXT("Craft with this supply in I / backpack. Q cycles equipment; V equips the sidearm."));
 }
@@ -207,6 +210,34 @@ void AVoyagerCharacter::ServerCycleSupply_Implementation()
     for(int32 Index=HeldSupply+1;Index<Count;++Index)if(PS->ItemCount(EVoyagerItem(Index))>0){Next=Index;break;}
     HeldSupply=Next;bWeaponMode=false;bMining=false;OnRep_HeldSupply();ForceNetUpdate();
     if(auto PC=Cast<AVoyagerController>(Controller))PC->Notify(HeldSupply<0?TEXT("EXTRACTION TOOL / LMB mine."):FString::Printf(TEXT("%s equipped / LMB use, Q next supply, V sidearm"),VoyagerItems::Name(EVoyagerItem(HeldSupply))));
+}
+int32 AVoyagerCharacter::QuickSlot() const
+{
+    if(HeldSupply<0)return bWeaponMode?1:0;
+    for(int32 I=2;I<VoyagerHotbar::Count;++I)if(VoyagerHotbar::Item(I)==HeldSupply)return I;
+    return INDEX_NONE;
+}
+void AVoyagerCharacter::ServerSelectQuickSlot_Implementation(int32 Slot)
+{
+    if(!CanAct()||Slot<0||Slot>=VoyagerHotbar::Count)return;
+    auto* PS=GetPlayerState<AVoyagerPlayerState>();auto* PC=Cast<AVoyagerController>(Controller);
+    const int32 Item=VoyagerHotbar::Item(Slot);
+    if(Item>=0&&(!PS||PS->ItemCount(EVoyagerItem(Item))<=0)){if(PC)PC->Notify(TEXT("That quick slot is empty. Find supplies or craft them in I / backpack."));return;}
+    bMining=false;HeldSupply=Item>=0?Item:-1;bWeaponMode=Item==-2;
+    OnRep_HeldSupply();ForceNetUpdate();
+}
+void AVoyagerController::SelectQuickSlot(int32 Slot)
+{
+    if(bMenuVisible||bCityPhoneVisible||bNavigationOpen||ConversationTime>0)return;
+    if(auto* Explorer=Cast<AVoyagerCharacter>(GetPawn()))Explorer->ServerSelectQuickSlot(Slot);
+}
+void AVoyagerCharacter::ServerLiftFloor_Implementation(int32 Step){if(CanAct())if(auto* Lift=AVoyagerLifts::ForPawn(this))Lift->Select(this,Step);}
+void AVoyagerController::CycleQuickSlot(int32 Step)
+{
+    if(bMenuVisible||bCityPhoneVisible||ConversationTime>0)return;
+    auto* Explorer=Cast<AVoyagerCharacter>(GetPawn());auto* PS=GetPlayerState<AVoyagerPlayerState>();if(!Explorer||!PS)return;
+    if(auto* Lift=AVoyagerLifts::ForPawn(Explorer);Lift&&Lift->HasPassenger(Explorer)){Explorer->ServerLiftFloor(-Step);return;}
+    for(int32 N=1;N<=VoyagerHotbar::Count;++N){const int32 Slot=(Explorer->QuickSlot()+Step*N+VoyagerHotbar::Count*2)%VoyagerHotbar::Count;const int32 Item=VoyagerHotbar::Item(Slot);if(Item<0||PS->ItemCount(EVoyagerItem(Item))>0){SelectQuickSlot(Slot);break;}}
 }
 void AVoyagerCharacter::RefreshHeldSupply()
 {
@@ -403,7 +434,14 @@ void AVoyagerCharacter::ServerInteract_Implementation()
 {
     if(!CanAct())return;
     if(auto* Siege=AVoyagerCityfall::Find(GetWorld()))if(Siege->TryRevive(this)||Siege->TryLoot(this))return;
+    if(auto* Lift=AVoyagerLifts::ForPawn(this);Lift&&Lift->TryInteract(this))return;
     if(auto* Metro=AVoyagerMetro::Find(GetWorld());Metro&&Metro->TryInteract(this))return;
+    FHitResult ResourceHit;FCollisionQueryParams ResourceQuery(SCENE_QUERY_STAT(VoyagerCrystalCollect),true,this);
+    const FVector ResourceEye=GetActorLocation()+GetActorUpVector()*64.;
+    if(GetWorld()->LineTraceSingleByChannel(ResourceHit,ResourceEye,ResourceEye+GetBaseAimRotation().Vector()*450.,ECC_Visibility,ResourceQuery))
+        if(auto* Resource=Cast<AVoyagerResource>(ResourceHit.GetActor());Resource&&Resource->CanCollect()){
+            const int32 Amount=Resource->Value;const FString Name=Resource->ResourceName();
+            if(Resource->TakeDamage(Resource->Health,FDamageEvent(),Controller,this)>0)if(auto* PC=Cast<AVoyagerController>(Controller))PC->Notify(FString::Printf(TEXT("%s collected / +%d minerals"),*Name,Amount));return;}
     if(auto* Animal=FocusedAnimal()){Animal->Harvest(Controller);return;}
     if(auto* Citizen=FocusedCitizen()){TalkPartner=Citizen;ServerTalk_Implementation(0);return;}
     if(auto* GM=GetWorld()->GetAuthGameMode<AVoyagerGameMode>())GM->BoardShip(this);
@@ -590,9 +628,9 @@ void AVoyagerController::ServerReload_Implementation()
 }
 void AVoyagerController::ShowConversation_Implementation(AVoyagerCitizen* Citizen,const FString& Speech)
 {ConversationTarget=Citizen;ConversationSpeech=Speech;ConversationTime=20.f;UVoyagerLocalAI::EnrichConversation(this,Citizen,Speech);}
-void AVoyagerController::TalkGreeting(){if(bCityPhoneVisible){CityPhoneAction(1);return;}if(ConversationTime>0)if(auto* Explorer=Cast<AVoyagerCharacter>(GetPawn()))Explorer->ServerTalk(0);}
-void AVoyagerController::TalkLife(){if(bCityPhoneVisible){CityPhoneAction(2);return;}if(ConversationTime>0)if(auto* Explorer=Cast<AVoyagerCharacter>(GetPawn()))Explorer->ServerTalk(1);}
-void AVoyagerController::TalkDirections(){if(bCityPhoneVisible){CityPhoneAction(3);return;}if(ConversationTime>0)if(auto* Explorer=Cast<AVoyagerCharacter>(GetPawn()))Explorer->ServerTalk(2);}
+void AVoyagerController::TalkGreeting(){if(!bCityPhoneVisible&&ConversationTime<=0){SelectQuickSlot(0);return;}if(bCityPhoneVisible){CityPhoneAction(1);return;}if(ConversationTime>0)if(auto* Explorer=Cast<AVoyagerCharacter>(GetPawn()))Explorer->ServerTalk(0);}
+void AVoyagerController::TalkLife(){if(!bCityPhoneVisible&&ConversationTime<=0){SelectQuickSlot(1);return;}if(bCityPhoneVisible){CityPhoneAction(2);return;}if(ConversationTime>0)if(auto* Explorer=Cast<AVoyagerCharacter>(GetPawn()))Explorer->ServerTalk(1);}
+void AVoyagerController::TalkDirections(){if(!bCityPhoneVisible&&ConversationTime<=0){SelectQuickSlot(2);return;}if(bCityPhoneVisible){CityPhoneAction(3);return;}if(ConversationTime>0)if(auto* Explorer=Cast<AVoyagerCharacter>(GetPawn()))Explorer->ServerTalk(2);}
 void AVoyagerController::CloseConversation()
 {
     if(bCityPhoneVisible){CloseCityPhone();return;}

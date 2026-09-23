@@ -250,6 +250,11 @@ public:
         AController* EventInstigator, AActor* DamageCauser) override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     FString ResourceName() const;
+    virtual void Tick(float DeltaSeconds) override;
+    void RefreshExposure();
+    bool CanCollect() const { return !bHarvested && (!bBuried || bExposed); }
+    UPROPERTY(ReplicatedUsing=OnRep_State) bool bBuried=false;
+    UPROPERTY(ReplicatedUsing=OnRep_State) bool bExposed=false;
     /** The ground under the crystal was dug away: it is gone for good and credits nothing (D-048 A1). */
     void Undermine();
     UPROPERTY(Replicated) int32 Value = 10;

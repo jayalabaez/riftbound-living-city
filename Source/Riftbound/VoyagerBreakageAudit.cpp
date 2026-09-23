@@ -1,6 +1,7 @@
 #include "VoyagerBreakage.h"
 #include "VoyagerDestruction.h"
 #include "VoyagerVegetation.h"
+#include "VoyagerExcavation.h"
 #include "VoyagerSettlement.h"
 #include "VoyagerWorld.h"
 #include "VoyagerCharacter.h"
@@ -130,8 +131,8 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
             Pass(TEXT("REMOTE_RECORDS_ARRIVE"));Next(Now,2);return;
         case 2:
         {
-            if(Nature->HiddenInstanceCount()<1||Nature->ScorchMarkCount()<1)return;
-            Pass(TEXT("REMOTE_TREE_HIDDEN"));Pass(TEXT("REMOTE_SCORCH_MARK_DRAWN"));
+            if(Nature->HiddenInstanceCount()<1||(Nature->ScorchMarkCount()<1&&UVoyagerExcavationSubsystem::Find(World)->CellCount()==0))return;
+            Pass(TEXT("REMOTE_TREE_HIDDEN"));Pass(TEXT("REMOTE_SCORCH_RESPECTS_EXCAVATION"));
             Nature->LayFallenTrunksNow();
             if(Nature->FallenTrunkCount()<1){Fail(TEXT("REMOTE_FALLEN_TRUNK"));return;}Pass(TEXT("REMOTE_FALLEN_TRUNK_LIES"));
             Next(Now,3);return;
@@ -196,7 +197,7 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
     {
         if(Elapsed<.6)return;
         if(Elapsed<1.5){Capture(TEXT("TreeFalling"));Next(Now,20);return;}
-        if(Nature->ScorchMarkCount()<1){Fail(TEXT("SCORCH_MARK"));return;}Pass(TEXT("SCORCH_MARK_DRAWN_ON_GROUND"));
+        if(Nature->ScorchMarkCount()<1&&UVoyagerExcavationSubsystem::Find(World)->CellCount()==0){Fail(TEXT("SCORCH_MARK_OR_EXCAVATION_REQUIRED"));return;}Pass(TEXT("SCORCH_RESPECTS_EXCAVATED_GROUND"));
         if(Run->GroundCoverBefore>0)
         {
             if(Nature->CountGroundCoverWithin(Run->Tree.Position,1100,true)<1){Fail(TEXT("GROUND_COVER_BURNT"));return;}

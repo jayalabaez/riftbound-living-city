@@ -1,0 +1,78 @@
+{
+  "status": "passed",
+  "kind": "Benchmark",
+  "variant": "Packaged",
+  "head": "6a3e2eec2fc9a1af77b14e39f6dfcb91a024dce8",
+  "working_tree": [
+    " M CLAUDE.md",
+    " M DECISIONS.md",
+    " M Scripts/Test-VoyagerBreakage.ps1",
+    " M Sim/tests/test_planetary_city.cpp",
+    " M Source/Riftbound/VoyagerBreakageAudit.cpp",
+    " M Source/Riftbound/VoyagerCharacter.cpp",
+    " M Source/Riftbound/VoyagerCharacter.h",
+    " M Source/Riftbound/VoyagerCitizen.cpp",
+    " M Source/Riftbound/VoyagerCitizen.h",
+    " M Source/Riftbound/VoyagerCityLifeUI.cpp",
+    " M Source/Riftbound/VoyagerExcavationAudit.cpp",
+    " M Source/Riftbound/VoyagerGameMode.cpp",
+    " M Source/Riftbound/VoyagerHUD.cpp",
+    " M Source/Riftbound/VoyagerItems.h",
+    " M Source/Riftbound/VoyagerNavigation.cpp",
+    " M Source/Riftbound/VoyagerSettlement.cpp",
+    " M Source/Riftbound/VoyagerSettlement.h",
+    " M Source/Riftbound/VoyagerVegetation.cpp",
+    " M Source/Riftbound/VoyagerWorld.cpp",
+    " M Source/Riftbound/VoyagerWorld.h",
+    " M VOYAGER.md",
+    " M docs/VOYAGER_WORLD_AUDIT.md",
+    " M docs/phases/VOYAGER_HOME_WORLD.md",
+    "?? \"Claude outputs/\"",
+    "?? Scripts/Test-VoyagerLifts.ps1",
+    "?? Scripts/Test-VoyagerLiftsNetwork.ps1",
+    "?? Scripts/Test-VoyagerUX.ps1",
+    "?? Sim/include/livingcity/world/LiftTransit.h",
+    "?? Source/Riftbound/VoyagerLiftAudit.cpp",
+    "?? Source/Riftbound/VoyagerLifts.cpp",
+    "?? Source/Riftbound/VoyagerLifts.h",
+    "?? Source/Riftbound/VoyagerUXAudit.cpp",
+    "?? docs/benchmarks/asterion-ux-20260922/"
+  ],
+  "runs": [
+    {
+      "seed": 700001,
+      "seconds": 115.22,
+      "log": "C:\\Users\\jayal\\Documents\\GameProject\\Saved\\VoyagerProduction\\Benchmark-Packaged-20260923-004901-4d369687\\Seed-700001\\Game.log",
+      "evidence": [
+        "VOYAGER BENCHMARK SCENE Wilderness frames=600 gpu_samples=600",
+        "VOYAGER BENCHMARK SCENE CityExterior frames=600 gpu_samples=600",
+        "VOYAGER BENCHMARK SCENE Interior frames=600 gpu_samples=600",
+        "VOYAGER BENCHMARK SCENE Orbit frames=600 gpu_samples=600",
+        "VOYAGER BENCHMARK SCENE BoulevardPark frames=600 gpu_samples=600",
+        "VOYAGER BENCHMARK COMPLETE saved=1"
+      ]
+    }
+  ],
+  "normal_saves_preserved": true,
+  "before": [
+    {
+      "path": "Saved\\SaveGames\\Voyager-Expedition.sav",
+      "sha256": "BCC21C70E69AF7BAD3059B38F17FC6E073D43D9419E29526816786849AC0CF08"
+    },
+    {
+      "path": "Packaged\\Riftbound\\Windows\\Riftbound\\Saved\\SaveGames\\Voyager-Expedition.sav",
+      "sha256": "2EB34440BABA340D5739D64E5975299B0E346AF6AD8AE1DFE44C87867C395AD0"
+    }
+  ],
+  "after": [
+    {
+      "path": "Saved\\SaveGames\\Voyager-Expedition.sav",
+      "sha256": "BCC21C70E69AF7BAD3059B38F17FC6E073D43D9419E29526816786849AC0CF08"
+    },
+    {
+      "path": "Packaged\\Riftbound\\Windows\\Riftbound\\Saved\\SaveGames\\Voyager-Expedition.sav",
+      "sha256": "2EB34440BABA340D5739D64E5975299B0E346AF6AD8AE1DFE44C87867C395AD0"
+    }
+  ],
+  "failure": null
+}

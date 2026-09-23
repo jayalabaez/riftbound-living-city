@@ -36,8 +36,8 @@ void AVoyagerController::CloseNavigation()
 }
 void AVoyagerController::MapUp(){if(bNavigationOpen)MapPitch=FMath::Clamp(MapPitch+8.f,-65.f,75.f);}
 void AVoyagerController::MapDown(){if(bNavigationOpen)MapPitch=FMath::Clamp(MapPitch-8.f,-65.f,75.f);}
-void AVoyagerController::MapZoomIn(){if(bNavigationOpen)MapZoom=FMath::Clamp(MapZoom*1.2f,.4f,2.f);}
-void AVoyagerController::MapZoomOut(){if(bNavigationOpen)MapZoom=FMath::Clamp(MapZoom/1.2f,.4f,2.f);}
+void AVoyagerController::MapZoomIn(){if(bNavigationOpen)MapZoom=FMath::Clamp(MapZoom*1.2f,.4f,2.f);else CycleQuickSlot(-1);}
+void AVoyagerController::MapZoomOut(){if(bNavigationOpen)MapZoom=FMath::Clamp(MapZoom/1.2f,.4f,2.f);else CycleQuickSlot(1);}
 void AVoyagerController::MapNextTarget(){if(bNavigationOpen)MapTarget=(MapTarget+1)%Voyager::PlanetCount;}
 void AVoyagerController::MapPreviousTarget(){if(bNavigationOpen)MapTarget=(MapTarget+Voyager::PlanetCount-1)%Voyager::PlanetCount;}
 void AVoyagerController::MapTravel(){if(bNavigationOpen){const int32 Target=MapTarget;CloseNavigation();ServerMapTravel(Target,false);}}

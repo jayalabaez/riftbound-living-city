@@ -1,5 +1,6 @@
 #include "VoyagerHUD.h"
 #include "VoyagerMetro.h"
+#include "VoyagerLifts.h"
 #include "VoyagerExcavation.h"
 #include "VoyagerCityfall.h"
 #include "GameFramework/PlayerState.h"
@@ -384,7 +385,7 @@ void AVoyagerHUD::DrawHUD()
                     if (!Resource->bHarvested)
                     {
                         Center(Resource->ResourceName().ToUpper(), CX, CY + 42, .74f, Mint);
-                        Center(TEXT("HOLD LMB  /  EXTRACT MINERALS"), CX, CY + 69, .53f, White);
+                        Center(TEXT("E COLLECT NEARBY / HOLD LMB EXTRACT"), CX, CY + 69, .53f, White);
                     }
                 }
                 else if (!Explorer->bWeaponMode && Cast<AVoyagerWorld>(Hit.GetActor()) && Hit.Distance <= 450.f)
@@ -407,6 +408,13 @@ void AVoyagerHUD::DrawHUD()
                        CX + FMath::Cos(B) * Radius, CY + FMath::Sin(B) * Radius, ScanColor, 1.3f);
             }
             Center(TEXT("PLANETARY SURVEY ACTIVE"), CX, CY - 125, .67f, Mint);
+            TArray<AVoyagerResource*> Deposits;
+            for(TActorIterator<AVoyagerResource> It(GetWorld());It;++It)if(It->bBuried&&!It->bHarvested&&FVector::DistSquared(Position,It->GetActorLocation())<FMath::Square(120000.))Deposits.Add(*It);
+            Deposits.Sort([&](const AVoyagerResource& A,const AVoyagerResource& B){return FVector::DistSquared(Position,A.GetActorLocation())<FVector::DistSquared(Position,B.GetActorLocation());});
+            for(int32 I=0;I<FMath::Min(4,Deposits.Num());++I){auto* Deposit=Deposits[I];FVector2D P;if(!PC->ProjectWorldLocationToScreen(Deposit->GetActorLocation(),P,true))continue;
+                const float X=P.X/S,Y=P.Y/S;const double Depth=FMath::Max(0.,-Voyager::SurfaceAltitude(State->SystemSeed,NearestPlanet,Deposit->GetActorLocation())/100.);
+                if(X>60&&X<VW-60&&Y>120&&Y<VH-250){Stroke(X-7,Y,X,Y-7,Amber);Stroke(X,Y-7,X+7,Y,Amber);Stroke(X+7,Y,X,Y+7,Amber);Stroke(X,Y+7,X-7,Y,Amber);Center(FString::Printf(TEXT("BURIED CRYSTAL / %.0f m / DEPTH %.0f m"),FVector::Dist(Position,Deposit->GetActorLocation())/100.,Depth),X,Y+15,.47f,Amber);}}
+
         }
     }
 
@@ -542,12 +550,13 @@ void AVoyagerHUD::DrawHUD()
         }
     }
     if(Explorer)if(auto* Metro=AVoyagerMetro::Find(GetWorld())){const FString Transit=Metro->Prompt(Explorer);if(!Transit.IsEmpty()){Action=Transit;SubAction=TEXT("SOUTH GATE / NORTH GATE  -  CAPITAL LINE");}}
+    if(Explorer)if(auto* Lift=AVoyagerLifts::ForPawn(Explorer)){Action=Lift->Prompt(Explorer);SubAction=TEXT("TWIN PASSENGER LIFTS / APARTMENTS AND SERVICES");}
     if (!Action.IsEmpty())
     {
         const float ActionWidth = FMath::Min(790.f, VW - 760.f);
-        Panel(CX - ActionWidth * .5f, VH - 149, ActionWidth, 78);
-        Center(Action, CX, VH - 132, .77f, Mint, ActionWidth - 28);
-        Center(SubAction, CX, VH - 99, .48f, White, ActionWidth - 28);
+        Panel(CX - ActionWidth * .5f, VH - (Explorer?174:149), ActionWidth, 78);
+        Center(Action, CX, VH - (Explorer?157:132), .77f, Mint, ActionWidth - 28);
+        Center(SubAction, CX, VH - (Explorer?124:99), .48f, White, ActionWidth - 28);
     }
     if(Explorer&&PC->ConversationTime>0&&PC->ConversationTarget.IsValid())
     {
@@ -573,7 +582,20 @@ void AVoyagerHUD::DrawHUD()
         Panel(CX - 360, VH - 226, 720, 52);
         Center(PC->Notice, CX, VH - 210, .69f, White, 684);
     }
-    const FString Footer = Ship ? TEXT("WASD THRUST   SHIFT BOOST   SPACE / CTRL VERTICAL   LMB FIRE   RMB BLASTER   TAB TARGET   J CRUISE   B ANOMALY   H NEXT STAR") : TEXT("WASD MOVE   SHIFT SPRINT   SPACE JUMP / HOLD JETPACK   E INTERACT   V SIDEARM   RMB BLAST   R RELOAD   I BACKPACK   P PHONE");
+    if(Explorer&&!PC->bMenuVisible&&PC->ConversationTime<=0)
+    {
+        const float SlotW=76,Gap=6,Left=CX-(VoyagerHotbar::Count*(SlotW+Gap)-Gap)*.5f,Top=VH-78;
+        for(int32 I=0;I<VoyagerHotbar::Count;++I)
+        {
+            const float X=Left+I*(SlotW+Gap);const bool Selected=Explorer->QuickSlot()==I;
+            const int32 Item=VoyagerHotbar::Item(I),Count=Item>=0&&Expedition?Expedition->ItemCount(EVoyagerItem(Item)):0;
+            Panel(X,Top,SlotW,49);if(Selected)Rect(X,Top+46,SlotW,3,Mint);
+            Text(FString::FromInt(I+1),X+5,Top+3,.45f,Selected?Mint:Muted);
+            Center(VoyagerHotbar::Label(I),X+SlotW*.5f,Top+18,.43f,(Item<0||Count>0)?White:Muted);
+            if(Item>=0)Text(FString::FromInt(Count),X+SlotW-24,Top+2,.46f,Count>0?Mint:Muted);
+        }
+    }
+    const FString Footer = Ship ? TEXT("WASD THRUST   SHIFT BOOST   SPACE / CTRL VERTICAL   LMB FIRE   RMB BLASTER   TAB TARGET   J CRUISE   B ANOMALY   H NEXT STAR") : TEXT("WASD MOVE   SHIFT SPRINT   SPACE JUMP / HOLD JETPACK   E INTERACT   1-8 / WHEEL EQUIP   LMB USE   R RELOAD   I PACK   P PHONE");
     Center(Footer, CX, VH - 27, .48f, Muted);
 
     if (Ship && Ship->DamageFeedback > 0)

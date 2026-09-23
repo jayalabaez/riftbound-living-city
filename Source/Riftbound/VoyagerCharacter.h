@@ -49,6 +49,9 @@ public:
     UFUNCTION(Server,Reliable) void ServerUseHeldSupply(int32 ExpectedItem);
     UFUNCTION() void OnRep_HeldSupply();
     void RefreshHeldSupply();
+    UFUNCTION(Server,Reliable) void ServerSelectQuickSlot(int32 Slot);
+    UFUNCTION(Server,Reliable) void ServerLiftFloor(int32 Step);
+    int32 QuickSlot() const;
     UPROPERTY(VisibleAnywhere) TObjectPtr<UCameraComponent> Camera;
     UPROPERTY(Replicated) float Health=100;
     float ScanPulse=0;
@@ -142,6 +145,8 @@ public:
     UPROPERTY() FVoyagerCityLifeView CityLifeView;
     void ToggleCityPhone();
     void ToggleBackpack();
+    void SelectQuickSlot(int32 Slot);
+    void CycleQuickSlot(int32 Step);
     UFUNCTION(Server,Reliable) void ServerSurvivalAction(uint8 Action);
     void CityPhonePreviousPage();
     void CityPhoneNextPage();

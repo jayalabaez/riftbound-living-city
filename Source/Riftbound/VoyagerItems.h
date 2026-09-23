@@ -14,3 +14,11 @@ namespace VoyagerItems
     }
     inline TArray<int32> StartingInventory(){TArray<int32> Result;Result.Init(0,int32(EVoyagerItem::Count));Result[int32(EVoyagerItem::EnergyCell)]=120;return Result;}
 }
+
+namespace VoyagerHotbar
+{
+    constexpr int32 Count=8;
+    // -1 extraction tool, -2 sidearm; the others map to the existing authoritative pack.
+    inline int32 Item(int32 Slot){static const int32 Items[]={-1,-2,1,0,4,5,6,2};return Slot>=0&&Slot<Count?Items[Slot]:-1;}
+    inline const TCHAR* Label(int32 Slot){static const TCHAR* Labels[]={TEXT("DIG"),TEXT("SIDEARM"),TEXT("FOOD"),TEXT("RAW MEAT"),TEXT("MEDKIT"),TEXT("CHARGE"),TEXT("CELLS"),TEXT("HIDE")};return Labels[FMath::Clamp(Slot,0,Count-1)];}
+}

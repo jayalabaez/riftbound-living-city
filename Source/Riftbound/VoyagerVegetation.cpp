@@ -9,6 +9,7 @@
 #include "Components/InstancedStaticMeshComponent.h"
 #include "RiftVisual.h"
 #include "livingcity/world/Breakage.h"
+#include "livingcity/world/Excavation.h"
 #include "Components/SceneComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
@@ -528,6 +529,19 @@ void AVoyagerVegetation::AddScorchMark(uint64 CanopyKey,const FVector& Centre,do
     FVoyagerVegetationCell* Cell=Cells.Find(CanopyKey);if(!Cell||GetNetMode()==NM_DedicatedServer)return;
     const int32 Planet=PlanetOf(CanopyKey);
     const FVector Origin=Voyager::SurfacePoint(BuiltSystem,Planet,CellDirection(CanopyKey));
+    // Legacy scorch discs are only valid on intact ground. A record that meets a cut
+    // keeps its authoritative burn/vegetation state but draws no overlay: a planar mark
+    // cannot follow the crater walls, and smaller discs leave artificial black polka dots.
+    const FVector Up=Voyager::SurfaceNormal(BuiltSystem,Planet,Centre);
+    const FVector Ground=Voyager::SurfacePoint(BuiltSystem,Planet,Up,3.);
+    const FVector Relative=Ground-Voyager::PlanetCenter(BuiltSystem,Planet);
+    if(const auto* Store=UVoyagerExcavationSubsystem::Find(GetWorld()))
+    {
+        TArray<lc::ExcavationPrimitive> Cuts;
+        Store->GatherNearby(BuiltSystem,Planet,FBox(Relative-FVector(Radius+10),Relative+FVector(Radius+10)),Cuts);
+        for(const auto& Cut:Cuts){const FVector A(Cut.ax,Cut.ay,Cut.az),B=A+FVector(Cut.dx,Cut.dy,Cut.dz);
+            if(FMath::PointDistToSegment(Relative,A,B)<Cut.radiusCm+Radius+10)return;}
+    }
     if(!Cell->ScorchMarks)
     {
         auto* Marks=NewObject<UInstancedStaticMeshComponent>(this);
@@ -535,16 +549,13 @@ void AVoyagerVegetation::AddScorchMark(uint64 CanopyKey,const FVector& Centre,do
         Marks->SetRelativeLocation(Origin);Marks->SetMobility(EComponentMobility::Static);
         Marks->SetStaticMesh(LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Cylinder.Cylinder")));
         auto* Material=RiftVisual::Material(this,FLinearColor(.040f,.034f,.028f));Material->SetScalarParameterValue(TEXT("Roughness"),.95f);
-        Marks->SetMaterial(0,Material);
-        Marks->SetCollisionEnabled(ECollisionEnabled::NoCollision);Marks->SetGenerateOverlapEvents(false);
+        Marks->SetMaterial(0,Material);Marks->SetCollisionEnabled(ECollisionEnabled::NoCollision);Marks->SetGenerateOverlapEvents(false);
         Marks->SetCanEverAffectNavigation(false);Marks->SetCastShadow(false);Marks->SetCullDistances(30000,45000);
-        Marks->RegisterComponent();Cell->ScorchMarks=Marks;
+        Marks->ComponentTags.Add(TEXT("ExcavationScorch"));Marks->RegisterComponent();Cell->ScorchMarks=Marks;
     }
-    // A thin dark disc on the ground under the blast centre, tangent to the surface there.
-    const FVector Up=Voyager::SurfaceNormal(BuiltSystem,Planet,Centre);
-    const FVector Ground=Voyager::SurfacePoint(BuiltSystem,Planet,Up,3.0);
-    const double Diameter=Radius*2.0/100.0;
-    Cell->ScorchMarks->AddInstance(FTransform(Voyager::TangentRotation(Up).Quaternion(),Ground-Origin,FVector(Diameter,Diameter,.06)),false);
+    const double Diameter=Radius*2./100.;
+    Cell->ScorchMarks->AddInstance(FTransform(Voyager::TangentRotation(Up).Quaternion(),Ground-Origin,FVector(Diameter,Diameter,.035)),false);
+
 }
 void AVoyagerVegetation::PresentBroken(int32 Planet,uint8 Kind,uint64 Key,bool bFresh)
 {
