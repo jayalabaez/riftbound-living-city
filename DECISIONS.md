@@ -1992,3 +1992,50 @@ The pure regression checks monotonic/reversible bounded motion through 110-store
 The engine audit rides both cars from street to floor 18 and back, calls the second car from above,
 exits and resumes walking. The network audit uses one host and three independent clients. These
 are foreground passenger elevators, not a building-wide NPC elevator scheduling simulation.
+
+## D-065 — Citizen clips are posed as hinges, rolled on their soles and settled on the skinned mesh — 2026-09-23
+
+The owner reported elbows bending 180 degrees the wrong way on walking humans, and wrong
+death animations. Measured on the generated glTF, walking, running and talking flexed every
+elbow backwards in every frame: the clip flexed the forearm about the upper arm's X axis
+after the rest rotation from the bind A-pose had already turned that axis. The same
+measurement found the walk to be a crouch (56 degrees of stance knee, pelvis 7-10 cm low),
+planted feet sliding up to 8 mm a frame, arms a quarter cycle out of step, and a death that
+toppled rigidly with the knees folding backwards, the shoes sliding and lifting 7 cm and the
+hands left in the air. `Scripts/check_voyager_character_joints.py` reports 39 failures on
+those clips.
+
+The six procedural clips and their runtime contract stay: single-node playback, Walk and Run
+phased from replicated gait distance at 124 and 210 cm a cycle, Death clamped at its end from
+the replicated death time. What changes is how the clips are authored in
+`Scripts/bootstrap_voyager_characters.py`:
+
+- Every limb bone is posed by carrying its bind front along, so elbows and knees are hinges
+  by construction: the elbow flexes towards the arm's front, the knee is two-bone IK with a
+  pole. Measured roll is at most 5 degrees.
+- The gait rolls the shoe's own sole (heel strike, foot flat, heel rise) about its lowest
+  vertex while the ground carries that vertex back, then settles each planted shoe on the
+  floor as skinned. The pelvis vaults over a walking leg and sinks into a running one, the
+  run has a flight phase, the chest counter-rotates and the arms swing against the legs.
+- Standing keeps the feet under the hips; hands curl; the aim reaches the carbine by arm IK.
+- The collapse aims the pelvis through the floor and lifts the skinned body back onto it each
+  frame, so hips, back or head land exactly; leg IK keeps shoes and calves grounded; heels
+  peel up past 28 degrees of ankle bend.
+- Police vest, badge and carbine ride the `spine02` bone, from the reference pose.
+
+Alternatives. Motion capture or a marketplace pack would bring provenance and retargeting
+work into a CC0-only pipeline for the same six clips. A runtime Animation Blueprint with
+blend spaces and foot IK is the right next step for blending and speed-matched strides, but
+it cannot be verified without the editor and would still play these clips. A ragdoll death
+would let Chaos decide replicated presentation (R3, R7) where the design replicates one
+death time.
+
+Cost: authoring takes about 13 s for three variants instead of 7; the 30 finger tracks add
+about 0.16 MB to each variant's buffer. Playback, bones and replication are unchanged; the
+police gear is the same five components on a bone instead of the actor root.
+`Scripts/check_voyager_character_geometry.py` now judges planted feet by the sole in contact
+rather than the ankle, and exempts the run's flight frames from floor contact.
+
+Fallback: the previous script and generated files in history restore the old clips; both
+checkers identify the regression. Still open: blending between clips, per-citizen gait
+variation, and finger motion within a clip. Evidence: `docs/phases/VOYAGER_CHARACTER_MOTION.md`.

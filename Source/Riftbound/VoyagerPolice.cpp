@@ -101,11 +101,34 @@ void AVoyagerPoliceUnit::BuildVisuals()
             if(!AimClip)AimClip=IdleClip;
             if(IdleClip)Body->PlayAnimation(IdleClip,true);
         }
-        Part(TEXT("CarbineReceiver"),TEXT("Cube"),FVector(29,18,126),FVector(.60f,.09f,.14f),Armor);
-        Part(TEXT("CarbineBarrel"),TEXT("Cube"),FVector(65,18,129),FVector(.35f,.047f,.05f),Steel);
-        Part(TEXT("CarbineMagazine"),TEXT("Cube"),FVector(32,18,112),FVector(.10f,.08f,.23f),Armor);
-        Part(TEXT("BodyArmor"),TEXT("Cube"),FVector(2,0,119),FVector(.23f,.39f,.41f),Armor);
-        Part(TEXT("Badge"),TEXT("Cube"),FVector(15,-9,132),FVector(.018f,.07f,.085f),FLinearColor(.65f,.69f,.34f));
+        UStaticMeshComponent* Gear[]={
+            Part(TEXT("CarbineReceiver"),TEXT("Cube"),FVector(29,18,126),FVector(.60f,.09f,.14f),Armor),
+            Part(TEXT("CarbineBarrel"),TEXT("Cube"),FVector(65,18,129),FVector(.35f,.047f,.05f),Steel),
+            Part(TEXT("CarbineMagazine"),TEXT("Cube"),FVector(32,18,112),FVector(.10f,.08f,.23f),Armor),
+            Part(TEXT("BodyArmor"),TEXT("Cube"),FVector(2,0,119),FVector(.23f,.39f,.41f),Armor),
+            Part(TEXT("Badge"),TEXT("Cube"),FVector(15,-9,132),FVector(.018f,.07f,.085f),FLinearColor(.65f,.69f,.34f))};
+        // Vest, badge and carbine ride the chest bone, so they lean into the run and go down
+        // with the officer instead of hanging where a standing torso was. Their placement is
+        // converted into the bone's frame from the mesh's reference pose, not from whatever
+        // pose the animation has evaluated yet.
+        static const FName Chest(TEXT("spine02"));
+        const USkeletalMesh* BodyMesh=Body?Body->GetSkeletalMeshAsset():nullptr;
+        const int32 ChestBone=BodyMesh?BodyMesh->GetRefSkeleton().FindBoneIndex(Chest):INDEX_NONE;
+        if(ChestBone!=INDEX_NONE)
+        {
+            const FReferenceSkeleton& Skeleton=BodyMesh->GetRefSkeleton();
+            FTransform ChestInBody=FTransform::Identity;
+            for(int32 Bone=ChestBone;Bone!=INDEX_NONE;Bone=Skeleton.GetParentIndex(Bone))
+                ChestInBody=ChestInBody*Skeleton.GetRefBonePose()[Bone];
+            const FTransform BodyInRoot=Body->GetRelativeTransform();
+            for(UStaticMeshComponent* Piece:Gear)
+            {
+                if(!Piece)continue;
+                const FTransform InChest=Piece->GetRelativeTransform()*BodyInRoot.Inverse()*ChestInBody.Inverse();
+                Piece->AttachToComponent(Body,FAttachmentTransformRules::KeepRelativeTransform,Chest);
+                Piece->SetRelativeTransform(InChest);
+            }
+        }
     }
 }
 bool AVoyagerPoliceUnit::HasClearSight(const AActor* Observer,const APawn* Target,float Range)

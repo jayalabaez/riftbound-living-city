@@ -243,119 +243,403 @@ def prepare_characters():
                 'indices':accessor(indices,5125,'SCALAR',34963),'material':material_index})
             triangle_count+=len(indices)//3
         identity=Rotation.identity()
-        def align(a,b):
-            a=a/np.linalg.norm(a);b=b/np.linalg.norm(b);axis=np.cross(a,b)
-            return Rotation.from_rotvec(axis/max(np.linalg.norm(axis),1.e-9)*math.acos(float(np.clip(a@b,-1,1))))
-        rest={n:identity for n in bone_names};global_rest={}
-        for n in bone_names:
-            pr=parent(n);previous=global_rest[pr] if pr else identity
-            if n.startswith('upperarm01'):
-                desired=np.asarray([.12 if n.endswith('.L') else -.12,-1,.03])
-                rest[n]=align(tails[n]-heads[n],previous.inv().apply(desired))
-            elif n.startswith('lowerarm01'):
-                desired=np.asarray([.025 if n.endswith('.L') else -.025,-1,.11])
-                rest[n]=align(tails[n]-heads[n],previous.inv().apply(desired))
-            global_rest[n]=previous*rest[n]
+        # Every limb bone binds facing +Z, the character's front. frame_rotation() poses a bone by
+        # carrying that front along with it, so its roll is decided rather than left to whatever a
+        # shortest-arc rotation produces, and that is what keeps an elbow or a knee a hinge. The
+        # clips used to flex the forearm with a raw rotation about the upper arm's X axis after
+        # the rest rotation had already moved that axis, so walking, running and talking bent
+        # every elbow backwards, and the death clip folded both knees backwards.
+        # Scripts/check_voyager_character_joints.py measures the hinges, the gait and the ground
+        # contact of every generated clip.
+        FRONT=np.asarray([0.,0.,1.])
+        def basis(direction,front):
+            d=np.asarray(direction,float);d=d/np.linalg.norm(d)
+            f=np.asarray(front,float);f=f-(f@d)*d;f=f/np.linalg.norm(f)
+            return np.column_stack([d,f,np.cross(d,f)])
+        def frame_rotation(bind_direction,direction,front):
+            return Rotation.from_matrix(basis(direction,front)@basis(bind_direction,FRONT).T)
+        REST_ELBOW=10.
+        REST_UPPER={'L':np.asarray([.12,-1,.03]),'R':np.asarray([-.12,-1,.03])}
+        def arm_pose(side,swing,abduct,elbow):
+            # Directions and fronts in the torso's frame. swing>0 raises the arm to the front,
+            # abduct>0 lifts it away from the body, and the elbow flexes the forearm towards
+            # the arm's own front - the only way a human elbow bends. The forearm's front is
+            # hinged with it, so the elbow itself carries no roll.
+            s=1. if side=='L' else -1.
+            base=REST_UPPER[side]/np.linalg.norm(REST_UPPER[side])
+            r=Rotation.from_rotvec([-math.radians(swing),0.,0.])*Rotation.from_rotvec([0.,0.,s*math.radians(abduct)])
+            upper=r.apply(base);front=r.apply(FRONT);front=front-(front@upper)*upper;front=front/np.linalg.norm(front)
+            hinge=np.cross(upper,front);bend=Rotation.from_rotvec(hinge*math.radians(max(0.,elbow)))
+            return upper,front,bend.apply(upper),bend.apply(front)
+        def arm_rotations(side,swing,abduct,elbow):
+            # Local rotations for upperarm01 and lowerarm01. The shoulder chain above the arm
+            # and upperarm02 between them carry no rotation of their own.
+            upper,front,fore,fore_front=arm_pose(side,swing,abduct,elbow)
+            ua='upperarm01.'+side;la='lowerarm01.'+side
+            g_upper=frame_rotation(tails[ua]-heads[ua],upper,front)
+            g_fore=frame_rotation(tails[la]-heads[la],fore,fore_front)
+            return g_upper,g_upper.inv()*g_fore
+        def leg_ik(side,hip,target,pole=FRONT):
+            # Two-bone IK in world space; returns the thigh's and the shin's rotations from the
+            # bind pose. The knee goes towards the pole and both bones take their roll from it,
+            # so the knee is a pure hinge however far it folds.
+            upper='upperleg01.'+side;knee='lowerleg01.'+side;foot='foot.'+side
+            thigh=heads[knee]-heads[upper];shin=heads[foot]-heads[knee]
+            a=float(np.linalg.norm(thigh));b=float(np.linalg.norm(shin))
+            delta=np.asarray(target,float)-hip
+            distance=float(np.clip(np.linalg.norm(delta),abs(a-b)+.001,a+b-.001));direction=delta/np.linalg.norm(delta)
+            along=(a*a-b*b+distance*distance)/(2*distance)
+            bend=np.asarray(pole,float)-direction*float(np.dot(pole,direction));bend=bend/np.linalg.norm(bend)
+            knee_position=hip+direction*along+bend*math.sqrt(max(0.,a*a-along*along))
+            return (frame_rotation(thigh,knee_position-hip,bend),
+                    frame_rotation(shin,hip+direction*distance-knee_position,bend))
+        def keyed(u,keys):
+            # Piecewise interpolation through (time, value[, ease]) keys. 'in' accelerates into
+            # the key, which is how a falling body meets the ground, 'out' decelerates, and the
+            # default eases both ends.
+            if u<=keys[0][0]:return keys[0][1]
+            for k0,k1 in zip(keys,keys[1:]):
+                if u<=k1[0]:
+                    a=0. if k1[0]<=k0[0] else (u-k0[0])/(k1[0]-k0[0])
+                    ease=k1[2] if len(k1)>2 else 'smooth'
+                    a=a*a if ease=='in' else 1-(1-a)*(1-a) if ease=='out' else a if ease=='linear' else a*a*(3-2*a)
+                    return k0[1]+(k1[1]-k0[1])*a
+            return keys[-1][1]
+        def towards(a,b,w):return a*Rotation.from_rotvec((a.inv()*b).as_rotvec()*w)
+        def foot_rotation(side,pitch,toe_out):
+            # pitch>0 lifts the toes, pitch<0 lifts the heel; toe_out turns the foot away from the body.
+            s=1. if side=='L' else -1.
+            return Rotation.from_euler('y',s*toe_out,degrees=True)*Rotation.from_euler('x',-pitch,degrees=True)
+        # Ground contact is measured on the skinned mesh itself: clothes and shoes included.
+        CONTACT=.02
+        chain={n:heads[n]-heads[parent(n)] if parent(n) else heads[n] for n in bone_names}
+        contact_points=np.concatenate([c[0] for c in contact_parts])
+        contact_joints=np.concatenate([c[1] for c in contact_parts])
+        contact_weights=np.concatenate([c[2] for c in contact_parts])
+        dominant=contact_joints[np.arange(len(contact_joints)),np.argmax(contact_weights,axis=1)]
+        foot_vertices={side:dominant==bone_id['foot.'+side] for side in ('L','R')}
+        # Shin, ankle and shoe: what the leg IK keeps on the ground. Everything else rests on the
+        # ground by lifting the whole body.
+        lower_leg_vertices={side:np.isin(dominant,[bone_id[n] for n in ('lowerleg01.'+side,'lowerleg02.'+side,'foot.'+side)])
+                            for side in ('L','R')}
+        body_vertices=~(lower_leg_vertices['L']|lower_leg_vertices['R'])
+        bind_heads=np.asarray([heads[n] for n in bone_names])
+        def skinned(rotations,root_translation):
+            matrices={};world=[]
+            for n in bone_names:
+                pr=parent(n);m=np.eye(4)
+                if n in rotations:m[:3,:3]=rotations[n].as_matrix()
+                m[:3,3]=root_translation if n=='root' else chain[n]
+                matrices[n]=matrices[pr]@m if pr else m;world.append(matrices[n])
+            skin=np.asarray(world);skin[:,:3,3]-=np.einsum('nij,nj->ni',skin[:,:3,:3],bind_heads)
+            blend=np.einsum('nk,nkij->nij',contact_weights,skin[contact_joints])
+            return np.einsum('nij,nj->ni',blend[:,:3,:3],contact_points)+blend[:,:3,3]
+        hip_offset={side:heads['upperleg01.'+side]-heads['root'] for side in ('L','R')}
+        segments={side:(float(np.linalg.norm(heads['lowerleg01.'+side]-heads['upperleg01.'+side])),
+                        float(np.linalg.norm(heads['foot.'+side]-heads['lowerleg01.'+side]))) for side in ('L','R')}
+        def reach(side,flex):
+            # Hip-to-ankle distance of a leg whose knee is flexed by flex degrees.
+            a,b=segments[side];return math.sqrt(a*a+b*b+2*a*b*math.cos(math.radians(flex)))
+        def pose_leg(rotations,side,pelvis,hip,ankle,pole,foot_world):
+            g_thigh,g_shin=leg_ik(side,hip,ankle,pole)
+            rotations['upperleg01.'+side]=pelvis.inv()*g_thigh
+            rotations['lowerleg01.'+side]=g_thigh.inv()*g_shin
+            rotations['foot.'+side]=g_shin.inv()*foot_world
+        def knee_pole(side,pelvis,toe_out):
+            s=1. if side=='L' else -1.;turn=math.radians(toe_out)
+            return pelvis.apply([s*math.sin(turn),0.,math.cos(turn)])
+        rest={n:identity for n in bone_names}
+        for side in ('L','R'):
+            rest['upperarm01.'+side],rest['lowerarm01.'+side]=arm_rotations(side,0.,0.,REST_ELBOW)
+        # Standing: feet under the hips instead of the bind pose's wide A stance, knees soft and
+        # toes a little out. Idle, Talk and Aim stand on it and Death starts from it.
+        STAND={'width':.12,'toe_out':8.,'knee':5.}
+        stand_ankles={}
+        for side in ('L','R'):
+            s=1. if side=='L' else -1.;hip=heads['upperleg01.'+side]
+            x=s*STAND['width'];z=float(heads['foot.'+side][2]);d=reach(side,STAND['knee'])
+            stand_ankles[side]=np.asarray([x,hip[1]-math.sqrt(max(0.,d*d-(x-hip[0])**2-(z-hip[2])**2)),z])
+            pose_leg(rest,side,identity,hip,stand_ankles[side],knee_pole(side,identity,STAND['toe_out']),
+                     foot_rotation(side,0.,STAND['toe_out']))
+        stand_root=heads['root'].copy()
+        settle=CONTACT-float(skinned(rest,stand_root)[:,1].min())
+        stand_root[1]+=settle
+        for side in stand_ankles:stand_ankles[side][1]+=settle
+        # Gaits. The runtime advances Walk by 124 cm and Run by 210 cm of travel per cycle
+        # (VoyagerCitizenVisuals.cpp), so a planted foot must move back by exactly one stride
+        # per cycle; everything else here is free to be as human as it can.
+        GAIT={'Walk':{'stride':1.24,'stance':.60,'width':.09,'toe_out':6.,'strike':14.,'push':-36.,
+                      'flat':(.10,.30),'rise':'in','lift':.04,'kick':.5,'sag':.035,'bob':.022,'hop':0.,'offset':-.05,
+                      'yaw':4.,'list':3.5,'sway':.02,'lean':1.,'hunch':0.,'chest':3.,'knee':8.},
+              'Run':{'stride':2.10,'stance':.38,'width':.075,'toe_out':4.,'strike':6.,'push':-40.,
+                     'flat':(.06,.16),'rise':'in','lift':.16,'kick':1.,'sag':0.,'bob':.018,'hop':.009,'offset':-.10,
+                     'yaw':3.,'list':2.,'sway':.008,'lean':6.,'hunch':3.,'chest':4.,'knee':14.}}
+        def roll_stance(side,g):
+            # Rolls the shoe's own sole along the ground from heel strike through foot flat to
+            # heel rise. Each step turns the foot about whichever vertex is lowest while the
+            # ground carries that vertex back, so the contact never slides whatever the sole's
+            # shape; the ankle simply ends up wherever that puts it.
+            s=1. if side=='L' else -1.;beta=g['stance'];steps=240
+            relative=contact_points[foot_vertices[side]]-heads['foot.'+side]
+            us=np.linspace(0.,beta,steps+1)
+            # The heel rises ever faster into toe-off, so the foot leaves the ground still rising.
+            pitch=np.asarray([keyed(u,[(0,g['strike']),(g['flat'][0],0.),(g['flat'][1],0.),(beta,g['push'],g['rise'])]) for u in us])
+            ankle=np.zeros((steps+1,3))
+            v=foot_rotation(side,pitch[0],g['toe_out']).apply(relative);c=int(np.argmin(v[:,1]))
+            ankle[0]=np.asarray([s*g['width'],CONTACT-v[c,1],-v[c,2]])
+            for k in range(steps):
+                va=foot_rotation(side,pitch[k],g['toe_out']).apply(relative)
+                vb=foot_rotation(side,pitch[k+1],g['toe_out']).apply(relative)
+                c=int(np.argmin(va[:,1]));step=ankle[k]+va[c]-vb[c]
+                step[2]-=g['stride']*(us[k+1]-us[k])
+                step[1]+=CONTACT-(step[1]+float(vb[:,1].min()))
+                ankle[k+1]=step
+            ankle[:,2]+=g['offset']-.5*(ankle[0,2]+ankle[-1,2])
+            return us,pitch,ankle
+        def gait_foot(g,stance,u):
+            # Ankle position, foot pitch and whether the foot is planted, at cycle phase u.
+            us,pitch,ankle=stance;beta=g['stance']
+            if u<=beta:return np.asarray([np.interp(u,us,ankle[:,i]) for i in range(3)]),float(np.interp(u,us,pitch)),True
+            # Swing: a Hermite arc that leaves and meets the ground at the stance's own velocity.
+            s=(u-beta)/(1.-beta);span=1.-beta;du=us[1]-us[0]
+            p0=ankle[-1];m0=(ankle[-1]-ankle[-2])/du*span;p1=ankle[0];m1=(ankle[1]-ankle[0])/du*span
+            p=(2*s**3-3*s*s+1)*p0+(s**3-2*s*s+s)*m0+(-2*s**3+3*s*s)*p1+(s**3-s*s)*m1
+            # The lift rides on the first part of the swing, as the heel comes up behind; the sag
+            # lets the foot pass close over the ground at mid-swing.
+            p[1]+=g['lift']*math.sin(math.pi*min(1.,s/g['kick']))**2-g['sag']*math.sin(math.pi*s)**2
+            # The ankle keeps extending for a moment after toe-off, then the foot comes level to
+            # clear the ground and is lifted, toes up, for the next heel strike.
+            return p,keyed(s,[(0,float(pitch[-1])),(.1,float(pitch[-1])-6.,'out'),(.5,3.),(1,float(pitch[0]))]),False
+        def gait_clip(clip,times,duration):
+            g=GAIT[clip];beta=g['stance']
+            stance={side:roll_stance(side,g) for side in ('L','R')}
+            samples=[]
+            for t in times:
+                u=float(t/duration)%1.;w=math.tau*u
+                # The pelvis turns the striking leg's hip forward and drops on the swing side.
+                pelvis=(Rotation.from_euler('y',-g['yaw']*math.cos(w),degrees=True)*
+                        Rotation.from_euler('x',g['lean'],degrees=True)*
+                        Rotation.from_euler('z',g['list']*math.sin(w),degrees=True))
+                feet={side:gait_foot(g,stance[side],(u+offset)%1.) for side,offset in (('L',0.),('R',.5))}
+                samples.append((u,pelvis,np.asarray([g['sway']*math.sin(w),0.,0.]),feet))
+            # The pelvis rides over the stance leg, never higher than a planted leg reaches with
+            # its knee still soft. A walk vaults over a nearly straight leg, highest as the ankle
+            # passes under the hip; a run sinks into each stance and floats through the flight
+            # between them, whose ballistic rise is g*t*t/8 - under a centimetre at a jog.
+            us,pitch,ankle=stance['L']
+            mid=float(us[int(np.argmin(np.abs(ankle[:,2]-heads['upperleg01.L'][2])))])
+            def bob(u):
+                if not g['hop']:return g['bob']*math.cos(2*math.tau*(u-mid))
+                s=u%.5
+                if s<beta:return -g['bob']*math.sin(math.pi*s/beta)
+                return g['hop']*math.sin(math.pi*(s-beta)/(.5-beta))
+            base=float('inf')
+            for u,pelvis,shift,feet in samples:
+                for side,(ankle,pitch,planted) in feet.items():
+                    if not planted:continue
+                    hip=heads['root']+shift+pelvis.apply(hip_offset[side])
+                    horizontal=float(np.linalg.norm((ankle-hip)[[0,2]]));d=reach(side,g['knee'])
+                    base=min(base,float(ankle[1])+math.sqrt(max(0.,d*d-horizontal*horizontal))-float(hip[1])-bob(u))
+            frames=[]
+            for u,pelvis,shift,feet in samples:
+                root=heads['root']+shift+np.asarray([0.,base+bob(u),0.])
+                rotations={'root':pelvis};raise_foot={'L':0.,'R':0.}
+                # The roll above treats the shoe as rigid, but its heel is partly skinned to the
+                # shin; settle each shoe on the floor as actually skinned (a few millimetres,
+                # vertical only, so the contact still moves with the ground).
+                for attempt in range(4):
+                    for side,(ankle,pitch,planted) in feet.items():
+                        pose_leg(rotations,side,pelvis,root+pelvis.apply(hip_offset[side]),ankle+np.asarray([0.,raise_foot[side],0.]),
+                                 knee_pole(side,pelvis,g['toe_out']),foot_rotation(side,pitch,g['toe_out']))
+                    pose=dict(rest);pose.update(rotations)
+                    heights=skinned(pose,root)[:,1];settled=True
+                    for side,(ankle,pitch,planted) in feet.items():
+                        error=float(heights[lower_leg_vertices[side]].min())-CONTACT
+                        if planted or error<0.:
+                            raise_foot[side]-=error;settled=settled and abs(error)<.0003
+                    if settled:break
+                # The chest turns against the pelvis and carries the arms with it; the head
+                # keeps the eyes level and forward.
+                chest=(Rotation.from_euler('y',g['chest']*math.cos(math.tau*u),degrees=True)*
+                       Rotation.from_euler('x',g['lean']+g['hunch'],degrees=True)*
+                       Rotation.from_euler('z',.2*g['list']*math.sin(math.tau*u),degrees=True))
+                rotations['spine01']=pelvis.inv()*chest
+                rotations['head']=chest.inv()*Rotation.from_euler('yx',[.25*g['chest']*math.cos(math.tau*u),.4*g['lean']],degrees=True)
+                frames.append((rotations,root))
+            return frames
+        # Hands. The bind pose holds them flat with the fingers splayed, which reads as stiff on
+        # anyone walking past; every clip curls them. Each finger bends about one axis across its
+        # own direction and the palm's normal, so its three joints stay in one plane.
+        FINGERS=[f'finger{f}-{j}' for f in range(1,6) for j in (1,2,3)]
+        palm={}
+        for side in ('L','R'):
+            s=1. if side=='L' else -1.
+            across=heads['finger5-1.'+side]-heads['finger2-1.'+side]
+            forward=np.mean([tails[f'finger{f}-3.'+side]-heads[f'finger{f}-1.'+side] for f in range(2,6)],axis=0)
+            normal=np.cross(across,forward);normal=normal/np.linalg.norm(normal)
+            palm[side]=normal if normal[0]*-s>0 else -normal   # the palm faces the body
+        def hand_rotations(side,knuckle,middle,tip,thumb):
+            entry={}
+            for f in range(1,6):
+                direction=tails[f'finger{f}-3.'+side]-heads[f'finger{f}-1.'+side]
+                axis=np.cross(direction,palm[side]);axis=axis/np.linalg.norm(axis)
+                bends=(thumb*.4,thumb*.7,thumb*.5) if f==1 else (knuckle,middle,tip)
+                for j,angle in zip((1,2,3),bends):entry[f'finger{f}-{j}.'+side]=Rotation.from_rotvec(axis*math.radians(angle))
+            return entry
+        HANDS={'relaxed':(14.,22.,12.,10.),'loose':(38.,62.,32.,28.),'grip':(62.,86.,48.,55.)}
+        for side in ('L','R'):rest.update(hand_rotations(side,*HANDS['relaxed']))
         animated=['root','spine01','head','upperarm01.L','upperarm01.R','lowerarm01.L','lowerarm01.R',
-                  'upperleg01.L','upperleg01.R','lowerleg01.L','lowerleg01.R','foot.L','foot.R']
-        durations={'Idle':3.,'Walk':1.,'Run':.72,'Talk':3.,'Death':1.35,'Aim':2.}
+                  'upperleg01.L','upperleg01.R','lowerleg01.L','lowerleg01.R','foot.L','foot.R']+\
+                 [n+'.'+side for side in ('L','R') for n in FINGERS]
+        durations={'Idle':3.,'Walk':1.,'Run':.72,'Talk':3.,'Death':1.4,'Aim':2.}
+        # Variants fall to different sides, so a street of dead is not one pose repeated.
+        lean={'Male':1.,'Female':-1.,'Guard':.55}.get(variant,1.)
+        near='L' if lean>=0 else 'R'
+        def arm_intent(clip,side,u):
+            # (swing, abduct, elbow) in degrees, in the torso's frame.
+            phase=u*math.tau
+            if clip in ('Walk','Run'):
+                # Contralateral and in phase with the feet. At u=0 the left heel strikes, so the
+                # right arm is forward and the left one back. The old clip used a sine and swung
+                # the arms a quarter cycle late.
+                # The run's swinging foot reaches forward earliest, so its arms lead a little.
+                wave=math.cos(phase+(.08*math.tau if clip=='Run' else 0.))*(1. if side=='R' else -1.)
+                if clip=='Run':return 30.*wave-8.,7.,84.+12.*max(0.,wave)
+                return 17.*wave,3.,14.+12.*max(0.,wave)
+            if clip=='Talk' and side=='R':return 24.-6.*math.sin(phase),9.,60.+10.*math.sin(2.*phase)
+            if clip=='Death':
+                # A reflex flinch, arms out for balance as the knees go, flung up as the body tips
+                # back, slapped down when it lands, then lying limp on the ground.
+                close=side==near
+                return (keyed(u,[(0,0.),(.05,8.),(.30,22.),(.60,58.),(.78,40.),(.86,-16. if close else -11.,'in'),(1,-22. if close else -16.)]),
+                        keyed(u,[(0,0.),(.05,10.),(.30,18.),(.60,34.),(.78,40. if close else 30.),(.86,48. if close else 26.),(1,52. if close else 28.)]),
+                        keyed(u,[(0,REST_ELBOW),(.05,34.),(.30,30.),(.60,34.),(.78,24.),(.86,8. if close else 10.),(1,5. if close else 6.)]))
+            return 0.,0.,REST_ELBOW
+        # The carbine VoyagerCitizenVisuals.cpp puts in an aiming guard's hands, in this file's
+        # frame (x left, y up, z forward, metres above the capsule floor): the pistol grip and
+        # the front of the receiver. Keep in step with GuardWeapon's armed offset and parts there.
+        CARBINE_GRIP=np.asarray([-.13,1.23,.44]);CARBINE_FORE=np.asarray([-.13,1.285,.52])
+        AIM={'R':(CARBINE_GRIP+np.asarray([-.005,.06,-.07]),np.asarray([-.7,-1.,-.25])),
+             'L':(CARBINE_FORE+np.asarray([.05,-.035,-.07]),np.asarray([.35,-1.,.05]))}
+        def arm_reach(side,wrist,pole,lift):
+            # Two-bone arm IK for the standing torso: the elbow goes towards the pole and the
+            # forearm flexes towards the arm's own front, so the elbow stays a hinge.
+            ua='upperarm01.'+side;la='lowerarm01.'+side;wr='wrist.'+side
+            shoulder=heads[ua]+np.asarray([0.,lift,0.])
+            a=float(np.linalg.norm(heads[la]-heads[ua]));b=float(np.linalg.norm(heads[wr]-heads[la]))
+            delta=wrist-shoulder;distance=float(np.clip(np.linalg.norm(delta),abs(a-b)+.001,a+b-.001))
+            direction=delta/np.linalg.norm(delta);along=(a*a-b*b+distance*distance)/(2*distance)
+            out=pole-direction*float(pole@direction);out=out/np.linalg.norm(out)
+            elbow=shoulder+direction*along+out*math.sqrt(max(0.,a*a-along*along))
+            upper=(elbow-shoulder)/a;fore=(shoulder+direction*distance-elbow)/b
+            front=fore-float(fore@upper)*upper;front=front/np.linalg.norm(front)
+            flex=math.acos(float(np.clip(upper@fore,-1.,1.)))
+            g_upper=frame_rotation(heads[la]-heads[ua],upper,front)
+            g_fore=frame_rotation(heads[wr]-heads[la],fore,math.cos(flex)*front-math.sin(flex)*upper)
+            return g_upper,g_upper.inv()*g_fore
+        def arm_frame(clip,u):
+            entry={}
+            for side in ('L','R'):
+                ua='upperarm01.'+side;la='lowerarm01.'+side
+                if clip=='Aim':entry[ua],entry[la]=arm_reach(side,*AIM[side],float(stand_root[1]-heads['root'][1]))
+                else:entry[ua],entry[la]=arm_rotations(side,*arm_intent(clip,side,u))
+                if clip in ('Run','Aim'):entry.update(hand_rotations(side,*HANDS['loose' if clip=='Run' else 'grip']))
+            return entry
+        # The tip of each shoe: the pivot when a heel lifts off the floor.
+        toe_tip={}
+        for side in ('L','R'):
+            relative=contact_points[foot_vertices[side]]-heads['foot.'+side]
+            toe_tip[side]=relative[int(np.argmax(relative[:,2]-relative[:,1]))]
+        ANKLE_FLEX=28.   # dorsiflexion a planted heel allows before it lifts
+        def death_clip(times,duration):
+            # The knees give with the feet still planted and the body already tipping back; the
+            # heels peel up once the shins lean past what an ankle bends, it sits down hard,
+            # rolls onto its back, rebounds a little and lies still with its head turned. The
+            # pelvis is aimed through the floor and the skinned body lifted back onto it, so
+            # whichever part lands first - hips, back, head - rests exactly on the ground; the
+            # leg IK keeps the shoes and calves on it while the legs slide out.
+            frames=[]
+            for t in times:
+                u=min(1.,float(t/duration))
+                pelvis=(Rotation.from_euler('y',keyed(u,[(0,0.),(.08,0.),(.80,14.*lean,'in'),(1,16.*lean)]),degrees=True)*
+                        Rotation.from_euler('x',keyed(u,[(0,0.),(.08,0.),(.80,-95.,'in'),(.87,-89.,'out'),(1,-93.)]),degrees=True)*
+                        Rotation.from_euler('z',keyed(u,[(0,0.),(.08,0.),(.80,9.*lean,'in'),(1,7.*lean)]),degrees=True))
+                sideways=keyed(u,[(0,0.),(.80,.08*lean,'in'),(1,.09*lean)])
+                design=stand_root+np.asarray([sideways,keyed(u,[(0,0.),(.04,0.),(.62,-float(stand_root[1]),'in'),(1,-float(stand_root[1]))]),
+                                              keyed(u,[(0,0.),(.04,0.),(.62,-.30,'in'),(.80,-.36,'out'),(1,-.37)])])
+                # The spine curls as the knees go, straightens as it falls and lies flat; the
+                # pelvis turns past level so the thoracic back, not only the hips, meets the floor.
+                spine=Rotation.from_euler('xz',[keyed(u,[(0,0.),(.05,-7.),(.14,-2.),(.42,12.),(.64,-4.),(.82,2.),(.90,-4.),(1,-1.)]),
+                                                keyed(u,[(0,0.),(.84,4.*lean),(1,5.*lean)])],degrees=True)
+                head=Rotation.from_euler('xy',[keyed(u,[(0,0.),(.05,-10.),(.16,4.),(.42,14.),(.70,18.),(.82,-12.),(.90,-2.),(1,2.)]),
+                                               keyed(u,[(0,0.),(.80,0.),(1,30.*lean)])],degrees=True)
+                arms=arm_frame('Death',u);lift=0.;sink={'L':0.,'R':0.};heel={'L':0.,'R':0.}
+                for attempt in range(10):
+                    root=design+np.asarray([0.,lift,0.])
+                    rotations=dict(rest);rotations.update(arms);rotations.update({'root':pelvis,'spine01':spine,'head':head})
+                    for side in ('L','R'):
+                        close=side==near
+                        slide=keyed(u,[(0,0.),(.45,0.),(.82,1.),(1,1.05)])
+                        stand_foot=foot_rotation(side,0.,STAND['toe_out']);planted=foot_rotation(side,-heel[side],STAND['toe_out'])
+                        toe=stand_ankles[side]+stand_foot.apply(toe_tip[side])
+                        ankle=toe-planted.apply(toe_tip[side])+np.asarray([.5*sideways*slide,-sink[side],(.34 if close else .42)*slide])
+                        turn=keyed(u,[(0,STAND['toe_out']),(.55,STAND['toe_out']),(.86,40. if close else 24.),(1,42. if close else 26.)])
+                        g_thigh,g_shin=leg_ik(side,root+pelvis.apply(hip_offset[side]),ankle,knee_pole(side,pelvis,turn))
+                        # The heel stays down until the shin leans past ANKLE_FLEX over the foot.
+                        shin=g_shin.apply(heads['lowerleg01.'+side]-heads['foot.'+side]);forward=stand_foot.apply(FRONT)
+                        lean_forward=math.degrees(math.atan2(float(shin@forward),float(shin[1])))
+                        heel[side]=.5*heel[side]+.5*max(0.,lean_forward-ANKLE_FLEX)
+                        # Then the heels slide on the ground while the feet fall limp, toes up and out.
+                        relax=keyed(u,[(0,0.),(.50,0.),(.82,1.)])
+                        foot=towards(planted,g_shin*Rotation.from_euler('x',20.,degrees=True),relax)
+                        rotations['upperleg01.'+side]=pelvis.inv()*g_thigh
+                        rotations['lowerleg01.'+side]=g_thigh.inv()*g_shin
+                        rotations['foot.'+side]=g_shin.inv()*foot
+                    heights=skinned(rotations,root)[:,1]
+                    low=float(heights[body_vertices].min());settled=low>=CONTACT-.0005
+                    lift+=max(0.,CONTACT-low)
+                    for side in ('L','R'):
+                        error=float(heights[lower_leg_vertices[side]].min())-CONTACT
+                        sink[side]=float(np.clip(sink[side]+error,-.05,.30))
+                        settled=settled and abs(error)<.0005
+                    if settled and attempt>=2:break
+                frames.append((rotations,root))
+            return frames
         for clip,duration in durations.items():
             times=np.linspace(0,duration,round(duration*30)+1);channels=[];samplers=[]
-            gait_rotations={};gait_roots=[]
+            poses=[]
             if clip in ('Walk','Run'):
-                running=clip=='Run';stride=2.10 if running else 1.24;stance=.39 if running else .58
+                for (rotations,root),t in zip(gait_clip(clip,times,duration),times):
+                    pose=dict(rest);pose.update(arm_frame(clip,float(t/duration)%1.));pose.update(rotations)
+                    poses.append((pose,root))
+            elif clip=='Death':poses=death_clip(times,duration)
+            else:
                 for t in times:
-                    phase=float(t/duration);root_shift=np.asarray([0.,-.09+math.cos(phase*math.tau*2)*.012,0.])
-                    frame={};targets={}
-                    for side,offset in [('L',0.),('R',.5)]:
-                        u=(phase+offset)%1.;half=stride*stance*.5
-                        if u<stance:forward=half-stride*u;lift=0.
-                        else:
-                            swing=(u-stance)/(1-stance);s=swing
-                            # Matching endpoint velocities keep the foot planted
-                            # through toe-off and heel strike as the body moves.
-                            slope=-stride*(1-stance)
-                            forward=(2*s**3-3*s*s+1)*(-half)+(s**3-2*s*s+s)*slope+(-2*s**3+3*s*s)*half+(s**3-s*s)*slope
-                            lift=math.sin(math.pi*s)**2*(.20 if running else .105)
-                        upper='upperleg01.'+side;knee='lowerleg01.'+side;foot='foot.'+side
-                        target=heads[foot]+np.asarray([0.,lift,forward]);targets[side]=target
-                        length=np.linalg.norm(heads[knee]-heads[upper])+np.linalg.norm(heads[foot]-heads[knee])-.004
-                        horizontal=np.linalg.norm((target-heads[upper])[[0,2]])
-                        maximum_hip_y=target[1]+math.sqrt(max(.01,length*length-horizontal*horizontal))
-                        root_shift[1]=min(root_shift[1],maximum_hip_y-heads[upper][1])
-                    for side,target in targets.items():
-                        upper='upperleg01.'+side;knee='lowerleg01.'+side;foot='foot.'+side
-                        hip=heads[upper]+root_shift
-                        thigh=heads[knee]-heads[upper];shin=heads[foot]-heads[knee]
-                        a=float(np.linalg.norm(thigh));b=float(np.linalg.norm(shin));delta=target-hip
-                        distance=min(float(np.linalg.norm(delta)),a+b-.001);direction=delta/np.linalg.norm(delta)
-                        target=hip+direction*distance
-                        along=(a*a-b*b+distance*distance)/(2*distance)
-                        bend=np.asarray([0.,0.,1.]);bend-=direction*np.dot(bend,direction);bend/=np.linalg.norm(bend)
-                        knee_position=hip+direction*along+bend*math.sqrt(max(0.,a*a-along*along))
-                        upper_q=align(thigh,knee_position-hip);lower_world=align(shin,target-knee_position)
-                        frame[upper]=upper_q;frame[knee]=upper_q.inv()*lower_world;frame[foot]=lower_world.inv()
-                    gait_rotations[len(gait_roots)]=frame;gait_roots.append(heads['root']+root_shift)
-            rotation_keys={}
+                    u=float(t/duration);phase=u*math.tau
+                    pose=dict(rest);pose.update(arm_frame(clip,u))
+                    if clip!='Aim':
+                        # Breathing and a glance; the feet stay planted.
+                        pose['spine01']=Rotation.from_euler('x',math.sin(phase)*.7,degrees=True)
+                        pose['head']=Rotation.from_euler('y',math.sin(phase)*(7 if clip=='Talk' else 2),degrees=True)
+                    poses.append((pose,stand_root.copy()))
+            # Nothing may sink below the floor, whatever the clip.
+            for pose,root in poses:
+                low=float(skinned(pose,root)[:,1].min())
+                if low<CONTACT-.0005:root[1]+=CONTACT-low
             time_accessor=accessor(times,5126,'SCALAR',bounds=True)
             def track(bone,path,values,shape):
                 index=len(samplers);samplers.append({'input':time_accessor,'output':accessor(values,5126,shape),'interpolation':'LINEAR'})
                 channels.append({'sampler':index,'target':{'node':bone_id[bone]+2,'path':path}})
             for n in animated:
-                values=[]
-                for frame,t in enumerate(times):
-                    phase=t/duration*math.tau;wave=math.sin(phase+(math.pi if n.endswith('.R') else 0));q=rest[n]
-                    if clip in ('Walk','Run'):
-                        running=clip=='Run'
-                        if n in gait_rotations[frame]:q=gait_rotations[frame][n]
-                        elif n.startswith('upperarm01'):q=Rotation.from_euler('x',-wave*(25 if running else 15),degrees=True)*q
-                        elif n.startswith('lowerarm01'):q=Rotation.from_euler('x',30 if running else 4,degrees=True)*q
-                        elif n=='spine01':q=Rotation.from_euler('yz',[math.sin(phase)*2.2,math.sin(phase)*1.0],degrees=True)*q
-                    elif clip=='Death':
-                        a=min(1,t/duration);ease=a*a*(3-2*a)
-                        if n=='root':q=Rotation.from_euler('xz',[-87*ease,8*math.sin(a*math.pi)],degrees=True)
-                        elif n.startswith('upperleg01'):q=Rotation.from_euler('x',18*ease,degrees=True)*q
-                        elif n.startswith('lowerleg01'):q=Rotation.from_euler('x',-32*ease,degrees=True)*q
-                        elif n.startswith('upperarm01'):q=Rotation.from_euler('z',(12 if n.endswith('.L') else -12)*ease,degrees=True)*q
-                    elif clip=='Aim':
-                        if n.startswith('upperarm01'):q=Rotation.from_euler('x',-69 if n.endswith('.R') else -72,degrees=True)*q
-                        elif n.startswith('lowerarm01'):q=Rotation.from_euler('x',-22,degrees=True)*q
-                    else:
-                        if n=='spine01':q=Rotation.from_euler('x',math.sin(phase)*.7,degrees=True)*q
-                        elif n=='head':q=Rotation.from_euler('y',math.sin(phase)*(7 if clip=='Talk' else 2),degrees=True)*q
-                        elif clip=='Talk' and n=='upperarm01.R':q=Rotation.from_euler('x',-20+math.sin(phase)*6,degrees=True)*q
-                        elif clip=='Talk' and n=='lowerarm01.R':q=Rotation.from_euler('x',45,degrees=True)*q
-                    values.append(q.as_quat())
+                values=[];previous=None
+                for pose,root in poses:
+                    q=pose.get(n,rest[n]).as_quat()
+                    # Keep neighbouring keys in the same hemisphere so LINEAR blending never
+                    # takes the long way round.
+                    if previous is not None and float(np.dot(q,previous))<0:q=-q
+                    values.append(q);previous=q
                 track(n,'rotation',values,'VEC4')
-                rotation_keys[n]=values
-            translations=[]
-            for frame,t in enumerate(times):
-                value=heads['root'].copy()
-                if clip=='Death':
-                    a=min(1,t/duration);ease=a*a*(3-2*a);value[1]+=(.24-heads['root'][1])*ease;value[2]-=.2*ease
-                elif clip in ('Walk','Run'):value=gait_roots[frame].copy()
-                else:value[1]+=math.sin(t/duration*math.tau)*.003
-                translations.append(value)
-            if clip in ('Death','Walk','Run'):
-                # Keep the actual skinned body, clothes and shoes on the floor
-                # throughout the collapse, including the low resting shoulders.
-                # Root translation alone corrects contact without stretching limbs.
-                for frame,value in enumerate(translations):
-                    matrices={}
-                    for n in bone_names:
-                        pr=parent(n);m=np.eye(4)
-                        if n in rotation_keys:m[:3,:3]=Rotation.from_quat(rotation_keys[n][frame]).as_matrix()
-                        m[:3,3]=value if n=='root' else heads[n]-heads[pr] if pr else heads[n]
-                        matrices[n]=matrices[pr]@m if pr else m
-                    skin_matrices=np.asarray([matrices[n] for n in bone_names])
-                    skin_matrices[:,:3,3]-=np.einsum('nij,nj->ni',skin_matrices[:,:3,:3],np.asarray([heads[n] for n in bone_names]))
-                    minimum=float('inf')
-                    for points,joints,weights in contact_parts:
-                        rows=skin_matrices[joints,1,:]
-                        heights=np.einsum('nki,ni->nk',rows[:,:,:3],points)+rows[:,:,3]
-                        minimum=min(minimum,float((heights*weights).sum(1).min()))
-                    value[1]+=.02-minimum
-            track('root','translation',translations,'VEC3')
+            track('root','translation',[root for pose,root in poses],'VEC3')
             gltf['animations'].append({'name':'A_Citizen'+variant+'_'+clip,'channels':channels,'samplers':samplers})
         filename='Citizen'+variant
         gltf['buffers']=[{'uri':filename+'.bin','byteLength':len(binary)}]

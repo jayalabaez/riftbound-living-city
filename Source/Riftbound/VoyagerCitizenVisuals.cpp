@@ -120,6 +120,8 @@ void AVoyagerCitizen::Animate(float D)
     if(GuardWeapon)
     {
         GuardWeapon->SetVisibility(IsAlive(),true);
+        // The Aim clip's hands are authored onto this armed placement: see CARBINE_GRIP and
+        // CARBINE_FORE in Scripts/bootstrap_voyager_characters.py. Move them together.
         GuardWeapon->SetRelativeLocation(Pose.bArmed?FVector(28,13,133):FVector(-15,0,126));
         GuardWeapon->SetRelativeRotation(Pose.bArmed?FRotator::ZeroRotator:FRotator(-65,90,0));
     }

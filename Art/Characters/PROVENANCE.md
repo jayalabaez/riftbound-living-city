@@ -52,6 +52,13 @@ guard pose. These remain scripted derivatives of the same credited meshes and ri
 third-party character source or animation pack is introduced. The read-only geometry audit
 is `Scripts/check_voyager_character_geometry.py`.
 
+The 2026-09-23 revision (D-065) re-authors all six clips in the same script: limbs are
+posed as anatomical hinges, the gait rolls each shoe's sole over the ground, standing keeps
+the feet under the hips, hands curl, the aim reaches the carbine by arm IK and the collapse
+settles the skinned body on the floor. It is still procedural, project-authored motion on
+the same CC0 meshes and rig; no motion capture, animation pack or third-party code is
+added. `Scripts/check_voyager_character_joints.py` audits hinges, gait and ground contact.
+
 Unreal imports the generated glTF/bin files as skeletal meshes and animation
 sequences. Native skeletal reduction creates three LODs. Materials provide
 streamed skin/cloth textures, subtle skin scattering, normal-mapped clothing,

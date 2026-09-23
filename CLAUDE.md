@@ -323,6 +323,10 @@ Living City mode remains available; it does not run behind Voyager.
   collapsed buildings a lasting rubble pile; the planet is D-048 A1. Roads, plazas and Asterion
   Prime's towers do not break yet. Inventory, scale contract and evidence:
   [VOYAGER_TOTAL_DESTRUCTION.md](docs/phases/VOYAGER_TOTAL_DESTRUCTION.md).
+- The owner's 2026-09-23 report fixed citizen motion (D-065): elbows no longer bend backwards,
+  walking and running roll on the soles with planted feet, and the death collapses and lies on
+  the floor; police gear rides the chest bone. Clips remain single procedural animations with
+  no blending. Evidence: [VOYAGER_CHARACTER_MOTION.md](docs/phases/VOYAGER_CHARACTER_MOTION.md).
 - Current milestone and verification checklist: [VOYAGER_PRODUCTION.md](docs/phases/VOYAGER_PRODUCTION.md).
   Version 0.9.1 evidence is retained in [VOYAGER_SECURITY.md](docs/phases/VOYAGER_SECURITY.md).
   Version 0.9 evidence is retained in [VOYAGER_FRONTIERS.md](docs/phases/VOYAGER_FRONTIERS.md).

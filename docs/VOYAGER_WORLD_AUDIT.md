@@ -102,7 +102,7 @@ D-030–D-032 take precedence.
 | City generation — `VoyagerSettlement` | solid | weak | partial | partial | 60 buildings per site; repeating 8x8 grid; synchronous construction | shared seed | seed + damage |
 | Buildings — `VoyagerSettlement` | solid | partial | partial | partial | 3–18 floors; stairs/roof; fixed modular silhouettes; limited tested seeds | local geometry | damage flags |
 | Interiors — settlement role layouts | solid | partial | partial | partial | Six room archetypes; furniture/access routes; no full apartment planning | local geometry | seeded |
-| Citizens — `VoyagerCitizen/Visuals` | solid | partial | partial | partial | Skinned CC0 derivatives, scripted gait; actor-iterator avoidance | bounded replicated actors | core identity/death |
+| Citizens — `VoyagerCitizen/Visuals` | solid | partial | partial | partial | Skinned CC0 derivatives; hinged, sole-rolling procedural clips (D-065), no blending; actor-iterator avoidance | bounded replicated actors | core identity/death |
 | Population virtualization — city adapter | solid | partial | n/a | solid | 54,000 records versus 72 embodied; no VAT/Mass crowd tier | core server only | city archive |
 | Jobs — `PlanetaryCity` | solid | abstraction | UI | solid | Real presence required for wages; no full labor market | authority commands | yes |
 | Economy — `PlanetaryCity` | solid | abstraction | UI | solid | Eight goods; exact transfers; conservation tests; no full supply-chain economy | authority commands | yes |
@@ -137,7 +137,7 @@ Ordered by likely player impact; these are source/capture assessments, not surve
 5. Terrain lacks connected geological formations and drainage logic.
 6. Entire planets largely share one biome rather than climate transitions.
 7. Wildlife consists of visibly primitive bodies and local respawning.
-8. Citizen motion remains scripted rather than blended grounded locomotion.
+8. Citizen motion remains scripted clips without blending (grounded and hinged since D-065).
 9. Most embodied residents use similar walking speeds and limited idle variation.
 10. Ambient wilderness, city and propulsion audio is missing.
 11. Clouds use distinct volume and orbital representations with limited continuity evidence.
