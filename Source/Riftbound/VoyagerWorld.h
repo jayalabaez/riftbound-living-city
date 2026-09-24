@@ -255,8 +255,19 @@ public:
     bool CanCollect() const { return !bHarvested && (!bBuried || bExposed); }
     UPROPERTY(ReplicatedUsing=OnRep_State) bool bBuried=false;
     UPROPERTY(ReplicatedUsing=OnRep_State) bool bExposed=false;
-    /** The ground under the crystal was dug away: it is gone for good and credits nothing (D-048 A1). */
+    /** An edit carved near the crystal (D-048 A1, D-067). A surface crystal whose footing was dug
+     * away drops onto the ground left under it and stays collectable; one with nothing under it
+     * within the depth limit is gone and credits nothing. A buried one re-checks its exposure. */
     void Undermine();
+    /** A surface crystal's centre stands this far over its footing. */
+    static constexpr double StandHeightCm=120.0;
+    /** D-067: where a surface crystal centred at Location rests. In place while the ground just
+     * under its footing holds; else on the first solid ground the records leave below it, found
+     * along the local vertical, so every peer and every rebuild of its cell agree. False when
+     * nothing holds it within the excavation depth limit. */
+    static bool RestingLocation(const UWorld* World,int32 System,int32 Planet,FVector Location,FVector& Out);
+    /** Where the authority settled the crystal; zero while it stands where it was generated. */
+    UPROPERTY(ReplicatedUsing=OnRep_Rest) FVector RestLocation=FVector::ZeroVector;
     UPROPERTY(Replicated) int32 Value = 10;
     UPROPERTY(ReplicatedUsing=OnRep_State) int32 Kind = 0;
     UPROPERTY(ReplicatedUsing=OnRep_State) bool bHarvested = false;
@@ -264,6 +275,7 @@ public:
     uint64 ResourceKey = 0;
 private:
     UFUNCTION() void OnRep_State();
+    UFUNCTION() void OnRep_Rest();
     UPROPERTY() TObjectPtr<UStaticMeshComponent> Crystal;
     UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> Shards;
 };

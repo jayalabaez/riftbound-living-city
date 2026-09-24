@@ -99,6 +99,24 @@ namespace
         for(int32 I=0;I<8;++I){Hash^=(Value>>(I*8))&0xFFu;Hash*=1099511628211ull;}
         return Hash;
     }
+    /** The bounds of every primitive After holds that Before does not: what a record change newly
+     * carves (D-067). Rules only add or merge primitives, and a merge's cover holds both parts, so
+     * no point outside these bounds changed. Invalid when nothing is new. */
+    FBox NewPrimitiveBounds(const TArray<int32>* Before,const TArray<int32>& After)
+    {
+        constexpr int32 Stride=lc::ExcavationFieldsPerPrimitive;
+        FBox Box(ForceInit);
+        for(int32 Slot=0;Slot+Stride<=After.Num();Slot+=Stride)
+        {
+            bool bKnown=false;
+            if(Before)for(int32 Old=0;Old+Stride<=Before->Num()&&!bKnown;Old+=Stride)
+                bKnown=FMemory::Memcmp(Before->GetData()+Old,After.GetData()+Slot,sizeof(int32)*Stride)==0;
+            if(bKnown)continue;
+            std::array<lc::i32,3> Lo,Hi;lc::ExcavationBounds(lc::UnpackExcavationPrimitive(After.GetData()+Slot),Lo,Hi);
+            Box+=FVector(Lo[0],Lo[1],Lo[2]);Box+=FVector(Hi[0],Hi[1],Hi[2]);
+        }
+        return Box;
+    }
 }
 
 // ---------------------------------------------------------------- cell actor
@@ -343,11 +361,11 @@ bool UVoyagerExcavationSubsystem::ApplyCut(const FVoyagerExcavationCutRequest& R
     TArray<int32> Fields;Fields.SetNumUninitialized(Cell.count*lc::ExcavationFieldsPerPrimitive);
     lc::PackExcavationCell(Cell,std::span<lc::i32>(Fields.GetData(),Fields.Num()));
     const FBox CutBounds(Relative-FVector(double(Result.radiusCm)+2.0),Relative+FVector(double(Result.radiusCm)+2.0));
-    SetCell(System,Key,MoveTemp(Fields),NextRevision++,true,&CutBounds);
+    const FBox Touched=SetCell(System,Key,MoveTemp(Fields),NextRevision++,true,&CutBounds);
     ++Applied;
     if(PrimitiveCount()>Settings().SoftPrimitiveCap)CompactOnce(System,Planet,Key);
     if(bMetro)return Finish(true); // Seed-derived infrastructure is reconstructed, never a player edit.
-    UndermineCrystals(System,Planet,Request.WorldCentre,Result.radiusCm);
+    UndermineCrystals(System,Planet,Touched);
     bSaveOwed=true;
     const double Now=FPlatformTime::Seconds();
     if(!bDebounce||Now-LastSave>=Settings().SaveDebounceSeconds)RequestSave(Now);
@@ -387,34 +405,43 @@ void UVoyagerExcavationSubsystem::CompactOnce(int32 System,int32 Planet,uint32 P
     ++Merges;
     TArray<int32> Fields;Fields.SetNumUninitialized(Cell.count*lc::ExcavationFieldsPerPrimitive);
     lc::PackExcavationCell(Cell,std::span<lc::i32>(Fields.GetData(),Fields.Num()));
-    SetCell(System,Key,MoveTemp(Fields),NextRevision++,true);
+    // A merge's cover can carve past both parts; crystals there settle like any others.
+    UndermineCrystals(System,CellPlanet,SetCell(System,Key,MoveTemp(Fields),NextRevision++,true));
     (void)Planet;
 }
-void UVoyagerExcavationSubsystem::SetCell(int32 System,uint32 Key,TArray<int32>&& Fields,int32 Revision,bool bBroadcast,const FBox* Changed)
+FBox UVoyagerExcavationSubsystem::SetCell(int32 System,uint32 Key,TArray<int32>&& Fields,int32 Revision,bool bBroadcast,const FBox* Changed)
 {
     const int32 Planet=lc::ExcavationKeyPlanet(Key);
     lc::ExcavationCell Cell;
     if(!lc::RestoreExcavationCell(Cell,PlanetRadiusCm(System,Planet),Key,std::span<const lc::i32>(Fields.GetData(),Fields.Num())))
     {
-        UE_LOG(LogTemp,Error,TEXT("VOYAGER EXCAVATION SET CELL REJECTED system=%d key=%u fields=%d"),System,Key,Fields.Num());return;
+        UE_LOG(LogTemp,Error,TEXT("VOYAGER EXCAVATION SET CELL REJECTED system=%d key=%u fields=%d"),System,Key,Fields.Num());return FBox(ForceInit);
     }
     FVoyagerExcavationCellData& Data=Registry.FindOrAdd(DedupKey(System,Key));
+    const TSharedPtr<const TArray<int32>> Before=Data.Fields;
     Data.System=System;Data.Key=Key;Data.Revision=Revision;Data.Digest=lc::ExcavationCellDigest(Cell);
     Data.Fields=MakeShared<const TArray<int32>>(MoveTemp(Fields));Data.Bounds=BoundsOf(Cell);Data.bStale=false;
     ++GlobalRevision;
     if(IsAuthority())PublishCell(Data);
-    // Listeners invalidate what the edit touched, not the whole record cell: a tunnel cut
-    // rebuilds the vegetation around it, not two hundred metres of it.
-    const FBox& Touched=Changed?*Changed:Data.Bounds;
+    // Listeners hear what the edit newly carved, not the whole record cell: a dig updates the
+    // ground around it, not two hundred metres of it (D-067).
+    FBox Touched=NewPrimitiveBounds(Before.Get(),*Data.Fields);
+    if(Changed&&Changed->IsValid)Touched+=*Changed;
+    if(!Touched.IsValid)Touched=Data.Bounds;
     if(AVoyagerWorld* Terrain=AVoyagerWorld::Find(GetWorld()))Terrain->MarkExcavationDirty(Planet,Touched);
     if(bBroadcast)OnExcavationChanged.Broadcast(System,Planet,Touched);
+    return Touched;
 }
-void UVoyagerExcavationSubsystem::UndermineCrystals(int32 System,int32 Planet,const FVector& WorldCentre,double RadiusCm)
+void UVoyagerExcavationSubsystem::UndermineCrystals(int32 System,int32 Planet,const FBox& Touched)
 {
-    UWorld* World=GetWorld();if(!World)return;
+    UWorld* World=GetWorld();if(!World||!Touched.IsValid)return;
+    // A surface crystal's footing is 1.2 m under its centre and a buried one is carved at its
+    // centre: nothing further than that from what the edit newly carved can have changed.
+    const FBox Reach=Touched.ExpandBy(AVoyagerResource::StandHeightCm+20.0);
+    const FVector Centre=Voyager::PlanetCenter(System,Planet);
     for(TActorIterator<AVoyagerResource> It(World);It;++It)
     {
-        if(It->bHarvested||FVector::Dist(It->GetActorLocation(),WorldCentre)>RadiusCm+150.0)continue;
+        if(It->bHarvested||!Reach.IsInsideOrOn(It->GetActorLocation()-Centre))continue;
         if(Voyager::NearestPlanet(System,It->GetActorLocation())!=Planet)continue;
         It->Undermine();
     }
@@ -679,11 +706,15 @@ void UVoyagerExcavationSubsystem::ApplyReplica(AVoyagerExcavationCell* Cell)
     }
     FVoyagerExcavationCellData& Data=Registry.FindOrAdd(DedupKey(Cell->System,Cell->CellKey));
     if(Data.Fields.IsValid()&&Data.Revision==Cell->Revision&&Data.Digest==Cell->Digest){Data.bStale=false;return;}
+    const TSharedPtr<const TArray<int32>> Before=Data.Fields;
     Data.System=Cell->System;Data.Key=Cell->CellKey;Data.Revision=Cell->Revision;Data.Digest=Cell->Digest;
     Data.Fields=MakeShared<const TArray<int32>>(Cell->Fields);Data.Bounds=BoundsOf(Work);Data.bStale=false;
     ActiveSystem=State->SystemSeed;++GlobalRevision;
-    if(AVoyagerWorld* Terrain=AVoyagerWorld::Find(GetWorld()))Terrain->MarkExcavationDirty(Planet,Data.Bounds);
-    OnExcavationChanged.Broadcast(Cell->System,Planet,Data.Bounds);
+    // A replica tells listeners what it newly carves, as the authority does (D-067).
+    FBox Touched=NewPrimitiveBounds(Before.Get(),*Data.Fields);
+    if(!Touched.IsValid)Touched=Data.Bounds;
+    if(AVoyagerWorld* Terrain=AVoyagerWorld::Find(GetWorld()))Terrain->MarkExcavationDirty(Planet,Touched);
+    OnExcavationChanged.Broadcast(Cell->System,Planet,Touched);
 }
 void UVoyagerExcavationSubsystem::ForgetReplica(AVoyagerExcavationCell* Cell)
 {

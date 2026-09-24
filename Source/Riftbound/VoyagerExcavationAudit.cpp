@@ -305,7 +305,7 @@ namespace Records
 {
 enum class EStage{Settle,CellAddressing,InvalidCuts,AirBurst,DepthLimit,FillCell,CheckFill,Protection,MergeProtection,Persistence,DiskWrite,Debounce,DebounceWait,ForceColumns,WatchForced,ReleaseColumns,WatchRelease,
     VoxelCrater,VoxelWait,VoxelChecks,Tunnel,TunnelWait,TunnelChecks,GridSpawn,GridDig,GridCheck,Retire,RetireWatch,Partial,PartialWatch,Split,SplitWatch,Dig,DigWatch,DigSettle,VoxelReport,
-    SafetyWalk,SafetyWalkWatch,Shaft,ShaftWait,ShaftChecks,Embedded,EmbeddedWatch,Consumers,DebrisWait,ExitCheck,Crystal,CrystalWait,RemoteHold,
+    SafetyWalk,SafetyWalkWatch,Shaft,ShaftWait,ShaftChecks,Embedded,EmbeddedWatch,Consumers,DebrisWait,ExitCheck,ScatterKeep,Crystal,CrystalWait,RemoteHold,
     BoltCrater,BoltWait,ShipBoltWait,ChargeRules,ToolDig,ToolWalk,Burst,BurstWait,
     ViewSurface,ViewCrater,ViewTunnel,ViewTunnelDark,ViewSeam,ViewShaft,ViewGallery,Report,Done,
     ClientGuard,ClientCells,ClientWatch};
@@ -339,7 +339,7 @@ struct FRun
     FVector ShaftDir=FVector::UpVector;uint64 ShaftColumn=0;FVector WideDir=FVector::UpVector;
     bool bViewCaptured=false;double CaptureAt=0;   // S8: a capture is requested, then the next view waits a frame
     int32 RescuesBefore=0,WalkFrames=0,VoxBaseFrames=0;double WalkStart=0;FVector WalkOrigin=FVector::ZeroVector;
-    TWeakObjectPtr<AVoyagerResource> Crystal;int32 MineralsBefore=0;
+    TWeakObjectPtr<AVoyagerResource> Crystal;int32 MineralsBefore=0;FVector CrystalRest=FVector::ZeroVector;
     bool bHoldSeen=false,bHoldReported=false,bVegetationReported=false;double HoldSeenAt=0;
     // S7 fixtures.
     FVector BoltDir=FVector::UpVector,BoltImpact=FVector::ZeroVector;TWeakObjectPtr<AVoyagerBlasterBolt> Bolt;
@@ -491,7 +491,16 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
                     if(Held<10.0)Pass(TEXT("REMOTE_HOLD_RELEASES"));else{Fail(TEXT("REMOTE_HOLD_RELEASES"));return;}
                 }
             }
-            if(!R->bVegetationReported)for(TActorIterator<AVoyagerVegetation> It(World);It;++It)if(It->InvalidatedCellCount()>0){R->bVegetationReported=true;Pass(TEXT("REMOTE_VEGETATION_INVALIDATED"));break;}
+            if(!R->bVegetationReported)for(TActorIterator<AVoyagerVegetation> It(World);It;++It)if(It->InvalidatedCellCount()>0)
+            {
+                // D-067: the peer updates its scatter in place too; only a whole-record reset may
+                // tear a cell down, and a late joiner receives none.
+                R->bVegetationReported=true;
+                UE_LOG(LogTemp,Display,TEXT("VOYAGER EXCAVATION AUDIT REMOTE VEGETATION reached_cells=%d carved_hidden=%d record_rebuilds=%d"),It->InvalidatedCellCount(),It->CarvedHiddenCount(),It->RecordRebuildCount());
+                Pass(TEXT("REMOTE_VEGETATION_INVALIDATED"));
+                if(It->RecordRebuildCount()!=0){Fail(TEXT("REMOTE_EDITS_REBUILD_NO_CELL"));return;}
+                Pass(TEXT("REMOTE_EDITS_REBUILD_NO_CELL"));break;
+            }
             // The audit crater arrives with the host's later stages; time its presentation here
             // from the moment its cell arrived, then trace the same grid the host traces.
             AVoyagerWorld* Terrain=AVoyagerWorld::Find(World);
@@ -1364,13 +1373,14 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
             R->WideDir=(R->CraterDir*Radius+Frame.RotateVector(FVector(0,10000,0))).GetSafeNormal();
             FVoyagerExcavationCutOutcome Wide;Store->CutNow(Cut(At(R->WideDir,-600.0),1200),Wide);
         }
-        // No ground cover stands inside the crater, and the vegetation cells around it were rebuilt.
+        // Nothing stands inside the crater, and the vegetation cells around it were brought up to
+        // date (D-067: in place, so a hidden instance no longer counts as standing).
         {
             int32 Inside=0,Invalidated=0;
             for(TActorIterator<AVoyagerVegetation> It(World);It;++It){// A radius-400 sphere centred 200 cm below ground opens only
             // sqrt(400^2-200^2) cm of the surface. The old 380 cm probe counted
             // healthy vegetation on its uncut rim on greener planets.
-            Inside=It->CountGroundCoverWithin(At(R->CraterDir,0),FMath::Sqrt(400.*400.-200.*200.)-50.,false);Invalidated=It->InvalidatedCellCount();}
+            Inside=It->CountStandingInstances(At(R->CraterDir,0),FMath::Sqrt(400.*400.-200.*200.)-50.,true);Invalidated=It->InvalidatedCellCount();}
             UE_LOG(LogTemp,Display,TEXT("VOYAGER EXCAVATION AUDIT VEGETATION inside_crater=%d invalidated_cells=%d"),Inside,Invalidated);
             if(Inside>0||Invalidated<1){Fail(TEXT("VEGETATION_OVER_CRATER_REMOVED"));return;}
             Pass(TEXT("VEGETATION_OVER_CRATER_REMOVED"));
@@ -1401,7 +1411,7 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
     {
         AVoyagerWorld* Terrain=AVoyagerWorld::Find(World);auto* GM=World->GetAuthGameMode<AVoyagerGameMode>();
         AVoyagerShip* Ship=GM?GM->ShipFor(PC):nullptr;
-        if(!Terrain||!Ship){UE_LOG(LogTemp,Warning,TEXT("VOYAGER EXCAVATION AUDIT no ship for the exit check"));Next(Now,EStage::Crystal);return;}
+        if(!Terrain||!Ship){UE_LOG(LogTemp,Warning,TEXT("VOYAGER EXCAVATION AUDIT no ship for the exit check"));Next(Now,EStage::ScatterKeep);return;}
         const uint64 WideColumn=AVoyagerWorld::ColumnKeyOf(Planet,R->WideDir);
         const FVector Parked=Ship->GetActorLocation();const FRotator ParkedRotation=Ship->GetActorRotation();
         FVector Exit;const bool bExit=VoyagerLanding::FindExit(Ship,At(R->WideDir,160.0),Voyager::TangentRotation(R->WideDir),Exit);
@@ -1409,11 +1419,65 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
         Ship->SetActorLocationAndRotation(Parked,ParkedRotation,false,nullptr,ETeleportType::TeleportPhysics);
         if(bExit||!Terrain->IsColumnCovered(WideColumn)){Fail(TEXT("EXIT_REFUSED_OVER_CRATER"));return;}
         Pass(TEXT("EXIT_REFUSED_OVER_CRATER"));
+        Next(Now,EStage::ScatterKeep);return;
+    }
+    case EStage::ScatterKeep:
+    {
+        // D-067: an edit updates the scatter where it stands. A ship-bolt crater (3 m, sunk as
+        // Explode sinks it) is cut beside the explorer, in a record cell no merge can touch; in
+        // the same frame every built vegetation cell must be the same build, everything standing
+        // clear of the crater must still stand, and nothing may stand inside its opening.
+        AVoyagerVegetation* Nature=nullptr;for(TActorIterator<AVoyagerVegetation> It(World);It;++It)Nature=*It;
+        if(!Nature){Fail(TEXT("NO_VEGETATION"));return;}
+        const FVector Centre=Voyager::PlanetCenter(System,Planet);
+        const FVector Pawn=PC->GetPawn()->GetActorLocation();
+        const FQuat Frame=FQuat::FindBetweenNormals(FVector::UpVector,Voyager::SurfaceNormal(System,Planet,Pawn));
+        constexpr double CraterRadius=300.0,CraterDepth=.35*CraterRadius+10.0;
+        // Rings 25-160 m out: ground cover streams within about 110 m, trees and rocks far past
+        // that. A record cell holding 200 primitives could be filled by this cut and merge.
+        FVector Best=FVector::ZeroVector;int32 BestStanding=-1;
+        for(int32 Ring=0;Ring<10;++Ring)for(int32 Turn=0;Turn<12;++Turn)
+        {
+            const double Reach=2500.0+Ring*1500.0,Angle=FMath::DegreesToRadians(Turn*30.0+Ring*15.0);
+            const FVector D=(Pawn+Frame.RotateVector(FVector(FMath::Cos(Angle)*Reach,FMath::Sin(Angle)*Reach,0))-Centre).GetSafeNormal();
+            const FVector Rel=At(D,0)-Centre;
+            if(Store->ProtectionDistanceCm(System,Planet,Rel)<5000.0)continue;
+            TArray<lc::ExcavationPrimitive> Near;Store->GatherNearby(System,Planet,FBox(Rel-FVector(1000.0),Rel+FVector(1000.0)),Near);
+            if(!Near.IsEmpty())continue;
+            uint32 CellKey=0;
+            if(!lc::ExcavationCellOf(Planet,int32(FMath::RoundToInt64(Rel.X)),int32(FMath::RoundToInt64(Rel.Y)),int32(FMath::RoundToInt64(Rel.Z)),CellKey))continue;
+            if(const FVoyagerExcavationCellData* Cell=Store->Cells().Find((uint64(uint32(System))<<32)|CellKey))if(Cell->PrimitiveCount()>=200)continue;
+            const int32 Standing=Nature->CountStandingInstances(At(D,0),1000.0,true);
+            if(Standing>BestStanding){BestStanding=Standing;Best=D;}
+        }
+        if(BestStanding<0){Fail(TEXT("NO_SCATTER_FIXTURE"));return;}
+        const FVector CutCentre=At(Best,-CraterDepth);
+        TMap<uint64,int32> Before,After;Nature->GetCellSerials(Before);
+        const int32 InsideBefore=Nature->CountStandingInstances(CutCentre,CraterRadius-60.0,true);
+        const int32 OutsideBefore=Nature->CountStandingInstances(CutCentre,CraterRadius+60.0,false);
+        const int32 ReachedBefore=Nature->InvalidatedCellCount(),HiddenBefore=Nature->CarvedHiddenCount(),MergesBefore=Store->MergesRun();
+        FVoyagerExcavationCutOutcome O;const bool bCut=Store->CutNow(Cut(CutCentre,CraterRadius),O);
+        Nature->GetCellSerials(After);
+        const int32 InsideAfter=Nature->CountStandingInstances(CutCentre,CraterRadius-60.0,true);
+        const int32 OutsideAfter=Nature->CountStandingInstances(CutCentre,CraterRadius+60.0,false);
+        int32 Rebuilt=0;for(const auto& Pair:Before){const int32* Serial=After.Find(Pair.Key);if(!Serial||*Serial!=Pair.Value)++Rebuilt;}
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER EXCAVATION AUDIT SCATTER distance_m=%.0f cut=%d cut_ms=%.3f merges=%d cells=%d rebuilt=%d reached=%d carved_hidden=%d standing_within_10m=%d inside=%d->%d outside=%d->%d"),
+            FVector::Dist(Pawn,At(Best,0))/100.0,bCut,O.Milliseconds,Store->MergesRun()-MergesBefore,Before.Num(),Rebuilt,Nature->InvalidatedCellCount()-ReachedBefore,
+            Nature->CarvedHiddenCount()-HiddenBefore,BestStanding,InsideBefore,InsideAfter,OutsideBefore,OutsideAfter);
+        if(!bCut||Store->MergesRun()!=MergesBefore){Fail(TEXT("SCATTER_FIXTURE_CUT"));return;}
+        if(Rebuilt>0||After.Num()!=Before.Num()||Nature->InvalidatedCellCount()==ReachedBefore){Fail(TEXT("EDIT_REBUILDS_NO_VEGETATION_CELL"));return;}
+        Pass(TEXT("EDIT_REBUILDS_NO_VEGETATION_CELL"));
+        if(OutsideAfter!=OutsideBefore){Fail(TEXT("SCATTER_BEYOND_CUT_STANDS"));return;}
+        Pass(TEXT("SCATTER_BEYOND_CUT_STANDS"));
+        if(InsideAfter!=0){Fail(TEXT("NOTHING_STANDS_IN_FRESH_CUT"));return;}
+        Pass(TEXT("NOTHING_STANDS_IN_FRESH_CUT"));
         Next(Now,EStage::Crystal);return;
     }
     case EStage::Crystal:
     {
-        // The nearest standing crystal is undermined by a crater under its base: gone, no credit.
+        // D-067: the nearest standing crystal. A tool dig 2 m beside its footing leaves it where it
+        // stands (a first version removed every crystal within 1.5 m of a cut sphere); a crater
+        // under its footing drops it onto the crater floor, still collectable, crediting no one.
         auto* PS=PC->GetPlayerState<AVoyagerPlayerState>();if(!PS){Fail(TEXT("NO_STATE"));return;}
         AVoyagerResource* Best=nullptr;double BestDistance=TNumericLimits<double>::Max();
         const FVector Pawn=PC->GetPawn()->GetActorLocation();
@@ -1423,20 +1487,39 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
             const double D=FVector::Dist(It->GetActorLocation(),Pawn);
             if(D<BestDistance&&Store->ProtectionDistanceCm(System,Planet,It->GetActorLocation()-Voyager::PlanetCenter(System,Planet))>1000.0){BestDistance=D;Best=*It;}
         }
-        if(!Best){UE_LOG(LogTemp,Warning,TEXT("VOYAGER EXCAVATION AUDIT no crystal within reach; CRYSTAL_UNDERMINED_REMOVED_NO_REWARD not exercised"));Next(Now,EStage::BoltCrater);return;}
+        if(!Best){UE_LOG(LogTemp,Warning,TEXT("VOYAGER EXCAVATION AUDIT no crystal within reach; CRYSTAL_BESIDE_DIG_STAYS and CRYSTAL_UNDERMINED_SETTLES_NO_REWARD not exercised"));Next(Now,EStage::BoltCrater);return;}
         R->Crystal=Best;R->MineralsBefore=PS->Minerals;
-        const FVector Up=Voyager::SurfaceNormal(System,Planet,Best->GetActorLocation());
-        FVoyagerExcavationCutOutcome O;Store->CutNow(Cut(Best->GetActorLocation()-Up*250,400),O);
-        UE_LOG(LogTemp,Display,TEXT("VOYAGER EXCAVATION AUDIT CRYSTAL distance_m=%.0f outcome=%d"),BestDistance/100.0,O.Outcome);
+        const FVector Centre=Voyager::PlanetCenter(System,Planet);
+        const FVector Stood=Best->GetActorLocation();
+        const FVector Up=Voyager::SurfaceNormal(System,Planet,Stood);
+        const FQuat Frame=FQuat::FindBetweenNormals(FVector::UpVector,Up);
+        {
+            // The tool's cut (VoyagerCharacter: 110 cm, 42 cm under the face) 2 m to the side.
+            const FVector Side=(Stood-Centre+Frame.RotateVector(FVector(200.0,0,0))).GetSafeNormal();
+            FVoyagerExcavationCutOutcome O;const bool bCut=Store->CutNow(Cut(At(Side,-42.0),110),O);
+            const double Moved=FVector::Dist(Best->GetActorLocation(),Stood);
+            UE_LOG(LogTemp,Display,TEXT("VOYAGER EXCAVATION AUDIT CRYSTAL SIDE distance_m=%.0f cut=%d moved_cm=%.1f harvested=%d"),BestDistance/100.0,bCut,Moved,Best->bHarvested);
+            if(!bCut||Moved>.5||Best->bHarvested){Fail(TEXT("CRYSTAL_BESIDE_DIG_STAYS"));return;}
+            Pass(TEXT("CRYSTAL_BESIDE_DIG_STAYS"));
+        }
+        FVoyagerExcavationCutOutcome O;const bool bCut=Store->CutNow(Cut(Stood-Up*250,400),O);
+        const FVector Footing=Best->GetActorLocation()-Centre-Up*AVoyagerResource::StandHeightCm;
+        const bool bOnFloor=!Store->IsCarvedAuthoritative(System,Planet,Footing-Up*20.0)&&Store->IsCarvedAuthoritative(System,Planet,Footing+Up*30.0);
+        const double Drop=FVector::Dist(Best->GetActorLocation(),Stood);
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER EXCAVATION AUDIT CRYSTAL SETTLE cut=%d drop_cm=%.1f on_floor=%d harvested=%d"),bCut,Drop,bOnFloor,Best->bHarvested);
+        if(!bCut||Best->bHarvested||Drop<100.0||!bOnFloor){Fail(TEXT("CRYSTAL_UNDERMINED_SETTLES_NO_REWARD"));return;}
+        R->CrystalRest=Best->GetActorLocation();
         Next(Now,EStage::CrystalWait);return;
     }
     case EStage::CrystalWait:
     {
+        // A second later it still rests there, collectable, and nobody was credited.
+        if(Now-R->StageStarted<1.0)return;
         auto* PS=PC->GetPlayerState<AVoyagerPlayerState>();if(!PS){Fail(TEXT("NO_STATE"));return;}
-        const bool bGone=!R->Crystal.IsValid()||R->Crystal->bHarvested;
-        if(!bGone){if(Now-R->StageStarted>3.0)Fail(TEXT("CRYSTAL_UNDERMINED_REMOVED_NO_REWARD"));return;}
-        if(PS->Minerals!=R->MineralsBefore){Fail(TEXT("CRYSTAL_UNDERMINED_REMOVED_NO_REWARD"));return;}
-        Pass(TEXT("CRYSTAL_UNDERMINED_REMOVED_NO_REWARD"));
+        const AVoyagerResource* Crystal=R->Crystal.Get();
+        if(!Crystal||!Crystal->CanCollect()||FVector::Dist(Crystal->GetActorLocation(),R->CrystalRest)>.5||PS->Minerals!=R->MineralsBefore)
+        {Fail(TEXT("CRYSTAL_UNDERMINED_SETTLES_NO_REWARD"));return;}
+        Pass(TEXT("CRYSTAL_UNDERMINED_SETTLES_NO_REWARD"));
         Next(Now,EStage::BoltCrater);return;
     }
     // ---------------------------------------------------------------- S7: triggers

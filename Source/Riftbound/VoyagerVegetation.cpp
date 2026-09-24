@@ -48,6 +48,43 @@ namespace
         const float RawRadius=(bRock?105.f:P.Mesh==Conifer?24.f:P.Mesh==DryShrub?60.f:27.f)*float(FMath::Max(P.Scale.X,P.Scale.Y));
         Radius=FMath::Min(RawRadius,Height*.5f);
     }
+    /** Where a stored placement tests for carved ground: 50 cm under the analytic surface for a
+     * base placement, 12 cm for a satellite tuft, the probes GeneratePlacements uses. Relative is
+     * the stored position from the planet centre, which sits 14 cm (boulders) or 2 cm (everything
+     * else) under that surface. A cell built after an edit therefore leaves out exactly what the
+     * edit hid in place (D-067). */
+    FVector CarveProbe(const FVector& Relative,int32 Mesh,bool bSatellite)
+    {
+        const double Length=Relative.Size();if(Length<1.)return Relative;
+        const double Surface=Length+(!bSatellite&&Mesh==Boulder?14.:2.);
+        return Relative*((Surface-(bSatellite?12.:50.))/Length);
+    }
+    /** A felled trunk lies along its heading from where the tree stood, its axis a little over the
+     * ground; it stays while the ground under its middle holds (D-067). World is the trunk's
+     * world transform; the probe is planet-relative, 40 cm into that ground. */
+    FVector FallenTrunkProbe(const FTransform& World,int32 Mesh,const FVector& PlanetCentre)
+    {
+        FVoyagerNaturePlacement P;P.Mesh=Mesh;P.Scale=World.GetScale3D();
+        float Height=0,Radius=0;TrunkProxy(P,Height,Radius);
+        const FVector Middle=World.GetLocation()+World.GetRotation().GetAxisZ()*(Height*.5);
+        const FVector Up=(Middle-PlanetCentre).GetSafeNormal();
+        return Middle-PlanetCentre-Up*(Radius*.9+40.);
+    }
+    bool InsideAny(const TArray<lc::ExcavationPrimitive>& Cuts,const FVector& P)
+    {
+        return lc::ExcavationCarved(std::span<const lc::ExcavationPrimitive>(Cuts.GetData(),Cuts.Num()),
+            lc::i32(FMath::RoundToInt64(P.X)),lc::i32(FMath::RoundToInt64(P.Y)),lc::i32(FMath::RoundToInt64(P.Z)));
+    }
+    /** A scorch disc within 10 cm of a cut draws nothing: a planar mark cannot follow a crater. */
+    bool ScorchMeetsCut(const FVector& Relative,double Radius,const TArray<lc::ExcavationPrimitive>& Cuts)
+    {
+        for(const auto& Cut:Cuts)
+        {
+            const FVector A(Cut.ax,Cut.ay,Cut.az),B=A+FVector(Cut.dx,Cut.dy,Cut.dz);
+            if(FMath::PointDistToSegment(Relative,A,B)<Cut.radiusCm+Radius+10)return true;
+        }
+        return false;
+    }
 
     uint64 CellKey(int32 Planet,int32 Face,int32 Level,int32 X,int32 Y)
     { return uint64(Y)|(uint64(X)<<18)|(uint64(Level)<<36)|(uint64(Face)<<41)|(uint64(Planet)<<44); }
@@ -393,7 +430,7 @@ void AVoyagerVegetation::BuildCell(uint64 Key)
     const TArray<FVoyagerNaturePlacement> Placements=bGround?GeneratePlacements(Key):CoarsePlacements(Key);
     const int32 Planet=PlanetOf(Key);
     const FVector Origin=Voyager::SurfacePoint(BuiltSystem,Planet,CellDirection(Key));
-    FVoyagerVegetationCell& Cell=Cells.Add(Key);
+    FVoyagerVegetationCell& Cell=Cells.Add(Key);Cell.Serial=++CellSerial;
     TArray<FTransform> Batches[MeshCount];TArray<uint64> Ids[MeshCount];TArray<FVector> Positions[MeshCount];
     const auto* Breakage=AVoyagerBreakage::Find(GetWorld());
     const FVector PlanetCentre=Voyager::PlanetCenter(BuiltSystem,Planet);
@@ -492,8 +529,18 @@ void AVoyagerVegetation::LayFallenTrunk(uint64 Key)
     const FVoyagerNaturePlacement* Placement=nullptr;
     for(const auto& Candidate:CoarsePlacements(CellKey))if(Candidate.Id==Key){Placement=&Candidate;break;}
     if(!Placement||(Placement->Mesh!=Broadleaf&&Placement->Mesh!=Conifer)||!NatureMeshes.IsValidIndex(Placement->Mesh)||!NatureMeshes[Placement->Mesh])return;
-    if(Cell->FallenTrunks.Num()<MeshCount)Cell->FallenTrunks.SetNum(MeshCount);
+    // Lying along a heading the key decides, base where the tree stood, trunk on the ground.
+    float Height=0,Radius=0;TrunkProxy(*Placement,Height,Radius);
+    const FVector Up=Placement->Rotation.GetAxisZ();
+    const double Heading=double(Voyager::Hash(uint32(Key)^uint32(Key>>32)^0x71f2a3c5u)%3600)*.1;
+    const FQuat Frame=Voyager::TangentRotation(Up,Placement->Rotation.GetAxisX()).Quaternion()*FRotator(0,float(Heading),0).Quaternion();
+    const FTransform Lying(Frame*FQuat(FVector(0,1,0),UE_HALF_PI),Placement->Position+Up*(Radius*.9),Placement->Scale);
     const int32 Planet=PlanetOf(CellKey);
+    // D-067: a trunk whose middle would lie over dug-out ground went down with it.
+    if(const auto* Store=UVoyagerExcavationSubsystem::Find(GetWorld()))
+        if(Store->IsCarvedAuthoritative(BuiltSystem,Planet,FallenTrunkProbe(Lying,Placement->Mesh,Voyager::PlanetCenter(BuiltSystem,Planet))))
+        {FallenDue.Remove(Key);return;}
+    if(Cell->FallenTrunks.Num()<MeshCount)Cell->FallenTrunks.SetNum(MeshCount);
     const FVector Origin=Voyager::SurfacePoint(BuiltSystem,Planet,CellDirection(CellKey));
     UHierarchicalInstancedStaticMeshComponent* Trunks=Cell->FallenTrunks[Placement->Mesh];
     if(!Trunks)
@@ -509,13 +556,7 @@ void AVoyagerVegetation::LayFallenTrunk(uint64 Key)
         Trunks->bAutoRebuildTreeOnInstanceChanges=false;Trunks->RegisterComponent();
         Cell->FallenTrunks[Placement->Mesh]=Trunks;
     }
-    // Lying along a heading the key decides, base where the tree stood, trunk on the ground.
-    float Height=0,Radius=0;TrunkProxy(*Placement,Height,Radius);
-    const FVector Up=Placement->Rotation.GetAxisZ();
-    const double Heading=double(Voyager::Hash(uint32(Key)^uint32(Key>>32)^0x71f2a3c5u)%3600)*.1;
-    const FQuat Frame=Voyager::TangentRotation(Up,Placement->Rotation.GetAxisX()).Quaternion()*FRotator(0,float(Heading),0).Quaternion();
-    const FQuat Lying=Frame*FQuat(FVector(0,1,0),UE_HALF_PI);
-    Trunks->AddInstance(FTransform(Lying,Placement->Position+Up*(Radius*.9)-Origin,Placement->Scale),false);
+    Trunks->AddInstance(FTransform(Lying.GetRotation(),Lying.GetLocation()-Origin,Lying.GetScale3D()),false);
     Trunks->BuildTreeIfOutdated(true,true);
     Cell->Fallen.Add(Key);Laid.Add(Key);FallenDue.Remove(Key);
 }
@@ -539,8 +580,7 @@ void AVoyagerVegetation::AddScorchMark(uint64 CanopyKey,const FVector& Centre,do
     {
         TArray<lc::ExcavationPrimitive> Cuts;
         Store->GatherNearby(BuiltSystem,Planet,FBox(Relative-FVector(Radius+10),Relative+FVector(Radius+10)),Cuts);
-        for(const auto& Cut:Cuts){const FVector A(Cut.ax,Cut.ay,Cut.az),B=A+FVector(Cut.dx,Cut.dy,Cut.dz);
-            if(FMath::PointDistToSegment(Relative,A,B)<Cut.radiusCm+Radius+10)return;}
+        if(ScorchMeetsCut(Relative,Radius,Cuts))return;
     }
     if(!Cell->ScorchMarks)
     {
@@ -678,6 +718,30 @@ int32 AVoyagerVegetation::CountGroundCoverWithin(const FVector& Centre,double Ra
     }
     return Count;
 }
+int32 AVoyagerVegetation::CountStandingInstances(const FVector& Centre,double Radius,bool bInside) const
+{
+    int32 Count=0;const double RadiusSq=Radius*Radius;
+    for(const auto& Pair:Cells)
+    {
+        const auto& Cell=Pair.Value;
+        for(int32 Component=0;Component<Cell.Components.Num()&&Component<Cell.InstancePositions.Num();++Component)
+        {
+            const auto* Mesh=Cell.Components[Component].Get();if(!Mesh)continue;
+            const TArray<FVector>& Positions=Cell.InstancePositions[Component];
+            for(int32 Index=0;Index<Positions.Num();++Index)
+            {
+                if((FVector::DistSquared(Positions[Index],Centre)<=RadiusSq)!=bInside)continue;
+                FTransform Current;
+                if(Mesh->GetInstanceTransform(Index,Current,false)&&Current.GetScale3D().X>=.01)++Count;
+            }
+        }
+    }
+    return Count;
+}
+void AVoyagerVegetation::GetCellSerials(TMap<uint64,int32>& Out) const
+{
+    Out.Reset();for(const auto& Pair:Cells)Out.Add(Pair.Key,Pair.Value.Serial);
+}
 int32 AVoyagerVegetation::HiddenInstanceCount() const{int32 Total=0;for(const auto& Pair:Cells)Total+=Pair.Value.Hidden;return Total;}
 int32 AVoyagerVegetation::FallenTrunkCount() const{int32 Total=0;for(const auto& Pair:Cells)Total+=Pair.Value.Fallen.Num();return Total;}
 int32 AVoyagerVegetation::ScorchMarkCount() const{int32 Total=0;for(const auto& Pair:Cells)if(Pair.Value.ScorchMarks)Total+=Pair.Value.ScorchMarks->GetInstanceCount();return Total;}
@@ -748,19 +812,102 @@ void AVoyagerVegetation::BuildTrunk(uint64 Id)
 void AVoyagerVegetation::InvalidateRegion(int32 System,int32 Planet,const FBox& Bounds)
 {
     if(System!=BuiltSystem)return;
-    const FVector Centre=Voyager::PlanetCenter(System,Planet);
-    auto Meets=[&](uint64 Key)
+    if(!Bounds.IsValid||Planet==INDEX_NONE)
     {
-        if(PlanetOf(Key)!=Planet)return!Bounds.IsValid;
-        if(!Bounds.IsValid)return true;
-        const FVector Origin=Voyager::SurfacePoint(System,Planet,CellDirection(Key))-Centre;
-        const double Half=Voyager::PlanetRadius(System,Planet)*2.0/double(1<<LevelOf(Key))*.75+3000.0;
-        return Bounds.ExpandBy(Half).IsInsideOrOn(Origin);
+        // A whole-record change (a restore or a system's arrival): every cache and cell is rebuilt
+        // against the records by the amortised queue, and the next pass re-evaluates both sets.
+        CoarseCache.Reset();
+        TArray<uint64> Keys;Cells.GetKeys(Keys);
+        for(uint64 Key:Keys){RemoveCell(Key);++Invalidated;++RecordRebuilds;}
+        LastRenderViews.Reset();LastCollisionViews.Reset();
+        return;
+    }
+    // D-067: an edit updates the scatter where it stands. Dropping every cell the edit met made
+    // trees, rocks and grass for a hundred metres around each dig or blast vanish and stream back
+    // over a second or two. Now only what stood on ground the edit carved away goes, with its
+    // trunk body, its felled trunk and any scorch disc the cut meets. The probes are the ones
+    // GeneratePlacements tests, so a cell built later agrees with one updated here.
+    const auto* Store=UVoyagerExcavationSubsystem::Find(GetWorld());if(!Store)return;
+    // Every probe whose state the edit can have changed lies inside its bounds, and every
+    // primitive that can contain such a probe meets them.
+    const FBox Changed=Bounds.ExpandBy(2.0);
+    TArray<lc::ExcavationPrimitive> Cuts;Store->GatherNearby(System,Planet,Changed,Cuts);
+    if(Cuts.IsEmpty())return;
+    const FVector PlanetCentre=Voyager::PlanetCenter(System,Planet);
+    const double PlanetRadius=Voyager::PlanetRadius(System,Planet);
+    auto Lost=[&](const FVector& Probe){return Changed.IsInsideOrOn(Probe)&&InsideAny(Cuts,Probe);};
+    // A cell's placements lie within three quarters of its span of its centre; satellites and
+    // felled trunks reach a few metres further.
+    auto Reaches=[&](uint64 Key)
+    {
+        if(PlanetOf(Key)!=Planet)return false;
+        const FVector Origin=Voyager::SurfacePoint(System,Planet,CellDirection(Key))-PlanetCentre;
+        return Changed.ExpandBy(PlanetRadius*2.0/double(1<<LevelOf(Key))*.75+1500.0).IsInsideOrOn(Origin);
     };
-    TArray<uint64> Keys;CoarseCache.GetKeys(Keys);
-    for(uint64 Key:Keys)if(Meets(Key))CoarseCache.Remove(Key);
-    Cells.GetKeys(Keys);
-    for(uint64 Key:Keys)if(Meets(Key)){RemoveCell(Key);++Invalidated;}
+    // Obstacles: a carved placement leaves the cache with its trunk body and any pending trunk.
+    TArray<uint64> Gone;
+    for(auto& Pair:CoarseCache)
+        if(Reaches(Pair.Key))
+            Pair.Value.RemoveAll([&](const FVoyagerNaturePlacement& P)
+            {
+                if(!Lost(CarveProbe(P.Position-PlanetCentre,P.Mesh,false)))return false;
+                Gone.Add(P.Id);return true;
+            });
+    for(const auto& Pair:WantedTrunks)
+        if(PlanetOf(Pair.Key>>CanopyIdShift)==Planet&&Lost(CarveProbe(Pair.Value.Position-PlanetCentre,Pair.Value.Mesh,false)))Gone.AddUnique(Pair.Key);
+    for(const uint64 Id:Gone){RemoveTrunk(Id);WantedTrunks.Remove(Id);DesiredTrunks.Remove(Id);FallenDue.Remove(Id);}
+    for(auto& Pair:Cells)
+    {
+        if(!Reaches(Pair.Key))continue;
+        FVoyagerVegetationCell& Cell=Pair.Value;++Invalidated;
+        const bool bGround=LevelOf(Pair.Key)==GroundLevel;
+        for(int32 Component=0;Component<Cell.Components.Num()&&Component<Cell.InstancePositions.Num()&&Component<Cell.InstanceIds.Num();++Component)
+        {
+            auto* Mesh=Cell.Components[Component].Get();if(!Mesh)continue;
+            const int32 Species=NatureMeshes.IndexOfByKey(Mesh->GetStaticMesh());
+            const TArray<FVector>& Positions=Cell.InstancePositions[Component];
+            const TArray<uint64>& Ids=Cell.InstanceIds[Component];
+            bool bChanged=false;
+            for(int32 Index=0;Index<Positions.Num();++Index)
+            {
+                // Ground-cell ids keep two low bits for satellite tufts (GeneratePlacements).
+                const bool bSatellite=bGround&&Ids.IsValidIndex(Index)&&(Ids[Index]&3)!=0;
+                if(!Lost(CarveProbe(Positions[Index]-PlanetCentre,Species,bSatellite)))continue;
+                FTransform Current;
+                if(Mesh->GetInstanceTransform(Index,Current,false)&&Current.GetScale3D().X<.01)continue;
+                Mesh->UpdateInstanceTransform(Index,HiddenInstanceTransform,false,false,true);
+                ++Cell.Hidden;++CarvedHidden;bChanged=true;
+                if(Species==Broadleaf||Species==Conifer)--Cell.Trees;
+                else if(Species==Grass||Species==Fern)--Cell.Grass;
+            }
+            if(bChanged){Mesh->MarkRenderStateDirty();Mesh->BuildTreeIfOutdated(true,true);}
+        }
+        for(int32 Species=0;Species<Cell.FallenTrunks.Num();++Species)
+        {
+            auto* Trunks=Cell.FallenTrunks[Species].Get();if(!Trunks)continue;
+            bool bChanged=false;
+            for(int32 Index=0;Index<Trunks->GetInstanceCount();++Index)
+            {
+                FTransform World;
+                if(!Trunks->GetInstanceTransform(Index,World,true)||World.GetScale3D().X<.01)continue;
+                if(!Lost(FallenTrunkProbe(World,Species,PlanetCentre)))continue;
+                Trunks->UpdateInstanceTransform(Index,HiddenInstanceTransform,false,false,true);++CarvedHidden;bChanged=true;
+            }
+            if(bChanged){Trunks->MarkRenderStateDirty();Trunks->BuildTreeIfOutdated(true,true);}
+        }
+    }
+    // Scorch discs are few and a large one can meet a cut from a cell the test above skips.
+    for(auto& Pair:Cells)
+    {
+        UInstancedStaticMeshComponent* Marks=Pair.Value.ScorchMarks.Get();
+        if(PlanetOf(Pair.Key)!=Planet||!IsValid(Marks))continue;
+        for(int32 Index=Marks->GetInstanceCount()-1;Index>=0;--Index)
+        {
+            FTransform World;if(!Marks->GetInstanceTransform(Index,World,true))continue;
+            const FVector Relative=World.GetLocation()-PlanetCentre;const double Radius=World.GetScale3D().X*50.;
+            if(Changed.ExpandBy(Radius+10.).IsInsideOrOn(Relative)&&ScorchMeetsCut(Relative,Radius,Cuts))Marks->RemoveInstance(Index);
+        }
+    }
 }
 void AVoyagerVegetation::RemoveCell(uint64 Key)
 {

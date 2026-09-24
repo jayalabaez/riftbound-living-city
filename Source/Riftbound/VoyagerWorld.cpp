@@ -17,6 +17,7 @@
 #include "PhysicsEngine/BodySetup.h"
 #include "VoyagerExcavationField.h"
 #include "VoyagerExcavation.h"
+#include "livingcity/world/Excavation.h"
 #include "Async/Async.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
@@ -1113,9 +1114,9 @@ void AVoyagerWorld::BuildDetailCell(uint64 K)
         if(Voyager::IsCityPlanet(BuiltSystem,P))continue;
         const bool Buried=I==2;
         const double Depth=500.+double(Voyager::Hash(Seed^0x75bd19u)%1501);
-        const FVector Location = Voyager::SurfacePoint(BuiltSystem, P, Up, Buried?-Depth:120.0);
-        if (!Buried) if (const auto* Store = UVoyagerExcavationSubsystem::Find(GetWorld()))
-            if (Store->IsCarvedAuthoritative(BuiltSystem, P, Location - Voyager::PlanetCenter(BuiltSystem, P) - Up * 180.0)) continue;
+        FVector Location = Voyager::SurfacePoint(BuiltSystem, P, Up, Buried?-Depth:AVoyagerResource::StandHeightCm);
+        // D-067: a surface crystal whose footing was dug away rests on the ground left under it.
+        if (!Buried && !AVoyagerResource::RestingLocation(GetWorld(), BuiltSystem, P, Location, Location)) continue;
         const FTransform Transform(Voyager::TangentRotation(Up), Location);
         AVoyagerResource* Resource = GetWorld()->SpawnActorDeferred<AVoyagerResource>(AVoyagerResource::StaticClass(),
             Transform, this, nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
@@ -1340,10 +1341,56 @@ FString AVoyagerResource::ResourceName() const
     static const TCHAR* Names[] = {TEXT("AZURITE DEPOSIT"), TEXT("SOLARITE DEPOSIT"), TEXT("VOID QUARTZ")};
     return Names[FMath::Clamp(Kind, 0, 2)];
 }
+bool AVoyagerResource::RestingLocation(const UWorld* World,int32 System,int32 Planet,FVector Location,FVector& Out)
+{
+    Out=Location;
+    const UVoyagerExcavationSubsystem* Store=UVoyagerExcavationSubsystem::Find(World);if(!Store)return true;
+    constexpr double FootingProbeCm=4.0,SinkCm=6.0,StepCm=10.0,MaxDropCm=41000.0;
+    const FVector Centre=Voyager::PlanetCenter(System,Planet);
+    const FVector Up=(Location-Centre).GetSafeNormal();
+    const FVector Footing=Location-Centre-Up*StandHeightCm;
+    if(!Store->IsCarvedAuthoritative(System,Planet,Footing-Up*FootingProbeCm))return true;
+    // March down the vertical through carved space to the first solid point, then halve the last
+    // step to a centimetre: that is the floor. The footing sinks a little into it, as the
+    // generated one sits on the analytic surface with no gap under its rim.
+    const FVector Deepest=Footing-Up*MaxDropCm;
+    TArray<lc::ExcavationPrimitive> Cuts;
+    Store->GatherNearby(System,Planet,FBox(Footing.ComponentMin(Deepest)-FVector(StepCm),Footing.ComponentMax(Deepest)+FVector(StepCm)),Cuts);
+    const std::span<const lc::ExcavationPrimitive> All(Cuts.GetData(),Cuts.Num());
+    auto Carved=[&](double Depth)
+    {
+        const FVector P=Footing-Up*Depth;
+        return lc::ExcavationCarved(All,lc::i32(FMath::RoundToInt64(P.X)),lc::i32(FMath::RoundToInt64(P.Y)),lc::i32(FMath::RoundToInt64(P.Z)));
+    };
+    double Air=FootingProbeCm,Solid=-1.0;
+    for(double Depth=StepCm;Depth<=MaxDropCm;Depth+=StepCm)
+    {
+        if(!Carved(Depth)){Solid=Depth;break;}
+        Air=Depth;
+    }
+    if(Solid<0.0)return false;
+    while(Solid-Air>1.0){const double Mid=(Air+Solid)*.5;if(Carved(Mid))Air=Mid;else Solid=Mid;}
+    Out=Centre+Footing-Up*(Solid+SinkCm)+Up*StandHeightCm;
+    return true;
+}
+void AVoyagerResource::OnRep_Rest()
+{
+    if(!RestLocation.IsZero())SetActorLocation(RestLocation,false,nullptr,ETeleportType::TeleportPhysics);
+}
 void AVoyagerResource::Undermine()
 {
     if (!HasAuthority() || bHarvested) return;
     if(bBuried){RefreshExposure();return;}
+    const auto* State=GetWorld()->GetGameState<AVoyagerState>();if(!State)return;
+    const int32 Planet=Voyager::NearestPlanet(State->SystemSeed,GetActorLocation());
+    FVector Rest;
+    if(RestingLocation(GetWorld(),State->SystemSeed,Planet,GetActorLocation(),Rest))
+    {
+        // D-067: it drops into the hole dug under it and stays collectable, crediting no one.
+        if(FVector::DistSquared(Rest,GetActorLocation())<1.0)return;
+        RestLocation=Rest;OnRep_Rest();ForceNetUpdate();
+        return;
+    }
     bHarvested = true; Value = 0;
     if (AVoyagerWorld* Builder = Cast<AVoyagerWorld>(GetOwner())) Builder->MarkResourceHarvested(ResourceKey);
     OnRep_State();
@@ -1381,4 +1428,5 @@ void AVoyagerResource::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
     DOREPLIFETIME(AVoyagerResource, Kind);
     DOREPLIFETIME(AVoyagerResource, bHarvested);
     DOREPLIFETIME(AVoyagerResource, Health);
+    DOREPLIFETIME(AVoyagerResource, RestLocation);
 }

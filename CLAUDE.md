@@ -332,6 +332,12 @@ Living City mode remains available; it does not run behind Voyager.
   stacked on a height field instead of scattered through the air; Chaos bodies freeze only on
   support and wake when the building, tree or ground under them changes. Evidence:
   [VOYAGER_DEBRIS_REST.md](docs/phases/VOYAGER_DEBRIS_REST.md).
+- The 2026-09-24 report that digging and blasts "refresh" the area (D-067): an excavation edit
+  hides, in place, only the trees, rocks, grass, felled trunks and scorch discs standing on
+  ground it newly carved; no vegetation cell is rebuilt, and listeners hear what a record newly
+  carves rather than its whole cell. A crystal whose footing is carved drops onto the ground left
+  under it and stays collectable. Evidence:
+  [VOYAGER_EXCAVATION.md](docs/phases/VOYAGER_EXCAVATION.md#scatter-kept-in-place-and-crystals-settle-d-067-2026-09-24).
 - Current milestone and verification checklist: [VOYAGER_PRODUCTION.md](docs/phases/VOYAGER_PRODUCTION.md).
   Version 0.9.1 evidence is retained in [VOYAGER_SECURITY.md](docs/phases/VOYAGER_SECURITY.md).
   Version 0.9 evidence is retained in [VOYAGER_FRONTIERS.md](docs/phases/VOYAGER_FRONTIERS.md).

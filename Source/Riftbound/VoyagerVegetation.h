@@ -26,6 +26,8 @@ struct FVoyagerVegetationCell
     TArray<TArray<FVector>> InstancePositions;
     TSet<uint64> Fallen;
     int32 Instances=0, Trees=0, Grass=0, Hidden=0;
+    /** Which build of this key the cell is: an edit that rebuilt it would change it (D-067). */
+    int32 Serial=0;
     bool bVisible=true;
 };
 
@@ -74,10 +76,24 @@ public:
     void LayFallenTrunksNow();
     /** Ground-cover instances within Radius of Centre in built cells (hidden or not). */
     int32 CountGroundCoverWithin(const FVector& Centre,double Radius,bool bHiddenOnly) const;
-    /** D-048 A1 S6: records changed inside these planet-relative bounds; cached and live cells
-     * meeting them are dropped and rebuilt by the amortised queue. Called on every peer. */
+    /** Audits (D-067): drawn instances of every species in built cells whose positions lie within
+     * Radius of Centre (bInside) or beyond it. */
+    int32 CountStandingInstances(const FVector& Centre,double Radius,bool bInside) const;
+    /** Audits (D-067): every built cell's key and build serial, so a check can prove that an edit
+     * rebuilt nothing. */
+    void GetCellSerials(TMap<uint64,int32>& Out) const;
+    /** D-048 A1 S6, D-067: records changed inside these planet-relative bounds. What stood on
+     * ground the change carved away is hidden where it stands, with its trunk body, its felled
+     * trunk and any scorch disc the cut meets; everything else stays as it is and no cell is
+     * rebuilt. Invalid bounds (a restore or a system's arrival) drop every cell for the amortised
+     * queue to rebuild. Called on every peer. */
     void InvalidateRegion(int32 System,int32 Planet,const FBox& PlanetRelativeBounds);
+    /** Cells an edit reached and brought up to date. */
     int32 InvalidatedCellCount() const{return Invalidated;}
+    /** Instances hidden because the ground under them was carved away. */
+    int32 CarvedHiddenCount() const{return CarvedHidden;}
+    /** Cells torn down by record changes: whole-record resets only (D-067). */
+    int32 RecordRebuildCount() const{return RecordRebuilds;}
     int32 LiveCellCount() const{return Cells.Num();}
     int32 Invalidated=0;
     bool bBoundExcavation=false;
@@ -101,6 +117,7 @@ private:
     TSet<uint64> CollisionCellKeys;
     TArray<FVector> LastRenderViews, LastCollisionViews;
     int32 BuiltSystem=INDEX_NONE;
+    int32 CellSerial=0, CarvedHidden=0, RecordRebuilds=0;
     bool bLoadedMeshes=false;
     void LoadNatureMeshes();
     void Evaluate(bool bForce);

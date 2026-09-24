@@ -2096,3 +2096,67 @@ Fallback: the previous presentation is in history; the audit's new checks
 `WOKEN_DEBRIS_FALLS_WITH_THE_RUIN`, `RUBBLE_HEAP_BOXES_REST_ON_SUPPORT`) identify a regression.
 Still open: fragments lying on a ruin top that a later opening holes stay for their 13 s; the
 heap ignores neighbouring buildings and street furniture in its spill.
+
+## D-067 — Digging and blasts leave the scatter around them standing; undermined crystals settle — 2026-09-24
+
+The owner reported that every dig with the tool or blast from the ship "refreshes" the area:
+stones, plants and minerals around it disappear and come back. Two record-change listeners did
+exactly that:
+
+- Vegetation answered every excavation change (`InvalidateRegion`, D-048 A1 S6) by dropping
+  each cached and built cell whose centre lay within three quarters of a cell and 30 m of the
+  change, for the amortised queue to rebuild two a tick. On the arrival planet a cell of trees,
+  rocks and shrubs is 200 m wide and a ground-cover cell 50 m, so one 1.1 m dig tore down the
+  scatter of every tree cell within about 180 m and every grass cell within about 67 m, and it
+  streamed back over a second or two. A client heard each replicated change as its whole 200 m
+  record cell, so there the area was wider still.
+- A cut removed, without credit, every surface crystal whose centre lay within the cut radius
+  plus 1.5 m of the cut centre: a dig 2 m beside a crystal deleted it although the hole never
+  reached it, and a crater under it deleted it.
+
+What changes. Records, saves, replication of records and the pure rules are unchanged; the
+simulation stays deterministic.
+
+- **In place.** An edit hides exactly the instances whose carve probe lies in what it newly
+  carved: the probe `GeneratePlacements` already tests (50 cm under the analytic surface for a
+  placement, 12 cm for a satellite tuft), recovered from the stored position, so a cell built
+  later leaves out the same instances. Carved placements leave the obstacle cache with their
+  trunk bodies and pending felled trunks; a felled trunk whose middle lies over carved ground is
+  hidden and is no longer laid there; scorch discs the cut meets are removed by `AddScorchMark`'s
+  own rule. No cell is torn down. A whole-record reset (a restore, an arriving system) still
+  rebuilds every cell.
+- **What changed, not the record cell.** The store tells listeners the bounds of the primitives
+  a record newly holds (`NewPrimitiveBounds`): the cut, or a merge's cover, which the old cut
+  bounds missed. The authority and replicas report the same thing.
+- **Crystals settle.** A surface crystal is undermined only when the ground 4 cm under its
+  footing is carved. It then drops along the local vertical to the first solid ground the
+  records leave (10 cm steps, refined to 1 cm, sunk 6 cm), stays collectable and credits no
+  one; only a crystal with nothing under it within 410 m is lost. The authority replicates its
+  rest location; a resource cell rebuilt later places it at the same point from the records
+  (the old rule skipped it). Buried crystals are unchanged. A merge's cover settles crystals too.
+
+Alternatives. Rebuilding the dropped cells in the same frame hides the blink but costs a
+placement pass and a HISM build per cell, several milliseconds each, for ten to twenty cells a
+cut. Keeping crystal deletion but testing the footing would still lose every crystal under a
+crater, which reads as a bug and takes away the reason to dig for them. Letting Chaos drop the
+crystal would let physics decide where a collectable is (R7).
+
+Cost. An edit tests the stored positions of the instances in cells within its reach (three
+quarters of a cell and 15 m) with a box test first and a capsule test only inside the change;
+the audit's 3 m crater beside 81 live cells, 7 of them reached, applied in 0.19 ms including
+the store's own work. A settle marches at most 4,100 capsule tests against the primitives in a
+column, once per undermined crystal.
+
+Evidence ([VOYAGER_EXCAVATION.md](docs/phases/VOYAGER_EXCAVATION.md#scatter-kept-in-place-and-crystals-settle-d-067-2026-09-24)):
+the excavation audit cuts a ship-bolt crater beside the explorer and, in the same frame, finds
+every built cell the same build (`EDIT_REBUILDS_NO_VEGETATION_CELL`), all 7,969 instances
+standing clear of it still standing (`SCATTER_BEYOND_CUT_STANDS`) and none standing in its
+opening (`NOTHING_STANDS_IN_FRESH_CUT`); the peer never rebuilds a cell for an edit
+(`REMOTE_EDITS_REBUILD_NO_CELL`); a crystal 2 m beside a dig stays put (`CRYSTAL_BESIDE_DIG_STAYS`)
+and one with a crater under it drops 5.37 m onto the floor, collectable, crediting no one
+(`CRYSTAL_UNDERMINED_SETTLES_NO_REWARD`, replacing `CRYSTAL_UNDERMINED_REMOVED_NO_REWARD`).
+
+Fallback: the cell drop is in history. Still open: a hidden instance stays in its component
+until the cell streams out; a trunk over a new hole vanishes rather than falling into it; a
+settling crystal moves to the floor at once, with no fall; the terrain's forced LOD chain still
+refines the ground around a newly targeted column (S4), which is a different, geometric change.

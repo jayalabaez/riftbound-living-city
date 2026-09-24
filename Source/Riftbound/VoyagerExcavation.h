@@ -183,8 +183,10 @@ private:
     static uint64 DedupKey(int32 System,uint32 Key){return (uint64(uint32(System))<<32)|Key;}
     bool IsAuthority() const;
     bool ApplyCut(const FVoyagerExcavationCutRequest& Request,FVoyagerExcavationCutOutcome& Outcome,bool bMetro=false);
-    /** Changed: the bounds listeners should invalidate; the cut itself for an edit, the whole cell otherwise. */
-    void SetCell(int32 System,uint32 Key,TArray<int32>&& Fields,int32 Revision,bool bBroadcast,const FBox* Changed=nullptr);
+    /** Changed: bounds the edit is known to touch (the cut). Listeners are told the bounds of
+     * every primitive the new record holds and the old one did not, with Changed (D-067): what
+     * the edit newly carves, a merge's cover included. Returns those bounds. */
+    FBox SetCell(int32 System,uint32 Key,TArray<int32>&& Fields,int32 Revision,bool bBroadcast,const FBox* Changed=nullptr);
     void InstallDecoded(int32 System,FDecoded& Decoded);
     void CompactOnce(int32 System,int32 Planet,uint32 PreferredKey);
     void DestroyActors();
@@ -194,7 +196,9 @@ private:
     void RequestSave(double Now);
     static bool Decode(const FString& Packed,int32 ExpectedSystem,FDecoded& Out,int32& RejectedCells,FString& Why);
     static FString EncodeSystem(int32 System,uint64 TerrainSignature,const TArray<FVoyagerExcavationCellData>& Cells);
-    void UndermineCrystals(int32 System,int32 Planet,const FVector& WorldCentre,double RadiusCm);
+    /** Surface crystals whose footing lies in what an edit newly carved settle onto the ground
+     * under them; buried ones re-check their exposure (D-067). */
+    void UndermineCrystals(int32 System,int32 Planet,const FBox& PlanetRelativeTouched);
     void RescanParked();
     TMap<uint64,FVoyagerExcavationCellData> Registry;
     // Authority: other systems stay packed; systems whose archives could not be read stay opaque.

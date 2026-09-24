@@ -301,6 +301,8 @@ bound, so their maximum is one, and every cut and every merge cover is tested wi
   can be walked away from and back to a cell with a presenter watching.
 - **Undermined crystals** (`AVoyagerResource::Undermine`) are removed without credit when a cut
   sphere reaches them; the placement stays marked harvested, so they do not respawn.
+  *Superseded by D-067: a crystal whose footing is carved settles onto the ground left under it
+  and stays collectable; see [the D-067 section](#scatter-kept-in-place-and-crystals-settle-d-067-2026-09-24).*
 
 ### Evidence
 
@@ -543,7 +545,8 @@ queries, and still nothing a player can reach creates a cut (INV-7 holds until S
 - **Vegetation** skips base and satellite placements over carved ground and drops cached and
   live cells meeting a record change on every peer (`InvalidateRegion`, bound to
   `OnExcavationChanged`); **crystals** never spawn over carved ground and are undermined by
-  cuts, as S3 already did.
+  cuts, as S3 already did. *Since D-067 vegetation hides only what stood on newly carved ground,
+  in place, and crystals settle instead of vanishing (below).*
 - **Darkness**: `UpdateAtmosphere` keeps an enclosure factor from the open-sky floor above the
   eye (0 at 3 m of cover, 1 at 15 m, smoothed over 0.4 s), the skylight fades to 8%, the stellar
   ambient fill to 0, and the nearest ocean shell hides below sea level or when enclosed. The
@@ -607,9 +610,9 @@ Headless editor, the S3–S6 run:
 | `POLICE_GROUND_FOLLOWS_CRATER_FLOOR`, `ANIMAL_STOPS_AT_RIM` | the ground query under the crater centre is its floor 6.0 m down; across the rim the ground drops 4.26 m |
 | `DRONE_NEVER_SPAWNS_IN_ROCK` | a spawn point in the tunnel's rock lifts to the open-sky floor at the surface |
 | `LANDING_REFUSED_OVER_EXCAVATION`, `EXIT_REFUSED_OVER_CRATER` | the crater column is covered and a column 100 m away is not; the ship over the crater is refused with the excavated-ground notice, and over a 12 m crater no exit is found |
-| `VEGETATION_OVER_CRATER_REMOVED` | no ground-cover instance stands inside the crater; 669 vegetation cells were dropped and rebuilt across the run, one per cut near live cells now that a change is broadcast with the cut's own bounds rather than its 200 m record cell (a first version dropped 999) |
+| `VEGETATION_OVER_CRATER_REMOVED` | no ground-cover instance stands inside the crater; 669 vegetation cells were dropped and rebuilt across the run, one per cut near live cells now that a change is broadcast with the cut's own bounds rather than its 200 m record cell (a first version dropped 999). Since D-067 none is dropped: 2,456 in-place updates across the run and nothing standing inside |
 | `DEBRIS_FALLS_INTO_CRATER` | 12 blast pieces thrown above the crater: 7 settled inside it below the surface and stayed |
-| `CRYSTAL_UNDERMINED_REMOVED_NO_REWARD` | the nearest crystal, 43 m away, was gone within a second of a crater under its base with the explorer's minerals unchanged |
+| `CRYSTAL_UNDERMINED_REMOVED_NO_REWARD` | the nearest crystal, 43 m away, was gone within a second of a crater under its base with the explorer's minerals unchanged (replaced by D-067's `CRYSTAL_UNDERMINED_SETTLES_NO_REWARD`) |
 
 The S3–S6 run: **54 checks in 104 s**; presenter p99 0.58 ms, max 0.96 ms, 815 installs, 190
 commits, 209 seals, no cook failure; frame median 16.68 ms, max 19.75 ms in the stationary
@@ -860,3 +863,46 @@ and +13% to +21% on the render thread in every sample, orbit and wilderness incl
 excavation code runs: the machine was slower than on 09-13 all evening (the owner's browser and
 editors were open), so the 5% gate is not decidable from these samples and stays an open item;
 the presenter's own share is 0.06 ms a frame with nothing dug.
+
+## Scatter kept in place and crystals settle (D-067), 2026-09-24
+
+The owner reported that every dig or blast from the ship made the area "refresh": stones,
+plants and minerals disappeared and came back. Vegetation answered each record change by
+dropping every cached and built cell whose centre lay within three quarters of a cell and 30 m
+of the change. On the arrival planet (818 km) a tree-and-rock cell is 200 m wide and a
+ground-cover cell 50 m, so one 1.1 m dig tore down the scatter of every tree cell within about
+180 m and every grass cell within about 67 m, rebuilt two cells a 0.12 s tick. A peer heard each
+replicated change as its whole record cell. Crystals whose centre lay within the cut radius plus
+1.5 m of a cut's centre were deleted without credit, whether or not the hole reached them.
+
+Now an edit hides, where it stands, only what stood on ground it newly carved: the probe
+`GeneratePlacements` tests, recovered from each stored position, with the placement's trunk
+body, a felled trunk whose middle lies over the hole and any scorch disc the cut meets. No cell
+is rebuilt; a whole-record reset still rebuilds them all. The store reports the bounds of the
+primitives a record newly holds, on the authority and on replicas. A crystal whose footing is
+carved drops along the vertical to the first solid ground the records leave and stays
+collectable; the rest location replicates and a rebuilt resource cell reproduces it. Rationale,
+alternatives and cost: D-067.
+
+### Evidence
+
+Editor, networked headless (host and late-joining peer), 2026-09-24: **86 script checks, host 67
+audit checks in 136 s**, all passed.
+
+| Check | Result |
+|---|---|
+| `EDIT_REBUILDS_NO_VEGETATION_CELL` | a 3 m ship-bolt crater cut 115 m from the explorer, in a fresh record cell, 25 instances standing within 10 m: all 81 built cells kept their build; the edit reached 7 and hid 2 instances; the whole cut took 0.19 ms |
+| `SCATTER_BEYOND_CUT_STANDS` | 7,969 instances stood beyond 3.6 m of the crater's centre before the cut and 7,969 after |
+| `NOTHING_STANDS_IN_FRESH_CUT` | 2 instances stood within 2.4 m of the centre before, none after |
+| `REMOTE_EDITS_REBUILD_NO_CELL` | when it first reported, the peer had brought 22 cells up to date for the host's cuts and torn none down |
+| `CRYSTAL_BESIDE_DIG_STAYS` | the tool's cut (1.1 m, 42 cm under the face) 2 m beside the nearest crystal, 43 m away, moved it 0.0 cm; the old rule deleted it (centres 2.57 m apart, inside its 2.6 m) |
+| `CRYSTAL_UNDERMINED_SETTLES_NO_REWARD` | a 4 m crater under its footing dropped it 5.37 m onto the floor (solid 20 cm under the footing, open 30 cm over it); a second later it still rested there, collectable, the explorer's minerals unchanged |
+| `VEGETATION_OVER_CRATER_REMOVED` | counts standing instances now: none inside the 4 m crater; 2,456 in-place cell updates across the run |
+
+The host's presenter: p99 0.98 ms, max 1.46 ms, 810 installs, 187 commits, 110 chunks at
+54 MiB. Regressions: the breakage (25 checks), UX (scorch discs over excavation, buried
+ore), destruction (57 checks) and realism (14 checks) audits passed. Solo headless, the run still stops at
+`VOXEL_APPLY_WITHIN_BUDGET` on its whole-frame clause: one 33.4 ms frame against a 16.9 ms
+median, with the presenter's own worst frame at 1.45 ms. The committed build before this change
+stopped there too (34.7 ms), so the spike is not the vegetation rebuild, which no longer
+happens; it is carried as an open item.
