@@ -236,7 +236,7 @@ void AVoyagerController::CycleQuickSlot(int32 Step)
 {
     if(bMenuVisible||bCityPhoneVisible||ConversationTime>0)return;
     auto* Explorer=Cast<AVoyagerCharacter>(GetPawn());auto* PS=GetPlayerState<AVoyagerPlayerState>();if(!Explorer||!PS)return;
-    if(auto* Lift=AVoyagerLifts::ForPawn(Explorer);Lift&&Lift->HasPassenger(Explorer)){Explorer->ServerLiftFloor(-Step);return;}
+    if(auto* Lift=AVoyagerLifts::ForPawn(Explorer);Lift&&Lift->HasPassenger(Explorer)){Explorer->ServerLiftFloor(-Step*(IsInputKeyDown(EKeys::LeftShift)?10:1));return;}
     for(int32 N=1;N<=VoyagerHotbar::Count;++N){const int32 Slot=(Explorer->QuickSlot()+Step*N+VoyagerHotbar::Count*2)%VoyagerHotbar::Count;const int32 Item=VoyagerHotbar::Item(Slot);if(Item<0||PS->ItemCount(EVoyagerItem(Item))>0){SelectQuickSlot(Slot);break;}}
 }
 void AVoyagerCharacter::RefreshHeldSupply()

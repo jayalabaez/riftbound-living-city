@@ -84,6 +84,7 @@ public:
     int32 OrdinalIndex() const { return Identity.Ordinal; }
     int32 HomeBuildingIndex() const { return Identity.Home; }
     int32 WorkplaceBuildingIndex() const { return Identity.Workplace; }
+    void SetCrowdTier(uint8 Tier);
 
 private:
     UPROPERTY() TObjectPtr<USkeletalMeshComponent> CitizenMesh;
@@ -126,6 +127,7 @@ private:
     float MovementAccumulator=0.f;
     float SignificanceRemaining=0.f;
     float NearestViewerDistance=0.f;
+    uint8 CrowdTier=0;
     float CityLifeRefreshRemaining=0.f;
     int32 ReportedBuilding=INDEX_NONE;
     int32 PendingCoreHealth=INDEX_NONE;
@@ -166,8 +168,8 @@ public:
     void RecordDeath(const AVoyagerCitizen* Citizen);
     static float CityHour(const UWorld* World);
     static FString ClockText(const UWorld* World);
-    static constexpr int32 CitizensPerCity=72;
-    static constexpr int32 MaximumPopulation=72;
+    static constexpr int32 CitizensPerCity=240;
+    static constexpr int32 MaximumPopulation=240;
 
 private:
     UPROPERTY() TArray<TObjectPtr<AVoyagerCitizen>> Citizens;

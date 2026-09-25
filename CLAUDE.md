@@ -282,7 +282,9 @@ Living City mode remains available; it does not run behind Voyager.
   resident, needs, economy and citation rules. `AVoyagerCityLife` supplies ordered commands
   to a worker and exposes read-only state for NPC routes, the phone and multiplayer clients.
 - The current integration uses 15 cities with 3,600 persistent residents each: **54,000
-  simulated records**, with at most 72 embodied citizens per nearby city and 72 globally.
+  simulated records**, with at most 144 embodied citizens globally, shared across nearby cities.
+  D-068 limits full-rate skeletal presentation/shadows to the nearest 48; the next 48 update
+  at 15 Hz and the remainder at about 7 Hz. Clients rank their own visual LOD.
   These are separate quantities. Do not report 54,000 rendered characters or claim that
   the larger Mass crowd, traffic, vehicle, court or disaster phases are complete.
 - Voyager's natural art, spherical terrain, ship flight and existing accessible buildings

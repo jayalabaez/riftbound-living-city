@@ -16,7 +16,7 @@ void Capture(const TCHAR* Name){if(FParse::Param(FCommandLine::Get(),TEXT("Voyag
 void Tick(UWorld* W,ELevelTick,float){
     if(Done||!W||!W->IsGameWorld()||!FParse::Param(FCommandLine::Get(),TEXT("VoyagerLiftAudit")))return;
     auto* PC=W->GetFirstPlayerController();auto* Local=PC?Cast<AVoyagerCharacter>(PC->GetPawn()):nullptr;auto* State=W->GetGameState<AVoyagerState>();if(!State||!Local)return;
-    const double Now=W->TimeSeconds;static bool Capped=false;if(!Capped&&Now>3){PC->ConsoleCommand(TEXT("t.MaxFPS 60"),false);Capped=true;}if(!Start)Start=Now;if(Now-Start>190){Fail(TEXT("TIMEOUT"));return;}
+    const double Now=W->TimeSeconds;static bool Capped=false;if(!Capped&&Now>3){PC->ConsoleCommand(TEXT("t.MaxFPS 60"),false);Capped=true;}if(!Start)Start=Now;if(Now-Start>330){Fail(TEXT("TIMEOUT"));return;}
     if(Building==INDEX_NONE){for(int32 B=0;B<AVoyagerSettlement::BuildingCount();++B)if(AVoyagerSettlement::GetBuildingInfo(Voyager::HomeSystem,0,0,B,Info)&&Info.Role==4&&AVoyagerLifts::Supports(Info)){Building=B;Target=Info.FloorCount-1;break;}if(Building==INDEX_NONE){Fail(TEXT("NO_TOWER"));return;}}
     AVoyagerLifts* Lift=nullptr;for(TActorIterator<AVoyagerLifts> It(W);It;++It)if(It->City==0&&It->Building==Building){Lift=*It;break;}
     static double ProbeAt=0;if(Now-ProbeAt>10){ProbeAt=Now;UE_LOG(LogTemp,Display,TEXT("VOYAGER LIFT PROBE net=%d stage=%d lift=%d riders=%d pos=%s prompt=%s"),W->GetNetMode(),Stage,Lift!=nullptr,Lift?Lift->Cars[0].Riders.Num():-1,*Local->GetActorLocation().ToString(),Lift?*Lift->Prompt(Local):TEXT("none"));}

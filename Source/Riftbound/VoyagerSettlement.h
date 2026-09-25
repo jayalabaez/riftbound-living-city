@@ -172,6 +172,14 @@ struct FVoyagerSettlementRecord
     UPROPERTY() TArray<TObjectPtr<UPointLightComponent>> InteriorLights;
     UPROPERTY() TArray<TObjectPtr<UPointLightComponent>> StreetLights;
     TArray<FVoyagerBuildingInfo> BuildingInfo;
+    TArray<uint64> FloorWindows;
+    struct FGalleryPart {
+        TWeakObjectPtr<UInstancedStaticMeshComponent> Mesh;
+        FTransform Original;
+        int32 Instance=0,West=0,East=0,Floor=0;
+        bool Hidden=false;
+    };
+    TArray<FGalleryPart> Galleries;
     TArray<FVector> StreetLightPositions;
     TArray<FVoyagerBuildingPiece> Pieces;
     TArray<FVoyagerDoor> Doors;

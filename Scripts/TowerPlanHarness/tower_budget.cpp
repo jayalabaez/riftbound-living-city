@@ -9,6 +9,7 @@ constexpr int32 MaxDressingParts=8;
 
 static int32 PartsFor(const FTowerPlan& P,bool Fine)
 {
+    if(!Fine)return 9;                               // current coarse 3-by-3 impostor cluster
     int32 N=1;                                        // podium
     for(int32 I=1;I<P.SegmentCount;++I)
         N += P.Footprint==EFootprint::Twin ? 2
@@ -19,7 +20,6 @@ static int32 PartsFor(const FTowerPlan& P,bool Fine)
         case ECrown::Dome: case ECrown::Blade: case ECrown::Terrace: N += 1; break;
         case ECrown::Cluster: N += 3; break;
         default: break; }
-    if(!Fine) return N;
     int32 Dress=3;                                    // podium strip, two plant boxes
     if(P.PlantStride>0)
         for(int32 S=P.PlantStride;S<P.Storeys;S+=P.PlantStride)
@@ -30,7 +30,7 @@ static int32 PartsFor(const FTowerPlan& P,bool Fine)
     return N+std::min(Dress,MaxDressingParts);
 }
 int main(){
-    const double BlockHalf=4270.0,MaxHeight=42000.0;
+    const double BlockHalf=4270.0,MaxHeight=SkylineHeightCm;
     const int32 Cells=24,Blocks=64;
     for(int32 Pass=0;Pass<2;++Pass){
         const bool Fine=Pass==0;

@@ -20,12 +20,11 @@
  */
 namespace VoyagerTower
 {
-    /** Floor to floor on Asterion. Tighter than the 480 cm of the frontier settlements:
-     * an ecumenopolis stacks its floors, and 110 of these reach the 418 m height band the
-     * skyline already used. */
+    /** Human-scale floors, with rare 300-storey landmarks in the capital skyline. */
     constexpr double StoreyCm = 380.0;
     constexpr int32 MinStoreys = 14;
-    constexpr int32 MaxStoreys = 110;
+    constexpr int32 MaxStoreys = 300;
+    constexpr double SkylineHeightCm = MaxStoreys * StoreyCm;
     constexpr int32 MaxSegments = 6;
     constexpr int32 MaxRoomsPerStorey = 24;
 
@@ -382,4 +381,16 @@ namespace VoyagerTower
         return Height;
     }
     inline double BuiltHeightCm(const FTowerPlan& Plan) { return FloorHeightCm(Plan, Plan.Storeys); }
+
+    /** Inverse of the actual floor elevations, including the taller podium floors. */
+    inline int32 StoreyAtHeight(const FTowerPlan& Plan, double HeightCm)
+    {
+        int32 Low=0, High=FMath::Max(0,Plan.Storeys-1);
+        while(Low<High)
+        {
+            const int32 Mid=(Low+High+1)/2;
+            if(FloorHeightCm(Plan,Mid)<=HeightCm)Low=Mid;else High=Mid-1;
+        }
+        return Low;
+    }
 }

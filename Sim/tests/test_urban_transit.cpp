@@ -1,5 +1,6 @@
 #include "TestFramework.h"
 #include "livingcity/world/UrbanTransit.h"
+#include "livingcity/world/LiftTransit.h"
 #include <limits>
 LC_TEST(urban_transit_phase_has_stable_spacing_and_wraps_without_overflow) {
     constexpr std::uint32_t length=800000,speed=450;
@@ -14,4 +15,15 @@ LC_TEST(urban_transit_phase_has_stable_spacing_and_wraps_without_overflow) {
     LC_CHECK(lc::TransitPhase(800000,0,10,length,speed)==0);
     LC_CHECK(lc::TransitPhase(1,0,0,length,speed)==0);
     LC_CHECK(lc::TransitPhase(1,0,10,0,speed)==0);
+}
+LC_TEST(express_lift_kilometre_trip_is_monotonic_and_bounded) {
+    const auto journey=lc::StartLift(0,122400,10,100);
+    LC_CHECK(journey.arriveTick-journey.departTick<1400);
+    lc::i32 previous=0;
+    for(lc::u64 t=0;t<=journey.arriveTick+2;++t){const auto p=lc::LiftPosition(journey,t);LC_CHECK(p>=previous&&p<=122400);previous=p;}
+    LC_CHECK_EQ(previous,122400);
+    const auto fastest=lc::StartLift(0,122400,10,100000);
+    LC_CHECK(fastest.arriveTick==journey.arriveTick);
+    const auto down=lc::StartLift(122400,0,10,100);
+    LC_CHECK_EQ(lc::LiftPosition(down,down.arriveTick),0);
 }

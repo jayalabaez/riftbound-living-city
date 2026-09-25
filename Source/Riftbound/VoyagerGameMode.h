@@ -64,13 +64,16 @@ public:
     // 6: building damage stores local breaches; integrity no longer removes whole storeys.
     // 7: broken world instances (trees, boulders, shrubs, street fixtures, landmarks) and scorches.
     // 8: planetary excavation archives (VEX1), one per visited system.
-    static constexpr int32 CurrentSchema=8;
+    static constexpr int32 CurrentSchema=9;
     // Save serialization skips properties equal to the class default, so a schema field with a
     // default never reaches disk; StartSave writes this one. 0 marks a file from before the marker.
     UPROPERTY() int32 WrittenSchema=0;
     /** Files written before the marker cannot tell schema 5 from 6 apart; readers decide per record. */
     bool IsUnmarked() const{return WrittenSchema<=0;}
     int32 Schema() const{return IsUnmarked()?5:WrittenSchema;}
+    // An explicit player reset increments this; ordinary launches never wipe a world.
+    UPROPERTY() int32 AsterionResetSerial=0;
+    void ResetAsterion();
     UPROPERTY() TArray<int32> Items=VoyagerItems::StartingInventory();
     UPROPERTY() TArray<FVoyagerBuildingDamage> BuildingDamage;
     UPROPERTY() TArray<FVoyagerBrokenRecord> Broken;

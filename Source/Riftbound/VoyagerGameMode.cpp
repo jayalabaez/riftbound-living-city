@@ -18,12 +18,13 @@
 #include "TimerManager.h"
 #include "Misc/CommandLine.h"
 #include "Async/Async.h"
+#include "Misc/DateTime.h"
 
 namespace
 {
     bool IsVoyagerTest()
     {
-        static const TCHAR* Flags[]={TEXT("VoyagerLiftAudit"),TEXT("VoyagerUXAudit"),TEXT("VoyagerMetroNetAudit"),TEXT("VoyagerMetroAudit"),TEXT("VoyagerCityfallAudit"),TEXT("VoyagerHomeAudit"),TEXT("VoyagerSafetyAudit"),TEXT("VoyagerBenchmark"),TEXT("VoyagerPoliceAudit"),TEXT("VoyagerHuntAudit"),TEXT("VoyagerCosmosAudit"),TEXT("VoyagerDestructionAudit"),TEXT("VoyagerSurvivalAudit"),
+        static const TCHAR* Flags[]={TEXT("VoyagerArcologyAudit"),TEXT("VoyagerLiftAudit"),TEXT("VoyagerUXAudit"),TEXT("VoyagerMetroNetAudit"),TEXT("VoyagerMetroAudit"),TEXT("VoyagerCityfallAudit"),TEXT("VoyagerHomeAudit"),TEXT("VoyagerSafetyAudit"),TEXT("VoyagerBenchmark"),TEXT("VoyagerPoliceAudit"),TEXT("VoyagerHuntAudit"),TEXT("VoyagerCosmosAudit"),TEXT("VoyagerDestructionAudit"),TEXT("VoyagerSurvivalAudit"),
             TEXT("VoyagerCityLifeAudit"),TEXT("VoyagerCrimeAudit"),TEXT("VoyagerBuildingAudit"),TEXT("VoyagerRealismAudit"),TEXT("VoyagerAITest"),TEXT("LivingCityIsolationAudit"),
             TEXT("VoyagerCityNetAudit"),TEXT("VoyagerCityAudit"),TEXT("VoyagerLifeAudit"),TEXT("VoyagerTest"),TEXT("VoyagerNetTest"),TEXT("VoyagerSurfaceAudit"),TEXT("VoyagerGearAudit"),TEXT("VoyagerReplicationAudit"),TEXT("VoyagerExcavationAudit"),TEXT("VoyagerBreakageAudit")};
         for(const TCHAR* Flag:Flags)if(FParse::Param(FCommandLine::Get(),Flag))return true;
@@ -45,7 +46,7 @@ namespace
         if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerHomeAudit")))return TEXT("Voyager-Automation-Home");
         if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerSafetyAudit")))return TEXT("Voyager-Automation-Safety");
         if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerBenchmark")))return TEXT("Voyager-Automation-Benchmark");
-        static const TCHAR* NewAudits[]={TEXT("Lift"),TEXT("UX"),TEXT("Police"),TEXT("Hunt"),TEXT("Cosmos"),TEXT("Destruction"),TEXT("Survival"),TEXT("CityLife"),TEXT("Surface"),TEXT("Gear"),TEXT("Replication"),TEXT("Excavation"),TEXT("Breakage"),TEXT("Cityfall")};
+        static const TCHAR* NewAudits[]={TEXT("Arcology"),TEXT("Lift"),TEXT("UX"),TEXT("Police"),TEXT("Hunt"),TEXT("Cosmos"),TEXT("Destruction"),TEXT("Survival"),TEXT("CityLife"),TEXT("Surface"),TEXT("Gear"),TEXT("Replication"),TEXT("Excavation"),TEXT("Breakage"),TEXT("Cityfall")};
         for(const TCHAR* Audit:NewAudits)if(FParse::Param(FCommandLine::Get(),*FString::Printf(TEXT("Voyager%sAudit"),Audit)))return FString::Printf(TEXT("Voyager-Automation-%s"),Audit);
         if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerNetTest")))return TEXT("Voyager-Automation-Network");
         // D-051: a siege run keeps its own slot; the expedition's is never touched by it.
@@ -96,10 +97,32 @@ AVoyagerGameMode::AVoyagerGameMode()
     PrimaryActorTick.bCanEverTick=true;DefaultPawnClass=AVoyagerCharacter::StaticClass();PlayerControllerClass=AVoyagerController::StaticClass();
     PlayerStateClass=AVoyagerPlayerState::StaticClass();GameStateClass=AVoyagerState::StaticClass();HUDClass=AVoyagerHUD::StaticClass();
 }
+void UVoyagerSave::ResetAsterion()
+{
+    CityArchives.RemoveAll([](const auto& A){return A.System==Voyager::HomeSystem;});
+    BuildingDamage.RemoveAll([](const auto& A){return A.System==Voyager::HomeSystem&&A.Planet==Voyager::HomePlanet;});
+    Broken.RemoveAll([](const auto& A){return A.System==Voyager::HomeSystem&&A.Planet==Voyager::HomePlanet;});
+    CityResidentLocations.Reset();SystemSeed=Voyager::HomeSystem;PlanetIndex=Voyager::HomePlanet;
+    ++AsterionResetSerial;
+}
 void AVoyagerGameMode::InitGame(const FString& MapName,const FString& Options,FString& ErrorMessage)
 {
     Super::InitGame(MapName,Options,ErrorMessage);
     if(!IsVoyagerTest()&&!FParse::Param(FCommandLine::Get(),TEXT("VoyagerFresh")))LoadedSave=Cast<UVoyagerSave>(UGameplayStatics::LoadGameFromSlot(SaveSlot(),0));
+    if(LoadedSave&&!IsVoyagerTest()&&FParse::Param(FCommandLine::Get(),TEXT("VoyagerResetAsterion")))
+    {
+        TArray<uint8> Original;
+        const FString Backup=TEXT("Voyager-PreAsterionReset-")+FDateTime::UtcNow().ToString(TEXT("%Y%m%d-%H%M%S"));
+        if(UGameplayStatics::LoadDataFromSlot(Original,SaveSlot(),0)&&UGameplayStatics::SaveDataToSlot(Original,Backup,0))
+        {
+            LoadedSave->ResetAsterion();
+            // Persist the requested reset through the normal ordered save pipeline once
+            // the host and city service have initialized; no manual F5 is required.
+            bSaveRequested=true;NextAutosaveTime=FPlatformTime::Seconds()+15;
+            UE_LOG(LogTemp,Display,TEXT("VOYAGER ASTERION RESET serial=%d backup=%s cargo_and_other_worlds_preserved=1"),LoadedSave->AsterionResetSerial,*Backup);
+        }
+        else UE_LOG(LogTemp,Error,TEXT("VOYAGER ASTERION RESET refused: could not preserve the original save."));
+    }
 }
 void AVoyagerGameMode::BeginPlay()
 {
@@ -388,6 +411,7 @@ bool AVoyagerGameMode::StartSave(bool bWaitForCommands,AVoyagerCityLife* SaveSou
     if(!HostProgress&&!bHaveCapturedHost)return false;
     auto Save=Cast<UVoyagerSave>(UGameplayStatics::CreateSaveGameObject(UVoyagerSave::StaticClass()));if(!Save)return false;
     Save->WrittenSchema=UVoyagerSave::CurrentSchema;
+    Save->AsterionResetSerial=LoadedSave?LoadedSave->AsterionResetSerial:0;
     TUniqueFunction<TArray<FVoyagerCityArchive>()> Encode;
     if(auto CityLife=SaveSource?SaveSource:AVoyagerCityLife::Find(GetWorld()))
     {

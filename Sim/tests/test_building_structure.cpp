@@ -97,7 +97,7 @@ LC_TEST(structure_invalid_inputs_never_mutate_state_or_overflow) {
     LC_CHECK(!RestoreStructure(state, 120001, 0, {}));
     LC_CHECK(!RestoreStructure(state, 120000, 1u << 18, {}));
     LC_CHECK(!RestoreStructure(state, 120000, 0, std::array<u16, 1>{0}));
-    LC_CHECK(!ApplyStructuralImpact(state, 19, 0, 0, 1, false));
+    LC_CHECK(!ApplyStructuralImpact(state, StructureMaxFloors+1, 0, 0, 1, false));
     LC_CHECK(!ApplyStructuralImpact(state, 9, -1, 0, 1, false));
     LC_CHECK(!ApplyStructuralImpact(state, 9, 0, 4, 1, false));
     LC_CHECK(!ApplyStructuralImpact(state, 9, 0, 0, 0, false));
@@ -106,6 +106,21 @@ LC_TEST(structure_invalid_inputs_never_mutate_state_or_overflow) {
     LC_CHECK(state.integrity == StructureFullIntegrity);
     LC_CHECK(ApplyStructuralImpact(state, 9, 0, 0, std::numeric_limits<i32>::max(), false));
     LC_CHECK(state.integrity == 0 && state.supportDamage[0] == 65535);
+}
+
+LC_TEST(structure_kilometre_tower_high_openings_and_upper_supports_round_trip) {
+    const StructureShape shape{256,8000,8400,480};BuildingStructure state;
+    LC_CHECK(ApplyBreach(state,shape,4000,0,110100,120,BreachKind::Glass));
+    LC_CHECK_EQ(state.breaches[0].z,110100);
+    std::array<u16,StructureBreachFields> packed{};PackBreach(state.breaches[0],packed.data());
+    BuildingStructure restored;LC_CHECK(RestoreStructure(restored,state.integrity,0,{},256,packed));
+    LC_CHECK(SameStructure(state,restored));
+    for(i32 region=0;region<3;++region)LC_CHECK(ApplyStructuralImpact(restored,256,220,region,18000,false));
+    LC_CHECK_EQ(StandingFloors(restored,256),220);LC_CHECK_EQ(restored.supportDamage[0],u16(0));
+    LC_CHECK(!ApplyStructuralImpact(restored,256,200,0,1,true)); // no undefined legacy-mask shift
+    std::array<u16,72> legacy{};legacy[44]=20000;
+    LC_CHECK(RestoreStructure(restored,100000,4,legacy,12));
+    LC_CHECK_EQ(restored.collapsedFromFloor,12);LC_CHECK_EQ(restored.supportDamage[880],u16(0));
 }
 
 LC_TEST(structure_projectile_breach_is_local_and_widens_to_its_limit) {
@@ -258,8 +273,8 @@ LC_TEST(structure_invalid_breaches_are_rejected_without_mutation) {
     BuildingStructure state;
     const auto packed = [](i32 x, i32 y, i32 z, i32 radius) {
         StructureBreach b;
-        b.x = static_cast<i16>(x); b.y = static_cast<i16>(y); b.z = static_cast<i16>(z); b.radius = static_cast<u16>(radius);
-        std::array<u16, 4> out{};
+        b.x = static_cast<i16>(x); b.y = static_cast<i16>(y); b.z = z; b.radius = static_cast<u16>(radius);
+        std::array<u16, StructureBreachFields> out{};
         PackBreach(b, out.data());
         return out;
     };

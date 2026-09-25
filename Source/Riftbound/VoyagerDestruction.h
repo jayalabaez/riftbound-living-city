@@ -23,12 +23,15 @@ struct FVoyagerBuildingDamage
     UPROPERTY() uint32 BrokenGlassFloors=0;
     // Additive seed-delta fields. Empty supports preserve pre-support save records.
     UPROPERTY() TArray<uint16> SupportDamage;
-    UPROPERTY() int32 CollapsedFromFloor=18;
-    // Local openings, four packed fields each (lc::PackBreach). Empty before schema 6.
+    UPROPERTY() int32 CollapsedFromFloor=256;
+    // Local openings: five packed words after UpgradeOpenings (lc::PackBreach).
     UPROPERTY() TArray<uint16> Breaches;
+    // Zero is the old four-word opening format. One adds the signed Z high word.
+    UPROPERTY() uint8 BreachFormat=0;
+    bool UpgradeOpenings();
     bool Matches(int32 S,int32 P,int32 C,int32 B) const{return System==S&&Planet==P&&Site==C&&Building==B;}
     /** Packed counts and raw values instead of a handle per array element: a full record is
-     * about 2.2 KB on the wire instead of about 4.3 KB. Malformed counts are refused. */
+     * at most 4.6 KB on the wire. Malformed counts and versions are refused. */
     bool NetSerialize(FArchive& Ar,UPackageMap* Map,bool& bOutSuccess);
 };
 template<> struct TStructOpsTypeTraits<FVoyagerBuildingDamage> : public TStructOpsTypeTraitsBase2<FVoyagerBuildingDamage>
@@ -38,7 +41,7 @@ template<> struct TStructOpsTypeTraits<FVoyagerBuildingDamage> : public TStructO
 
 class AVoyagerDestruction;
 
-/** One bounded slice of the active system's building damage: five per city, at most twelve
+/** One bounded slice of the active system's building damage: ten per city, at most six
  * buildings each. However many buildings are shot, no actor update approaches Unreal's 64 KB
  * cap, and a changed building resends only its own slice. */
 UCLASS(NotPlaceable)
@@ -269,7 +272,7 @@ public:
     virtual void BeginPlay() override;
     virtual void Tick(float D) override;
     static AVoyagerDestruction* Find(const UWorld* World);
-    static constexpr int32 ShardsPerCity=5;
+    static constexpr int32 ShardsPerCity=10;
     static int32 ShardCount();
     /** The replicated slice holding a building's record; INDEX_NONE out of range. */
     static int32 ShardIndex(int32 Planet,int32 Site,int32 Building);

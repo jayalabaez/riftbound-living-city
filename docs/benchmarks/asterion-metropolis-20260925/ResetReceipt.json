@@ -1,0 +1,15 @@
+{
+  "original_sha256": "875642EC37409F985601D0E01BDB0F6D18F9109CAB77892D58DF3FD8863B48A0",
+  "backup_sha256": "875642EC37409F985601D0E01BDB0F6D18F9109CAB77892D58DF3FD8863B48A0",
+  "backup_byte_identical": true,
+  "backup_bytes": 68281905,
+  "backup_file": "Voyager-PreAsterionReset-20260925-053257.sav",
+  "reset_serial": 1,
+  "system": 700001,
+  "planet": 0,
+  "game_process": 34264,
+  "persistence_note": "Reset applied; original backup byte-identical. Normal expedition save confirmed in game log at 2026-09-25 05:38:52 UTC while the user was playing.",
+  "saved_sha256": "F11218CCC2B958695FF3175E0701A2784B6F5FA22D14ED6D0DBFC9A7F4AE0E6C",
+  "saved_minerals": 6744,
+  "saved_discoveries": 23
+}

@@ -3,7 +3,7 @@
     Runs isolated production landing regressions or four rendered reference scenes.
 .DESCRIPTION
     Safety uses real possession, flight velocity, obstacle queries and save/load.
-    Benchmark measures 8 s settling + 10 s sampling in each scene at 1080p/60 cap.
+    Benchmark settles 8 s (28 s on capital streets for crowd fill), then samples 10 s at 1080p/60 cap.
     Normal expedition saves are hashed before and after. Only owned processes stop.
 #>
 [CmdletBinding()]

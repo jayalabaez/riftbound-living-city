@@ -7,34 +7,37 @@
 namespace lc {
 // A bounded storey chain: four regional supports carry each floor and its upper
 // neighbours. Positions are quantized by the host before becoming commands.
-constexpr i32 StructureMaxFloors = 18;
+constexpr i32 StructureMaxFloors = 256;
 constexpr i32 StructureSupportsPerFloor = 4;
 constexpr i32 StructureSupportCount = StructureMaxFloors * StructureSupportsPerFloor;
 constexpr i32 StructureFullIntegrity = 120000; // hundredths of legacy integrity
-constexpr u32 StructureGlassMask = (1u << StructureMaxFloors) - 1u;
+// The aggregate glass mask is a legacy, eighteen-storey save field. New impacts use
+// local openings (including above floor 32), never a shift by an unbounded floor.
+constexpr u32 StructureGlassMask = (1u << 18) - 1u;
 
 // Breaches are local openings: spheres in the building's own frame, in centimetres. X runs
 // across the width, Y across the depth, Z up from the ground-floor datum. The host packs
-// each into four u16 save fields: x, y, z (two's complement) and radius with a glass flag.
-// 256 openings bound a record at 1,024 fields (2 KB saved, about 4 KB replicated). A full
+// each into five u16 fields: x, y, z-low, radius/glass flag, z-high (signed 32-bit z).
+// 256 openings bound the opening array at 1,280 words (2.5 KiB). A full
 // record merges its two closest openings instead of refusing the next hit, so a building
 // can always be shot further, down to its foundation.
 constexpr i32 StructureMaxBreaches = 256;
-constexpr i32 StructureBreachFields = 4;
+constexpr i32 StructureBreachFields = 5;
 constexpr i32 StructureBreachFieldCount = StructureMaxBreaches * StructureBreachFields;
 constexpr i32 StructureBreachMarginCm = 900;     // how far beside or below the walls a hit may land
 constexpr i32 StructureBreachRoofMarginCm = 1300; // how far above the standing storeys (antennas)
 constexpr i32 StructureRuinBandCm = 40;          // openings reaching below a fallen ceiling persist
 constexpr i32 StructureBreachReachCm = 6000;     // stored |x| and |y| bound
 constexpr i32 StructureBreachMinZCm = -1000;
-constexpr i32 StructureBreachMaxZCm = 12000;
+constexpr i32 StructureBreachMaxZCm = 256 * 600 + StructureBreachRoofMarginCm;
 constexpr i32 StructureBreachRadiusLimitCm = 2000;
 constexpr u16 StructureBreachGlassFlag = 0x8000;
 constexpr i32 StructureWallSampleCm = 50;
 
 enum class BreachKind : u8 { Structure = 0, Glass = 1 };
 struct StructureBreach {
-    i16 x = 0, y = 0, z = 0;
+    i16 x = 0, y = 0;
+    i32 z = 0;
     u16 radius = 0;
     BreachKind kind = BreachKind::Structure;
 };
@@ -147,12 +150,13 @@ inline void PackBreach(const StructureBreach& b, u16* out) {
     out[1] = static_cast<u16>(b.y);
     out[2] = static_cast<u16>(b.z);
     out[3] = static_cast<u16>(b.radius | (b.kind == BreachKind::Glass ? StructureBreachGlassFlag : 0));
+    out[4] = static_cast<u16>(static_cast<u32>(b.z) >> 16);
 }
 inline StructureBreach UnpackBreach(const u16* in) {
     StructureBreach b;
     b.x = static_cast<i16>(in[0]);
     b.y = static_cast<i16>(in[1]);
-    b.z = static_cast<i16>(in[2]);
+    b.z = static_cast<i32>(u32(in[2]) | (u32(in[4]) << 16));
     b.radius = static_cast<u16>(in[3] & ~StructureBreachGlassFlag);
     b.kind = (in[3] & StructureBreachGlassFlag) ? BreachKind::Glass : BreachKind::Structure;
     return b;
@@ -162,7 +166,7 @@ inline StructureBreach UnpackBreach(const u16* in) {
 inline bool RestoreStructure(BuildingStructure& out, i32 integrity, u32 glass,
     std::span<const u16> supports, i32 collapsedFromFloor = StructureMaxFloors,
     std::span<const u16> breaches = {}) {
-    if (!supports.empty() && supports.size() != StructureSupportCount) return false;
+    if (!supports.empty() && supports.size() != StructureSupportCount && supports.size() != 72) return false;
     if (breaches.size() % StructureBreachFields != 0 || breaches.size() > StructureBreachFieldCount) return false;
     BuildingStructure candidate;
     candidate.integrity = integrity;
@@ -278,7 +282,7 @@ inline i32 MergeClosestBreaches(BuildingStructure& state) {
                 const i64 shift = radius - a.radius;
                 merged.x = static_cast<i16>(a.x + (i64(b.x) - a.x) * shift / distance);
                 merged.y = static_cast<i16>(a.y + (i64(b.y) - a.y) * shift / distance);
-                merged.z = static_cast<i16>(a.z + (i64(b.z) - a.z) * shift / distance);
+                merged.z = static_cast<i32>(a.z + (i64(b.z) - a.z) * shift / distance);
                 merged.radius = static_cast<u16>(radius);
             }
             bestI = i; bestJ = j; bestGap = gap; bestMerged = merged;
@@ -320,7 +324,7 @@ inline i32 OpenBreach(BuildingStructure& state, i32 x, i32 y, i32 z, i32 radius,
         if (merged) *merged = slot;
     }
     StructureBreach& b = state.breaches[static_cast<std::size_t>(state.breachCount)];
-    b.x = static_cast<i16>(x); b.y = static_cast<i16>(y); b.z = static_cast<i16>(z);
+    b.x = static_cast<i16>(x); b.y = static_cast<i16>(y); b.z = z;
     b.radius = static_cast<u16>(radius); b.kind = kind;
     return state.breachCount++;
 }
@@ -372,7 +376,7 @@ inline bool ApplyBlast(BuildingStructure& state, const StructureShape& shape, co
         !BreachPointInReach(state, shape, blast.surfaceX, blast.surfaceY, blast.surfaceZ)) return false;
     const i64 reach = blast.radiusCm;
     StructureBreach surface;
-    surface.x = static_cast<i16>(blast.surfaceX); surface.y = static_cast<i16>(blast.surfaceY); surface.z = static_cast<i16>(blast.surfaceZ);
+    surface.x = static_cast<i16>(blast.surfaceX); surface.y = static_cast<i16>(blast.surfaceY); surface.z = blast.surfaceZ;
     const i64 standoff = static_cast<i64>(StructureIsqrt(static_cast<u64>(StructureDistanceSq(surface, blast.centreX, blast.centreY, blast.centreZ))));
     if (standoff >= reach) return false;
     const i32 standing = StandingFloors(state, shape.floors);
@@ -437,6 +441,7 @@ inline bool ApplyStructuralImpact(BuildingStructure& state, i32 floors, i32 floo
         limits.supportStrength < 1 || limits.supportStrength > 65535 ||
         limits.requiredSupports < 1 || limits.requiredSupports > StructureSupportsPerFloor) return false;
     if (glass) {
+        if (floor >= 18) return false; // Legacy aggregate API; use ApplyBreach at high floors.
         const u32 flag = 1u << floor;
         if (state.brokenGlassFloors & flag) return false;
         state.brokenGlassFloors |= flag;

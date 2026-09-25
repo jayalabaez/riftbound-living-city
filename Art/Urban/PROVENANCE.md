@@ -43,3 +43,10 @@ asset was installed or copied during this integration.
 
 The same pass enables the existing original Kestrel/security materials for instanced ambient
 traffic; no texture or model source is replaced by that shader-permutation fix.
+
+2026-09-25 arcology pass: `Scripts/bootstrap_asterion_arcology.py` authors
+`M_AsterionArcology` from original HLSL window-bay masks, derivative antialiasing,
+roughness and glass/stone response. It contains no external raster or downloaded asset.
+Near walls retain the generated concrete documented above. Curved ribs, galleries and
+expanded room geometry are original code using licensed Engine primitives. This is
+procedural prototype art, not scanned architecture or a claim of photorealism.

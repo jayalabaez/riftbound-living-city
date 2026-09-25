@@ -1,0 +1,42 @@
+
+[1] Architecture purity
+------------------------------------------------------------
+Check-SimPurity: clean
+  36 core file(s), 22 test file(s) checked
+
+[2] Build sim core [Release]
+------------------------------------------------------------
+LIVING CITY sim build  [Release]
+  toolchain : C:\BuildTools\VC\Auxiliary\Build\vcvars64.bat
+  core      : 12 file(s)
+  headless  : 1 file(s)
+  tests     : 20 file(s)
+livingcity_headless built in 12s
+livingcity_tests built in 50.4s
+
+Outputs:
+  C:\Users\jayal\Documents\GameProject\Sim\build\Release\livingcity_headless.exe
+  C:\Users\jayal\Documents\GameProject\Sim\build\Release\livingcity_tests.exe
+
+[3] Invariant test suite
+------------------------------------------------------------
+  BLOCKED by Windows Smart App Control: livingcity_tests.exe
+
+[4] Simulation selfcheck
+------------------------------------------------------------
+
+[5] Cross-process determinism (20000 ticks, two separate launches)
+------------------------------------------------------------
+
+[6] Record and replay (20000 ticks)
+------------------------------------------------------------
+
+============================================================
+CI BLOCKED - environment, not code
+============================================================
+Windows Smart App Control refused to run one of our own binaries, so the
+determinism and replay checks could not be performed. This is NOT a
+determinism failure - nothing was verified either way.
+
+  Keep Windows security enabled. Use the GitHub Actions gate or a trusted build environment.
+  Local validation is incomplete until these binaries can run. See DECISIONS.md D-014.

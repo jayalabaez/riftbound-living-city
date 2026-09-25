@@ -61,7 +61,7 @@ void Tick(UWorld* W,ELevelTick,float)
     {
         PC->CloseNavigation();if(PC->bNavigationOpen||PC->IsMoveInputIgnored()){Fail(TEXT("MAP_INPUT_RELEASE"));return;}Pass(TEXT("MAP_INPUT_RELEASE"));
         auto* Ship=GM->ShipFor(PC);APawn* Old=PC->GetPawn();PC->Possess(Ship);if(Old!=Ship)Old->Destroy();
-        const FVector Up=AVoyagerSettlement::SiteDirection(State->SystemSeed,0);Ship->ResetFlight(Voyager::SurfacePoint(State->SystemSeed,0,Up,75000),FRotator(-15,28,0),false);
+        const FVector Up=AVoyagerSettlement::SiteDirection(State->SystemSeed,0);Ship->ResetFlight(Voyager::SurfacePoint(State->SystemSeed,0,Up,160000),FRotator(-32,28,0),false);
         Stage=2;At=Now;return;
     }
     if(Stage==2){Capture(TEXT("CitySkyline"));Stage=3;At=Now;return;}

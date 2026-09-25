@@ -17,6 +17,7 @@ void AVoyagerController::RunCityAudit(float DeltaSeconds)
     auto* Explorer=Cast<AVoyagerCharacter>(GetPawn());
     auto* State=GetWorld()->GetGameState<AVoyagerState>();
     if(!Explorer||!State)return;
+    if(TestStage==0){int32 FirstCase=0;if(FParse::Value(FCommandLine::Get(),TEXT("VoyagerCityAuditCase="),FirstCase)&&FirstCase>0&&FirstCase<=6){TestStage=FirstCase*4;StageStarted=TestTime;}}
     const int32 RemotePlanet=Voyager::CityPlanet(State->SystemSeed,4),RemoteSite=Voyager::CitySite(State->SystemSeed,4);
     if(TestStage==24)bCityAuditSawIndoor=false;
     if(TestStage>=25&&TestStage<=29)
@@ -81,8 +82,24 @@ void AVoyagerController::RunCityAudit(float DeltaSeconds)
                 int32 PreviousPlanet=0,PreviousSite=0;
                 const int32 Previous=CaseBuilding(Case-1,PreviousPlanet,PreviousSite);
                 const float Left=DoorOpenness(PreviousPlanet,PreviousSite,Previous);
-                if(Left>0){UE_LOG(LogTemp,Error,TEXT("VOYAGER CITY AUDIT DOOR building=%d openness=%.3f"),Previous,Left);Fail(TEXT("DOOR_DID_NOT_CLOSE"));return;}
-                UE_LOG(LogTemp,Display,TEXT("VOYAGER CITY AUDIT PASS DOOR_CLOSED case=%d building=%d openness=%.3f"),Case-1,Previous,Left);
+                if(Left>0)
+                {
+                    // A live resident has the same automatic-door access as the player.
+                    // Do not demand that the leaves close on an occupied doorway.
+                    FVoyagerBuildingInfo PreviousInfo;
+                    AVoyagerSettlement::GetBuildingInfo(State->SystemSeed,PreviousPlanet,PreviousSite,Previous,PreviousInfo);
+                    const FVector Centre=PreviousInfo.Floor-PreviousInfo.Right*(PreviousInfo.Depth*.5)+PreviousInfo.Up*120.;
+                    int32 Walkers=0;
+                    for(TActorIterator<AVoyagerCitizen> It(GetWorld());It;++It)if(It->IsAlive())
+                    {
+                        const FVector D=It->GetActorLocation()-Centre;const double Z=FVector::DotProduct(D,PreviousInfo.Up);
+                        if(FMath::Abs(Z)<260.&&(D-PreviousInfo.Up*Z).SizeSquared()<FMath::Square(420.))++Walkers;
+                    }
+                    if(Walkers==0&&Elapsed<8)return; // allow a departed walker's hold/closing animation
+                    if(Walkers==0){UE_LOG(LogTemp,Error,TEXT("VOYAGER CITY AUDIT DOOR building=%d openness=%.3f walkers=0"),Previous,Left);Fail(TEXT("DOOR_DID_NOT_CLOSE"));return;}
+                    UE_LOG(LogTemp,Display,TEXT("VOYAGER CITY AUDIT PASS DOOR_HELD_FOR_CITIZEN case=%d building=%d walkers=%d openness=%.3f"),Case-1,Previous,Walkers,Left);
+                }
+                else UE_LOG(LogTemp,Display,TEXT("VOYAGER CITY AUDIT PASS DOOR_CLOSED case=%d building=%d openness=%.3f"),Case-1,Previous,Left);
             }
             if(CityAuditStep==0)
             {
@@ -121,7 +138,9 @@ void AVoyagerController::RunCityAudit(float DeltaSeconds)
                 const TArray<FVector> Route{Front,Approach,Stairs[0],Stairs[1],Stairs[2],Stairs[3],Stairs[2],Stairs[1],Stairs[0],Approach,Front,B.InteriorPoint};
                 const FVector Goal=Route[CityAuditStep-1];
                 const double Remaining=Walk(Goal+B.Up*90,B.Up,15);
-                if(Elapsed>12){UE_LOG(LogTemp,Error,TEXT("VOYAGER CITY STAIR step=%d player=%s goal=%s"),CityAuditStep,*Explorer->GetActorLocation().ToString(),*Goal.ToString());Fail(TEXT("CONNECTED_STAIRS_BLOCKED"));return;}
+                if(Elapsed>12){FHitResult Block;FCollisionQueryParams Q;Q.AddIgnoredActor(Explorer);
+                    GetWorld()->SweepSingleByChannel(Block,Explorer->GetActorLocation(),Goal+B.Up*90,Explorer->GetActorQuat(),ECC_Pawn,FCollisionShape::MakeCapsule(34,88),Q);
+                    UE_LOG(LogTemp,Error,TEXT("VOYAGER CITY STAIR step=%d player=%s goal=%s obstruction=%s base=%s"),CityAuditStep,*Explorer->GetActorLocation().ToString(),*Goal.ToString(),*GetNameSafe(Block.GetComponent()),*GetNameSafe(Explorer->GetCharacterMovement()->CurrentFloor.HitResult.GetComponent()));Fail(TEXT("CONNECTED_STAIRS_BLOCKED"));return;}
                 if(Remaining<25)
                 {
                     if(CityAuditStep==6)
@@ -186,7 +205,7 @@ void AVoyagerController::RunCityAudit(float DeltaSeconds)
         if(Elapsed<2)return;
         LifeAuditPositions.Empty();
         for(TActorIterator<AVoyagerCitizen> It(GetWorld());It;++It)LifeAuditPositions.Add(*It,It->GetActorLocation());
-        if(LifeAuditPositions.Num()<12||LifeAuditPositions.Num()>72){Fail(TEXT("BOUNDED_POPULATION"));return;}
+        if(LifeAuditPositions.Num()<12||LifeAuditPositions.Num()>AVoyagerCitizenManager::MaximumPopulation){Fail(TEXT("BOUNDED_POPULATION"));return;}
         Advance();return;
     }
     if(TestStage==29&&Elapsed>7)

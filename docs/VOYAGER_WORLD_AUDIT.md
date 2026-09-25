@@ -346,3 +346,32 @@ sections instead of vanishing. The pure breach rule, save schema 6, measured cos
 tradeoffs are in [D-046](../DECISIONS.md) and the
 [production report](phases/VOYAGER_PRODUCTION.md). There is still no load-path solver,
 Geometry Collection fracture or persistent rubble.
+
+## Asterion metropolitan pass — 2026-09-25
+
+D-068 replaces the capital's regular district array with an asymmetric connected plan. Its
+eighteen road links share one deterministic reservation/render/map definition. The skyline now
+includes rare 300-storey towers; upper-floor streaming follows real floor elevations and remains
+bounded to nearby windows. The global visible citizen pool rises to 144 with three presentation
+tiers. The existing 54,000 authoritative residents retain their economic records and service-home
+model; the enormous generic skyline towers still lack persistent household integration. This is
+a larger connected capital and a crowd presentation pass, not completion of the city simulation.
+
+An explicit host-only Asterion reset backs up the full save before changing city archives or local
+damage. Other planets' damage, other systems' cities and expedition inventory/progression survive.
+See [home-world phase notes](phases/VOYAGER_HOME_WORLD.md) for rendered validation and performance.
+
+## Structural arcology pass — 2026-09-25 (D-069)
+
+The addressed service buildings now reach 256 real floors rather than remaining tiny beside
+the decorative skyline. Structural support/breach state supports kilometre heights, legacy
+saves migrate, and room detail follows nearby players. Selected galleries connect real portals
+and lose support when their parent storey collapses. The embodied population cap is now 240;
+the persistent population is still 54,000, not inferred from the number of new floors.
+
+The highest risks remain streaming latency and incomplete upper-floor tenancy assignment.
+An early rendered lift run timed out because repeated whole-district rebuilds interrupted
+travel. Destination prefetch replaces intermediate-floor detail refresh inside lifts. This
+does not make ordinary flight/window promotion incremental; measured detail builds still
+cost roughly 140–260 ms before registration/render costs. The background planetwide skyline
+is still not structurally destructible. See the home-world phase notes for final tested scope.

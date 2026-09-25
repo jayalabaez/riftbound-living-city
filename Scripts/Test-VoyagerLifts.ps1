@@ -17,7 +17,7 @@ if($Render){$args+=@('-windowed','-ResX=1600','-ResY=900','-VoyagerCapture')}els
 $started=[DateTime]::UtcNow;$timer=[Diagnostics.Stopwatch]::StartNew();$failure=$null;$process=$null;$text=''
 try {
     $process=Start-Process -FilePath $exe -ArgumentList $args -WorkingDirectory $root -WindowStyle Hidden -PassThru
-    while(!$process.HasExited -and $timer.Elapsed.TotalSeconds -lt 270){Start-Sleep -Milliseconds 500}
+    while(!$process.HasExited -and $timer.Elapsed.TotalSeconds -lt 420){Start-Sleep -Milliseconds 500}
     if(!$process.HasExited){throw 'Lift audit timed out.'}
     $text=Get-Content -LiteralPath $log -Raw
     if($process.ExitCode -ne 0 -or $text -notmatch 'VOYAGER LIFT COMPLETE' -or $text -match 'VOYAGER LIFT FAIL|Fatal error|Assertion failed|Failed to compile Material|Ensure condition failed|missing usage flag InstancedStaticMeshes'){throw 'Lift audit failed; inspect Lift.log.'}

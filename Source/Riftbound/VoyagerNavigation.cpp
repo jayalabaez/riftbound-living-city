@@ -98,7 +98,7 @@ void AVoyagerHUD::DrawNavigation(AVoyagerController* PC)
             if(Voyager::IsCityPlanet(MapSystem,Planet))for(TActorIterator<AVoyagerEcumenopolis> It(GetWorld());It;++It)
             {
                 TArray<UInstancedStaticMeshComponent*> Meshes;It->GetComponents(Meshes);
-                for(auto* Mesh:Meshes)if(Mesh->GetCollisionEnabled()!=ECollisionEnabled::NoCollision)for(int32 I=0;I<Mesh->GetInstanceCount();++I)
+                for(auto* Mesh:Meshes)if(!Mesh->ComponentHasTag(TEXT("UrbanInfrastructure"))&&Mesh->GetCollisionEnabled()!=ECollisionEnabled::NoCollision)for(int32 I=0;I<Mesh->GetInstanceCount();++I)
                 {
                     FTransform T;Mesh->GetInstanceTransform(I,T,true);const FVector Center=T.GetLocation();
                     if(FVector::DistSquared(Center,Position)>FMath::Square(Range*1.7+60000))continue;
@@ -125,6 +125,8 @@ void AVoyagerHUD::DrawNavigation(AVoyagerController* PC)
             for(int32 I=0;I<192;++I)Line(Metro(VoyagerMetropolis::Ring(I*UE_TWO_PI/192)),Metro(VoyagerMetropolis::Ring((I+1)*UE_TWO_PI/192)),FLinearColor(.35f,.39f,.4f),2);
             for(int32 B=0;B<4;++B)for(int32 I=0;I<40;++I)Line(Metro(VoyagerMetropolis::Connector(B,I/40.)),Metro(VoyagerMetropolis::Connector(B,(I+1)/40.)),FLinearColor(.35f,.39f,.4f),2);
             for(int32 I=0;I<8;++I){const auto P=Metro(VoyagerMetropolis::Park(I));Disc(P,FMath::Clamp(float(VoyagerMetropolis::ParkRadius*Pixels),2.f,45.f),FLinearColor(.15f,.4f,.25f));}
+            for(int32 B=0;B<VoyagerMetropolis::LinkCount;++B)for(int32 I=0;I<VoyagerMetropolis::LinkSegments;++I)
+                Line(Metro(VoyagerMetropolis::LinkPoint(B,double(I)/VoyagerMetropolis::LinkSegments)),Metro(VoyagerMetropolis::LinkPoint(B,double(I+1)/VoyagerMetropolis::LinkSegments)),FLinearColor(.46f,.48f,.43f),Full?3:1);
         }
         if(Best<FMath::Square(300000.))
         {

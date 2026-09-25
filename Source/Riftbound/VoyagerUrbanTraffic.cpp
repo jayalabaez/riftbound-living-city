@@ -3,6 +3,7 @@
 #include "VoyagerSettlement.h"
 #include "VoyagerMetropolis.h"
 #include "VoyagerTransitLayout.h"
+#include "VoyagerTowerPlan.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "livingcity/world/UrbanTransit.h"
@@ -72,7 +73,7 @@ void AVoyagerUrbanTraffic::Tick(float DeltaSeconds)
     };
     for(int32 I=0;I<Cars->GetInstanceCount();++I)
     {
-        const int32 Lane=I%4,Count=(CarBudget+3-Lane)/4;const double Half=(Lane<2?10400.:15600.)+(Lane%2?180.:-180.),Corner=500.+(Lane%2?180.:-180.);
+        const int32 Lane=I%4,Count=(CarBudget+3-Lane)/4;const double Half=(Lane<2?26000.:39000.)+(Lane%2?180.:-180.),Corner=500.+(Lane%2?180.:-180.);
         const double Length=8*(Half-Corner)+UE_TWO_PI*Corner;const double D=Distance(I/4,Count,Length,900.);
         auto P=VoyagerTransit::RoundedTransit(Lane%2?Length-D:D,Half,Corner);const double Sign=Lane%2?-1.:1.;
         Cars->UpdateInstanceTransform(I,Transform(P.x,P.y,P.dx*Sign,P.dy*Sign,210.,1.),true,false,true);
@@ -83,7 +84,7 @@ void AVoyagerUrbanTraffic::Tick(float DeltaSeconds)
         // separate radii and heights. A ship never flies through a building facade.
         const int32 Lane=I%3,Count=(ShipBudget+2-Lane)/3;const double R=45000.+Lane*14000.,L=UE_TWO_PI*R;
         const double A=Distance(I/3,Count,L,6500.+Lane*600.)/R,Sign=Lane==1?-1.:1.;
-        const double Phase=A*Sign;const FTransform T=Transform(FMath::Cos(Phase)*R,FMath::Sin(Phase)*R,-FMath::Sin(Phase)*Sign,FMath::Cos(Phase)*Sign,75000.+Lane*14000.,1.);
+        const double Phase=A*Sign;const FTransform T=Transform(FMath::Cos(Phase)*R,FMath::Sin(Phase)*R,-FMath::Sin(Phase)*Sign,FMath::Cos(Phase)*Sign,VoyagerTower::SkylineHeightCm*1.3+8000.+Lane*14000.,1.);
         Ships->UpdateInstanceTransform(I,T,true,false,true);Canopies->UpdateInstanceTransform(I,T,true,false,true);
     }
     for(auto* Mesh:{Cars.Get(),Ships.Get(),Canopies.Get()})Mesh->MarkRenderStateDirty();

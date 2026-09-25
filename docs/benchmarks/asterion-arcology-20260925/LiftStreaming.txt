@@ -1,0 +1,7 @@
+[2026.09.25-06.27.02:383][  0]LogTemp: Display: VOYAGER CITY DETAIL key=0 components=391 build_ms=181.36
+[2026.09.25-06.27.08:082][  7]LogTemp: Display: VOYAGER CITY DETAIL key=0 components=391 build_ms=218.52
+[2026.09.25-06.27.21:584][620]LogTemp: Display: VOYAGER CITY DETAIL key=0 components=384 build_ms=208.87
+[2026.09.25-06.27.39:073][462]LogTemp: Display: VOYAGER CITY DETAIL key=0 components=389 build_ms=229.47
+[2026.09.25-06.30.00:851][802]LogTemp: Display: VOYAGER CITY DETAIL key=0 components=384 build_ms=131.84
+[2026.09.25-06.31.12:429][ 19]LogTemp: Display: VOYAGER LIFT PASS BOTH_CARS_TOP_FLOOR_CALL_BOARD_RIDE_EXIT_WALK
+[2026.09.25-06.31.14:439][128]LogTemp: Display: VOYAGER LIFT COMPLETE

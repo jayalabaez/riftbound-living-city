@@ -94,8 +94,8 @@ namespace
      * horizon impostors and build only the four structural ones. */
     enum EUrbanMesh : int32 { MeshCube=0, MeshCylinder, MeshCone, MeshSphere, MeshDark, MeshNeonCool, MeshNeonWarm, MeshCount };
     constexpr int32 CoarseMeshCount=4;
-    /** The skyline's height band, unchanged from the six-style fabric this replaced. */
-    constexpr double TowerMaxHeightCm=42000.0;
+    /** Shared floor-height band for exterior massing and promoted interiors. */
+    constexpr double TowerMaxHeightCm=VoyagerTower::SkylineHeightCm;
     /** Dressing is bounded per tower so a dense cell cannot blow the instance budget.
      * Measured by Scripts/TowerPlanHarness/tower_budget.cpp: at 8 this is about 12.5
      * instances a fine tower and roughly 28,000 across the whole streamed skyline. */
@@ -174,7 +174,7 @@ void AVoyagerEcumenopolis::Build(uint64 K)
                 const uint32 S=Voyager::Hash(Seed^uint32(SX+SY*3+1)*104729u);
                 const auto Sample=VoyagerTower::PlanFor(S,FineSpan*.5,TowerMaxHeightCm);
                 const double Width=FineSpan*(.70+(S%7)*.04);
-                const double H=FMath::Min(VoyagerTower::BuiltHeightCm(Sample)+Sample.CrownHeightCm,Width*3.0);
+                const double H=VoyagerTower::BuiltHeightCm(Sample)+Sample.CrownHeightCm;
                 Part((S%4)==0?MeshCylinder:MeshCube,FVector((SX-1)*Span*.30,(SY-1)*Span*.30,H*.5),FVector(Width,Width*.85,H));
             }
             continue;
@@ -320,6 +320,7 @@ void AVoyagerEcumenopolis::BuildBoulevard(uint64 Key,FVoyagerUrbanCell& Cell)
     {
         if(Out)return;
         Out=NewObject<UInstancedStaticMeshComponent>(this);AddInstanceComponent(Out);Out->SetupAttachment(GetRootComponent());Out->SetRelativeLocation(Cell.Origin);
+        Out->ComponentTags.Add(TEXT("UrbanInfrastructure"));
         Out->SetStaticMesh(LoadObject<UStaticMesh>(nullptr,Asset));
         if(Out->GetStaticMesh()&&Tint.A>0)Out->SetMaterial(0,RiftVisual::Material(this,Tint));
         Out->SetMobility(EComponentMobility::Static);Out->SetCollisionProfileName(TEXT("BlockAll"));
@@ -357,6 +358,19 @@ void AVoyagerEcumenopolis::BuildBoulevard(uint64 Key,FVoyagerUrbanCell& Cell)
         Add(Road,Centre,Q,FVector(Length,RoadHalfWidth*2,12));
         for(int32 Side:{-1,1})Add(Walk,Centre+Q.GetAxisY()*(Side*(RoadHalfWidth+Pavement*.5))+Up*10,Q,FVector(Length,Pavement,12));
         Add(Walk,Centre+Up*7,Q,FVector(Length,12,2));
+    }
+    for(int32 LinkIndex=0;LinkIndex<LinkCount;++LinkIndex)for(int32 Segment=0;Segment<LinkSegments;++Segment)
+    {
+        const FVector2D A=LinkPoint(LinkIndex,double(Segment)/LinkSegments),B=LinkPoint(LinkIndex,double(Segment+1)/LinkSegments);
+        const FVector Up=Direction((A+B)*.5);if(VoyagerMetropolis::Cell(Up)!=Key)continue;
+        Mesh(Road,TEXT("/Engine/BasicShapes/Cube.Cube"),FLinearColor(.055f,.064f,.073f),true);
+        Mesh(Walk,TEXT("/Engine/BasicShapes/Cube.Cube"),FLinearColor(.38f,.39f,.37f),true);
+        const FVector Start=Voyager::SurfacePoint(BuiltSystem,0,Direction(A),10),End=Voyager::SurfacePoint(BuiltSystem,0,Direction(B),10);
+        const FQuat Q=FRotationMatrix::MakeFromXZ(End-Start,Up).ToQuat();const FVector Centre=(Start+End)*.5;
+        const double Length=FVector::Dist(Start,End)+12;
+        Add(Road,Centre,Q,FVector(Length,RoadHalfWidth*2,12));
+        for(int32 Side:{-1,1})Add(Walk,Centre+Q.GetAxisY()*(Side*(RoadHalfWidth+Pavement*.5))+Up*8,Q,FVector(Length,Pavement,12));
+        Add(Walk,Centre+Up*7,Q,FVector(Length*.6,12,2));
     }
     for(int32 I=0;I<ParkCount;++I)
     {

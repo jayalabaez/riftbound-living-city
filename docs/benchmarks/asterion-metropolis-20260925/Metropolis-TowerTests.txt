@@ -1,0 +1,13 @@
+tower_tests.cpp
+Massing
+Determinism
+Floorplates
+
+Variety over 20000 seeds
+  footprints  rect 3377  chamfered 3308  cross 3261  round 3330  twin 3343  slab 3381
+  crowns      flat 3361  mast 3356  dome 3256  blade 3329  terrace 3414  cluster 3284
+  storeys     p10 14  p50 49  p90 223  max 299  (53 m to 1136 m)
+  skybridges 2964  plant stacks 11758  residential 9224  penthouses 10093
+  rooms       storeys partitioned 311275  empty 22145  total rooms 4322364  per storey 2..22
+
+72453708 checks, 0 failures

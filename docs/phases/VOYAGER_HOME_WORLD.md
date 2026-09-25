@@ -422,3 +422,180 @@ See [measurements](../benchmarks/asterion-ux-20260922/Measurements.json),
 [benchmark gate](../benchmarks/asterion-ux-20260922/BenchmarkReport.json),
 [street](../benchmarks/asterion-ux-20260922/CityExterior.png) and
 [interior](../benchmarks/asterion-ux-20260922/Interior.png).
+
+## D-068 — Irregular capital metropolis and explicit reset — 2026-09-25
+
+The fifteen service districts now form one asymmetric capital region, with centre extents
+5.84 km east/west and 3.68 km north/south. Eighteen curved road connections join their existing
+road ends; the shared plan controls meshes, skyline exclusions and the surface map. Existing
+parks and the capital metro remain. This is a connected metropolitan road layout; service
+districts retain separate economic archives and internal street grids, and NPC/vehicle routes
+do not yet commute along the new inter-district links.
+
+The shared skyline plan permits up to 300 storeys with six shapes, setbacks and crowns. A
+20,000-seed sweep reached 299 storeys; p10/p50/p90 are 14/49/223. Nearby tower interiors still
+stream a nine-floor window, now selected using true floor elevations and horizontal distance
+so upper floors do not disappear merely because the player climbed. Distant aircraft lanes
+clear the new tallest towers. Service residential buildings remain 18 floors with existing
+apartments, households, stairs and two lifts; the giant skyline towers still need household,
+economy and full circulation integration before they can be called populated skyscrapers.
+
+The global embodied population is 144, shared across players and districts. Visual tiers are
+48 full-rate skeletons with shadows, 48 at 15 Hz and the remainder at about 7 Hz. Local peers
+rank presentation; the server owns identity, movement and simulation. The underlying 54,000
+residents remain persistent simulation records. This does not put all residents on-screen.
+
+The first benchmark found a 1,662.7 ms park streaming frame. Full interior dressing was being
+created for several districts up to 1.8 km away. Asterion now brings detailed interiors/props in
+at 600 m and retains them to 900 m; exterior cores remain visible. Explicit detail build timings
+identify a remaining cold-load cost (about 715 ms for the first capital district). This reduces
+unnecessary distant component construction but does not constitute hitch-free streaming or a
+complete incremental interior builder.
+
+The opt-in reset first preserves original save bytes in `Voyager-PreAsterionReset-<UTC>.sav`.
+Only after that succeeds does it clear Asterion city archives and damage, reset active residency
+bindings and return the expedition home. Cargo, items, upgrades, discoveries, other-system
+cities and other-world damage remain. Ordinary launches never reset. Regression coverage
+checks this selective behavior and the reset marker's save round-trip.
+
+Host-compiler tower checks use the exact production header, staged beside the shim; the old
+direct include-path instructions resolved the real Unreal header and have been replaced by
+`Scripts/TowerPlanHarness/Run.ps1`. The sweep passed **72,453,708 checks** with no failures.
+Native `Riftbound.Voyager.Home` passed both the spatial and metropolis/reset tests. The latter
+also checks all district graph connections, occupied-plot clearance, all six tower shapes and
+upper-floor streaming boundaries.
+
+The isolated final five-scene benchmark used 1080p, quality 2, a 60 FPS cap and 88 ambient
+vehicles in surface scenes. Street/interior samples contained all **144** active citizens.
+Mean wall frames were **16.666–16.669 ms**, with a worst measured frame of **22.522 ms** in
+the park. Mean GPU work was **3.946–7.392 ms**, mean game-thread work **1.145–2.804 ms**,
+resident memory **2,358–2,834 MiB**, and component counts **698–3,678**. Street memory
+fell from 3,242 to 2,598 MiB and components from 7,605 to 3,678 compared with the first
+run of this change, without lowering the crowd count. This establishes settled performance
+on the local Ryzen 7800X3D/RX 7900 XT only. The recorded cold detail build cost above remains
+outside the settled sampling window; mid-range and four-rendered-player performance are unproven.
+
+Evidence: [measurements](../benchmarks/asterion-metropolis-20260925/Measurements.json),
+[initial measurements](../benchmarks/asterion-metropolis-20260925/InitialMeasurements.json),
+and [benchmark gate](../benchmarks/asterion-metropolis-20260925/BenchmarkReport.json).
+
+Final packaged home validation passed in **59.61 s** with fresh map/skyline/park captures;
+the real two-process city network gate passed in **41.21 s**, verifying authority, replicated
+population, motion, dialogue and danger reactions in two Asterion districts. This is a NullRHI
+network correctness test, not multiplayer rendering performance. Both preserved normal saves.
+
+The final rendered packaged city walkthrough passed in **119.83 s**, covering doors, stairs,
+furniture placement, rooms, the remote district and NPC routines/reactions. An intermediate
+run found that its door-close assertion assumed the player was the only pedestrian. The test
+now allows the real hold timer to expire and accepts an open door only when a living citizen
+is inside its actual trigger volume; an unoccupied open door still fails. The final run observed
+all six departure doors closing. No gameplay door behavior was changed to satisfy the fixture.
+Editor/Game packaging succeeded without compiler/cook warnings or errors. Existing Chaos bad-
+triangle diagnostic displays and occasional excavation timing warnings remain recorded in logs;
+this is not a claim that the entire prototype has no runtime diagnostics.
+
+The requested reset was applied to the running expedition, with a verified byte-identical
+68,281,905-byte backup (`Voyager-PreAsterionReset-20260925-053257.sav`). The subsequent normal
+save was confirmed at 05:38:52 UTC, retaining 6,744 minerals and 23 discoveries. See the reset
+receipt in the evidence directory. The playable game was left running for the user.
+
+The local commit gate passed architecture purity and compiled both simulation executables,
+but Windows Smart App Control refused to execute `livingcity_tests.exe`. The invariant suite,
+selfcheck, cross-process determinism and replay were therefore **not verified by this gate**.
+The hook rejected the commit; changes remain staged. No bypass, security-setting change or
+GitHub publication was attempted. `CommitGate.txt` retains the exact result. Native Unreal
+tests, the host tower harness and the packaged validations above are separate passing checks.
+
+## D-069 — Structural arcology city
+
+The existing service buildings, not a new game mode, have been rebuilt at skyline scale.
+Their plots and street rights of way are 2.5 times wider, within a larger asymmetric connected
+metropolis. Workshops/markets form 24–48-floor podiums; taller roles vary up to 224 floors,
+with one 256-floor landmark per district. Real floor height stays 4.8 m (1,228.8 m landmark).
+Four segmented curved ribs and terrace bands add exterior shape without detaching geometry
+from structural damage. Selected paired buildings have covered galleries at floors 3, 17
+and 33, with actual side-wall entrances and support-dependent collision removal.
+
+Two elevators use bounded deterministic express travel in tall towers. Shift+wheel selects
+ten floors at a time. Floor detail uses up to four nearby player windows; passengers prepare
+their destination window once while travelling in the closed cabin. Distant structural floors
+use coarse envelopes with an original antialiased façade material. Near walls retain the
+original generated concrete and physical window geometry. The 240-character presentation
+cap is not the population: 54,000 persistent residents remain, with existing lower-floor
+homes, jobs, accounts and needs. Upper-floor household assignment is still incomplete.
+
+Structural rules now support 256 floors, 32-bit vertical breach positions and schema-9
+versioned migration. Old 72-word support arrays and four-word breaches remain readable.
+Ten bounded shards per district prevent enlarged records exceeding the replication limit.
+The existing cosmetic Chaos pool stays bounded at 160 bodies. A real high-floor trace test
+exposed a wide-panel fragment-grid bug: small shots fell between all four sampled cell centres.
+Cells containing the impact are now removed, preserving an actual opening at large scales.
+
+The first full-height lift run timed out: repeated district rebuilds while passing floors
+caused severe stalls. Destination prefetch removes those intermediate rebuilds. Ordinary
+floor-window changes still rebuild the district; the measured 140–260 ms detail construction
+cost excludes some registration/render work and remains an explicit performance limitation.
+The first gallery walk also found a balcony railing crossing its doorway; portal rails now
+split around the walkable entrance. These are real collision tests, not camera teleports.
+
+The pure simulation gate passed **280/280 tests**, selfcheck, 20,000-tick separate-process
+determinism and 40 replay checkpoints over 524,000 ticks. All three native home regressions
+passed, including 900 addressed building plans, high breaches, upper support collapse,
+four-player floor windows, migration, wire bounds and widened-road plot clearance. The
+two-process legacy-world destruction regression passed in 75.88 s with real Chaos motion,
+local wall/glass openings, structural collapse, save/load and replication. This gate passed
+normally; no Smart App Control or hook bypass was used.
+
+Detailed final runtime and profiling receipts accompany
+`docs/benchmarks/asterion-arcology-20260925/`. The planetwide decorative fabric remains outside
+the structural-building conversion. This slice is not a claim of photorealism, full-city
+fracture physics, every upper room being inhabited, or verified mid-range performance.
+
+The final editor arcology walkthrough passed in **68.82 s**: a real shot at 960 m opens
+collision, three failed supports collapse floor 201 upward, save/load retains it, the player
+walks through a gallery into the neighboring building, and destroying its support removes
+the bridge deck. A second obstruction found during that walk was the old side-wall storage
+assembly; it now moves clear of gallery entrances. Both express elevator cars passed actual
+boarding, top-floor arrival, remote calling, descent, exit and walking in **263.03 s**. Only
+two detail rebuilds occurred during the three long journeys, at destination changes, rather
+than continual rebuilding during ascent/descent. The two-process city test passed in
+**58.28 s**, including identities, crowd limits, replicated movement, dialogue RPCs and alarm
+authority. Its old 350 m pose bound was replaced by the real street-grid corner radius,
+because Asterion's widened districts legitimately extend beyond the old fixture.
+
+The first packaged seven-building walkthrough exceeded its old 180-second runner deadline
+after completing four building cases. The expanded corridors take longer to traverse; its
+per-door/per-route obstruction deadlines remain unchanged, while the whole-run budget is now
+configurable (420 seconds by default). That run also exposed unnecessary ground-level window
+changes: walking past neighboring buildings was requesting upstairs detail. Floors zero/one
+are always detailed, so upper windows now begin only when the observer climbs above the first
+floor datum. An occupied ground-floor building still retains furniture even at a district edge.
+This fixes repeated street-level rebuilds rather than increasing gameplay CPU/GPU budgets.
+
+The full stair round trip then exposed movement-base invalidation during an upper-window
+refresh: descending could put the character under its rebuilt ramp. Stair ramps and their
+half-storey landings now carry a district tag; the streamer defers replacement until all
+players using those stair bases reach a full-floor landing. A focused case-4 replay verified
+climbing, descent and grounded exterior exit. `-VoyagerCityAuditCase=4` reproduces that case
+through the existing opt-in audit path; ordinary gameplay never reads it.
+
+The complete seven-building re-test passed in **180.50 s** after that fix, including stair
+ascent/descent/exterior exit, all doors, room/furniture validation, citizen routines and danger
+reactions. The final standalone rendered arcology test passed in **68.88 s**, including the
+960 m wall opening, floor-201 collapse, save round-trip, gallery walk and support loss. The
+standalone build/cook succeeded. These audits preserved both normal expedition save hashes.
+
+The final isolated standalone benchmark recorded five 600-frame samples at 1080p High,
+100% render scale and a 60 FPS cap. Mean wall frames were 16.6665–16.6680 ms; worst sampled
+frame 21.69 ms. Street/interior contained **240 active citizens**, with **88 vehicles** in
+surface scenes. Street mean game/render/GPU work was **2.632/3.325/4.950 ms**, resident memory
+2,672 MiB, 440 actors and 3,657 components. Scene memory ranged 1,818–2,896 MiB. These are
+settled local 7800X3D/7900 XT measurements, not a guarantee for streaming transitions or
+mid-range machines. See the D-069 evidence directory for screenshots and full measurements.
+
+The requested Asterion reset was applied and automatically saved at 06:55:46 UTC, retaining
+6,744 minerals and 23 discoveries. Reset serial 2 has a verified byte-identical 65,843,208-byte
+backup, `Voyager-PreAsterionReset-20260925-065531.sav`. The standalone was left running.
+The local required commit gate passed all 280 tests, selfcheck, determinism and replay without
+security or hook bypasses. D-068's recorded earlier blocked gate is historical and is superseded
+by this passing gate. No GitHub publication retry was made.

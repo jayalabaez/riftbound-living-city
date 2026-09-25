@@ -151,10 +151,13 @@ namespace
     }
     void WriteStructure(const lc::BuildingStructure& State,FVoyagerBuildingDamage& Entry)
     {
-        Entry.Integrity=float(State.integrity)*.01f;Entry.BrokenGlassFloors=State.brokenGlassFloors;Entry.CollapsedFromFloor=State.collapsedFromFloor;
+        Entry.BreachFormat=1;Entry.Integrity=float(State.integrity)*.01f;Entry.BrokenGlassFloors=State.brokenGlassFloors;Entry.CollapsedFromFloor=State.collapsedFromFloor;
         const bool HasSupportDamage=std::any_of(State.supportDamage.begin(),State.supportDamage.end(),[](lc::u16 D){return D!=0;});
         Entry.SupportDamage.Reset();
-        if(HasSupportDamage)Entry.SupportDamage.Append(State.supportDamage.data(),lc::StructureSupportCount);
+        if(HasSupportDamage){
+            const bool Upper=std::any_of(State.supportDamage.begin()+72,State.supportDamage.end(),[](lc::u16 D){return D!=0;});
+            Entry.SupportDamage.Append(State.supportDamage.data(),Upper?lc::StructureSupportCount:72);
+        }
         Entry.Breaches.SetNum(State.breachCount*lc::StructureBreachFields);
         for(int32 Index=0;Index<State.breachCount;++Index)lc::PackBreach(State.breaches[Index],&Entry.Breaches[Index*lc::StructureBreachFields]);
     }
@@ -177,7 +180,7 @@ namespace
     /** Quantized building-frame centimetres; the pure rule rejects anything out of reach. */
     FIntVector LocalCm(const FVector& Local)
     {
-        auto Quantize=[](double V){return int32(FMath::RoundToInt(FMath::Clamp(V,-30000.0,30000.0)));};
+        auto Quantize=[](double V){return int32(FMath::RoundToInt(FMath::Clamp(V,-200000.0,200000.0)));};
         return FIntVector(Quantize(Local.X),Quantize(Local.Y),Quantize(Local.Z));
     }
 }
@@ -438,7 +441,7 @@ void AVoyagerRubbleBurst::Launch(const FVoyagerRubbleShower& InShower,float Life
     Life=FMath::Clamp(LifeSeconds,2.f,45.f);
     if(Count<=0||Shower.SpawnCentre.ContainsNaN()||Shower.SpawnExtent.ContainsNaN()||Shower.Outward.ContainsNaN()||
         !FMath::IsFinite(Shower.HalfWidth)||!FMath::IsFinite(Shower.HalfDepth)||!FMath::IsFinite(Shower.FloorHeight)){Destroy();return;}
-    const FVector Centre=Shower.SpawnCentre.BoundToBox(FVector(-30000.),FVector(30000.));
+    const FVector Centre=Shower.SpawnCentre.BoundToBox(FVector(-30000.),FVector(30000.,30000.,200000.));
     const FVector Extent=Shower.SpawnExtent.GetAbs().BoundToBox(FVector(10.),FVector(20000.));
     const FVector Outward=Shower.Outward.GetSafeNormal();
     // Sideways speed dies away within about eight metres; the ground is wanted a little further.
@@ -663,16 +666,25 @@ void AVoyagerDemolitionCharge::BeginPlay()
 void AVoyagerDemolitionCharge::Arm(AController* Controller){InstigatorController=Controller;}
 void AVoyagerDemolitionCharge::Tick(float D){Super::Tick(D);if(HasAuthority()&&(Fuse-=D)<=0){if(auto System=AVoyagerDestruction::Find(GetWorld()))System->Explode(GetActorLocation(),InstigatorController.Get(),FVoyagerBlastProfile::Charge(),GetActorUpVector());Destroy();}}
 
+bool FVoyagerBuildingDamage::UpgradeOpenings()
+{
+    if(BreachFormat==1)return true;
+    if(BreachFormat!=0||Breaches.Num()%4||Breaches.Num()>lc::StructureMaxBreaches*4)return false;
+    TArray<uint16> Upgraded;Upgraded.Reserve(Breaches.Num()/4*lc::StructureBreachFields);
+    for(int32 I=0;I<Breaches.Num();I+=4){Upgraded.Append(&Breaches[I],4);Upgraded.Add(int16(Breaches[I+2])<0?65535:0);}
+    Breaches=MoveTemp(Upgraded);BreachFormat=1;return true;
+}
+
 bool FVoyagerBuildingDamage::NetSerialize(FArchive& Ar,UPackageMap* Map,bool& bOutSuccess)
 {
     uint32 Values[5]={uint32(System),uint32(Planet),uint32(Site),uint32(Building),uint32(CollapsedFromFloor)};
     for(uint32& Value:Values)Ar.SerializeIntPacked(Value);
-    Ar<<Integrity;Ar<<BrokenGlassFloors;
+    Ar<<Integrity;Ar<<BrokenGlassFloors;Ar<<BreachFormat;
     uint32 Supports=uint32(SupportDamage.Num()),Openings=uint32(Breaches.Num());
     Ar.SerializeIntPacked(Supports);Ar.SerializeIntPacked(Openings);
     if(Ar.IsLoading())
     {
-        if(Ar.IsError()||Supports>uint32(lc::StructureSupportCount)||Openings>uint32(lc::StructureBreachFieldCount)){Ar.SetError();bOutSuccess=false;return false;}
+        if(Ar.IsError()||BreachFormat>1||Supports>uint32(lc::StructureSupportCount)||Openings>uint32(lc::StructureBreachFieldCount)){Ar.SetError();bOutSuccess=false;return false;}
         System=int32(Values[0]);Planet=int32(Values[1]);Site=int32(Values[2]);Building=int32(Values[3]);CollapsedFromFloor=int32(Values[4]);
         SupportDamage.SetNumUninitialized(int32(Supports));Breaches.SetNumUninitialized(int32(Openings));
     }
@@ -1102,6 +1114,7 @@ int32 AVoyagerDestruction::EmitCollapse(const FVoyagerBuildingInfo& Info,int32 S
     int32 Grid=FMath::Clamp(FMath::CeilToInt(FMath::Max(Info.Width,Info.Depth)/340.0),1,5),Span=1;
     while(Grid>1&&Bodies(Grid,Span)>Budget)--Grid;
     while(Span<FMath::Min(Levels,MaxCollapseSpan)&&Bodies(Grid,Span)>Budget)++Span;
+    if(Info.FloorCount>18){Grid=FMath::Clamp(FMath::CeilToInt(FMath::Max(Info.Width,Info.Depth)/340.0),1,32);Span=1;}
     FRandomStream Random(int32(Voyager::Hash(uint32(DamageRevision)*2654435761u^uint32(B*7919+C*131+P*17))));
     const double HalfW=Info.Width*.5,HalfD=Info.Depth*.5,InnerW=Info.Width-120.0,InnerD=Info.Depth-120.0;
     int32 Emitted=0;
@@ -1259,6 +1272,7 @@ void AVoyagerDestruction::RestoreFrom(const UVoyagerSave* Save)
     if(Save)for(const auto& SavedEntry:Save->BuildingDamage)
     {
         auto Entry=SavedEntry;
+        if(!Entry.UpgradeOpenings()){++Rejected;continue;}
         // Legacy home-system planets become boroughs; the stable city/damage key is unchanged.
         if(Entry.System==Voyager::HomeSystem&&Entry.Planet>0&&Entry.Planet<Voyager::PlanetCount&&Entry.Site>=0&&Entry.Site<3)
         {Entry.Site=Entry.Planet*3+Entry.Site;Entry.Planet=Voyager::HomePlanet;}

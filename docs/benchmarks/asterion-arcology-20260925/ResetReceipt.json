@@ -1,0 +1,11 @@
+{
+  "verified_utc": "2026-09-25T06:57:22.7744719Z",
+  "backup": "Voyager-PreAsterionReset-20260925-065531.sav",
+  "backup_bytes": 65843208,
+  "backup_sha256": "F11218CCC2B958695FF3175E0701A2784B6F5FA22D14ED6D0DBFC9A7F4AE0E6C",
+  "matches_before_save": true,
+  "reset_log": "VOYAGER ASTERION RESET serial=2 backup=Voyager-PreAsterionReset-20260925-065531 cargo_and_other_worlds_preserved=1",
+  "save_log": "VOYAGER SAVE PASS system=700001 planet=0 minerals=6744 discoveries=23 serial=1 slot=Voyager-Expedition",
+  "game_process_id": 16468,
+  "note": "Asterion city state reset; expedition progress and other-world state preserved by the selective reset. Original bytes remain in the verified backup."
+}

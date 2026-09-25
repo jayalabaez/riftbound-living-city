@@ -77,10 +77,10 @@ void AVoyagerController::RunCityNetworkAudit(float DeltaSeconds)
         }
         if(TestStage==1)
         {
-            const int32 HostCount=Manager->CitizensInCity(0,0),RemoteCount=Manager->CitizensInCity(1,1);
+            const int32 HostCount=Manager->CitizensInCity(0,0),RemoteCount=Manager->CitizensInCity(RemotePlanet,RemoteSite);
             if(HostCount<24||RemoteCount<24)
             {if(Elapsed>32.f)Fail(TEXT("TWO_CITY_POPULATION"));return;}
-            if(Manager->ActiveCitizenCount()>72){Fail(TEXT("POPULATION_BUDGET"));return;}
+            if(Manager->ActiveCitizenCount()>AVoyagerCitizenManager::MaximumPopulation){Fail(TEXT("POPULATION_BUDGET"));return;}
             Audit.Positions.Empty();
             for(TActorIterator<AVoyagerCitizen> It(GetWorld());It;++It)Audit.Positions.Add(*It,It->GetActorLocation());
             UE_LOG(LogTemp,Display,TEXT("VOYAGER CITY NETWORK AUDIT PASS AUTHORITATIVE_POPULATIONS net=%d host_city=%d remote_city=%d global=%d"),Net,HostCount,RemoteCount,Manager->ActiveCitizenCount());
@@ -130,6 +130,9 @@ void AVoyagerController::RunCityNetworkAudit(float DeltaSeconds)
 
     if(GetNetMode()!=NM_Client){Fail(TEXT("REQUIRES_NETWORK_CLIENT"));return;}
     const FVector CityCenter=Voyager::SurfacePoint(State->SystemSeed,RemotePlanet,AVoyagerSettlement::SiteDirection(State->SystemSeed,RemotePlanet,RemoteSite));
+    // Resolve the actual street-grid corner: Asterion's plots are wider than the
+    // original 350 m-radius fixture. Still reject doubled/world-relative poses.
+    const double CityPoseRadius=FVector::Dist(CityCenter,AVoyagerSettlement::StreetPoint(State->SystemSeed,RemotePlanet,RemoteSite,0,0,120.f))+5000.;
     if(TestStage==0)
     {
         if(Voyager::NearestPlanet(State->SystemSeed,Explorer->GetActorLocation())!=RemotePlanet||FVector::Dist(Explorer->GetActorLocation(),CityCenter)>70000.f)return;
@@ -137,13 +140,13 @@ void AVoyagerController::RunCityNetworkAudit(float DeltaSeconds)
         for(TActorIterator<AVoyagerCitizen> It(GetWorld());It;++It)
         {
             if(It->SystemIndex()!=State->SystemSeed||It->PlanetIndex()!=RemotePlanet||It->SiteIndex()!=RemoteSite)continue;
-            if(FVector::Dist(It->GetActorLocation(),CityCenter)>35000.f){Fail(TEXT("DOUBLE_COORDINATE_POSE"));return;}
+            if(FVector::Dist(It->GetActorLocation(),CityCenter)>CityPoseRadius){Fail(TEXT("DOUBLE_COORDINATE_POSE"));return;}
             if(It->DisplayName().IsEmpty()){Fail(TEXT("CITIZEN_IDENTITY"));return;}
             Audit.Positions.Add(*It,It->GetActorLocation());Roles.Add(It->RoleName());
         }
-        if(Audit.Positions.Num()<18||Roles.Num()<5||Manager->CitizensInCity(1,1)<24||Manager->CitizensInCity(0,0)<24)return;
-        UE_LOG(LogTemp,Display,TEXT("VOYAGER CITY NETWORK AUDIT PASS REMOTE_IDENTITIES_AND_POSES net=%d citizens=%d roles=%d city_radius_cm=35000"),Net,Audit.Positions.Num(),Roles.Num());
-        UE_LOG(LogTemp,Display,TEXT("VOYAGER CITY NETWORK AUDIT PASS REPLICATED_POPULATIONS net=%d host_city=%d remote_city=%d global=%d"),Net,Manager->CitizensInCity(0,0),Manager->CitizensInCity(1,1),Manager->ActiveCitizenCount());
+        if(Audit.Positions.Num()<18||Roles.Num()<5||Manager->CitizensInCity(RemotePlanet,RemoteSite)<24||Manager->CitizensInCity(0,0)<24)return;
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER CITY NETWORK AUDIT PASS REMOTE_IDENTITIES_AND_POSES net=%d citizens=%d roles=%d city_radius_cm=%.0f"),Net,Audit.Positions.Num(),Roles.Num(),CityPoseRadius);
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER CITY NETWORK AUDIT PASS REPLICATED_POPULATIONS net=%d host_city=%d remote_city=%d global=%d"),Net,Manager->CitizensInCity(0,0),Manager->CitizensInCity(RemotePlanet,RemoteSite),Manager->ActiveCitizenCount());
         Advance();return;
     }
     if(TestStage==1&&Elapsed>5.f)

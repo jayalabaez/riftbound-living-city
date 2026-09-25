@@ -5,23 +5,22 @@ massing and floorplate invariants over tens of thousands of towers in about a se
 no Unreal present — the same fast loop as `Scripts/CityPlanHarness`, and for the same
 reason (R11).
 
-It shares that harness's shim, so there is nothing to maintain here beyond the two sources.
+It shares that harness's shim; the local runner stages the production header and selected source.
 
 ## Run it
 
-MSVC, from a Developer Command Prompt at the repository root:
+MSVC Build Tools, from PowerShell at the repository root:
 
 ```
-cl /std:c++20 /EHsc /nologo /I Scripts\CityPlanHarness\shim /I Source\Riftbound ^
-   Scripts\TowerPlanHarness\tower_tests.cpp /Fe:tower_tests.exe && tower_tests.exe
+./Scripts/TowerPlanHarness/Run.ps1
+./Scripts/TowerPlanHarness/Run.ps1 -Mode Budget
+./Scripts/TowerPlanHarness/Run.ps1 -Mode Dump
 ```
 
-GCC or Clang:
-
-```
-g++ -std=c++20 -O2 -I Scripts/CityPlanHarness/shim -I Source/Riftbound \
-    Scripts/TowerPlanHarness/tower_tests.cpp -o tower_tests && ./tower_tests
-```
+The runner stages a byte-identical production header beside the shared shim. Compiling in
+place resolves the quoted `VoyagerData.h` include to the real Unreal header before any include
+path, so the old direct compiler instructions were incorrect. With GCC/Clang, stage the same
+way and compile the selected source with C++20 and the staged include directory.
 
 `tower_dump.cpp` builds the same way and prints a short, a middling and a supertall tower
 with their segment stacks and sample floorplates — the quickest way to see what a tuning
@@ -30,8 +29,9 @@ change did.
 ## Coverage
 
 20,000 towers for massing and variety, 4,000 towers floorplate by floorplate. Last run:
-**32,785,458 checks, 0 failures**; storeys p10 14 / p50 26 / p90 84 / max 109, which is
-53 m to 414 m against the skyline's existing 60–420 m band.
+**72,453,708 checks, 0 failures** (2026-09-25); storeys p10 14 / p50 49 / p90 223 / max 299,
+using the shared 300-storey cap. The sampled floorplate count is 4,322,364 rooms; these are
+generated layout tests, not a claim of millions of occupied apartments in the simulation.
 
 Checked: segments tile the tower with no gap, overlap or unclaimed storey; the podium is
 the widest part and setbacks never step out; the tower always leaves a street gap; crowns

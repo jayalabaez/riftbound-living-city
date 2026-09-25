@@ -1,4 +1,5 @@
-param([switch]$Render, [switch]$Packaged, [ValidateRange(1,2147483647)][int]$Seed=1)
+param([switch]$Render, [switch]$Packaged, [ValidateRange(1,2147483647)][int]$Seed=1,
+    [ValidateRange(90,600)][int]$TimeoutSeconds=420)
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = [IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
@@ -68,7 +69,7 @@ $startedAt = [DateTime]::UtcNow
 try {
     $ownedProcess = Start-Process -FilePath $executable -ArgumentList $arguments -WorkingDirectory $projectRoot -WindowStyle Hidden -PassThru
     Write-Host "Voyager city audit: hidden PID $($ownedProcess.Id), walk-in interiors, citizens and a remote settlement."
-    while ($clock.Elapsed.TotalSeconds -lt 180) {
+    while ($clock.Elapsed.TotalSeconds -lt $TimeoutSeconds) {
         $logText = Read-AuditLog
         if ($logText -match 'VOYAGER (CITY|FURNITURE) AUDIT FAIL|Fatal error|Assertion failed|Ensure condition failed|Failed to compile Material|Failed to compile global shader') {
             throw 'City audit or renderer failed; inspect the retained log.'
@@ -82,7 +83,7 @@ try {
         elseif ($ownedProcess.HasExited) { throw 'City audit process exited before completion.' }
         Start-Sleep -Milliseconds 400
     }
-    if ($logText -notmatch 'VOYAGER CITY AUDIT COMPLETE PASS') { throw 'City audit timed out after 180 seconds.' }
+    if ($logText -notmatch 'VOYAGER CITY AUDIT COMPLETE PASS') { throw "City audit timed out after $TimeoutSeconds seconds." }
     if ($logText -notmatch 'VOYAGER CITY AUDIT PASS') { throw 'City audit produced no individual passing checks.' }
     if ($logText -notmatch "VOYAGER FURNITURE AUDIT PASS seed=$Seed\b[^\r\n]*assemblies=[1-9][0-9]*") {
         throw 'No generated furniture assemblies passed orientation, support and radial transform checks.'

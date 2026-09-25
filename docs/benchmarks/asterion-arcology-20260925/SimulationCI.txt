@@ -1,0 +1,329 @@
+
+[1] Architecture purity
+------------------------------------------------------------
+Check-SimPurity: clean
+  36 core file(s), 22 test file(s) checked
+
+[2] Build sim core [Release]
+------------------------------------------------------------
+LIVING CITY sim build  [Release]
+  toolchain : C:\BuildTools\VC\Auxiliary\Build\vcvars64.bat
+  core      : 12 file(s)
+  headless  : 1 file(s)
+  tests     : 20 file(s)
+livingcity_headless built in 8s
+livingcity_tests built in 30.9s
+
+Outputs:
+  C:\Users\jayal\Documents\GameProject\Sim\build\Release\livingcity_headless.exe
+  C:\Users\jayal\Documents\GameProject\Sim\build\Release\livingcity_tests.exe
+
+[3] Invariant test suite
+------------------------------------------------------------
+
+=== LIVING CITY sim core tests ===
+
+  breakage_blast_damage_falls_off_like_supports        ok
+  breakage_keys_capacity_is_the_storage_span           ok
+  breakage_keys_insert_sorted_unique_and_refuse_when_full ok
+  breakage_operations_allocate_nothing                 ok
+  breakage_scorch_record_at_capacity_never_refuses_a_clustered_field ok
+  breakage_scorch_validation_and_membership            ok
+  breakage_scorches_append_cover_and_merge_when_full_without_unburning ok
+  breakage_threshold_grows_with_size_and_rejects_bad_limits ok
+  capital_metro_dwell_speed_direction_and_wrap_are_bounded ok
+  citizens_activity_counts_always_account_for_everyone ok
+  citizens_activity_names_are_stable                   ok
+  citizens_arrive_exactly_and_never_overshoot          ok
+  citizens_complete_a_full_day_and_all_get_home        ok
+  citizens_different_seeds_produce_different_populations ok
+  citizens_errand_and_dwell_state_are_hashed           ok
+  citizens_errand_at_shift_end_detours_via_the_shop_then_home ok
+  citizens_errand_from_home_outside_working_hours_goes_to_the_shop_and_back ok
+  citizens_errand_in_progress_cannot_be_redirected_or_cancelled ok
+  citizens_everyone_has_a_home_and_a_job               ok
+  citizens_going_to_work_beats_a_pending_errand        ok
+  citizens_just_arrived_at_shop_is_true_on_exactly_one_tick_per_visit ok
+  citizens_never_leave_the_city                        ok
+  citizens_never_walk_through_a_building               ok
+  citizens_same_seed_produces_an_identical_history     ok
+  citizens_shifts_are_staggered_across_the_morning     ok
+  citizens_start_at_home_at_their_own_address          ok
+  citizens_stay_on_the_road_grid                       ok
+  citizens_tick_allocates_nothing                      ok
+  citizens_tick_allocates_nothing_with_errands_active  ok
+  city_block_index_matches_the_footprint_position      ok
+  city_buildings_never_overlap_each_other              ok
+  city_buildings_stay_inside_the_city_extent           ok
+  city_by_use_is_an_ascending_partition_of_every_building ok
+  city_clear_empties_every_index_it_owns               ok
+  city_different_seeds_generate_different_cities       ok
+  city_generation_does_not_depend_on_what_was_generated_before ok
+  city_has_exactly_one_civic_building_and_it_is_the_tallest ok
+  city_known_hash_for_seed_1337_on_a_6x6_grid          ok
+  city_lot_use_names_are_stable                        ok
+  city_nearest_road_holds_at_the_ends_of_the_coordinate_range ok
+  city_nearest_road_is_idempotent_and_really_is_a_road ok
+  city_no_building_stands_in_a_road_corridor           ok
+  city_palette_indices_stay_in_the_art_direction_range ok
+  city_regenerating_in_place_leaves_no_residue         ok
+  city_road_corridors_and_block_interiors_partition_the_grid ok
+  city_same_seed_generates_an_identical_city           ok
+  city_zoning_puts_the_tall_work_buildings_in_the_middle ok
+  city_zoning_supplies_both_homes_and_workplaces       ok
+  clock_advancing_100k_ticks_does_not_drift            ok
+  clock_boundaries_agree_with_the_calendar             ok
+  clock_boundaries_at_hand_computed_ticks              ok
+  clock_boundary_counts_over_one_sim_day               ok
+  clock_calendar_known_answers                         ok
+  clock_calendar_round_trips_exactly                   ok
+  clock_constants_are_the_documented_hierarchy         ok
+  clock_hash_is_stable_and_tick_sensitive              ok
+  clock_phase_offsets_spread_load                      ok
+  clock_reaches_exactly_kMaxTick                       ok
+  clock_rewind_is_indistinguishable_from_never_having_run ok
+  clock_should_run_agrees_with_boundary_queries        ok
+  clock_tick_allocates_nothing                         ok
+  clock_tick_zero_is_a_boundary_of_every_rate          ok
+  command_hash_is_a_known_answer_and_order_sensitive   ok
+  command_layout_is_pinned_for_the_replay_log          ok
+  command_queue_full_rejects_rather_than_corrupting    ok
+  command_queue_preserves_fifo_order                   ok
+  command_queue_survives_many_wraps_across_the_capacity_boundary ok
+  command_queue_threaded_single_producer_single_consumer_is_lossless ok
+  economy_an_empty_shop_sells_nothing_and_leaves_hunger_unchanged ok
+  economy_generate_mints_once_and_distributes_by_transfer ok
+  economy_i11_holds_over_a_real_clock_day_when_a_shift_cannot_outrun_the_threshold ok
+  economy_i11_nobody_starves_with_money_and_open_shops ok
+  economy_i3_money_is_conserved_on_every_tick_of_a_day ok
+  economy_no_errand_without_the_money_to_pay           ok
+  economy_prices_rise_under_shortage_and_fall_when_supply_returns ok
+  economy_reprice_is_exact_and_happens_only_on_the_minute ok
+  economy_sales_tax_is_the_sum_of_per_sale_tax_to_the_cent ok
+  economy_same_seed_is_identical_and_hash_covers_stock_and_prices ok
+  economy_starvation_is_counted_once_per_reach_not_per_minute ok
+  economy_tick_allocates_nothing                       ok
+  economy_wages_are_paid_only_to_citizens_at_work_at_the_hour ok
+  event_bus_dispatches_in_publish_order                ok
+  event_bus_equal_priority_breaks_ties_by_registration_order ok
+  event_bus_hash_covers_queued_events                  ok
+  event_bus_identical_scripts_produce_identical_dispatch ok
+  event_bus_non_intrusive_event_registration_works     ok
+  event_bus_priority_order_ignores_registration_order  ok
+  event_bus_publish_and_drain_allocate_nothing         ok
+  event_bus_publish_inside_handler_defers_to_next_drain ok
+  event_bus_ring_wrap_preserves_order_and_hash         ok
+  event_bus_subscriber_table_survives_churn_past_its_capacity ok
+  event_bus_subscription_made_during_drain_starts_at_next_drain ok
+  event_bus_unsubscribe_during_drain_takes_effect_immediately ok
+  event_bus_unsubscribe_removes_exactly_one_handler    ok
+  excavation_busy_cell_merges_stay_compact             ok
+  excavation_capsule_inside_exact                      ok
+  excavation_cell_centres_round_trip_all_faces         ok
+  excavation_cell_of_known_answers                     ok
+  excavation_chain_never_restores                      ok
+  excavation_colinear_tool_line_chains                 ok
+  excavation_cut_in_air_is_no_change                   ok
+  excavation_floor_and_depth_limit_clamp_then_refuse   ok
+  excavation_full_cell_merge_never_restores            ok
+  excavation_full_cell_never_refuses_without_protection ok
+  excavation_integer_bounds_at_extremes                ok
+  excavation_jittered_tool_line_stays_small            ok
+  excavation_merge_respects_protection_floor_and_cell  ok
+  excavation_merge_tie_breaks_lowest_pair              ok
+  excavation_merge_writes_at_most_two_slots            ok
+  excavation_operations_allocation_free                ok
+  excavation_pack_restore_continue_identically         ok
+  excavation_removed_volume_counts_only_new_solid      ok
+  excavation_repeated_cut_is_no_solid                  ok
+  excavation_restore_all_or_nothing                    ok
+  excavation_seeded_sequence_digest_anchor             ok
+  express_lift_kilometre_trip_is_monotonic_and_bounded ok
+  fixed_addition_is_commutative_and_associative        ok
+  fixed_boundary_values_at_the_representable_extremes  ok
+  fixed_bytes_are_fully_determined_by_its_value        ok
+  fixed_division_below_one_and_near_zero               ok
+  fixed_floor_ceil_round_on_negatives                  ok
+  fixed_from_int_to_int_round_trips                    ok
+  fixed_from_ratio_known_answers                       ok
+  fixed_hash_is_stable_and_distinguishing              ok
+  fixed_min_max_clamp                                  ok
+  fixed_mul_then_div_round_trips_exact_values          ok
+  fixed_multiplication_is_commutative_and_associative  ok
+  fixed_multiplication_survives_naive_i64_overflow     ok
+  fixed_negation_abs_and_ordering                      ok
+  fixed_round_is_symmetric_about_zero                  ok
+  fixed_to_int_truncates_toward_zero                   ok
+  fixed_wide_128bit_primitives                         ok
+  landing_boundaries_and_stationary_level_ground       ok
+  landing_excavated_ground_is_refused                  ok
+  landing_quantized_extremes_and_invalid_observations_fail_closed ok
+  landing_rejects_cliff_slope_and_blocked_footprint    ok
+  landing_support_order_does_not_change_result         ok
+  ledger_account_id_validity_at_the_boundary           ok
+  ledger_conserves_across_ten_thousand_random_transfers ok
+  ledger_hash_distinguishes_the_central_bank           ok
+  ledger_hash_is_state_determined_and_order_stable     ok
+  ledger_mint_and_burn_are_the_only_supply_changes     ok
+  ledger_open_account_mints_rather_than_conjures       ok
+  ledger_rate_driven_transfer_conserves                ok
+  ledger_rejects_negative_transfer                     ok
+  ledger_rejects_overdraft_with_no_side_effects        ok
+  ledger_rejects_unknown_accounts                      ok
+  ledger_self_transfer_conserves                       ok
+  ledger_steady_state_paths_allocate_nothing           ok
+  lift_travel_is_monotonic_bounded_and_reversible      ok
+  money_addition_subtraction_and_ordering              ok
+  money_apply_rate_is_exact                            ok
+  money_apply_rate_is_symmetric_in_sign                ok
+  money_apply_rate_survives_naive_i64_overflow         ok
+  money_boundary_values_at_the_i64_extremes            ok
+  money_construction_and_accessors                     ok
+  planetary_city_100000_ticks_determinism_and_closed_money ok
+  planetary_city_54000_persistent_people_zero_tick_allocations_and_measured_budget
+    54000 residents / 15 cities: mean 0.0293 ms per combined 20Hz step; zero allocation check active
+ok
+  planetary_city_embodiment_changes_arrival_not_identity_or_money ok
+  planetary_city_evidence_fines_deaths_and_recovery_share_ordinary_citizens ok
+  planetary_city_field_supplies_restore_needs_without_minting_or_resurrecting ok
+  planetary_city_interplanetary_resident_swap_preserves_person_and_combined_supply ok
+  planetary_city_prices_respond_to_inventory_and_sales_recycle_real_money ok
+  planetary_city_purchase_is_atomic_and_duplicate_or_invalid_input_cannot_spend ok
+  planetary_city_real_addresses_explicit_employment_and_transactional_bad_layout ok
+  planetary_city_seed_delta_preserves_dead_rows_exact_hash_and_rejects_corruption ok
+  planetary_city_utility_nonpayment_rest_and_recycling_have_real_consequences ok
+  planetary_city_work_requires_arrival_and_an_hour_of_actual_work ok
+  planetary_housing_assignments_are_unique_and_renting_preserves_other_tenants ok
+  planetary_housing_full_building_rejects_rent_without_charging ok
+  planetary_housing_legacy_v2_migrates_without_losing_money_or_tenancies ok
+  planetary_venue_service_spends_stock_and_money_once_and_requires_arrival ok
+  replay_clear_resets_the_tick_ordering_state          ok
+  replay_commands_for_tick_handles_an_out_of_order_log ok
+  replay_commands_for_tick_returns_only_that_tick_in_order ok
+  replay_compare_flags_a_seed_mismatch                 ok
+  replay_compare_flags_a_short_log                     ok
+  replay_compare_flags_checkpoints_taken_on_different_ticks ok
+  replay_compare_identical_logs_reports_no_divergence  ok
+  replay_compare_reports_the_first_divergent_tick_not_the_last ok
+  replay_header_reports_what_serialise_writes          ok
+  replay_parse_rejects_absurd_counts_without_overflowing ok
+  replay_parse_rejects_bad_magic                       ok
+  replay_parse_rejects_every_truncation                ok
+  replay_parse_rejects_out_of_range_command_type       ok
+  replay_parse_rejects_trailing_bytes                  ok
+  replay_parse_rejects_wrong_format_version            ok
+  replay_record_normalises_command_padding             ok
+  replay_record_path_allocates_nothing_after_reserve   ok
+  replay_roundtrip_preserves_seed_commands_and_checkpoints ok
+  replay_wire_layout_is_pinned                         ok
+  rng_derived_draws_known_answer                       ok
+  rng_different_seeds_diverge                          ok
+  rng_draws_never_allocate                             ok
+  rng_hash_tracks_state                                ok
+  rng_known_answer_first_eight_draws                   ok
+  rng_nextbool_is_balanced                             ok
+  rng_range_draw_accounting_is_fixed                   ok
+  rng_range_is_unbiased_for_non_power_of_two           ok
+  rng_range_rejects_a_draw_outside_the_span            ok
+  rng_range_stays_in_bounds_and_covers_every_bucket    ok
+  rng_rangei_handles_the_full_i32_span                 ok
+  rng_same_seed_gives_identical_sequences              ok
+  rng_set_state_repairs_all_zero_state                 ok
+  rng_splitmix64_matches_published_reference_vectors   ok
+  rng_state_round_trips_exactly                        ok
+  rng_stream_derivation_is_frozen                      ok
+  rng_stream_names_and_ids_agree                       ok
+  rng_streams_are_independent                          ok
+  rng_streams_hash_covers_every_stream_and_the_seed    ok
+  rng_streams_reseed_resets_every_stream               ok
+  siege_director_closes_the_ring_in_a_peak_and_opens_it_after ok
+  siege_director_is_deterministic_and_seed_sensitive   ok
+  siege_director_spawns_hidden_far_and_never_in_the_escape ok
+  siege_downed_bleeds_out_unless_revived_without_interruption ok
+  siege_electric_acid_and_impact_behave_differently    ok
+  siege_field_walks_streets_and_never_cuts_a_corner    ok
+  siege_fire_state_holds_cadence_reload_and_reserve    ok
+  siege_kills_empty_squads_and_the_lost_are_retired    ok
+  siege_loot_respects_the_stage_and_what_a_survivor_carries ok
+  siege_shield_absorbs_first_and_returns_after_the_delay ok
+  siege_shipped_tables_are_valid_and_start_with_the_pistol ok
+  siege_steps_allocate_nothing                         ok
+  siege_weapon_damage_by_zone_distance_and_armour      ok
+  siege_weather_is_gated_by_stage_and_only_storms_strike ok
+  sim_full_live_command_batch_allocates_nothing_and_loses_no_input ok
+  sim_large_spliced_replay_batch_is_preallocated_and_keeps_recorded_order ok
+  snapshot_carries_no_floats_and_has_a_pinned_layout   ok
+  snapshot_ring_and_command_queue_allocate_nothing_in_steady_state ok
+  snapshot_ring_back_buffer_is_never_what_the_reader_holds ok
+  snapshot_ring_has_nothing_to_show_until_two_are_published ok
+  snapshot_ring_pair_is_always_the_last_two_published  ok
+  snapshot_ring_threaded_publish_and_acquire_never_tears ok
+  snapshot_ring_treats_tick_zero_as_a_real_snapshot    ok
+  structure_blast_loads_storey_regions_by_distance     ok
+  structure_breach_and_blast_allocate_nothing          ok
+  structure_breach_save_fields_round_trip_and_continue_identically ok
+  structure_full_record_merges_closest_openings_and_never_restores_any ok
+  structure_glass_breach_never_loads_supports          ok
+  structure_glass_does_not_change_support_or_integrity ok
+  structure_ground_support_loss_collapses_all_storeys  ok
+  structure_invalid_breaches_are_rejected_without_mutation ok
+  structure_invalid_inputs_never_mutate_state_or_overflow ok
+  structure_kilometre_tower_high_openings_and_upper_supports_round_trip ok
+  structure_legacy_integrity_folds_once_and_no_longer_decides_collapse ok
+  structure_local_support_failure_propagates_upwards_only ok
+  structure_projectile_breach_is_local_and_widens_to_its_limit ok
+  structure_ruins_keep_their_foundation_destructible   ok
+  structure_save_delta_round_trip_continues_identical_damage ok
+  structure_undermined_ground_columns_fail_in_proportion ok
+  structure_undermining_allocates_nothing              ok
+  structure_wall_loss_in_three_regions_collapses_that_storey_and_above ok
+  telemetry_counts_budget_overruns_per_system          ok
+  telemetry_csv_header_and_row_line_up                 ok
+  telemetry_p99_only_sees_the_ring                     ok
+  telemetry_p99_over_a_known_distribution              ok
+  telemetry_record_path_allocates_nothing              ok
+  telemetry_reset_clears_measurements_but_keeps_budgets ok
+  telemetry_ring_wraps_exactly_at_capacity             ok
+  terrain_a_cell_on_a_chunk_line_bumps_every_chunk_whose_copy_holds_it ok
+  terrain_adjacent_chunk_copies_share_their_common_edge_exactly ok
+  terrain_brush_clamps_at_the_height_bounds_and_reports_when_nothing_moves ok
+  terrain_brush_is_exact_at_the_centre_zero_at_the_rim_and_symmetric ok
+  terrain_brush_overhanging_any_edge_moves_exactly_the_cells_inside_the_disc ok
+  terrain_cached_hash_matches_live_heights_after_edits_and_regeneration ok
+  terrain_clear_empties_the_field_and_a_cleared_field_hashes_like_a_fresh_one ok
+  terrain_different_seeds_generate_different_fields    ok
+  terrain_field_is_chunk_aligned_centred_and_covers_the_requested_extent ok
+  terrain_flat_square_really_is_flat_and_the_countryside_is_not ok
+  terrain_growing_the_flat_square_does_not_reroll_the_countryside ok
+  terrain_has_no_cliff_anywhere_including_the_city_edge ok
+  terrain_hash_covers_heights_but_not_brush_history    ok
+  terrain_height_at_a_world_position_agrees_with_the_cell_lookup_and_clamps ok
+  terrain_known_hash_for_seed_1337_at_256m_with_a_128m_flat_square ok
+  terrain_modified_cells_are_exactly_the_cells_a_brush_changed ok
+  terrain_modify_allocates_nothing                     ok
+  terrain_same_seed_generates_an_identical_field       ok
+  terrain_threaded_modify_and_chunk_copy_never_tear    ok
+  terrain_version_counts_effective_brushes_and_only_chunks_whose_copy_moved_bump ok
+  urban_transit_phase_has_stable_spacing_and_wraps_without_overflow ok
+
+---------------------------------------------------
+  280 run, 280 passed, 0 failed
+---------------------------------------------------
+
+
+[4] Simulation selfcheck
+------------------------------------------------------------
+selfcheck ok: same seed converges, different seed diverges, conservation holds
+
+[5] Cross-process determinism (20000 ticks, two separate launches)
+------------------------------------------------------------
+  both launches -> 04dd8e6fd57b43dc
+  seed 9001     -> 1f4a5334c387c1f3 (differs, as it must)
+
+[6] Record and replay (20000 ticks)
+------------------------------------------------------------
+replay verified: 40 checkpoints over 524000 ticks, no divergence
+
+============================================================
+CI GREEN  (49s)
+============================================================

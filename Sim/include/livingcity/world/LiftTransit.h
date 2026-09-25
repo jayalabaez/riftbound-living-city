@@ -3,9 +3,12 @@
 namespace lc {
 // Integer, fixed-20-Hz journey. Smooth acceleration and braking; Chaos has no authority.
 struct LiftJourney { i32 fromCm=0,toCm=0;u64 departTick=0,arriveTick=0; };
-inline LiftJourney StartLift(i32 from,i32 to,u64 now){
+inline LiftJourney StartLift(i32 from,i32 to,u64 now,i32 cmPerTick=20){
     const i64 distance=from>to?i64(from)-to:i64(to)-from;
-    const u64 travel=distance?static_cast<u64>(distance/20+40):0; // peak <= 6 m/s
+    // Bounded express service keeps kilometre towers usable. The caller supplies
+    // the rated average speed; the integer trajectory and authority are unchanged.
+    const i32 speed=cmPerTick<1?1:cmPerTick>100?100:cmPerTick;
+    const u64 travel=distance?static_cast<u64>(distance/speed+40):0;
     return {from,to,now+40,now+40+travel};
 }
 inline i32 LiftPosition(const LiftJourney& j,u64 now){

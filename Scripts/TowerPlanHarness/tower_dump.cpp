@@ -5,7 +5,7 @@ static const char* FN(EFootprint F){static const char*N[]={"rect","chamfer","cro
 static const char* CN(ECrown C){static const char*N[]={"flat","mast","dome","blade","terrace","cluster"};return N[int(C)];}
 static const char* PN(EProgramme P){static const char*N[]={"lobby","retail","market","office","habitat","plant","civic","penthouse"};return N[int(P)];}
 int main(){
-  const double BlockHalf=4270.0,MaxHeight=42000.0;
+  const double BlockHalf=4270.0,MaxHeight=SkylineHeightCm;
   for(int32 Pick=0;Pick<3;++Pick){
     // A short, a middling and a giant.
     uint32 Seed=0;FTowerPlan Plan;

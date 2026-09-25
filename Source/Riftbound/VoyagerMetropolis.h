@@ -1,12 +1,41 @@
 #pragma once
 #include "VoyagerUrbanLayout.h"
+#include <array>
 
 /** Shared spatial plan for the capital's curved boulevard and garden reserve. The same
  * mask is used by exterior and interior streaming: a park can never promote a tower. */
 namespace VoyagerMetropolis
 {
-    constexpr double RingRadius=70000., RoadHalfWidth=650., Pavement=320., ParkRadius=5200.;
+    constexpr double RingRadius=78000., RoadHalfWidth=650., Pavement=320., ParkRadius=5200.;
     constexpr int32 RingSegments=192, ParkCount=8;
+    // One metropolitan street network. District 0 retains the established metro datum.
+    // Distances are centimetres; the asymmetric plan follows two urban growth corridors.
+    constexpr int32 DistrictCount=15, LinkCount=18, LinkSegments=48;
+    inline FVector2D District(int32 I)
+    {
+        static const FVector2D Centres[]={{0,0},{112000,20000},{-102000,-26000},
+            {58000,111000},{-55000,119000},{175000,112000},{-170000,80000},
+            {75000,-108000},{-65000,-131000},{195000,-83000},{-188000,-109000},
+            {297000,5000},{-287000,17000},{213000,229000},{-170000,237000}};
+        return Centres[FMath::Clamp(I,0,DistrictCount-1)]*1.25;
+    }
+    inline FIntPoint Link(int32 I)
+    {
+        static const FIntPoint Edges[]={{0,1},{0,2},{0,3},{0,4},{1,5},{2,6},{0,7},{0,8},
+            {7,9},{8,10},{1,11},{2,12},{5,13},{6,14},{3,4},{3,5},{7,8},{4,6}};
+        return Edges[FMath::Clamp(I,0,LinkCount-1)];
+    }
+    // Join cardinal road ends, not plot centres. Rounded growth corridors bend only
+    // outside the 416 m service grids, preserving doors, routes and the metro stations.
+    inline FVector2D LinkPoint(int32 I,double T)
+    {
+        const auto E=Link(I);const auto A=District(E.X),B=District(E.Y),D=B-A;
+        const bool X=FMath::Abs(D.X)>FMath::Abs(D.Y);
+        const FVector2D Exit=X?FVector2D(D.X>0?52000.:-52000.,0):FVector2D(0,D.Y>0?52000.:-52000.);
+        const FVector2D Start=A+Exit,End=B-Exit,N=FVector2D(-D.Y,D.X).GetSafeNormal();
+        const double Bend=(I%2?1.:-1.)*FMath::Min(12500.,D.Size()*.08);
+        return FMath::Lerp(Start,End,T)+N*(FMath::Square(FMath::Sin(T*UE_PI))*Bend);
+    }
     inline FVector2D Local(FVector Up)
     {
         if(Up.Z<=.5)return FVector2D(1.e12,1.e12);
@@ -22,18 +51,31 @@ namespace VoyagerMetropolis
     inline FVector2D Connector(int32 Index,double T)
     {
         const double Angle=Index*UE_PI*.5+.13*FMath::Sin(T*UE_PI);
-        return FVector2D(FMath::Cos(Angle),FMath::Sin(Angle))*(20800.+(RingRadius-20800.)*T);
+        return FVector2D(FMath::Cos(Angle),FMath::Sin(Angle))*(52000.+(RingRadius-52000.)*T);
     }
     inline bool Reserved(FVector Up,double Padding)
     {
+        static const auto Roads=[] {
+            std::array<std::array<FVector2D,LinkSegments+1>,LinkCount> Result;
+            for(int32 I=0;I<LinkCount;++I)for(int32 J=0;J<=LinkSegments;++J)Result[I][J]=LinkPoint(I,double(J)/LinkSegments);
+            return Result;
+        }();
         const FVector2D P=Local(Up);
         if(FMath::Abs(P.Size()-RingRadius)<RoadHalfWidth+Pavement+Padding)return true;
         if(P.Size()<RingRadius+Padding)
         {
-            const double T=FMath::Clamp((P.Size()-20800.)/(RingRadius-20800.),0.,1.);
+            const double T=FMath::Clamp((P.Size()-52000.)/(RingRadius-52000.),0.,1.);
             for(int32 I=0;I<4;++I)if((P-Connector(I,T)).Size()<RoadHalfWidth+Pavement+Padding)return true;
         }
         for(int32 I=0;I<ParkCount;++I)if((P-Park(I)).SizeSquared()<FMath::Square(ParkRadius+Padding))return true;
+        for(int32 I=0;I<LinkCount;++I)
+        {
+            const auto E=Link(I);const auto A=District(E.X),B=District(E.Y);
+            if(P.X<FMath::Min(A.X,B.X)-25000.-Padding||P.X>FMath::Max(A.X,B.X)+25000.+Padding||
+               P.Y<FMath::Min(A.Y,B.Y)-25000.-Padding||P.Y>FMath::Max(A.Y,B.Y)+25000.+Padding)continue;
+            for(int32 J=0;J<LinkSegments;++J)
+                if(FMath::PointDistToSegment(FVector(P,0),FVector(Roads[I][J],0),FVector(Roads[I][J+1],0))<RoadHalfWidth+Pavement+Padding)return true;
+        }
         return false;
     }
     inline uint64 Cell(FVector Up)

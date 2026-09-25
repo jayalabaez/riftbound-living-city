@@ -2160,3 +2160,89 @@ Fallback: the cell drop is in history. Still open: a hidden instance stays in it
 until the cell streams out; a trunk over a new hole vanishes rather than falling into it; a
 settling crystal moves to the floor at once, with no fall; the terrain's forced LOD chain still
 refines the ground around a newly targeted column (S4), which is a different, geometric change.
+
+## D-068 — One connected Asterion capital, tall skyline and bounded crowd — 2026-09-25
+
+The fifteen service districts occupied an obvious rectangular array surrounded by disconnected
+skyline fabric. The user requested one larger irregular metropolis and an explicit Asterion reset.
+Keep the existing district simulation/archive keys rather than merging economies or replacing the
+population system. A shared spatial plan now places them asymmetrically across a roughly 6 km
+capital, with eighteen curved links between existing road ends. Exterior reservation, road meshes
+and navigation use the same curves. The sampled exclusion polylines are cached; coarse AABB rejection
+avoids testing every segment for every skyline plot. Infrastructure meshes are tagged so the map
+does not mistake road/sidewalk slabs for buildings. Road links are physical presentation and map
+connections; they do not add cross-district citizen schedules or lane-based traffic routing.
+
+The same seeded six-shape tower planner now permits 300-storey landmarks. Floors retain human
+dimensions, height is biased toward shorter buildings, and cell/instance budgets stay bounded.
+Coarse heights use the same band. Nearby tower promotion uses horizontal distance and the inverse
+of actual podium/floor elevations, preventing high-floor demotion and out-of-range floor windows.
+Ambient aircraft lanes clear the new skyline. The service-building structural limit remains 18
+floors: silently raising it would break damage masks, breach coordinates and residential tenancy
+addresses. Consequently kilometre skyline towers are NOT all simulated inhabited buildings; the
+54,000 persistent people still have their real homes/jobs/accounts in the service districts.
+
+The global embodied crowd is 144, shared between active cities/players. Only the nearest 48 receive
+full-rate skeletal presentation and shadows; the next 48 use 15 Hz, the remainder approximately
+7 Hz. Each peer ranks its own visual significance, while only authority spawns and advances NPCs.
+Population remains data-only beyond embodiment range. This increases actor/memory cost; the render
+benchmark now counts actual citizens and allows 28 seconds for street population to settle rather
+than measuring a partially filled pool. It is still skeletal crowd LOD, not a VAT renderer.
+The first benchmark exposed a 1.66 s streaming frame while several districts loaded furniture.
+Asterion now enters detailed interior/prop presentation at 600 m and retains it to 900 m,
+instead of 1.8/2.4 km. Distant exterior cores remain. This roughly halves street components in
+the measured scene; individual cold detail builds still take about 0.7 s and need incremental
+construction. Detail-build duration is now logged so that cost cannot hide inside core timings.
+
+`-VoyagerResetAsterion` is an explicit host action, exposed by `Scripts/Play.ps1 -ResetAsterion`.
+It first copies the original save bytes into a timestamped backup; failure refuses the reset. It
+clears Asterion city archives and Asterion destruction only, resets the active city-resident bindings
+and returns home. Items, cargo, upgrades, discoveries, other-system cities and other-world damage
+remain. Excavation archives stay intact because an archive contains all planets of a system.
+An additive serialized reset counter preserves compatibility; normal launches never reset saves.
+
+Validation and measured costs: see the D-068 section in `docs/phases/VOYAGER_HOME_WORLD.md`.
+Native regressions cover all district graph connections, plot clearance, all six tower shapes,
+upper-floor selection, selective reset and save round-trip. Existing city network fixtures now
+resolve remote cities through the canonical key mapping, including Asterion's relocated districts.
+Fallback: restore the dated save backup and revert the spatial/crowd presentation change. No new
+asset licenses or plugins are introduced.
+
+## D-069 — Inhabited Asterion arcologies, not another decorative skyline (2026-09-25)
+
+The former 18-storey service blocks looked miniature beside the exterior skyline. Expand
+the existing 900 addressed buildings instead of adding a parallel city manager. Asterion
+plots/rights of way scale by 2.5; canonical district/building IDs, business roles and household
+addresses stay stable. Other planets retain their dimensions. Varied towers range from
+24–256 storeys; the landmark reaches 1,228.8 m using ordinary 4.8 m floors. Curved exterior
+ribs, balcony bands and walkable galleries at selected floors provide architectural relief.
+Galleries have real side-wall portals and lose their deck when either supporting storey falls.
+
+The pure structural model now has 256 storeys/four supports per storey. Breaches store
+32-bit vertical centimetres in five packed words, with an explicit version and migration
+from the four-word format. Schema 9 accepts old 72-support records and keeps them compact
+until upper floors are damaged. Legacy glass masks remain restricted to their original
+18 floors. Ten replication shards per city keep six worst-case records below 30 KB.
+Chaos remains a bounded cosmetic debris pool; support loss and saved collapse are deterministic.
+
+Detailed rooms/furniture are generated around up to four player floor windows; distant
+storeys use coarse structural envelopes. Lift passengers prefetch the destination window
+instead of rebuilding on every passed floor. Two existing cars support express travel and
+Shift+wheel advances ten floors. This avoids thousands of new actors but whole-district
+detail promotion still has measurable hitches; incremental per-building refresh remains work.
+
+Ground floors zero/one stay detailed without upper-window churn. Refresh is deferred while
+a player stands on a tagged stair ramp or half-storey landing, preserving the live movement
+base during descent. Occupied ground-floor rooms retain detail at district edges.
+
+This is not a claim of a million fully embodied residents. The city retains 54,000 persistent
+residents and their existing lower-floor tenancies; upper-floor room programmes are not
+all assigned households yet. The embodied cap is 240 with existing animation/update LOD.
+Planetwide background towers remain a separate exterior representation and are not converted
+to structural buildings in this slice. Original procedural façade shading supplies filtered
+window detail; no marketplace assets or plugins were purchased. Reset retains the verified
+backup flow and queues a normal save after initialization so the reset persists without F5.
+
+Acceptance/evidence and remaining performance limits are recorded in the home-world phase
+document and the arcology benchmark directory. Reverting the presentation plus restoring
+the dated backup is the fallback; do not interpret old damaged support arrays as new heights.

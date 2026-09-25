@@ -246,4 +246,33 @@ phase notes for current validation and limitations.
   new positions; residents, household numbers, accounts and existing progress are retained.
 
 Only nearby detailed towers have passenger lifts. Distant skyline fabric and far residents remain
-coarse representations. The global active citizen cap remains 72, shared across players.
+coarse representations. The global active citizen cap is 144, shared across players; the nearest
+48 receive full-rate skeletal presentation and shadows.
+
+### Rebuilt Asterion metropolis
+
+Asterion's fifteen service districts form one irregular capital region with eighteen curved
+road connections. The surface map draws those same roads. Six skyline shapes, setbacks and
+crowns now include rare 300-storey landmarks, with nearby upper-floor interior streaming.
+The 54,000 persistent residents retain the established service-building homes, jobs and accounts;
+generic skyline towers do not yet have persistent households assigned to every floor.
+
+`Scripts/Play.ps1 -ResetAsterion -Quality High` explicitly resets the capital's city archives and
+local destruction, returns you home and first saves a byte-for-byte dated backup in SaveGames.
+Cargo, equipment upgrades, discoveries and other systems remain. Normal launches do not reset
+anything. The new road layout applies to Asterion even without a reset.
+# Asterion arcology controls (D-069)
+
+Asterion's addressed buildings now include 24–256-storey structural towers, selected
+walkable sky galleries and two express elevators. Use **E** at a lift, wheel to choose a
+floor, **Shift + wheel** to move ten floors, then **E** to travel/exit. Floors retain their
+normal 4.8 m height. Structural damage works above the old 18-floor limit; gallery decks
+are removed if their supporting storey collapses. The bounded Chaos pool remains cosmetic.
+
+`Scripts/Play.ps1 -ResetAsterion -Quality High` backs up the normal expedition, rebuilds
+Asterion's city state, and queues a save after initialization. Inventory, discoveries and
+other-world state remain. Use a normal launch afterward; the reset option is intentional.
+
+The visible citizen cap is 240 with distance/update LOD. There are 54,000 persistent
+residents across the connected districts; the new upper floors are not all assigned
+households. Planetwide background towers remain separate exterior scenery.

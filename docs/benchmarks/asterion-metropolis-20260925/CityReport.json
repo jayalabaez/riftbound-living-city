@@ -1,0 +1,359 @@
+{
+  "status": "passed",
+  "elapsed_seconds": 119.83,
+  "rendered": true,
+  "packaged": true,
+  "seed": 700001,
+  "started_utc": "2026-09-25T05:30:29.3840683Z",
+  "process_id": 26816,
+  "screenshots": [
+    "C:\\Users\\jayal\\Documents\\GameProject\\Packaged\\Riftbound\\Windows\\Riftbound\\Saved\\Screenshots\\Windows\\HighresScreenshot00069.png",
+    "C:\\Users\\jayal\\Documents\\GameProject\\Packaged\\Riftbound\\Windows\\Riftbound\\Saved\\Screenshots\\Windows\\HighresScreenshot00070.png",
+    "C:\\Users\\jayal\\Documents\\GameProject\\Packaged\\Riftbound\\Windows\\Riftbound\\Saved\\Screenshots\\Windows\\HighresScreenshot00071.png",
+    "C:\\Users\\jayal\\Documents\\GameProject\\Packaged\\Riftbound\\Windows\\Riftbound\\Saved\\Screenshots\\Windows\\HighresScreenshot00072.png",
+    "C:\\Users\\jayal\\Documents\\GameProject\\Packaged\\Riftbound\\Windows\\Riftbound\\Saved\\Screenshots\\Windows\\HighresScreenshot00073.png",
+    "C:\\Users\\jayal\\Documents\\GameProject\\Packaged\\Riftbound\\Windows\\Riftbound\\Saved\\Screenshots\\Windows\\HighresScreenshot00074.png",
+    "C:\\Users\\jayal\\Documents\\GameProject\\Packaged\\Riftbound\\Windows\\Riftbound\\Saved\\Screenshots\\Windows\\HighresScreenshot00075.png",
+    "C:\\Users\\jayal\\Documents\\GameProject\\Packaged\\Riftbound\\Windows\\Riftbound\\Saved\\Screenshots\\Windows\\HighresScreenshot00076.png",
+    "C:\\Users\\jayal\\Documents\\GameProject\\Packaged\\Riftbound\\Windows\\Riftbound\\Saved\\Screenshots\\Windows\\HighresScreenshot00077.png",
+    "C:\\Users\\jayal\\Documents\\GameProject\\Packaged\\Riftbound\\Windows\\Riftbound\\Saved\\Screenshots\\Windows\\HighresScreenshot00078.png",
+    "C:\\Users\\jayal\\Documents\\GameProject\\Packaged\\Riftbound\\Windows\\Riftbound\\Saved\\Screenshots\\Windows\\HighresScreenshot00079.png",
+    "C:\\Users\\jayal\\Documents\\GameProject\\Packaged\\Riftbound\\Windows\\Riftbound\\Saved\\Screenshots\\Windows\\HighresScreenshot00080.png",
+    "C:\\Users\\jayal\\Documents\\GameProject\\Packaged\\Riftbound\\Windows\\Riftbound\\Saved\\Screenshots\\Windows\\HighresScreenshot00081.png",
+    "C:\\Users\\jayal\\Documents\\GameProject\\Packaged\\Riftbound\\Windows\\Riftbound\\Saved\\Screenshots\\Windows\\HighresScreenshot00082.png",
+    "C:\\Users\\jayal\\Documents\\GameProject\\Packaged\\Riftbound\\Windows\\Riftbound\\Saved\\Screenshots\\Windows\\HighresScreenshot00083.png",
+    "C:\\Users\\jayal\\Documents\\GameProject\\Packaged\\Riftbound\\Windows\\Riftbound\\Saved\\Screenshots\\Windows\\HighresScreenshot00084.png"
+  ],
+  "screenshot_checks": [
+    {
+      "path": "C:\\Users\\jayal\\Documents\\GameProject\\Packaged\\Riftbound\\Windows\\Riftbound\\Saved\\Screenshots\\Windows\\HighresScreenshot00069.png",
+      "width": 1280,
+      "height": 720,
+      "black_center_fraction": 0.0,
+      "passed": true
+    },
+    {
+      "path": "C:\\Users\\jayal\\Documents\\GameProject\\Packaged\\Riftbound\\Windows\\Riftbound\\Saved\\Screenshots\\Windows\\HighresScreenshot00070.png",
+      "width": 1280,
+      "height": 720,
+      "black_center_fraction": 0.0,
+      "passed": true
+    },
+    {
+      "path": "C:\\Users\\jayal\\Documents\\GameProject\\Packaged\\Riftbound\\Windows\\Riftbound\\Saved\\Screenshots\\Windows\\HighresScreenshot00071.png",
+      "width": 1280,
+      "height": 720,
+      "black_center_fraction": 0.0,
+      "passed": true
+    },
+    {
+      "path": "C:\\Users\\jayal\\Documents\\GameProject\\Packaged\\Riftbound\\Windows\\Riftbound\\Saved\\Screenshots\\Windows\\HighresScreenshot00072.png",
+      "width": 1280,
+      "height": 720,
+      "black_center_fraction": 0.0,
+      "passed": true
+    },
+    {
+      "path": "C:\\Users\\jayal\\Documents\\GameProject\\Packaged\\Riftbound\\Windows\\Riftbound\\Saved\\Screenshots\\Windows\\HighresScreenshot00073.png",
+      "width": 1280,
+      "height": 720,
+      "black_center_fraction": 0.0,
+      "passed": true
+    },
+    {
+      "path": "C:\\Users\\jayal\\Documents\\GameProject\\Packaged\\Riftbound\\Windows\\Riftbound\\Saved\\Screenshots\\Windows\\HighresScreenshot00074.png",
+      "width": 1280,
+      "height": 720,
+      "black_center_fraction": 0.0,
+      "passed": true
+    },
+    {
+      "path": "C:\\Users\\jayal\\Documents\\GameProject\\Packaged\\Riftbound\\Windows\\Riftbound\\Saved\\Screenshots\\Windows\\HighresScreenshot00075.png",
+      "width": 1280,
+      "height": 720,
+      "black_center_fraction": 0.0,
+      "passed": true
+    },
+    {
+      "path": "C:\\Users\\jayal\\Documents\\GameProject\\Packaged\\Riftbound\\Windows\\Riftbound\\Saved\\Screenshots\\Windows\\HighresScreenshot00076.png",
+      "width": 1280,
+      "height": 720,
+      "black_center_fraction": 0.0,
+      "passed": true
+    },
+    {
+      "path": "C:\\Users\\jayal\\Documents\\GameProject\\Packaged\\Riftbound\\Windows\\Riftbound\\Saved\\Screenshots\\Windows\\HighresScreenshot00077.png",
+      "width": 1280,
+      "height": 720,
+      "black_center_fraction": 0.0,
+      "passed": true
+    },
+    {
+      "path": "C:\\Users\\jayal\\Documents\\GameProject\\Packaged\\Riftbound\\Windows\\Riftbound\\Saved\\Screenshots\\Windows\\HighresScreenshot00078.png",
+      "width": 1280,
+      "height": 720,
+      "black_center_fraction": 0.0,
+      "passed": true
+    },
+    {
+      "path": "C:\\Users\\jayal\\Documents\\GameProject\\Packaged\\Riftbound\\Windows\\Riftbound\\Saved\\Screenshots\\Windows\\HighresScreenshot00079.png",
+      "width": 1280,
+      "height": 720,
+      "black_center_fraction": 0.0,
+      "passed": true
+    },
+    {
+      "path": "C:\\Users\\jayal\\Documents\\GameProject\\Packaged\\Riftbound\\Windows\\Riftbound\\Saved\\Screenshots\\Windows\\HighresScreenshot00080.png",
+      "width": 1280,
+      "height": 720,
+      "black_center_fraction": 0.0,
+      "passed": true
+    },
+    {
+      "path": "C:\\Users\\jayal\\Documents\\GameProject\\Packaged\\Riftbound\\Windows\\Riftbound\\Saved\\Screenshots\\Windows\\HighresScreenshot00081.png",
+      "width": 1280,
+      "height": 720,
+      "black_center_fraction": 0.0,
+      "passed": true
+    },
+    {
+      "path": "C:\\Users\\jayal\\Documents\\GameProject\\Packaged\\Riftbound\\Windows\\Riftbound\\Saved\\Screenshots\\Windows\\HighresScreenshot00082.png",
+      "width": 1280,
+      "height": 720,
+      "black_center_fraction": 0.0,
+      "passed": true
+    },
+    {
+      "path": "C:\\Users\\jayal\\Documents\\GameProject\\Packaged\\Riftbound\\Windows\\Riftbound\\Saved\\Screenshots\\Windows\\HighresScreenshot00083.png",
+      "width": 1280,
+      "height": 720,
+      "black_center_fraction": 0.0,
+      "passed": true
+    },
+    {
+      "path": "C:\\Users\\jayal\\Documents\\GameProject\\Packaged\\Riftbound\\Windows\\Riftbound\\Saved\\Screenshots\\Windows\\HighresScreenshot00084.png",
+      "width": 1280,
+      "height": 720,
+      "black_center_fraction": 0.0,
+      "passed": true
+    }
+  ],
+  "evidence": [
+    "VOYAGER FURNITURE AUDIT PASS seed=700001 planet=0 site=0 buildings=60 assemblies=698 parts=9808 orientation=1 support=1 circulation=1 radial_instances=1",
+    "VOYAGER CITY AUDIT PASS DOOR_OPENED case=0 building=16 openness=1.000",
+    "VOYAGER CITY AUDIT PASS DOOR_ENTRY case=0 role=0 planet=0 site=0 walked_cm=628.4",
+    "VOYAGER CITY AUDIT PASS WALKABLE_ROOM case=0 name=HORIZON SOCIAL BAR  17",
+    "VOYAGER CITY AUDIT PASS DOOR_EXIT case=0 grounded=1",
+    "VOYAGER CITY AUDIT PASS DOOR_CLOSED case=0 building=16 openness=0.000",
+    "VOYAGER CITY AUDIT PASS DOOR_OPENED case=1 building=13 openness=1.000",
+    "VOYAGER CITY AUDIT PASS DOOR_ENTRY case=1 role=1 planet=0 site=0 walked_cm=687.3",
+    "VOYAGER CITY AUDIT PASS WALKABLE_ROOM case=1 name=FRONTIER CLINIC  14",
+    "VOYAGER CITY AUDIT PASS DOOR_EXIT case=1 grounded=1",
+    "VOYAGER CITY AUDIT PASS DOOR_CLOSED case=1 building=13 openness=0.000",
+    "VOYAGER CITY AUDIT PASS DOOR_OPENED case=2 building=9 openness=1.000",
+    "VOYAGER CITY AUDIT PASS DOOR_ENTRY case=2 role=2 planet=0 site=0 walked_cm=921.7",
+    "VOYAGER CITY AUDIT PASS WALKABLE_ROOM case=2 name=ORBITAL MARKET  10",
+    "VOYAGER CITY AUDIT PASS DOOR_EXIT case=2 grounded=1",
+    "VOYAGER CITY AUDIT PASS DOOR_CLOSED case=2 building=9 openness=0.000",
+    "VOYAGER CITY AUDIT PASS DOOR_OPENED case=3 building=30 openness=1.000",
+    "VOYAGER CITY AUDIT PASS DOOR_ENTRY case=3 role=3 planet=0 site=0 walked_cm=745.3",
+    "VOYAGER CITY AUDIT PASS WALKABLE_ROOM case=3 name=FABRICATION HALL  31",
+    "VOYAGER CITY AUDIT PASS DOOR_EXIT case=3 grounded=1",
+    "VOYAGER CITY AUDIT PASS DOOR_CLOSED case=3 building=30 openness=0.000",
+    "VOYAGER CITY AUDIT PASS DOOR_OPENED case=4 building=0 openness=1.000",
+    "VOYAGER CITY AUDIT PASS DOOR_ENTRY case=4 role=4 planet=0 site=0 walked_cm=428.2",
+    "VOYAGER CITY AUDIT PASS WALKABLE_ROOM case=4 name=EXPLORER RESIDENCES  01",
+    "VOYAGER CITY AUDIT PASS CONNECTED_STAIRS capsule_height_cm=570.2",
+    "VOYAGER CITY AUDIT PASS DOOR_EXIT case=4 grounded=1",
+    "VOYAGER CITY AUDIT PASS DOOR_CLOSED case=4 building=0 openness=0.000",
+    "VOYAGER CITY AUDIT PASS DOOR_OPENED case=5 building=18 openness=0.998",
+    "VOYAGER CITY AUDIT PASS DOOR_ENTRY case=5 role=5 planet=0 site=0 walked_cm=577.3",
+    "VOYAGER CITY AUDIT PASS WALKABLE_ROOM case=5 name=CIVIC SECURITY  19",
+    "VOYAGER CITY AUDIT PASS DOOR_EXIT case=5 grounded=1",
+    "VOYAGER FURNITURE AUDIT PASS seed=700001 planet=0 site=4 buildings=60 assemblies=643 parts=8848 orientation=1 support=1 circulation=1 radial_instances=1",
+    "VOYAGER CITY AUDIT PASS DOOR_CLOSED case=5 building=18 openness=0.000",
+    "VOYAGER CITY AUDIT PASS DOOR_OPENED case=6 building=4 openness=1.000",
+    "VOYAGER CITY AUDIT PASS DOOR_ENTRY case=6 role=4 planet=0 site=4 walked_cm=427.9",
+    "VOYAGER CITY AUDIT PASS WALKABLE_ROOM case=6 name=EXPLORER RESIDENCES  05",
+    "VOYAGER CITY AUDIT PASS DOOR_EXIT case=6 grounded=1",
+    "VOYAGER CITY AUDIT PASS RESIDENTS_ON_SIDEWALKS outdoors=46 on_sidewalk=41",
+    "VOYAGER CITY AUDIT PASS CITIZEN_ROUTINES citizens=54 moving=51 indoors=8 roles=7 observed_indoor=1",
+    "VOYAGER CITY AUDIT PASS CONVERSATION name=Kai Sato reply=Hello, I'm Kai Sato. My home is EXPLORER RESIDENCES  11 / apartment 01-01. I have 200.00 credits in my account. I could use something to eat.",
+    "VOYAGER CITY AUDIT PASS INTERACTION_VALIDATION",
+    "VOYAGER CITY AUDIT PASS DANGER_REACTION alerted=20"
+  ],
+  "performance": {
+    "interpretation": "Rendered hidden-window audit; includes first-use streaming and screenshot readback stalls. These samples are not a steady-state gameplay or GPU benchmark.",
+    "samples": [
+      {
+        "fps": 127.8,
+        "worst_frame_ms": 2034.41,
+        "process_ram_mb": 2411.0,
+        "peak_ram_mb": 2430.0
+      },
+      {
+        "fps": 199.0,
+        "worst_frame_ms": 164.59,
+        "process_ram_mb": 2808.0,
+        "peak_ram_mb": 2879.0
+      },
+      {
+        "fps": 188.6,
+        "worst_frame_ms": 160.34,
+        "process_ram_mb": 2951.0,
+        "peak_ram_mb": 2961.0
+      },
+      {
+        "fps": 164.1,
+        "worst_frame_ms": 573.2,
+        "process_ram_mb": 3160.0,
+        "peak_ram_mb": 3201.0
+      },
+      {
+        "fps": 171.3,
+        "worst_frame_ms": 161.93,
+        "process_ram_mb": 3212.0,
+        "peak_ram_mb": 3267.0
+      },
+      {
+        "fps": 217.1,
+        "worst_frame_ms": 24.55,
+        "process_ram_mb": 3255.0,
+        "peak_ram_mb": 3347.0
+      },
+      {
+        "fps": 188.5,
+        "worst_frame_ms": 162.95,
+        "process_ram_mb": 3345.0,
+        "peak_ram_mb": 3387.0
+      },
+      {
+        "fps": 200.7,
+        "worst_frame_ms": 34.12,
+        "process_ram_mb": 3504.0,
+        "peak_ram_mb": 3505.0
+      },
+      {
+        "fps": 214.5,
+        "worst_frame_ms": 175.98,
+        "process_ram_mb": 3511.0,
+        "peak_ram_mb": 3581.0
+      },
+      {
+        "fps": 188.5,
+        "worst_frame_ms": 154.39,
+        "process_ram_mb": 3676.0,
+        "peak_ram_mb": 3684.0
+      },
+      {
+        "fps": 201.9,
+        "worst_frame_ms": 165.45,
+        "process_ram_mb": 3710.0,
+        "peak_ram_mb": 3744.0
+      },
+      {
+        "fps": 171.8,
+        "worst_frame_ms": 169.67,
+        "process_ram_mb": 2903.0,
+        "peak_ram_mb": 3759.0
+      },
+      {
+        "fps": 227.4,
+        "worst_frame_ms": 25.32,
+        "process_ram_mb": 2949.0,
+        "peak_ram_mb": 3759.0
+      },
+      {
+        "fps": 215.2,
+        "worst_frame_ms": 27.03,
+        "process_ram_mb": 3039.0,
+        "peak_ram_mb": 3759.0
+      },
+      {
+        "fps": 201.5,
+        "worst_frame_ms": 154.63,
+        "process_ram_mb": 3109.0,
+        "peak_ram_mb": 3759.0
+      },
+      {
+        "fps": 96.2,
+        "worst_frame_ms": 2607.5,
+        "process_ram_mb": 3417.0,
+        "peak_ram_mb": 3759.0
+      },
+      {
+        "fps": 214.7,
+        "worst_frame_ms": 170.94,
+        "process_ram_mb": 3376.0,
+        "peak_ram_mb": 3759.0
+      },
+      {
+        "fps": 220.8,
+        "worst_frame_ms": 15.47,
+        "process_ram_mb": 3380.0,
+        "peak_ram_mb": 3759.0
+      },
+      {
+        "fps": 218.5,
+        "worst_frame_ms": 413.0,
+        "process_ram_mb": 3562.0,
+        "peak_ram_mb": 3759.0
+      },
+      {
+        "fps": 175.5,
+        "worst_frame_ms": 162.06,
+        "process_ram_mb": 3544.0,
+        "peak_ram_mb": 3759.0
+      }
+    ],
+    "log_lines": [
+      "VOYAGER PERFORMANCE fps=127.8 worst_frame_ms=2034.41 process_ram_mb=2411 peak_ram_mb=2430",
+      "VOYAGER PERFORMANCE fps=199.0 worst_frame_ms=164.59 process_ram_mb=2808 peak_ram_mb=2879",
+      "VOYAGER PERFORMANCE fps=188.6 worst_frame_ms=160.34 process_ram_mb=2951 peak_ram_mb=2961",
+      "VOYAGER PERFORMANCE fps=164.1 worst_frame_ms=573.20 process_ram_mb=3160 peak_ram_mb=3201",
+      "VOYAGER PERFORMANCE fps=171.3 worst_frame_ms=161.93 process_ram_mb=3212 peak_ram_mb=3267",
+      "VOYAGER PERFORMANCE fps=217.1 worst_frame_ms=24.55 process_ram_mb=3255 peak_ram_mb=3347",
+      "VOYAGER PERFORMANCE fps=188.5 worst_frame_ms=162.95 process_ram_mb=3345 peak_ram_mb=3387",
+      "VOYAGER PERFORMANCE fps=200.7 worst_frame_ms=34.12 process_ram_mb=3504 peak_ram_mb=3505",
+      "VOYAGER PERFORMANCE fps=214.5 worst_frame_ms=175.98 process_ram_mb=3511 peak_ram_mb=3581",
+      "VOYAGER PERFORMANCE fps=188.5 worst_frame_ms=154.39 process_ram_mb=3676 peak_ram_mb=3684",
+      "VOYAGER PERFORMANCE fps=201.9 worst_frame_ms=165.45 process_ram_mb=3710 peak_ram_mb=3744",
+      "VOYAGER PERFORMANCE fps=171.8 worst_frame_ms=169.67 process_ram_mb=2903 peak_ram_mb=3759",
+      "VOYAGER PERFORMANCE fps=227.4 worst_frame_ms=25.32 process_ram_mb=2949 peak_ram_mb=3759",
+      "VOYAGER PERFORMANCE fps=215.2 worst_frame_ms=27.03 process_ram_mb=3039 peak_ram_mb=3759",
+      "VOYAGER PERFORMANCE fps=201.5 worst_frame_ms=154.63 process_ram_mb=3109 peak_ram_mb=3759",
+      "VOYAGER PERFORMANCE fps=96.2 worst_frame_ms=2607.50 process_ram_mb=3417 peak_ram_mb=3759",
+      "VOYAGER PERFORMANCE fps=214.7 worst_frame_ms=170.94 process_ram_mb=3376 peak_ram_mb=3759",
+      "VOYAGER PERFORMANCE fps=220.8 worst_frame_ms=15.47 process_ram_mb=3380 peak_ram_mb=3759",
+      "VOYAGER PERFORMANCE fps=218.5 worst_frame_ms=413.00 process_ram_mb=3562 peak_ram_mb=3759",
+      "VOYAGER PERFORMANCE fps=175.5 worst_frame_ms=162.06 process_ram_mb=3544 peak_ram_mb=3759"
+    ]
+  },
+  "expedition_save_preserved": true,
+  "expedition_saves_before": [
+    {
+      "path": "C:\\Users\\jayal\\Documents\\GameProject\\Saved\\SaveGames\\Voyager-Expedition.sav",
+      "exists": true,
+      "sha256": "BCC21C70E69AF7BAD3059B38F17FC6E073D43D9419E29526816786849AC0CF08"
+    },
+    {
+      "path": "C:\\Users\\jayal\\Documents\\GameProject\\Packaged\\Riftbound\\Windows\\Riftbound\\Saved\\SaveGames\\Voyager-Expedition.sav",
+      "exists": true,
+      "sha256": "875642EC37409F985601D0E01BDB0F6D18F9109CAB77892D58DF3FD8863B48A0"
+    }
+  ],
+  "expedition_saves_after": [
+    {
+      "path": "C:\\Users\\jayal\\Documents\\GameProject\\Saved\\SaveGames\\Voyager-Expedition.sav",
+      "exists": true,
+      "sha256": "BCC21C70E69AF7BAD3059B38F17FC6E073D43D9419E29526816786849AC0CF08"
+    },
+    {
+      "path": "C:\\Users\\jayal\\Documents\\GameProject\\Packaged\\Riftbound\\Windows\\Riftbound\\Saved\\SaveGames\\Voyager-Expedition.sav",
+      "exists": true,
+      "sha256": "875642EC37409F985601D0E01BDB0F6D18F9109CAB77892D58DF3FD8863B48A0"
+    }
+  ],
+  "failure": null,
+  "log": "C:\\Users\\jayal\\Documents\\GameProject\\Saved\\Logs\\VoyagerCityPackagedAudit.log"
+}

@@ -1,4 +1,5 @@
 #include "VoyagerDestruction.h"
+#include "livingcity/destruct/BuildingStructure.h"
 #include "VoyagerRuinGround.h"
 #include "VoyagerCityPlan.h"
 #include "VoyagerSettlement.h"
@@ -101,7 +102,7 @@ bool Resolved(const FHitResult& Hit,int32 Building)
 {
     int32 S=0,P=0,C=0,B=0;return Run->City.IsValid()&&Run->City->ResolveBuildingHit(Hit,S,P,C,B)&&S==Run->System&&P==0&&C==0&&B==Building;
 }
-int32 BreachCount(const FVoyagerBuildingDamage* Entry){return Entry?Entry->Breaches.Num()/4:0;}
+int32 BreachCount(const FVoyagerBuildingDamage* Entry){return Entry?Entry->Breaches.Num()/lc::StructureBreachFields:0;}
 void LogCost(const TCHAR* Event,const AVoyagerDestruction* Damage,const AVoyagerSettlement* City,double MaxPresentMs=-1)
 {
     const auto& Stats=City->LastPresentStats();
@@ -527,7 +528,7 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
         for(int32 Shot=0;Shot<24;++Shot)if(Damage->DamageBuilding(Run->System,0,0,0,80,Point,nullptr)){++Widened;MaxPresent=FMath::Max(MaxPresent,Damage->LastPresentMilliseconds());}
         LogCost(TEXT("widening_shots"),Damage,City,MaxPresent);
         Entry=Damage->FindDamage(Run->System,0,0,0);FHitResult Hit;
-        if(!Entry||BreachCount(Entry)!=2||Widened!=16||(Entry->Breaches[7]&0x7fff)!=260||
+        if(!Entry||BreachCount(Entry)!=2||Widened!=16||(Entry->Breaches[lc::StructureBreachFields+3]&0x7fff)!=260||
             AVoyagerDestruction::SurvivingFloors(Entry,B.FloorCount)!=B.FloorCount)
         {UE_LOG(LogTemp,Error,TEXT("VOYAGER DESTRUCTION AUDIT widened=%d breaches=%d"),Widened,BreachCount(Entry));Fail(TEXT("WIDENING_OPENING"));return;}
         Pass(TEXT("REPEATED_FIRE_WIDENS_ONE_OPENING_TO_ITS_LIMIT"));

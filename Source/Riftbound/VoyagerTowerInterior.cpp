@@ -134,7 +134,7 @@ void AVoyagerTowerInterior::Build(FVoyagerPromotedTower& Tower)
         Tower.Meshes.Add(Mesh);
     }
 
-    const FTowerPlan Plan=PlanFor(TowerSeed(Tower.Cell,Tower.Block),BlockSpanCm(BuiltSystem)*.5,42000.0);
+    const FTowerPlan Plan=PlanFor(TowerSeed(Tower.Cell,Tower.Block),BlockSpanCm(BuiltSystem)*.5,SkylineHeightCm);
     Tower.Storeys=Plan.Storeys;
     const FQuat Q=Voyager::TangentRotation(Tower.Up).Quaternion();
     const FVector Base=Voyager::SurfacePoint(BuiltSystem,Voyager::HomePlanet,Tower.Up);
@@ -283,17 +283,18 @@ void AVoyagerTowerInterior::Tick(float DeltaSeconds)
         APawn* Pawn=It->Get()?It->Get()->GetPawn():nullptr;if(!Pawn)continue;
         const FVector At=Pawn->GetActorLocation();
         if(Voyager::NearestPlanet(BuiltSystem,At)!=Voyager::HomePlanet)continue;
-        if(Voyager::SurfaceAltitude(BuiltSystem,Voyager::HomePlanet,At)>60000.0)continue;
+        if(Voyager::SurfaceAltitude(BuiltSystem,Voyager::HomePlanet,At)>VoyagerTower::SkylineHeightCm*1.3)continue;
         for(int32 DY=-1;DY<=1;++DY)for(int32 DX=-1;DX<=1;++DX)
         {
             uint64 Cell=0;int32 Block=INDEX_NONE;FVector Up=FVector::UpVector;
             if(!NeighbourBlock(BuiltSystem,At,DX,DY,Cell,Block,Up))continue;
             if(VoyagerMetropolis::Reserved(Up,BlockSpanCm(BuiltSystem)*.8)||AVoyagerSettlement::IsWithinSite(BuiltSystem,Voyager::HomePlanet,Up,18000))continue;
             const FVector Ground=Voyager::SurfacePoint(BuiltSystem,Voyager::HomePlanet,Up);
-            const double Distance=FVector::Dist(At,Ground);
-            if(Distance>DemoteRangeCm)continue;
             const double Rise=FVector::DotProduct(At-Ground,Up);
-            const int32 Storey=FMath::Max(0,FMath::FloorToInt(Rise/VoyagerTower::StoreyCm));
+            const double Distance=(At-Ground-Up*Rise).Size();
+            if(Distance>DemoteRangeCm)continue;
+            const auto Plan=VoyagerTower::PlanFor(TowerSeed(Cell,Block),BlockSpanCm(BuiltSystem)*.5,VoyagerTower::SkylineHeightCm);
+            const int32 Storey=VoyagerTower::StoreyAtHeight(Plan,Rise);
             bool bSeen=false;
             for(FCandidate& Existing:Candidates)
                 if(Existing.Cell==Cell&&Existing.Block==Block)

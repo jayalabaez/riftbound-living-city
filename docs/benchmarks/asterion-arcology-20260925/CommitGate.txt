@@ -1,0 +1,6 @@
+  280 run, 280 passed, 0 failed
+selfcheck ok: same seed converges, different seed diverges, conservation holds
+  both launches -> 04dd8e6fd57b43dc
+  seed 9001     -> 1f4a5334c387c1f3 (differs, as it must)
+replay verified: 40 checkpoints over 524000 ticks, no divergence
+CI GREEN  (46.5s)

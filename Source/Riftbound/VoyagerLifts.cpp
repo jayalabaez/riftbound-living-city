@@ -35,15 +35,15 @@ AVoyagerLifts* AVoyagerLifts::ForPawn(const AVoyagerCharacter* Pawn){if(!Pawn)re
 FString AVoyagerLifts::Prompt(const AVoyagerCharacter* Pawn)const{
     const int32 R=Rider(Pawn);if(R!=INDEX_NONE){const auto& C=Cars[R];if(Clock()<uint64(C.Arrive))return FString::Printf(TEXT("LIFT %s / TRAVELLING TO FLOOR %02d"),R?TEXT("B"):TEXT("A"),C.To+1);
         if(C.Riders[0]!=Pawn)return TEXT("E  LEAVE ELEVATOR / LEAD PASSENGER SELECTS DESTINATION");
-        return C.Selected==C.To?TEXT("E  LEAVE ELEVATOR / WHEEL SELECT ANOTHER FLOOR"):FString::Printf(TEXT("E  GO TO FLOOR %02d / WHEEL SELECT FLOOR"),C.Selected+1);}
+        return C.Selected==C.To?TEXT("E  LEAVE ELEVATOR / WHEEL SELECT ANOTHER FLOOR"):FString::Printf(TEXT("E  GO TO FLOOR %02d / WHEEL SELECT FLOOR / SHIFT: 10 FLOORS"),C.Selected+1);}
     int32 F=0;const int32 N=Near(Pawn,F);if(N==INDEX_NONE)return {};return ArrivedFloor(N)==F?FString::Printf(TEXT("E  BOARD LIFT %s / FLOOR %02d"),N?TEXT("B"):TEXT("A"),F+1):TEXT("E  CALL ELEVATOR / WAIT BEHIND THE DOORS");
 }
 void AVoyagerLifts::Release(AVoyagerCharacter* Pawn,int32 Car,int32 Floor){if(!IsValid(Pawn))return;const int32 Seat=(ExitSlots[Car]++)%4;
     Pawn->SetActorLocation(Landing(Car,FMath::Clamp(Floor,0,FMath::Max(0,Floors()-1)))+Info.Forward*(Seat%2?65:-65)+Info.Right*((Seat/2)*100),false);Pawn->GetCharacterMovement()->SetMovementMode(MOVE_Walking);Pawn->ForceNetUpdate();}
-bool AVoyagerLifts::Select(AVoyagerCharacter* Pawn,int32 Step){if(!HasAuthority()||!Pawn||Pawn->Health<=0||(Step!=-1&&Step!=1))return false;const int32 R=Rider(Pawn);if(R==INDEX_NONE)return false;auto& C=Cars[R];if(C.Riders[0]!=Pawn||Clock()<uint64(C.Arrive))return true;C.Selected=FMath::Clamp(C.Selected+Step,0,FMath::Max(0,Floors()-1));ForceNetUpdate();return true;}
+bool AVoyagerLifts::Select(AVoyagerCharacter* Pawn,int32 Step){if(!HasAuthority()||!Pawn||Pawn->Health<=0||(Step!=-1&&Step!=1&&Step!=-10&&Step!=10))return false;const int32 R=Rider(Pawn);if(R==INDEX_NONE)return false;auto& C=Cars[R];if(C.Riders[0]!=Pawn||Clock()<uint64(C.Arrive))return true;C.Selected=FMath::Clamp(C.Selected+Step,0,FMath::Max(0,Floors()-1));ForceNetUpdate();return true;}
 bool AVoyagerLifts::TryInteract(AVoyagerCharacter* Pawn){
     if(!HasAuthority()||!Pawn||Pawn->Health<=0||!Pawn->GetController()||!bBuilt)return false;const int32 R=Rider(Pawn);int32 F=0;const int32 N=R!=INDEX_NONE?R:Near(Pawn,F);if(N==INDEX_NONE)return false;auto& C=Cars[N];const uint64 Now=Clock();
-    auto Travel=[&](int32 To){const auto J=lc::StartLift(int32(C.To*Info.FloorHeight),int32(To*Info.FloorHeight),Now);C.From=C.To;C.To=To;C.Depart=int64(J.departTick);C.Arrive=int64(J.arriveTick);C.Selected=To;ForceNetUpdate();};
+    auto Travel=[&](int32 To){const auto J=lc::StartLift(int32(C.To*Info.FloorHeight),int32(To*Info.FloorHeight),Now,Info.FloorCount>40?100:20);C.From=C.To;C.To=To;C.Depart=int64(J.departTick);C.Arrive=int64(J.arriveTick);C.Selected=To;ForceNetUpdate();};
     if(Now<uint64(C.Arrive))return true;
     if(R!=INDEX_NONE){if(C.Selected==C.To||C.Riders[0]!=Pawn){Release(Pawn,R,C.To);C.Riders.Remove(Pawn);ForceNetUpdate();}else if(C.Riders[0]==Pawn)Travel(C.Selected);return true;}
     if(C.To!=F){if(C.Riders.IsEmpty())Travel(F);return true;}

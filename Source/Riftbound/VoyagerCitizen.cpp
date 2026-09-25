@@ -9,6 +9,7 @@
 #include "VoyagerSettlement.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -549,6 +550,7 @@ void AVoyagerCitizen::Simulate(float D)
     for(FConstPlayerControllerIterator It=GetWorld()->GetPlayerControllerIterator();It;++It)
     {
         APawn* Player=It->Get()?It->Get()->GetPawn():nullptr;if(!Player)continue;
+        if(FMath::Abs(FVector::DotProduct(Player->GetActorLocation()-Position,Up))>220.)continue;
         const FVector ToPlayer=FVector::VectorPlaneProject(Player->GetActorLocation()-Position,Up);
         if(ToPlayer.SizeSquared()<FMath::Square(120.f)&&FVector::DotProduct(Direction,ToPlayer)>10.f)Speed=0.f;
     }
@@ -556,6 +558,7 @@ void AVoyagerCitizen::Simulate(float D)
     {
         const auto Other=*It;
         if(Other==this||!Other->IsAlive()||Other->Identity.Planet!=Identity.Planet||Other->Identity.Site!=Identity.Site)continue;
+        if(FMath::Abs(FVector::DotProduct(Other->GetActorLocation()-GetActorLocation(),Up))>220.)continue;
         const FVector ToOther=FVector::VectorPlaneProject(Other->GetActorLocation()-GetActorLocation(),Up);
         if(ToOther.SizeSquared()>FMath::Square(105.f)||FVector::DotProduct(ToOther,Direction)<15.f)continue;
         const double Alignment=FVector::DotProduct(Direction,Other->GetActorForwardVector());
@@ -603,12 +606,19 @@ void AVoyagerCitizen::UpdateSignificance()
         auto Controller=It->Get();if(!Controller||(!HasAuthority()&&!Controller->IsLocalController()))continue;
         APawn* Player=Controller->GetPawn();if(Player)NearestViewerDistance=FMath::Min(NearestViewerDistance,float(FVector::Dist(GetActorLocation(),Player->GetActorLocation())));
     }
-    SetActorTickInterval(NearestViewerDistance<12000.f?0.f:.0667f);
+    SetActorTickInterval(CrowdTier==0&&NearestViewerDistance<12000.f?0.f:CrowdTier<2?.0667f:.15f);
+    if(CitizenMesh){CitizenMesh->SetComponentTickInterval(CrowdTier==0?0.f:CrowdTier==1?.0667f:.15f);CitizenMesh->SetCastShadow(CrowdTier==0);}
     const bool bShowDetails=NearestViewerDistance<6500.f;
     if(bShowDetails!=bDetailsVisible)
     {
         bDetailsVisible=bShowDetails;for(auto Detail:DetailParts)if(IsValid(Detail))Detail->SetVisibility(bShowDetails);
     }
+}
+
+void AVoyagerCitizen::SetCrowdTier(uint8 Tier)
+{
+    if(CrowdTier==Tier)return;
+    CrowdTier=Tier;UpdateSignificance();
 }
 
 void AVoyagerCitizen::Tick(float DeltaSeconds)
@@ -630,7 +640,7 @@ AVoyagerCitizenManager::AVoyagerCitizenManager()
     CityPopulations.Init(0,Voyager::PlanetCount*AVoyagerSettlement::SitesPerPlanet);
 }
 
-void AVoyagerCitizenManager::BeginPlay() { Super::BeginPlay();if(!HasAuthority())SetActorTickEnabled(false); }
+void AVoyagerCitizenManager::BeginPlay() { Super::BeginPlay(); } // Peers rank their own visual LOD; only authority spawns/simulates.
 void AVoyagerCitizenManager::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);DOREPLIFETIME(AVoyagerCitizenManager,Population);DOREPLIFETIME(AVoyagerCitizenManager,CityPopulations);
@@ -734,7 +744,17 @@ void AVoyagerCitizenManager::ReportDisturbance(const FVector& Position)
 
 void AVoyagerCitizenManager::Tick(float DeltaSeconds)
 {
-    Super::Tick(DeltaSeconds);if(!HasAuthority())return;
+    Super::Tick(DeltaSeconds);
+    // Rank visual cost independently on each peer. The server still owns every identity,
+    // schedule and route. Only the closest 48 get full-rate skeletons and shadows.
+    TArray<TPair<double,AVoyagerCitizen*>> Ranked;
+    for(TActorIterator<AVoyagerCitizen> It(GetWorld());It;++It){double D=DBL_MAX;
+        for(FConstPlayerControllerIterator P=GetWorld()->GetPlayerControllerIterator();P;++P)
+            if(auto* C=P->Get();C&&C->GetPawn()&&(HasAuthority()||C->IsLocalController()))D=FMath::Min(D,FVector::DistSquared(It->GetActorLocation(),C->GetPawn()->GetActorLocation()));
+        Ranked.Emplace(D,*It);}
+    Ranked.Sort([](const auto& A,const auto& B){return A.Key!=B.Key?A.Key<B.Key:A.Value->OrdinalIndex()<B.Value->OrdinalIndex();});
+    for(int32 I=0;I<Ranked.Num();++I)Ranked[I].Value->SetCrowdTier(I<48?0:I<96?1:2);
+    if(!HasAuthority())return;
     const auto State=GetWorld()->GetGameState<AVoyagerState>();if(!State)return;
     if(ActiveSystem!=State->SystemSeed){ClearPopulation();DeadCitizens.Empty();ActiveSystem=State->SystemSeed;}
     if(State->bTransitioning)return;

@@ -5,10 +5,12 @@ param(
     [switch]$CityVisit,
     [switch]$NatureVisit,
     [switch]$HomeBase,
+    [switch]$ResetAsterion,
     [switch]$Cityfall,
     [ValidateSet('Saved','Low','Medium','High')][string]$Quality='Saved'
 )
 $ErrorActionPreference = 'Stop'
+if($ResetAsterion){$HomeBase=$true;if($Mode -eq 'Join'){throw 'Asterion can only be reset by its host.'}}
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $engineRoot = 'C:\Program Files\Epic Games\UE_5.8'
 $editor = Join-Path $engineRoot 'Engine\Binaries\Win64\UnrealEditor.exe'
@@ -34,6 +36,7 @@ if ($useStandalone) {
     if($Quality -ne 'Saved'){$launchArgs += '-VoyagerQuality='+(@('Low','Medium','High').IndexOf($Quality))}
     if ($CityVisit -and $Game -eq 'Voyager' -and $Mode -ne 'Join') { $launchArgs += '-VoyagerCityVisit' }
     if ($NatureVisit -and $Game -eq 'Voyager' -and $Mode -ne 'Join') { $launchArgs += '-VoyagerNatureVisit' }
+    if($ResetAsterion){$launchArgs+='-VoyagerResetAsterion'}
     Start-Process -FilePath $standalone -ArgumentList $launchArgs -WorkingDirectory (Split-Path -Parent $standalone) -WindowStyle Normal
 } else {
     if(($HomeBase -or $Cityfall) -and $Mode -ne 'Join'){$launchArgs += '-VoyagerHomeBase'}
@@ -41,5 +44,6 @@ if ($useStandalone) {
     if($Quality -ne 'Saved'){$launchArgs += '-VoyagerQuality='+(@('Low','Medium','High').IndexOf($Quality))}
     if ($CityVisit -and $Game -eq 'Voyager' -and $Mode -ne 'Join') { $launchArgs += '-VoyagerCityVisit' }
     if ($NatureVisit -and $Game -eq 'Voyager' -and $Mode -ne 'Join') { $launchArgs += '-VoyagerNatureVisit' }
+    if($ResetAsterion){$launchArgs+='-VoyagerResetAsterion'}
     Start-Process -FilePath $editor -ArgumentList $launchArgs -WorkingDirectory $projectRoot -WindowStyle Normal
 }

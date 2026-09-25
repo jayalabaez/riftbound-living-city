@@ -1,0 +1,16 @@
+[2026.09.25-06.51.08:473][  0]LogTemp: Display: VOYAGER CITY BUILT site=Asterion Capital planet=0 buildings=60 center=X=29999.998 Y=11999.999 Z=-6.591 build_ms=26.22
+[2026.09.25-06.51.08:975][  0]LogTemp: Display: VOYAGER CITY DETAIL key=0 components=377 build_ms=98.71
+[2026.09.25-06.51.09:209][  1]LogTemp: Display: VOYAGER CITY BUILT site=Helix Commons planet=0 buildings=60 center=X=-97499.923 Y=-20499.984 Z=-62.667 build_ms=21.72
+[2026.09.25-06.51.11:310][  2]LogTemp: Display: VOYAGER CITY BUILT site=Glassworks planet=0 buildings=60 center=X=-51249.895 Y=-151749.690 Z=-161.961 build_ms=28.87
+[2026.09.25-06.51.11:570][ 10]LogTemp: Display: VOYAGER CITY BUILT site=Northstar Terrace planet=0 buildings=60 center=X=123749.700 Y=-122999.702 Z=-192.190 build_ms=29.37
+[2026.09.25-06.51.12:431][ 12]LogTemp: Display: VOYAGER CITY BUILT site=Canal Gardens planet=0 buildings=60 center=X=-38749.916 Y=160749.650 Z=-172.614 build_ms=26.25
+[2026.09.25-06.51.12:678][ 25]LogTemp: Display: VOYAGER CITY BUILT site=Meridian Port planet=0 buildings=60 center=X=169999.590 Y=36999.911 Z=-191.091 build_ms=23.13
+[2026.09.25-06.51.20:443][489]LogTemp: Display: VOYAGER CITY BUILT site=Verdant Ward planet=0 buildings=60 center=X=102499.728 Y=150749.601 Z=-209.796 build_ms=30.81
+[2026.09.25-06.51.39:809][570]LogTemp: Display: VOYAGER CITY BUILT site=Glassworks planet=0 buildings=60 center=X=-51249.895 Y=-151749.690 Z=-161.961 build_ms=21.07
+[2026.09.25-06.52.36:612][869]LogTemp: Display: VOYAGER CITY BUILT site=Canal Gardens planet=0 buildings=60 center=X=-38749.916 Y=160749.650 Z=-172.614 build_ms=20.08
+[2026.09.25-06.53.14:892][906]LogTemp: Display: VOYAGER CITY BUILT site=Meridian Port planet=0 buildings=60 center=X=169999.590 Y=36999.911 Z=-191.091 build_ms=26.75
+[2026.09.25-06.53.16:058][907]LogTemp: Display: VOYAGER CITY BUILT site=Asterion Capital planet=0 buildings=60 center=X=29999.998 Y=11999.999 Z=-6.591 build_ms=30.94
+[2026.09.25-06.53.16:934][908]LogTemp: Display: VOYAGER CITY BUILT site=Verdant Ward planet=0 buildings=60 center=X=102499.728 Y=150749.601 Z=-209.796 build_ms=31.37
+[2026.09.25-06.53.17:768][909]LogTemp: Display: VOYAGER CITY BUILT site=Northstar Terrace planet=0 buildings=60 center=X=123749.700 Y=-122999.702 Z=-192.190 build_ms=22.66
+[2026.09.25-06.53.19:656][910]LogTemp: Display: VOYAGER CITY BUILT site=Eastline Market planet=0 buildings=60 center=X=248748.315 Y=151998.970 Z=-536.488 build_ms=23.26
+[2026.09.25-06.53.19:923][924]LogTemp: Display: VOYAGER CITY BUILT site=Canal Gardens planet=0 buildings=60 center=X=-38749.916 Y=160749.650 Z=-172.614 build_ms=27.13

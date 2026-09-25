@@ -1,0 +1,76 @@
+{
+  "status": "passed",
+  "started_utc": "2026-09-25T05:25:14.6378754Z",
+  "elapsed_seconds": 41.21,
+  "packaged": true,
+  "rendered": false,
+  "interpretation": "Two real Unreal processes with a listen server and remote client. NullRHI verifies replication and gameplay RPCs, not graphics performance.",
+  "port": 7793,
+  "process_ids": [
+    36516,
+    27296
+  ],
+  "checks": {
+    "host_two_planet_fixture": true,
+    "host_authoritative_populations": true,
+    "host_authoritative_motion": true,
+    "host_dialogue_fixture": true,
+    "host_client_alarm_authority": true,
+    "client_remote_identities_and_poses": true,
+    "client_replicated_populations": true,
+    "client_replicated_motion": true,
+    "client_interact_rpc_dialogue": true,
+    "client_topic_rpc_dialogue": true,
+    "client_end_conversation_rpc": true,
+    "client_replicated_alarm": true,
+    "host_complete": true,
+    "client_complete": true,
+    "no_engine_or_audit_errors": true
+  },
+  "host_evidence": [
+    "VOYAGER CITY NETWORK AUDIT PASS TWO_PLANET_FIXTURE net=2 players=2 separation_km=1.3",
+    "VOYAGER CITY NETWORK AUDIT PASS AUTHORITATIVE_POPULATIONS net=2 host_city=72 remote_city=24 global=96",
+    "VOYAGER CITY NETWORK AUDIT PASS AUTHORITATIVE_MOTION net=2 moving=94",
+    "VOYAGER CITY NETWORK AUDIT PASS DIALOGUE_FIXTURE net=2 citizen=Kai Sato",
+    "VOYAGER CITY NETWORK AUDIT PASS CLIENT_ALARM_AUTHORITY net=2 alarmed=10"
+  ],
+  "client_evidence": [
+    "VOYAGER CITY NETWORK AUDIT PASS REMOTE_IDENTITIES_AND_POSES net=3 citizens=24 roles=7 city_radius_cm=35000",
+    "VOYAGER CITY NETWORK AUDIT PASS REPLICATED_POPULATIONS net=3 host_city=72 remote_city=24 global=96",
+    "VOYAGER CITY NETWORK AUDIT PASS REPLICATED_MOTION net=3 moving=24 observed=24",
+    "VOYAGER CITY NETWORK AUDIT PASS INTERACT_RPC_DIALOGUE net=3 citizen=Kai Sato chars=139",
+    "VOYAGER CITY NETWORK AUDIT PASS TOPIC_RPC_DIALOGUE net=3 chars=144",
+    "VOYAGER CITY NETWORK AUDIT PASS END_CONVERSATION_RPC net=3 moved_cm=259.3",
+    "VOYAGER CITY NETWORK AUDIT PASS REPLICATED_ALARM net=3 alarmed=10"
+  ],
+  "expedition_save_preserved": true,
+  "expedition_saves_before": [
+    {
+      "path": "C:\\Users\\jayal\\Documents\\GameProject\\Saved\\SaveGames\\Voyager-Expedition.sav",
+      "exists": true,
+      "sha256": "BCC21C70E69AF7BAD3059B38F17FC6E073D43D9419E29526816786849AC0CF08"
+    },
+    {
+      "path": "C:\\Users\\jayal\\Documents\\GameProject\\Packaged\\Riftbound\\Windows\\Riftbound\\Saved\\SaveGames\\Voyager-Expedition.sav",
+      "exists": true,
+      "sha256": "875642EC37409F985601D0E01BDB0F6D18F9109CAB77892D58DF3FD8863B48A0"
+    }
+  ],
+  "expedition_saves_after": [
+    {
+      "path": "C:\\Users\\jayal\\Documents\\GameProject\\Saved\\SaveGames\\Voyager-Expedition.sav",
+      "exists": true,
+      "sha256": "BCC21C70E69AF7BAD3059B38F17FC6E073D43D9419E29526816786849AC0CF08"
+    },
+    {
+      "path": "C:\\Users\\jayal\\Documents\\GameProject\\Packaged\\Riftbound\\Windows\\Riftbound\\Saved\\SaveGames\\Voyager-Expedition.sav",
+      "exists": true,
+      "sha256": "875642EC37409F985601D0E01BDB0F6D18F9109CAB77892D58DF3FD8863B48A0"
+    }
+  ],
+  "failure": null,
+  "logs": [
+    "C:\\Users\\jayal\\Documents\\GameProject\\Saved\\Logs\\VoyagerCityNetworkPackagedHost.log",
+    "C:\\Users\\jayal\\Documents\\GameProject\\Saved\\Logs\\VoyagerCityNetworkPackagedClient.log"
+  ]
+}

@@ -3,6 +3,13 @@
 #include "VoyagerTransitLayout.h"
 #include "VoyagerMetropolis.h"
 #include "VoyagerResidential.h"
+#include "VoyagerTowerPlan.h"
+#include "VoyagerArcology.h"
+#include "livingcity/destruct/BuildingStructure.h"
+#include "Serialization/MemoryWriter.h"
+#include "Serialization/MemoryReader.h"
+#include "VoyagerGameMode.h"
+#include "Kismet/GameplayStatics.h"
 #include "Misc/AutomationTest.h"
 #if WITH_DEV_AUTOMATION_TESTS
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVoyagerUrbanRegression,"Riftbound.Voyager.Home.SpatialAddressAndMap",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
@@ -32,7 +39,7 @@ bool FVoyagerUrbanRegression::RunTest(const FString&)
         {
             FVoyagerBuildingInfo B;TestTrue(TEXT("Every destination has accessible building data"),AVoyagerSettlement::GetBuildingInfo(Voyager::HomeSystem,0,Key,Index,B));
             if(Key>=3)TestEqual(TEXT("Relocated archive role remains unchanged"),B.Role,Index%6);
-            if(B.Role==4){TestEqual(TEXT("Apartment floors"),B.FloorCount,18);for(int32 U=0;U<8;++U){const auto Unit=VoyagerResidential::Unit(B.Width,B.Depth,U);TestTrue(TEXT("Apartment is human scale"),Unit.MaxX-Unit.MinX>350&&Unit.MaxY-Unit.MinY>600);TestEqual(TEXT("Room address round trip"),VoyagerResidential::UnitAt(B.Width,B.Depth,FVector(Unit.X(),Unit.Y(),0)),U);TestTrue(TEXT("Stair strip is reserved"),Unit.MaxX<=B.Width*.5-720);}}
+            if(B.Role==4){TestTrue(TEXT("Inhabited high-rise has human-scale floors"),B.FloorCount>=80&&B.FloorCount<=256&&B.FloorHeight==480);for(int32 U=0;U<8;++U){const auto Unit=VoyagerResidential::Unit(B.Width,B.Depth,U);TestTrue(TEXT("Apartment is human scale"),Unit.MaxX-Unit.MinX>350&&Unit.MaxY-Unit.MinY>600);TestEqual(TEXT("Room address round trip"),VoyagerResidential::UnitAt(B.Width,B.Depth,FVector(Unit.X(),Unit.Y(),0)),U);TestTrue(TEXT("Stair strip is reserved"),Unit.MaxX<=B.Width*.5-720);}}
             TestEqual(TEXT("Relocated buildings lie on home planet"),Voyager::NearestPlanet(Voyager::HomeSystem,B.Floor),0);
             TestEqual(TEXT("Address inverse still finds the same building"),AVoyagerSettlement::FindBuildingAt(Voyager::HomeSystem,0,Key,B.InteriorPoint),Index);
         }
@@ -54,6 +61,77 @@ bool FVoyagerUrbanRegression::RunTest(const FString&)
     TestFalse(TEXT("Descending map returns at 54 km"),VoyagerUrban::SpaceMap(true,5400000));
     const FVector Origin(9e8,-8e8,3e8);const FQuat Rotation=FRotator(73,39,-18).Quaternion();
     TestTrue(TEXT("Map uses local offsets at large world coordinates"),VoyagerUrban::LocalMap(Origin+Rotation.GetAxisY()*1000,Origin,Rotation.GetAxisY(),Rotation.GetAxisX(),.1).Equals(FVector2D(100,0),.001));
+    return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVoyagerMetropolisRegression,"Riftbound.Voyager.Home.MetropolisReset",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FVoyagerMetropolisRegression::RunTest(const FString&)
+{
+    using namespace VoyagerMetropolis;
+    TSet<int32> Reached;Reached.Add(0);
+    for(int32 Pass=0;Pass<DistrictCount;++Pass)for(int32 I=0;I<LinkCount;++I){const auto E=Link(I);if(Reached.Contains(E.X))Reached.Add(E.Y);if(Reached.Contains(E.Y))Reached.Add(E.X);}
+    TestEqual(TEXT("All districts connected"),Reached.Num(),DistrictCount);
+    for(int32 I=0;I<DistrictCount;++I)for(int32 J=I+1;J<DistrictCount;++J)
+        TestTrue(TEXT("District footprints do not overlap"),(District(I)-District(J)).Size()>60000.);
+    for(int32 I=0;I<LinkCount;++I)for(int32 J=0;J<=LinkSegments;++J){const auto P=LinkPoint(I,double(J)/LinkSegments);
+        TestTrue(TEXT("Shared road exclusion covers rendered route"),Reserved(Direction(P),1.));
+        for(int32 D=0;D<DistrictCount;++D){const auto Local=P-District(D);TestFalse(TEXT("Connector avoids occupied plots"),FMath::Abs(Local.X)<50000.&&FMath::Abs(Local.Y)<50000.);}}
+    int32 Giants=0;TSet<int32> Shapes;
+    for(uint32 Seed=1;Seed<=512;++Seed){const auto P=VoyagerTower::PlanFor(Seed,4800.,VoyagerTower::SkylineHeightCm);Shapes.Add(int32(P.Footprint));
+        Giants+=VoyagerTower::BuiltHeightCm(P)>100000.;TestTrue(TEXT("Bounded human-height floors"),P.Storeys<=300);
+        for(int32 F=0;F<P.Storeys;++F){TestTrue(TEXT("Every floor has a segment"),VoyagerTower::SegmentAt(P,F)>=0);
+            TestEqual(TEXT("Upper floor streaming follows real podium elevations"),VoyagerTower::StoreyAtHeight(P,VoyagerTower::FloorHeightCm(P,F)+10.),F);}
+        TestEqual(TEXT("Above roof never selects an absent floor"),VoyagerTower::StoreyAtHeight(P,1.e9),P.Storeys-1);}
+    TestTrue(TEXT("Skyline includes kilometre landmarks and all six shapes"),Giants>0&&Shapes.Num()==6);
+    auto* Save=NewObject<UVoyagerSave>();Save->Minerals=713;Save->Upgrades=3;Save->Visited={5,3500005};
+    for(int32 S:{1,Voyager::HomeSystem}){FVoyagerCityArchive C;C.System=S;Save->CityArchives.Add(C);
+        for(int32 P:{0,1}){FVoyagerBuildingDamage B;B.System=S;B.Planet=P;Save->BuildingDamage.Add(B);FVoyagerBrokenRecord R;R.System=S;R.Planet=P;Save->Broken.Add(R);}}
+    Save->ResetAsterion();TestEqual(TEXT("Cargo survives reset"),Save->Minerals,713);TestEqual(TEXT("Upgrades survive reset"),Save->Upgrades,3);
+    TestEqual(TEXT("Other cities retained"),Save->CityArchives.Num(),1);TestEqual(TEXT("Other worlds damage retained"),Save->BuildingDamage.Num(),3);TestEqual(TEXT("Other worlds breakage retained"),Save->Broken.Num(),3);
+    TArray<uint8> Bytes;TestTrue(TEXT("Reset saves"),UGameplayStatics::SaveGameToMemory(Save,Bytes));
+    const auto* Loaded=Cast<UVoyagerSave>(UGameplayStatics::LoadGameFromMemory(Bytes));
+    TestTrue(TEXT("Reset marker round trip"),Loaded&&Loaded->AsterionResetSerial==1&&Loaded->CityArchives.Num()==1&&Loaded->Visited==Save->Visited);
+    return true;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVoyagerArcologyRegression,"Riftbound.Voyager.Home.ArcologyStructure",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FVoyagerArcologyRegression::RunTest(const FString&)
+{
+    const lc::StructureShape Shape{256,8000,8400,480};
+    TestTrue(TEXT("Giant footprint and human-height floors accepted"),lc::ValidShape(Shape));
+    lc::BuildingStructure State;
+    for(int32 Z:{-240,32767,32768,65536,122600}) {
+        lc::StructureBreach B;B.x=-3990;B.y=210;B.z=Z;B.radius=120;B.kind=lc::BreachKind::Glass;
+        lc::u16 Packed[lc::StructureBreachFields]{};lc::PackBreach(B,Packed);const auto Restored=lc::UnpackBreach(Packed);
+        TestEqual(TEXT("High and negative breach elevation round trip"),Restored.z,Z);
+        TestTrue(TEXT("All breach fields preserved"),Restored.x==B.x&&Restored.y==B.y&&Restored.radius==B.radius&&Restored.kind==B.kind);
+    }
+    TestTrue(TEXT("A high glass hit is local"),lc::ApplyBreach(State,Shape,4000,0,110100,120,lc::BreachKind::Glass));
+    TestEqual(TEXT("High hit is never clamped to low storey"),State.breaches[0].z,110100);
+    TestEqual(TEXT("Glass does not load supports"),State.brokenGlassFloors,0u);
+    for(int32 Support=0;Support<3;++Support)TestTrue(TEXT("Upper regional support takes damage"),lc::ApplyStructuralImpact(State,256,220,Support,18000,false));
+    TestEqual(TEXT("Upper collapse preserves the lower 220 floors"),lc::StandingFloors(State,256),220);
+    TestEqual(TEXT("Ground support is untouched"),State.supportDamage[0],lc::u16(0));
+    FVoyagerBuildingDamage Legacy;Legacy.CollapsedFromFloor=12;Legacy.SupportDamage.Init(0,72);Legacy.SupportDamage[44]=20000;
+    Legacy.Breaches={uint16(int16(-123)),45,uint16(int16(-200)),uint16(120|0x8000)};
+    TestTrue(TEXT("Legacy opening upgrades"),Legacy.UpgradeOpenings());
+    TestTrue(TEXT("Legacy elevation and radius preserved"),lc::UnpackBreach(Legacy.Breaches.GetData()).z==-200&&Legacy.CollapsedFromFloor==12);
+    const auto Once=Legacy.Breaches;TestTrue(TEXT("Migration is idempotent"),Legacy.UpgradeOpenings()&&Legacy.Breaches==Once);
+    lc::BuildingStructure Restored;
+    TestTrue(TEXT("Old 72 supports restore without repairing ruin"),lc::RestoreStructure(Restored,120000,0,std::span<const lc::u16>(Legacy.SupportDamage.GetData(),72),12,std::span<const lc::u16>(Legacy.Breaches.GetData(),Legacy.Breaches.Num())));
+    TestTrue(TEXT("New upper supports are pristine"),Restored.supportDamage[880]==0&&Restored.supportDamage[44]==20000&&Restored.collapsedFromFloor==12);
+    FVoyagerBuildingDamage Wire;Wire.BreachFormat=1;Wire.SupportDamage.Init(18000,lc::StructureSupportCount);Wire.CollapsedFromFloor=220;
+    lc::StructureBreach High;High.x=4000;High.z=100100;High.radius=120;
+    Wire.Breaches.SetNum(lc::StructureBreachFields);lc::PackBreach(High,Wire.Breaches.GetData());
+    TArray<uint8> Bytes;FMemoryWriter Writer(Bytes);bool Success=false;Wire.NetSerialize(Writer,nullptr,Success);TestTrue(TEXT("Tall damage serializes"),Success);
+    TestTrue(TEXT("Six full records fit beneath network bunch cap"),(lc::StructureSupportCount*2+lc::StructureBreachFieldCount*2+64)*6<60000);
+    FMemoryReader Reader(Bytes);FVoyagerBuildingDamage Peer;Peer.NetSerialize(Reader,nullptr,Success);
+    TestTrue(TEXT("Peer gets exact high damage and supports"),Success&&Peer.Breaches==Wire.Breaches&&Peer.SupportDamage==Wire.SupportDamage&&Peer.CollapsedFromFloor==220&&Peer.BreachFormat==1);
+    const uint64 FourWindows=uint64(1)|(uint64(17)<<16)|(uint64(33)<<32)|(uint64(61)<<48);
+    for(int32 Floor:{0,64,128,240})TestTrue(TEXT("Four separated player floors can coexist"),VoyagerArcology::DetailedFloor(Floor,FourWindows));
+    TestFalse(TEXT("Unvisited floor does not allocate detailed rooms"),VoyagerArcology::DetailedFloor(180,FourWindows));
+    for(int32 Site=0;Site<15;++Site){FVoyagerBuildingInfo B;TestTrue(TEXT("Landmark has gameplay building data"),AVoyagerSettlement::GetBuildingInfo(Voyager::HomeSystem,0,Site,0,B));
+        TestTrue(TEXT("Landmark exceeds a kilometre without stretching floor height"),B.Height>120000&&B.FloorCount==256&&B.FloorHeight==480);
+        const FVector Upper=B.InteriorPoint+B.Up*(240*B.FloorHeight);
+        TestEqual(TEXT("High room resolves to same destructive address"),AVoyagerSettlement::FindBuildingAt(Voyager::HomeSystem,0,Site,Upper),0);}
     return true;
 }
 #endif

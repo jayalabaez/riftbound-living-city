@@ -16,8 +16,8 @@ static void Check(bool Condition, const char* What, const char* Detail = "")
 int main()
 {
     char D[220];
-    // Asterion's fine cells are about 85 m a block; the skyline band is 60 m to 420 m.
-    const double BlockHalf = 4270.0, MaxHeight = 42000.0;
+    // Asterion's fine cells are about 85 m a block; height uses the shared skyline band.
+    const double BlockHalf = 4270.0, MaxHeight = SkylineHeightCm;
     const int32 Seeds = 20000;
 
     std::printf("Massing\n");
