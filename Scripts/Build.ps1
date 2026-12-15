@@ -46,7 +46,4 @@ $residentialScript=Join-Path $PSScriptRoot 'bootstrap_asterion_residential_mater
 if($LASTEXITCODE -ne 0){throw 'Residential/traffic material generation failed.'}
 $residentialReport=Get-Content -LiteralPath (Join-Path $projectRoot 'Saved/AsterionMaterialsReport.json') -Raw | ConvertFrom-Json
 if(!$residentialReport.success){throw 'Residential/traffic material report failed.'}
-$arcologyScript=Join-Path $PSScriptRoot 'bootstrap_asterion_arcology.py'
-& (Join-Path $engineRoot 'Engine\Binaries\Win64\UnrealEditor-Cmd.exe') $project -unattended '-NullRHI' "-ExecutePythonScript=$arcologyScript" -NoSplash
-if($LASTEXITCODE -ne 0){throw 'Arcology material generation failed.'}
 Write-Host 'Riftbound is ready. Double-click Play Riftbound.cmd.'

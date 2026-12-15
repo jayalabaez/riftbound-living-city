@@ -1,5 +1,4 @@
 #include "VoyagerSettlement.h"
-#include "VoyagerArcology.h"
 #include "VoyagerLifts.h"
 #include "VoyagerResidential.h"
 #include "VoyagerMetropolis.h"
@@ -21,7 +20,6 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/Pawn.h"
-#include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/CommandLine.h"
@@ -48,6 +46,27 @@ namespace
         ~FPieceCapture(){CapturedCity=nullptr;CapturedBuilding=INDEX_NONE;}
     };
     constexpr int32 MaxCities = 6;
+    // On the home world the outer plot corners lie about 295 m from the centre.
+    // Stage Chaos components on approach. Finish immediately inside the safety
+    // margin (including spawn, respawn and teleports) before movement resumes.
+    constexpr double HomePhysicsEnter = 59000., HomePhysicsExit = 85000.;
+    constexpr double HomePhysicsRequired = 44000.;
+    constexpr double HomeDetailEnter = 39500., HomeDetailExit = 49000.;
+    constexpr double HomeAscentRetention = 82500.;
+
+    bool StreamCollision(FVoyagerSettlementRecord& City, bool Immediate)
+    {
+        const auto Mode = City.bCollisionActive ? ECollisionEnabled::QueryAndPhysics : ECollisionEnabled::NoCollision;
+        bool Changed = false;
+        for (UPrimitiveComponent* Collider : City.Colliders)
+        {
+            if (!IsValid(Collider) || Collider->GetCollisionEnabled() == Mode) continue;
+            Collider->SetCollisionEnabled(Mode);
+            Changed = true;
+            if (!Immediate) break;
+        }
+        return Changed;
+    }
     constexpr double CoreEnter = 3000000.0;
     constexpr double CoreExit = 3600000.0;
     constexpr double DetailEnter = 180000.0;
@@ -56,6 +75,8 @@ namespace
     constexpr double CollisionExit = 150000.0;
     // Grid extent and room height come from the shared plan so the layout rules and this
     // presenter cannot drift apart. Road widths are per class and live in the plan form.
+    constexpr double CityHalfWidth = VoyagerCityPlan::CityHalfWidthCm;
+    constexpr double PlotSpacing = VoyagerCityPlan::PlotSpacingCm;
     constexpr double RoomHeight = VoyagerCityPlan::RoomHeightCm;
     /** Slack above a ruin's top slab. That slab's centre sits ten centimetres under the ceiling
      * it caps and is twenty thick, so this band keeps the slab and drops what stood on it. */
@@ -132,30 +153,6 @@ namespace
         return Value;
     }
 
-    double CityScale(int32 System,int32 Planet){return Voyager::IsCityPlanet(System,Planet)?VoyagerArcology::PlanScale:1.;}
-    const VoyagerCityPlan::FCityForm& StreetForm(int32 System,int32 Planet) {
-        static const auto Capital=[] {auto F=CityForm();for(auto& R:F.Roads){R.CarriagewayCm*=VoyagerArcology::PlanScale;R.SidewalkCm*=VoyagerArcology::PlanScale;}return F;}();
-        return Voyager::IsCityPlanet(System,Planet)?Capital:CityForm();
-    }
-    uint64 FloorWindow(const UWorld* World,const FVoyagerBuildingInfo& B) {
-        TArray<int32,TInlineAllocator<4>> Windows;
-        for(FConstPlayerControllerIterator It=World->GetPlayerControllerIterator();It;++It)if(auto* PC=It->Get())if(const APawn* P=PC->GetPawn()){
-            FVector ViewPosition=P->GetActorLocation();
-            // A closed lift cabin supplies its own floor/collision. Prepare its destination
-            // once instead of rebuilding the district at every intermediate storey.
-            if(const auto* Character=Cast<AVoyagerCharacter>(P))if(const auto* Lift=AVoyagerLifts::ForPawn(Character))
-                for(int32 Car=0;Car<Lift->Cars.Num();++Car)if(Lift->Cars[Car].Riders.Contains(Character)){
-                    ViewPosition=Lift->Landing(Car,Lift->Cars[Car].To);break;
-                }
-            const FVector L=B.Rotation.UnrotateVector(ViewPosition-B.Floor);
-            const double D=FMath::Square(FMath::Max(0.,FMath::Abs(L.X)-B.Width*.5))+FMath::Square(FMath::Max(0.,FMath::Abs(L.Y)-B.Depth*.5));
-            // Floors zero and one are always detailed. Walking at street level
-            // must not change the upper-room window of each neighboring building.
-            if(D<6000.*6000.&&L.Z>=B.FloorHeight&&L.Z<B.Height+5000)Windows.AddUnique(VoyagerArcology::Window(FMath::Clamp(FMath::FloorToInt(L.Z/B.FloorHeight),0,B.FloorCount-1))+1);
-        }
-        Windows.Sort();uint64 Result=0;for(int32 I=0;I<FMath::Min(4,Windows.Num());++I)Result|=uint64(Windows[I])<<(16*I);
-        return Result;
-    }
     struct FCityPalette
     {
         FLinearColor Wall, Secondary, Base, Road, Glow, Roof;
@@ -242,26 +239,13 @@ namespace
     {
         double Left,Right,Front,Back;VoyagerCityPlan::CellLimits(B.Column,B.Row,Form,Left,Right,Front,Back);
         B.Width=FMath::Min(3200.,Left+Right-4);B.Depth=FMath::Min(3400.,Front+Back-4);
-        const double CX=(B.Column-3.5)*VoyagerCityPlan::PlotSpacingCm,CY=(B.Row-3.5)*VoyagerCityPlan::PlotSpacingCm;
+        const double CX=(B.Column-3.5)*PlotSpacing,CY=(B.Row-3.5)*PlotSpacing;
         B.X=CX+FMath::Clamp(B.X-CX,B.Width*.5-Left+1,Right-B.Width*.5-1);
         B.Y=CY+FMath::Clamp(B.Y-CY,B.Depth*.5-Front+1,Back-B.Depth*.5-1);
         const double FaceToStreet=Front-(B.Depth*.5-(B.Y-CY));
         B.Approach=FMath::Clamp(FaceToStreet+VoyagerCityPlan::DoorApronCm*.6,260.,VoyagerCityPlan::DoorApronCm+520.);
         B.Kerb=FaceToStreet+VoyagerCityPlan::DoorApronCm+VoyagerCityPlan::PlotMarginCm+VoyagerCityPlan::RoadFormFor(B.Row,Form).SidewalkCm;
         B.Storeys=VoyagerResidential::Floors;B.Height=B.Storeys*RoomHeight;B.Yaw=0;
-    }
-    void FitArcology(FBuilding& B,uint32 Seed,int32 Index) {
-        B.X*=VoyagerArcology::PlanScale;B.Y*=VoyagerArcology::PlanScale;
-        B.Width*=VoyagerArcology::PlanScale;B.Depth*=VoyagerArcology::PlanScale;
-        B.Approach*=VoyagerArcology::PlanScale;B.Kerb*=VoyagerArcology::PlanScale;
-        B.Storeys=VoyagerArcology::Floors(Seed,Index,B.Role);B.Height=B.Storeys*RoomHeight;
-        if((B.Row==1||B.Row==6)&&(B.Column==1||B.Column==2||B.Column==5||B.Column==6)) {
-            B.Y=(B.Row-3.5)*VoyagerCityPlan::PlotSpacingCm*VoyagerArcology::PlanScale;B.Yaw=0;
-            const auto& Street=VoyagerCityPlan::RoadFormFor(B.Row,StreetForm(Voyager::HomeSystem,0));
-            B.Kerb=VoyagerCityPlan::PlotSpacingCm*VoyagerArcology::PlanScale*.5-B.Depth*.5-Street.CarriagewayCm*.5;
-            B.Approach=FMath::Max(300.,B.Kerb-Street.SidewalkCm*.5);
-        }
-        B.Facade=B.Role==2||B.Role==0?VoyagerCityPlan::EFacade::Shopfront:VoyagerCityPlan::EFacade::Civic;
     }
     void SettlementRoles(int32 System,int32 Planet,int32 Site,uint32 Seed,int32* Roles)
     {
@@ -279,7 +263,7 @@ namespace
         VoyagerCityPlan::FPlot Plot;
         if (!VoyagerCityPlan::BuildPlot(Index,Seed,CityForm(),Roles,Plot)) return false;
         Out = FromPlot(Plot);
-        if(Voyager::IsCityPlanet(System,Planet)){if(Out.Role==4)FitResidence(Out,CityForm());FitArcology(Out,Seed,Index);}
+        if(Voyager::IsCityPlanet(System,Planet)&&Out.Role==4)FitResidence(Out,CityForm());
         return true;
     }
     /** Top of a raised sidewalk strip above the sampled ground: the strip is centred at
@@ -305,7 +289,7 @@ namespace
         for (int32 Index = 0; Index < VoyagerCityPlan::PlotCount; ++Index)
         {
             VoyagerCityPlan::FPlot Plot;
-            if (VoyagerCityPlan::BuildPlot(Index,Seed,Form,Roles,Plot)){auto B=FromPlot(Plot);if(Voyager::IsCityPlanet(System,Planet)){if(B.Role==4)FitResidence(B,Form);FitArcology(B,Seed,Index);}Result.Add(B);}
+            if (VoyagerCityPlan::BuildPlot(Index,Seed,Form,Roles,Plot)){auto B=FromPlot(Plot);if(Voyager::IsCityPlanet(System,Planet)&&B.Role==4)FitResidence(B,Form);Result.Add(B);}
         }
         return Result;
     }
@@ -387,7 +371,7 @@ namespace
         Mesh->SetMaterial(0,Material);
         Mesh->SetCollisionProfileName(TEXT("BlockAll"));
         Mesh->SetCollisionObjectType(ECC_WorldStatic);
-        Mesh->SetCollisionEnabled(bCollision && Record.bCollisionActive ? ECollisionEnabled::QueryAndPhysics : ECollisionEnabled::NoCollision);
+        Mesh->SetCollisionEnabled(bCollision && Record.bCollisionActive && !bDetail ? ECollisionEnabled::QueryAndPhysics : ECollisionEnabled::NoCollision);
         Mesh->SetGenerateOverlapEvents(false);
         Mesh->SetCanEverAffectNavigation(false);
         Mesh->SetCastShadow(!bGlow);
@@ -590,6 +574,11 @@ void AVoyagerSettlement::Tick(float DeltaSeconds)
         SlowUpdateIn = .25f;
         Refresh(); ApplyDestruction(); PresentRubble(GetWorld()->GetTimeSeconds()); UpdateInteriorLights(); SelectActiveDoors();
     }
+    // A single shared budget for all approaching districts. Dedicated servers
+    // use the synchronous path in Refresh because they can tick at 4 Hz.
+    if (BuiltSystem == Voyager::HomeSystem && GetNetMode() != NM_DedicatedServer)
+        for (auto& Pair : Cities)
+            if (StreamCollision(Pair.Value,false)) break;
     AnimateDoors(DeltaSeconds);
     // Deferred fragment rebuilds: 2 ms a frame. A dedicated server's collision decides traces and
     // movement, so it ticks every frame with a larger slice until the queue is empty.
@@ -677,7 +666,7 @@ namespace
         return .80+.32*double(Voyager::Hash(Seed^uint32(A)*73856093u^uint32(C)*19349663u))/double(MAX_uint32);
     }
     /** Storeys -1 to 22 as bucket indices; openings and pieces are matched bucket by bucket. */
-    constexpr int32 BreachLevelBuckets=lc::StructureMaxFloors+6;
+    constexpr int32 BreachLevelBuckets=VoyagerCityPlan::MaxStoreys+6;
     int32 LevelBucket(double Height,double FloorHeight)
     {
         return FMath::Clamp(FMath::FloorToInt(Height/FMath::Max(FloorHeight,1.0)),-1,BreachLevelBuckets-2)+1;
@@ -737,7 +726,7 @@ void AVoyagerSettlement::ApplyDestruction(FVoyagerChunkRequest* Request)
             const double Cap=Floors*Info.FloorHeight+RuinCapBandCm;
             Piece.bCollapsed=(Floors<Info.FloorCount&&Piece.Height>20&&
                     double(Piece.Height)+Piece.HalfUp>Cap)||
-                (State&&State->BrokenGlassFloors&&Mesh->ComponentHasTag(GlassTag)&&(Level<18&&(State->BrokenGlassFloors&(1u<<Level))));
+                (State&&State->BrokenGlassFloors&&Mesh->ComponentHasTag(GlassTag)&&(State->BrokenGlassFloors&(1u<<Level)));
         }
         PresentStats.PieceLoopMs+=(FPlatformTime::Seconds()-LoopStarted)*1000.0;
         const double BreachStarted=FPlatformTime::Seconds();
@@ -794,10 +783,6 @@ void AVoyagerSettlement::ApplyDestruction(FVoyagerChunkRequest* Request)
                 Label->SetVisibility(Standing[Building]>0&&FVector::DotProduct(Label->GetComponentLocation()-Info.Floor,Info.Up)<Standing[Building]*Info.FloorHeight);
                 break;
             }
-        for(auto& Gallery:City.Galleries)if(auto* Mesh=Gallery.Mesh.Get()) {
-            const bool Hidden=Standing[Gallery.West]<Gallery.Floor||Standing[Gallery.East]<Gallery.Floor;
-            if(Hidden!=Gallery.Hidden){Mesh->UpdateInstanceTransform(Gallery.Instance,Hidden?HiddenInstance(Gallery.Original):Gallery.Original,false,true,true);Gallery.Hidden=Hidden;}
-        }
         City.DamageRevision=Damage->Revision();
     }
     if(Request&&Request->Chunks.Num()>Request->Budget)
@@ -1111,9 +1096,6 @@ void AVoyagerSettlement::RebuildFragments(FVoyagerSettlementRecord& City,const F
         for(int32 J=C0;J<=C1;++J)for(int32 I=A0;I<=A1;++I)
         {
             const double U=-Half[A]+(I+.5)*SizeA-Q[A],V=-Half[C]+(J+.5)*SizeC-Q[C];
-            // On a wide facade the bounded grid can be coarser than a bullet opening.
-            // Always clear the cell containing the impact; a valid saved hole must not
-            // leave a solid collider merely because all cell centres missed its radius.
             const bool ContainsImpact=FMath::Abs(U)<=SizeA*.5+.5&&FMath::Abs(V)<=SizeC*.5+.5;
             if(ContainsImpact||U*U+V*V<=Radius2*FMath::Square(RimJitter(Seed,I,J)))Removed[I+J*CellsA]=true;
         }
@@ -1351,8 +1333,6 @@ FVector AVoyagerSettlement::SiteDirection(int32 System, int32 Planet, int32 Site
 {
     if(Voyager::IsCityPlanet(System,Planet))
     {
-        // One contiguous capital region: stable district keys, refreshed physical addresses.
-        // An asymmetric connected capital preserves each district's service identity.
         return VoyagerMetropolis::Direction(VoyagerMetropolis::District(Site));
     }
     if (Site <= 0) return FVector(30000,12000,Voyager::PlanetRadius(System,Planet)).GetSafeNormal();
@@ -1370,7 +1350,8 @@ FString AVoyagerSettlement::SiteName(int32 System, int32 Planet, int32 Site)
 }
 bool AVoyagerSettlement::IsWithinSite(int32 System, int32 Planet, FVector UnitDirection, double PaddingCm)
 {
-    const double CityHalfWidth=VoyagerCityPlan::CityHalfWidthCm*CityScale(System,Planet);
+    if(Voyager::IsCityPlanet(System,Planet))
+        return (UnitDirection.GetSafeNormal()-FVector::UpVector).SizeSquared()*FMath::Square(Voyager::PlanetRadius(System,Planet))<=FMath::Square(500000.+FMath::Max(0.,PaddingCm));
     const double Limit = CityHalfWidth + FMath::Max(0.0,PaddingCm);
     const double Radius = Voyager::PlanetRadius(System,Planet);
     UnitDirection = UnitDirection.GetSafeNormal();
@@ -1387,7 +1368,6 @@ bool AVoyagerSettlement::IsWithinSite(int32 System, int32 Planet, FVector UnitDi
 }
 double AVoyagerSettlement::SiteFootprintMinGroundCm(int32 System, int32 Planet, int32 Site)
 {
-    const double CityHalfWidth=VoyagerCityPlan::CityHalfWidthCm*CityScale(System,Planet);
     static FCriticalSection Lock; static TMap<int64,double> Cache;
     const int64 Key = (int64(System) << 32) ^ (int64(Planet) << 8) ^ int64(Site);
     { FScopeLock Guard(&Lock); if (const double* Found = Cache.Find(Key)) return *Found; }
@@ -1403,7 +1383,6 @@ double AVoyagerSettlement::SiteFootprintMinGroundCm(int32 System, int32 Planet, 
 }
 double AVoyagerSettlement::SiteProtectionDistanceCm(int32 System, int32 Planet, const FVector& PlanetRelativeCm, double PaddingCm, double SlabDepthCm)
 {
-    const double CityHalfWidth=VoyagerCityPlan::CityHalfWidthCm*CityScale(System,Planet);
     if (Voyager::IsCityPlanet(System,Planet)) return 0;
     const double Radius = Voyager::PlanetRadius(System,Planet);
     const double Length = PlanetRelativeCm.Size(); if (!(Length > 1.0)) return 0;
@@ -1461,7 +1440,7 @@ bool AVoyagerSettlement::GetBuildingInfo(int32 System, int32 Planet, int32 Site,
     // corner, can be metres above the planned approach. The approach then moves out toward
     // the kerb until a ramp is comfortable, and on a real hillside on toward the street
     // centreline until a flight of steps is walkable. Flat sites keep the planned apron.
-    const VoyagerCityPlan::FRoadForm& Street = VoyagerCityPlan::RoadFormFor(B.Row,StreetForm(System,Planet));
+    const VoyagerCityPlan::FRoadForm& Street = VoyagerCityPlan::RoadFormFor(B.Row,CityForm());
     const double OnSidewalk = B.Kerb - Street.SidewalkCm;
     const double KerbSide = FMath::Max(B.Approach,B.Kerb - 40.0);
     const double Centreline = FMath::Max(KerbSide,B.Kerb + Street.CarriagewayCm * .5 - 60.0);
@@ -1506,7 +1485,6 @@ bool AVoyagerSettlement::GetStairRoute(int32 System,int32 Planet,int32 Site,int3
 }
 FVector AVoyagerSettlement::StreetPoint(int32 System, int32 Planet, int32 Site, int32 GridX, int32 GridY, double Clearance)
 {
-    const double PlotSpacing=VoyagerCityPlan::PlotSpacingCm*CityScale(System,Planet);
     return CityFrame(System,Planet,Site).Ground((FMath::Clamp(GridX,0,StreetSpan - 1) - 4) * PlotSpacing,
         (FMath::Clamp(GridY,0,StreetSpan - 1) - 4) * PlotSpacing,20 + Clearance);
 }
@@ -1563,11 +1541,10 @@ namespace
         return true;
     }
     /** Corner pad centre in the city tangent frame, as the road builder lays the pads. */
-    void CornerPad(int32 System,int32 Planet,int32 AxisX, int32 AxisY, int32 SideX, int32 SideY, double& X, double& Y, double& Curb)
+    void CornerPad(int32 AxisX, int32 AxisY, int32 SideX, int32 SideY, double& X, double& Y, double& Curb)
     {
-        const double PlotSpacing=VoyagerCityPlan::PlotSpacingCm*CityScale(System,Planet);
-        const VoyagerCityPlan::FRoadForm& Across = VoyagerCityPlan::RoadFormFor(AxisX,StreetForm(System,Planet));
-        const VoyagerCityPlan::FRoadForm& Along = VoyagerCityPlan::RoadFormFor(AxisY,StreetForm(System,Planet));
+        const VoyagerCityPlan::FRoadForm& Across = VoyagerCityPlan::RoadFormFor(AxisX,CityForm());
+        const VoyagerCityPlan::FRoadForm& Along = VoyagerCityPlan::RoadFormFor(AxisY,CityForm());
         X = (AxisX - 4) * PlotSpacing + SideX * (Across.CarriagewayCm + Across.SidewalkCm) * .5;
         Y = (AxisY - 4) * PlotSpacing + SideY * (Along.CarriagewayCm + Along.SidewalkCm) * .5;
         Curb = FMath::Max(Across.CurbHeightCm,Along.CurbHeightCm);
@@ -1582,7 +1559,7 @@ bool AVoyagerSettlement::GetSidewalkNode(int32 System, int32 Planet, int32 Site,
     int32 AxisX = 0, AxisY = 0, SideX = 1, SideY = 1;
     if (!SidewalkCorner(Node,AxisX,AxisY,SideX,SideY)) return false;
     double X = 0, Y = 0, Curb = 0;
-    CornerPad(System,Planet,AxisX,AxisY,SideX,SideY,X,Y,Curb);
+    CornerPad(AxisX,AxisY,SideX,SideY,X,Y,Curb);
     Out = CityFrame(System,Planet,Site).Ground(X,Y,SidewalkTop(Curb) + 2.0);
     return true;
 }
@@ -1619,23 +1596,22 @@ bool AVoyagerSettlement::GetBuildingSidewalkPoint(int32 System, int32 Planet, in
     if (!VoyagerCityPlan::PlotCellOf(Building,Column,Row) || !GetBuildingInfo(System,Planet,Site,Building,Info)) return false;
     const FCityFrame Frame = CityFrame(System,Planet,Site);
     double LowX = 0, LowY = 0, HighX = 0, HighY = 0, Curb = 0;
-    CornerPad(System,Planet,Column,Row,1,1,LowX,LowY,Curb);
-    CornerPad(System,Planet,Column + 1,Row,-1,1,HighX,HighY,Curb);
-    const VoyagerCityPlan::FRoadForm& Street = VoyagerCityPlan::RoadFormFor(Row,StreetForm(System,Planet));
+    CornerPad(Column,Row,1,1,LowX,LowY,Curb);
+    CornerPad(Column + 1,Row,-1,1,HighX,HighY,Curb);
+    const VoyagerCityPlan::FRoadForm& Street = VoyagerCityPlan::RoadFormFor(Row,CityForm());
     const double DoorX = FVector::DotProduct(Info.DoorOutside - Frame.Origin,Frame.Forward);
     Out = Frame.Ground(FMath::Clamp(DoorX,LowX,HighX),LowY,SidewalkTop(Street) + 2.0);
     return true;
 }
 double AVoyagerSettlement::WalkingClearance(int32 System, int32 Planet, int32 Site, const FVector& Position)
 {
-    const double PlotSpacing=VoyagerCityPlan::PlotSpacingCm*CityScale(System,Planet);
     const FCityFrame Frame = CityFrame(System,Planet,Site);
     const FVector Delta = Position - Frame.Origin;
     const double X = FVector::DotProduct(Delta,Frame.Forward), Y = FVector::DotProduct(Delta,Frame.Right);
     const int32 AxisX = FMath::Clamp(FMath::RoundToInt(X / PlotSpacing) + 4,0,StreetSpan - 1);
     const int32 AxisY = FMath::Clamp(FMath::RoundToInt(Y / PlotSpacing) + 4,0,StreetSpan - 1);
-    const VoyagerCityPlan::FRoadForm& Across = VoyagerCityPlan::RoadFormFor(AxisX,StreetForm(System,Planet));
-    const VoyagerCityPlan::FRoadForm& Along = VoyagerCityPlan::RoadFormFor(AxisY,StreetForm(System,Planet));
+    const VoyagerCityPlan::FRoadForm& Across = VoyagerCityPlan::RoadFormFor(AxisX,CityForm());
+    const VoyagerCityPlan::FRoadForm& Along = VoyagerCityPlan::RoadFormFor(AxisY,CityForm());
     const double FromX = FMath::Abs(X - (AxisX - 4) * PlotSpacing), FromY = FMath::Abs(Y - (AxisY - 4) * PlotSpacing);
     if (FromX <= Across.CarriagewayCm * .5 || FromY <= Along.CarriagewayCm * .5) return RoadWalkingClearance;
     const bool bAcross = FromX <= Across.HalfFootprintCm(), bAlong = FromY <= Along.HalfFootprintCm();
@@ -1646,7 +1622,6 @@ double AVoyagerSettlement::WalkingClearance(int32 System, int32 Planet, int32 Si
 }
 int32 AVoyagerSettlement::FindBuildingAt(int32 System, int32 Planet, int32 Site, FVector Position)
 {
-    const double PlotSpacing=VoyagerCityPlan::PlotSpacingCm*CityScale(System,Planet);
     const FCityFrame Frame = CityFrame(System,Planet,Site);
     const FVector Delta = Position - Frame.Origin;
     const int32 Column = FMath::FloorToInt(FVector::DotProduct(Delta,Frame.Forward) / PlotSpacing + 4);
@@ -1698,6 +1673,8 @@ void AVoyagerSettlement::RemoveDetails(FVoyagerSettlementRecord& City)
     {
         return !IsValid(Component) || City.Details.Contains(Component.Get());
     });
+    City.HomeMeshes = {};
+    City.FurnishedFloors.Reset();
     City.InteriorLights.Empty();
     City.StreetLights.Empty();
     City.StreetLightPositions.Empty();
@@ -1796,13 +1773,12 @@ void AVoyagerSettlement::Refresh()
             const int32 Key = Planet * SitesPerPlanet + Site;
             const FVector Position = Voyager::SurfacePoint(BuiltSystem,Planet,SiteDirection(BuiltSystem,Planet,Site));
             double Distance = TNumericLimits<double>::Max();
-            for (FVector View : Views) {
-                const FVector Delta=View-Position;const FVector Up=SiteDirection(BuiltSystem,Planet,Site);
-                const double Height=FVector::DotProduct(Delta,Up);
-                const double Vertical=Voyager::IsCityPlanet(BuiltSystem,Planet)?FMath::Max(0.,FMath::Max(-Height,Height-VoyagerArcology::MaximumFloors*RoomHeight)):FMath::Abs(Height);
-                Distance=FMath::Min(Distance,FMath::Sqrt(FVector::VectorPlaneProject(Delta,Up).SizeSquared()+Vertical*Vertical));
-            }
-            const double Range = GetNetMode() == NM_DedicatedServer ? CollisionExit : Cities.Contains(Key) ? CoreExit : CoreEnter;
+            for (FVector View : Views) Distance = FMath::Min(Distance,FVector::Dist(View,Position));
+            // The 416 m home districts only need a local stream. Keep hysteresis
+            // at each boundary so a hovering ship does not churn whole blocks.
+            const double Range = Voyager::IsCityPlanet(BuiltSystem,Planet)
+                ? (Cities.Contains(Key) ? 115000. : 95000.)
+                : (GetNetMode() == NM_DedicatedServer ? CollisionExit : Cities.Contains(Key) ? CoreExit : CoreEnter);
             if (Distance <= Range) Wanted.Add({Key,Distance});
         }
     Wanted.Sort([](const FCandidate& A,const FCandidate& B) { return A.Distance == B.Distance ? A.Key < B.Key : A.Distance < B.Distance; });
@@ -1815,44 +1791,50 @@ void AVoyagerSettlement::Refresh()
     bool bBuiltCore = false, bBuiltDetails = false;
     for (const FCandidate& Candidate : Wanted)
     {
-        if(auto* ExistingCity=Cities.Find(Candidate.Key);ExistingCity&&!bBuiltCore&&Voyager::IsCityPlanet(BuiltSystem,Voyager::CityPlanet(BuiltSystem,Candidate.Key))) {
-            // Replacing a live stair movement base during descent can drop a
-            // character underneath its ramp. Keep the generous current window
-            // until every passenger reaches a flat landing in this district.
-            bool OnStairs=false;
-            const FName StairTag(*FString::Printf(TEXT("VoyagerStairs_%d"),Candidate.Key));
-            for(FConstPlayerControllerIterator It=GetWorld()->GetPlayerControllerIterator();It;++It)
-                if(const auto* PC=It->Get())if(const auto* P=Cast<AVoyagerCharacter>(PC->GetPawn()))
-                    if(const auto* Base=P->GetCharacterMovement()->CurrentFloor.HitResult.GetComponent())OnStairs|=Base->ComponentHasTag(StairTag);
-            bool Changed=false;
-            for(int32 I=0;I<ExistingCity->BuildingInfo.Num();++I)if(ExistingCity->FloorWindows.IsValidIndex(I)&&FloorWindow(GetWorld(),ExistingCity->BuildingInfo[I])!=ExistingCity->FloorWindows[I]){Changed=true;break;}
-            if(Changed&&!OnStairs)RemoveCity(Candidate.Key);
-        }
         if (!Cities.Contains(Candidate.Key))
         {
             if (bBuiltCore) continue;
             BuildCity(Candidate.Key); bBuiltCore = true;
         }
         FVoyagerSettlementRecord& City = Cities.FindChecked(Candidate.Key);
-        const bool bCollision = Candidate.Distance < (City.bCollisionActive ? CollisionExit : CollisionEnter);
-        if (bCollision != City.bCollisionActive)
+        const bool Home=BuiltSystem==Voyager::HomeSystem;
+        const double PhysicsRange = Home
+            ? (City.bCollisionActive ? HomePhysicsExit : HomePhysicsEnter)
+            : (City.bCollisionActive ? CollisionExit : CollisionEnter);
+        const bool bCollision = Candidate.Distance < PhysicsRange;
+        const bool Changed = bCollision != City.bCollisionActive;
+        City.bCollisionActive = bCollision;
+        if (Home ? (Candidate.Distance < HomePhysicsRequired || GetNetMode() == NM_DedicatedServer) : Changed)
+            StreamCollision(City,true);
+
+        // Retain one previously visited district during a vertical climb. A
+        // lateral departure uses the tighter exit radius. No flyover triggers
+        // new furnishings outside the normal entry radius.
+        double Exit = Home ? HomeDetailExit : DetailExit;
+        if (Home && Candidate.Key == Wanted[0].Key && !City.Details.IsEmpty() &&
+            Candidate.Distance < HomeAscentRetention)
         {
-            City.bCollisionActive = bCollision;
-            for (UPrimitiveComponent* Collider : City.Colliders)
-                if (IsValid(Collider)) Collider->SetCollisionEnabled(bCollision ? ECollisionEnabled::QueryAndPhysics : ECollisionEnabled::NoCollision);
+            const FVector Up = SiteDirection(BuiltSystem,0,Candidate.Key);
+            const FVector Origin = Voyager::SurfacePoint(BuiltSystem,0,Up);
+            for (const FVector& View : Views)
+                if (FVector::DistSquared(View,Origin) < FMath::Square(HomeAscentRetention) &&
+                    FVector::VectorPlaneProject(View-Origin,Up).SizeSquared() < FMath::Square(HomeDetailExit))
+                    Exit = HomeAscentRetention;
         }
-        // Packed capital districts do not need furnished apartments 1.8 km away.
-        // Keep exterior cores visible; only nearby districts receive room/prop detail.
-        const bool bCapital=Voyager::IsCityPlanet(BuiltSystem,Voyager::CityPlanet(BuiltSystem,Candidate.Key));
-        const double EnterDetails=bCapital?60000.:DetailEnter,ExitDetails=bCapital?90000.:DetailExit;
-        bool bOccupiedWindow=bCapital&&City.FloorWindows.ContainsByPredicate([](uint64 V){return V!=0;});
-        if(bCapital&&!bOccupiedWindow)for(FConstPlayerControllerIterator It=GetWorld()->GetPlayerControllerIterator();It;++It)
-            if(const auto* PC=It->Get())if(const auto* P=Cast<AVoyagerCharacter>(PC->GetPawn()))
-                if(FindBuildingAt(BuiltSystem,Voyager::CityPlanet(BuiltSystem,Candidate.Key),Voyager::CitySite(BuiltSystem,Candidate.Key),P->GetActorLocation())!=INDEX_NONE){bOccupiedWindow=true;break;}
-        if (!City.Details.IsEmpty() && Candidate.Distance > ExitDetails && !bOccupiedWindow) RemoveDetails(City);
-        if (City.Details.IsEmpty() && (Candidate.Distance < EnterDetails||bOccupiedWindow) && !bBuiltDetails)
+        if (!City.Details.IsEmpty() && Candidate.Distance > Exit) RemoveDetails(City);
+        if (City.Details.IsEmpty() && Candidate.Distance < (Home ? HomeDetailEnter : DetailEnter) && !bBuiltDetails)
         {
             BuildDetails(Candidate.Key); bBuiltDetails = true;
+        }
+        if (!City.FurnishedFloors.IsEmpty() && City.PendingCursor >= City.PendingRebuilds.Num())
+        {
+            for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+            {
+                const APlayerController* PC = It->Get();
+                if (PC && (HasAuthority() || PC->IsLocalController()))
+                    if (const auto* Walker = Cast<AVoyagerCharacter>(PC->GetPawn()))
+                        FurnishNearbyHomes(City,Candidate.Key,Walker->GetActorLocation());
+            }
         }
     }
     RefreshLifts(Views);
@@ -1885,7 +1867,6 @@ void AVoyagerSettlement::BuildCity(int32 Key)
     const double BuildStarted = FPlatformTime::Seconds();
     FVoyagerSettlementRecord& City = Cities.Add(Key);
     const int32 Planet = Voyager::CityPlanet(BuiltSystem,Key), Site = Voyager::CitySite(BuiltSystem,Key);
-    const double PlotSpacing=VoyagerCityPlan::PlotSpacingCm*CityScale(BuiltSystem,Planet);
     const FCityFrame Frame = CityFrame(BuiltSystem,Planet,Site);
     const FCityPalette Colors = Palette(Voyager::Biome(BuiltSystem,Planet));
     const FString Name = FString::Printf(TEXT("Settlement_%d_%d_"),BuiltSystem,Key);
@@ -1932,7 +1913,6 @@ void AVoyagerSettlement::BuildCity(int32 Key)
     Glass->SetCastShadow(false);Glass->SetCullDistances(18000,26000);
     auto* StairTreads = Instances(this,City,false,Name + TEXT("StairTreads"),TEXT("Cube"),Frame.Origin,FLinearColor(.34f,.35f,.33f),false,false,false,4);
     auto* StairCollision = Instances(this,City,false,Name + TEXT("StairSupports"),TEXT("Cube"),Frame.Origin,Colors.Base,false,false,true);
-    StairCollision->ComponentTags.Add(FName(*FString::Printf(TEXT("VoyagerStairs_%d"),Key)));
     StairCollision->SetVisibility(false);StairCollision->SetCastShadow(false);
     // Door leaves animate, so they live in small movable components of their own. None
     // collides: the doorway stays clear for movement sweeps, routes and sight tests.
@@ -1943,15 +1923,10 @@ void AVoyagerSettlement::BuildCity(int32 Key)
     DoorGlass->SetCastShadow(false);
     DoorGlass->ComponentTags.Add(TEXT("VoyagerGlass"));
     // Every part of a building can be shot apart, down to its foundation. Roads, plazas and
-    // galleries disappear if either supporting tower loses their storey. Roads/plazas remain.
+    // skybridges belong to no building and stay whole.
     for (UInstancedStaticMeshComponent* Mesh : {Hull,Upper,Base,Roofs,Silhouette,Beacons,Floors,WindowFrames,Rails,Glass,
         StairTreads,StairCollision,DoorWood,DoorMetal,DoorGlass})
         Mesh->ComponentTags.Add(BreakableTag);
-    auto* DistantFacade=Instances(this,City,false,Name+TEXT("ArcologyFacade"),TEXT("Cube"),Frame.Origin,FLinearColor(.31f,.34f,.35f),false,false,true);
-    DistantFacade->ComponentTags.Add(BreakableTag);
-    if(auto* Material=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Materials/M_AsterionArcology.M_AsterionArcology"))) {
-        auto* Dynamic=UMaterialInstanceDynamic::Create(Material,this);Dynamic->SetVectorParameterValue(TEXT("Tint"),FLinearColor(.38f,.42f,.43f));Dynamic->SetScalarParameterValue(TEXT("WindowGlow"),0.f);DistantFacade->SetMaterial(0,Dynamic);
-    }
     const TArray<FBuilding> Plan = BuildingPlan(BuiltSystem,Planet,Site);
     City.Buildings = Plan.Num();
     for (int32 Index = 0; Index < Plan.Num(); ++Index)
@@ -1961,19 +1936,12 @@ void AVoyagerSettlement::BuildCity(int32 Key)
         FVoyagerBuildingInfo Info;
         GetBuildingInfo(BuiltSystem,Planet,Site,Index,Info);
         City.BuildingInfo.Add(Info);
-        const uint64 Window=FloorWindow(GetWorld(),Info);City.FloorWindows.Add(Window);
         FPieceCapture Capture(City,Index);
         Add(Base,F.Ground + F.Up * (F.Top + F.Bottom) * .5,FVector(B.Width + 450,B.Depth + 450,F.Top - F.Bottom),F.Rotation);
         const FVector Floor = F.Floor();
         const FVector X = F.Rotation.GetAxisX(), Y = F.Rotation.GetAxisY();
         auto Place = [&](UInstancedStaticMeshComponent* Mesh, double LX, double LY, double LZ, FVector Size)
         { Add(Mesh,Floor + X * LX + Y * LY + F.Up * LZ,Size,F.Rotation); };
-        int32 GallerySide=0,GalleryPeer=INDEX_NONE;
-        if(Voyager::IsCityPlanet(BuiltSystem,Planet)&&(B.Row==1||B.Row==6)) {
-            if(B.Column==1||B.Column==5)GallerySide=1;else if(B.Column==2||B.Column==6)GallerySide=-1;
-            if(GallerySide)GalleryPeer=VoyagerCityPlan::PlotIndexAt(B.Column+GallerySide,B.Row);
-        }
-        auto GalleryFloor=[&](int32 Level){return GallerySide&&Plan.IsValidIndex(GalleryPeer)&&(Level==2||Level==16||Level==32)&&Level<Plan[GalleryPeer].Storeys;};
         const int32 FloorCount=Storeys(B);
         const double BuildingHeight=FloorCount*RoomHeight;
         const double SX0=StairMinX(B),SX1=StairMaxX(B),SY0=StairStartY(B),SY1=StairEndY(B);
@@ -1993,43 +1961,11 @@ void AVoyagerSettlement::BuildCity(int32 Key)
             Add(Mesh,(A+C)*.5,FVector((C-A).Size(),Width,Thickness),Rotation);
         };
         Place(Floors,0,0,-3,FVector(B.Width + 448,B.Depth + 448,6));
-        if(Voyager::IsCityPlanet(BuiltSystem,Planet)) {
-            // Curving load ribs and inhabited terrace belts belong to the same
-            // damage record as the rooms. Segments never cross a storey boundary.
-            for(int32 Level=0;Level<FloorCount;++Level) {
-                const double T0=double(Level)/FloorCount,T1=double(Level+1)/FloorCount;
-                const double Bow0=80.+180.*FMath::Sin(T0*UE_PI),Bow1=80.+180.*FMath::Sin(T1*UE_PI);
-                for(int32 Side:{-1,1})for(int32 Edge:{-1,1}) {
-                    const double Drift0=FMath::Sin(T0*UE_PI*2.+B.Style)*B.Depth*.18;
-                    const double Drift1=FMath::Sin(T1*UE_PI*2.+B.Style)*B.Depth*.18;
-                    Segment(Upper,FVector(Side*(B.Width*.5+Bow0),Edge*B.Depth*.30+Drift0,Level*RoomHeight),FVector(Side*(B.Width*.5+Bow1),Edge*B.Depth*.30+Drift1,(Level+1)*RoomHeight-2),75,95);
-                }
-                if(Level>0&&Level%16==0)for(int32 Side:{-1,1}) {
-                    Place(Floors,Side*(B.Width*.5+100),0,Level*RoomHeight-15,FVector(240,B.Depth,30));
-                    if(GalleryFloor(Level)&&Side==GallerySide) {
-                        const double Length=(B.Depth-620.)*.5;
-                        for(int32 End:{-1,1})Place(Rails,Side*(B.Width*.5+210),End*(310.+Length*.5),Level*RoomHeight+110,FVector(12,Length,12));
-                    }else Place(Rails,Side*(B.Width*.5+210),0,Level*RoomHeight+110,FVector(12,B.Depth,12));
-                }
-            }
-        }
         // Every visible storey is hollow. Four slabs leave the same switchback
         // opening on each level; the last landing opens onto a guarded roof.
         for(int32 Level=0;Level<FloorCount;++Level)
         {
-            if(Voyager::IsCityPlanet(BuiltSystem,Planet)&&!VoyagerArcology::DetailedFloor(Level,Window)&&!GalleryFloor(Level)) {
-                // One hollow facade ring per real storey; no hidden floor slabs seal
-                // a streamed room. Per-storey pieces preserve exact collapse ceilings.
-                const double Z=(Level+.5)*RoomHeight;
-                Place(Floors,0,0,(Level+1)*RoomHeight-10,FVector(B.Width,B.Depth,20));
-                for(int32 Side:{-1,1}) {
-                    Place(DistantFacade,Side*(B.Width*.5-18),0,Z,FVector(36,B.Depth,RoomHeight));
-                    Place(DistantFacade,0,Side*(B.Depth*.5-18),Z,FVector(B.Width,36,RoomHeight));
-                }
-                continue;
-            }
             const double Z=Level*RoomHeight,Ceiling=(Level+1)*RoomHeight;
-            if(Level>0&&Voyager::IsCityPlanet(BuiltSystem,Planet)&&!VoyagerArcology::DetailedFloor(Level-1,Window))Place(Floors,0,0,Z-10,FVector(B.Width,B.Depth,20));
             auto* Slab=Level+1==FloorCount?Roofs:Floors;
             Place(Slab,(-B.Width*.5+SX0)*.5,0,Ceiling-10,FVector(SX0+B.Width*.5,B.Depth,20));
             Place(Slab,(SX1+B.Width*.5)*.5,0,Ceiling-10,FVector(B.Width*.5-SX1,B.Depth,20));
@@ -2065,14 +2001,7 @@ void AVoyagerSettlement::BuildCity(int32 Key)
                 }
             };
             const bool bShopFloor=Level==0&&Facade==VoyagerCityPlan::EFacade::Shopfront;
-            for(int32 Side:{-1,1}) {
-                if(GalleryFloor(Level)&&Side==GallerySide) {
-                    const double Wing=(B.Depth-420)*.5;
-                    WindowWall(false,-210-Wing*.5,Wing,Side*B.Width*.5,false);
-                    WindowWall(false,210+Wing*.5,Wing,Side*B.Width*.5,false);
-                    Place(InteriorWalls,Side*B.Width*.5,0,Z+390,FVector(36,420,180));
-                }else WindowWall(false,0,B.Depth,Side*B.Width*.5,bShopFloor);
-            }
+            for(int32 Side:{-1,1})WindowWall(false,0,B.Depth,Side*B.Width*.5,bShopFloor);
             WindowWall(true,0,B.Width,B.Depth*.5,false);
             if(Voyager::IsCityPlanet(BuiltSystem,Planet)&&AVoyagerLifts::Supports(Info))
             {
@@ -2180,10 +2109,7 @@ void AVoyagerSettlement::BuildCity(int32 Key)
             };
             Ramp(FVector(AX,SY0-20,Z),FVector(AX,SY0+StairRun,Z+RoomHeight*.5));
             Ramp(FVector(BX,SY0+StairRun+20,Z+RoomHeight*.5),FVector(BX,SY0,Z+RoomHeight));
-            // The half-storey landing belongs to the stair collision too, so a
-            // window refresh waits until the passenger reaches a full floor.
-            for(auto* LandingMesh:{StairTreads,StairCollision})
-                Place(LandingMesh,(SX0+SX1)*.5,SY0+StairRun+StairLanding*.5,Z+RoomHeight*.5-10,FVector(SX1-SX0,StairLanding,20));
+            Place(Floors,(SX0+SX1)*.5,SY0+StairRun+StairLanding*.5,Z+RoomHeight*.5-10,FVector(SX1-SX0,StairLanding,20));
             Segment(Rails,FVector(AX-110,SY0,Z+110),FVector(AX-110,SY0+StairRun,Z+RoomHeight*.5+110),8,8);
             Segment(Rails,FVector(BX+110,SY0+StairRun,Z+RoomHeight*.5+110),FVector(BX+110,SY0,Z+RoomHeight+110),8,8);
             // Level-edge guards leave the front landing and both stair mouths open.
@@ -2328,7 +2254,7 @@ void AVoyagerSettlement::BuildCity(int32 Key)
     // arterials, and local streets between them. Carriageways stop at each crossing,
     // which is paved once, and the raised sidewalks meet in square corner pads.
     {
-        const VoyagerCityPlan::FCityForm& Form = StreetForm(BuiltSystem,Planet);
+        const VoyagerCityPlan::FCityForm& Form = CityForm();
         auto Carriageway = [&](int32 Axis){ return VoyagerCityPlan::RoadFormFor(Axis,Form).CarriagewayCm; };
         auto RightOfWay = [&](int32 Axis){ return VoyagerCityPlan::RoadHalfFootprintCm(Axis,Form); };
         for (int32 Axis = 0; Axis < VoyagerCityPlan::StreetAxes; ++Axis)
@@ -2398,10 +2324,7 @@ void AVoyagerSettlement::BuildCity(int32 Key)
             const double High = FMath::Min(West.Y + West.Depth * .5,East.Y + East.Depth * .5) - 400;
             if (High - Low < 740) continue;
             const double BridgeY = (Low + High) * .5;
-            for(int32 DeckFloor:{2,16,32}) {
-            if(DeckFloor!=2&&!Voyager::IsCityPlanet(BuiltSystem,Planet))continue;
-            if(DeckFloor>=West.Storeys||DeckFloor>=East.Storeys)continue;
-            const double DeckCentre=RoomHeight*DeckFloor-45,WallInset=10;
+            constexpr double DeckCentre = RoomHeight * 2 - 45, WallInset = 10;
             const FBuildingBase WestBase = Foundation(Frame,West), EastBase = Foundation(Frame,East);
             const FVector WestEnd = WestBase.Floor() + WestBase.Rotation.RotateVector(
                 FVector(West.Width * .5 + 18 - WallInset,BridgeY - West.Y,DeckCentre));
@@ -2410,31 +2333,96 @@ void AVoyagerSettlement::BuildCity(int32 Key)
             const FVector Up = Frame.Direction((West.X + East.X) * .5,BridgeY);
             const FQuat Span = FRotationMatrix::MakeFromXZ((EastEnd - WestEnd).GetSafeNormal(),Up).ToQuat();
             const double Length = (EastEnd - WestEnd).Size();
-            auto Part=[&](UInstancedStaticMeshComponent* Mesh,FVector P,FVector Size){
-                const int32 Instance=Add(Mesh,P,Size,Span);
-                if(Voyager::IsCityPlanet(BuiltSystem,Planet)){FVoyagerSettlementRecord::FGalleryPart G;G.Mesh=Mesh;G.Instance=Instance;G.West=WestIndex;G.East=EastIndex;G.Floor=DeckFloor;Mesh->GetInstanceTransform(Instance,G.Original,false);City.Galleries.Add(G);}
-            };
-            Part(Base,(WestEnd+EastEnd)*.5,FVector(Length,620,90));
-            Part(Roofs,(WestEnd+EastEnd)*.5+Span.GetAxisZ()*360,FVector(Length,740,45));
-            for(int32 Side:{-1,1}) {
-                Part(Rails,(WestEnd+EastEnd)*.5+Span.GetAxisY()*(Side*300)+Span.GetAxisZ()*160,FVector(Length,20,20));
-                for(double T=0;T<=1.;T+=.125)Part(WindowFrames,FMath::Lerp(WestEnd,EastEnd,T)+Span.GetAxisY()*(Side*300)+Span.GetAxisZ()*102,FVector(15,15,115));
-            }
-            }
+            Add(Base,(WestEnd + EastEnd) * .5,FVector(Length,620,90),Span);
+            Add(Roofs,(WestEnd + EastEnd) * .5 + Span.GetAxisZ() * 290,FVector(Length,740,70),Span);
         }
     UE_LOG(LogTemp,Display,TEXT("VOYAGER CITY BUILT site=%s planet=%d buildings=%d center=%s build_ms=%.2f"),
         *SiteName(BuiltSystem,Planet,Site),Planet,City.Buildings,*Frame.Origin.ToString(),
         (FPlatformTime::Seconds() - BuildStarted) * 1000.0);
 }
 
+// The shell, stairs and lifts remain available at district range. On foot, warm
+// the adjacent floors too. Retain them until details unload so piece indices,
+// breakage and collision stay stable when players separate or revisit a floor.
+void AVoyagerSettlement::FurnishNearbyHomes(FVoyagerSettlementRecord& City, int32 Key, FVector Location)
+{
+    static_assert(VoyagerCityPlan::MaxStoreys <= 32);
+    for (int32 BuildingIndex = 0; BuildingIndex < City.BuildingInfo.Num(); ++BuildingIndex)
+    {
+        const auto& B = City.BuildingInfo[BuildingIndex];
+        if (B.Role != 4) continue;
+        const FVector Local = B.Rotation.UnrotateVector(Location - B.Floor);
+        if (FMath::Abs(Local.X) > B.Width*.5 + 1000 || FMath::Abs(Local.Y) > B.Depth*.5 + 1000 ||
+            Local.Z < -500 || Local.Z > B.Height + 500) continue;
+        const int32 Current = FMath::Clamp(FMath::FloorToInt(Local.Z / RoomHeight),0,B.FloorCount-1);
+        for (int32 Level = FMath::Max(0,Current-1); Level <= FMath::Min(Current+1,B.FloorCount-1); ++Level)
+        {
+            uint32& Mask = City.FurnishedFloors[BuildingIndex];
+            if (Mask & (1u << Level)) continue;
+            Mask |= 1u << Level;
+            FPieceCapture Capture(City,BuildingIndex);
+            if (City.PresentedDamage.IsValidIndex(BuildingIndex)) City.PresentedDamage[BuildingIndex] = 0;
+            const FString Name = FString::Printf(TEXT("SettlementDetail_%d_%d_"),BuiltSystem,Key);
+            const FVector Floor = B.Floor, X = B.Forward, Y = B.Right;
+            const auto& F = B;
+            const auto& M = City.HomeMeshes;
+            auto* Wood = M.Wood.Get();
+            auto* Metal = M.Metal.Get();
+            auto* Fabric = M.Fabric.Get();
+            auto* Ceramic = M.Ceramic.Get();
+            auto* Partitions = M.Partitions.Get();
+            auto* LightPanels = M.LightPanels.Get();
+            // Eight separate homes around a shared cross corridor. The right-hand
+            // strip and front cross aisle remain clear for the existing stairs.
+            for(int32 Unit=0;Unit<8;++Unit)
+            {
+                const auto U=VoyagerResidential::Unit(B.Width,B.Depth,Unit);const double Z=Level*RoomHeight;
+                auto P=[&](UInstancedStaticMeshComponent* M,double A,double C,double H,FVector Size){Add(M,Floor+X*A+Y*C+F.Up*(Z+H),Size,F.Rotation);};
+                const double CX=U.X(),CY=U.Y(),W=U.MaxX-U.MinX,D=U.MaxY-U.MinY,Door=U.DoorY();
+                // Party walls, a real 130 cm apartment doorway and a full-height lintel.
+                P(Partitions,U.MinX,CY,RoomHeight*.5,FVector(16,D,RoomHeight));
+                P(Partitions,U.MaxX,CY,RoomHeight*.5,FVector(16,D,RoomHeight));
+                P(Partitions,CX,Unit<4?U.MinY:U.MaxY,RoomHeight*.5,FVector(W,16,RoomHeight));
+                for(int32 Side:{-1,1})P(Partitions,CX+Side*(W+130)*.25,Door,RoomHeight*.5,FVector((W-130)*.5,18,RoomHeight));
+                P(Partitions,CX,Door,370,FVector(130,18,220));
+                // Open, recessed door leaf leaves the full portal traversable.
+                P(Wood,CX+75,Door+(Unit<4?-65:65),130,FVector(10,120,260));
+                const double Outer=Unit<4?U.MinY+190:U.MaxY-190,Sign=Unit<4?-1.:1.;
+                // Sleeping room and two bunk sets support four named tenancies.
+                for(int32 Side:{-1,1})for(int32 Bunk=0;Bunk<2;++Bunk){P(Wood,CX+Side*135,Outer,35+Bunk*135,FVector(110,210,20));P(Fabric,CX+Side*135,Outer,55+Bunk*135,FVector(104,200,20));}
+                for(int32 Side:{-1,1})for(int32 A:{-1,1})for(int32 C:{-1,1})P(Wood,CX+Side*135+A*48,Outer+C*95,100,FVector(12,12,200));
+                // Bathroom has its own door, shower tray, WC and washbasin.
+                const double BathY=Outer-Sign*310,BathX=U.MaxX-120;
+                P(Ceramic,BathX,BathY,15,FVector(205,260,30));
+                P(Ceramic,U.MaxX-230,BathY,140,FVector(14,260,280));
+                P(Ceramic,BathX,BathY-Sign*135,350,FVector(220,14,260));
+                P(Ceramic,BathX,BathY+Sign*65,42,FVector(60,80,84));
+                P(Ceramic,BathX+45,BathY-Sign*75,85,FVector(80,60,12));P(Ceramic,BathX+45,BathY-Sign*75,40,FVector(35,45,80));
+                // Kitchen and dining face the living space, clear of the entrance.
+                P(Wood,U.MinX+65,CY,45,FVector(110,280,90));P(Ceramic,U.MinX+65,CY,94,FVector(116,288,8));
+                P(Metal,U.MinX+65,CY+90,100,FVector(80,70,4));
+                P(Wood,CX-25,Door+Sign*330,75,FVector(180,100,12));
+                P(Fabric,CX-25,Door+Sign*435,46,FVector(160,65,18));
+                for(int32 A:{-1,1})for(int32 C:{-1,1}){P(Metal,CX-25+A*75,Door+Sign*330+C*35,34,FVector(8,8,68));P(Wood,CX-25+A*65,Door+Sign*435+C*22,18,FVector(8,8,36));}
+                P(LightPanels,CX,CY,RoomHeight-25,FVector(170,280,6));
+                if(Level==0&&GetNetMode()!=NM_DedicatedServer)
+                    Label(this,City,Name+FString::Printf(TEXT("Apartment%d_%d"),BuildingIndex,Unit),VoyagerResidential::Address(Unit*4),Floor+X*(CX+100)+Y*(Door-Sign*14)+F.Up*220,Voyager::TangentRotation(F.Up,Y*(-Sign)).Quaternion(),22,FColor(215,208,182));
+            }
+            if(GetNetMode()!=NM_DedicatedServer)
+                Label(this,City,Name+FString::Printf(TEXT("ResidenceFloor%d_%d"),BuildingIndex,Level),FString::Printf(TEXT("LEVEL %02d   /   APARTMENTS 01 - 08"),Level+1),Floor+X*VoyagerResidential::Spine(B.Width)+Y*(-B.Depth*.5+45)+F.Up*(Level*RoomHeight+280),Voyager::TangentRotation(F.Up,Y).Quaternion(),28,FColor(217,208,183));
+            UE_LOG(LogTemp,Verbose,TEXT("VOYAGER HOME FURNISHED key=%d building=%d level=%d"),Key,BuildingIndex,Level+1);
+        }
+    }
+}
+
 void AVoyagerSettlement::BuildDetails(int32 Key)
 {
     FVoyagerSettlementRecord* Found = Cities.Find(Key);
     if (!Found || !Found->Details.IsEmpty()) return;
+    const int32 FirstCollider = Found->Colliders.Num();
     const double DetailStarted=FPlatformTime::Seconds();
     FVoyagerSettlementRecord& City = *Found;
     const int32 Planet = Voyager::CityPlanet(BuiltSystem,Key), Site = Voyager::CitySite(BuiltSystem,Key), Biome = Voyager::Biome(BuiltSystem,Planet);
-    const double PlotSpacing=VoyagerCityPlan::PlotSpacingCm*CityScale(BuiltSystem,Planet);
     const FCityFrame Frame = CityFrame(BuiltSystem,Planet,Site);
     const FCityPalette Colors = Palette(Biome);
     const FString Name = FString::Printf(TEXT("SettlementDetail_%d_%d_"),BuiltSystem,Key);
@@ -2458,6 +2446,11 @@ void AVoyagerSettlement::BuildDetails(int32 Key)
     auto* Goods = Instances(this,City,true,Name + TEXT("Goods"),TEXT("Cube"),Frame.Origin,FLinearColor(.57f,.30f,.11f),false,false,false,0);
     auto* Screen = Instances(this,City,true,Name + TEXT("DisplayScreens"),TEXT("Cube"),Frame.Origin,FLinearColor(.06f,.21f,.24f),true);
     auto* LightPanels = Instances(this,City,true,Name + TEXT("RoomLightPanels"),TEXT("Cube"),Frame.Origin,FLinearColor(.38f,.30f,.20f),true);
+    if (Voyager::IsCityPlanet(BuiltSystem,Planet))
+    {
+        City.HomeMeshes = {Wood, Metal, Fabric, Ceramic, Partitions, LightPanels};
+        City.FurnishedFloors.Init(0,City.BuildingInfo.Num());
+    }
     // Furniture, fittings and rooftop plant break with the building. Street furniture stands
     // outside every building capture and stays whole.
     for (UInstancedStaticMeshComponent* Mesh : {Frames,Equipment,Pipes,Signs,RoofGarden,Wood,Metal,Fabric,Ceramic,Partitions,Round,Goods,Screen,LightPanels})
@@ -2473,13 +2466,11 @@ void AVoyagerSettlement::BuildDetails(int32 Key)
         const FBuildingBase F = Foundation(Frame,B);
         const FVector Floor = F.Floor(), X = F.Rotation.GetAxisX(), Y = F.Rotation.GetAxisY();
         const int32 Floors = Storeys(B);
-        const uint64 Window=City.FloorWindows.IsValidIndex(BuildingIndex)?City.FloorWindows[BuildingIndex]:0;
-        auto DetailLevel=[&](int32 Level){return !Voyager::IsCityPlanet(BuiltSystem,Planet)||VoyagerArcology::DetailedFloor(Level,Window);};
         const double BuildingHeight=Floors*RoomHeight;
         for (int32 Corner = 0; Corner < 4; ++Corner)
         {
             const FVector Offset = X * (Corner & 1 ? 1 : -1) * (B.Width * .5 + 8) + Y * (Corner & 2 ? 1 : -1) * (B.Depth * .5 + 8);
-            for(int32 Level=0;Level<Floors;++Level)if(DetailLevel(Level))
+            for(int32 Level=0;Level<Floors;++Level)
                 Add(Frames,Floor+Offset+F.Up*((Level+.5)*RoomHeight),FVector(55,55,RoomHeight),F.Rotation);
         }
         // Mechanical rooftop boxes, ducts and the address fascia.
@@ -2597,44 +2588,6 @@ void AVoyagerSettlement::BuildDetails(int32 Key)
         const double SideX = B.Width * .28, RearY = B.Depth * .28;
         if(Voyager::IsCityPlanet(BuiltSystem,Planet)&&B.Role==4)
         {
-            // Eight separate homes around a shared cross corridor. The right-hand
-            // strip and front cross aisle remain clear for the existing stairs.
-            for(int32 Level=0;Level<Floors;++Level)if(DetailLevel(Level))for(int32 Unit=0;Unit<8;++Unit)
-            {
-                const auto U=VoyagerResidential::Unit(B.Width,B.Depth,Unit);const double Z=Level*RoomHeight;
-                auto P=[&](UInstancedStaticMeshComponent* M,double A,double C,double H,FVector Size){Add(M,Floor+X*A+Y*C+F.Up*(Z+H),Size,F.Rotation);};
-                const double CX=U.X(),CY=U.Y(),W=U.MaxX-U.MinX,D=U.MaxY-U.MinY,Door=U.DoorY();
-                // Party walls, a real 130 cm apartment doorway and a full-height lintel.
-                P(Partitions,U.MinX,CY,RoomHeight*.5,FVector(16,D,RoomHeight));
-                P(Partitions,U.MaxX,CY,RoomHeight*.5,FVector(16,D,RoomHeight));
-                P(Partitions,CX,Unit<4?U.MinY:U.MaxY,RoomHeight*.5,FVector(W,16,RoomHeight));
-                for(int32 Side:{-1,1})P(Partitions,CX+Side*(W+130)*.25,Door,RoomHeight*.5,FVector((W-130)*.5,18,RoomHeight));
-                P(Partitions,CX,Door,370,FVector(130,18,220));
-                // Open, recessed door leaf leaves the full portal traversable.
-                P(Wood,CX+75,Door+(Unit<4?-65:65),130,FVector(10,120,260));
-                const double Outer=Unit<4?U.MinY+190:U.MaxY-190,Sign=Unit<4?-1.:1.;
-                // Sleeping room and two bunk sets support four named tenancies.
-                for(int32 Side:{-1,1})for(int32 Bunk=0;Bunk<2;++Bunk){P(Wood,CX+Side*135,Outer,35+Bunk*135,FVector(110,210,20));P(Fabric,CX+Side*135,Outer,55+Bunk*135,FVector(104,200,20));}
-                for(int32 Side:{-1,1})for(int32 A:{-1,1})for(int32 C:{-1,1})P(Wood,CX+Side*135+A*48,Outer+C*95,100,FVector(12,12,200));
-                // Bathroom has its own door, shower tray, WC and washbasin.
-                const double BathY=Outer-Sign*310,BathX=U.MaxX-120;
-                P(Ceramic,BathX,BathY,15,FVector(205,260,30));
-                P(Ceramic,U.MaxX-230,BathY,140,FVector(14,260,280));
-                P(Ceramic,BathX,BathY-Sign*135,350,FVector(220,14,260));
-                P(Ceramic,BathX,BathY+Sign*65,42,FVector(60,80,84));
-                P(Ceramic,BathX+45,BathY-Sign*75,85,FVector(80,60,12));P(Ceramic,BathX+45,BathY-Sign*75,40,FVector(35,45,80));
-                // Kitchen and dining face the living space, clear of the entrance.
-                P(Wood,U.MinX+65,CY,45,FVector(110,280,90));P(Ceramic,U.MinX+65,CY,94,FVector(116,288,8));
-                P(Metal,U.MinX+65,CY+90,100,FVector(80,70,4));
-                P(Wood,CX-25,Door+Sign*330,75,FVector(180,100,12));
-                P(Fabric,CX-25,Door+Sign*435,46,FVector(160,65,18));
-                for(int32 A:{-1,1})for(int32 C:{-1,1}){P(Metal,CX-25+A*75,Door+Sign*330+C*35,34,FVector(8,8,68));P(Wood,CX-25+A*65,Door+Sign*435+C*22,18,FVector(8,8,36));}
-                P(LightPanels,CX,CY,RoomHeight-25,FVector(170,280,6));
-                if(Level==0&&GetNetMode()!=NM_DedicatedServer)
-                    Label(this,City,Name+FString::Printf(TEXT("Apartment%d_%d"),BuildingIndex,Unit),VoyagerResidential::Address(Unit*4),Floor+X*(CX+100)+Y*(Door-Sign*14)+F.Up*220,Voyager::TangentRotation(F.Up,Y*(-Sign)).Quaternion(),22,FColor(215,208,182));
-            }
-            if(GetNetMode()!=NM_DedicatedServer)for(int32 Level=0;Level<Floors;++Level)if(DetailLevel(Level))
-                Label(this,City,Name+FString::Printf(TEXT("ResidenceFloor%d_%d"),BuildingIndex,Level),FString::Printf(TEXT("LEVEL %02d   /   APARTMENTS 01 - 08"),Level+1),Floor+X*VoyagerResidential::Spine(B.Width)+Y*(-B.Depth*.5+45)+F.Up*(Level*RoomHeight+280),Voyager::TangentRotation(F.Up,Y).Quaternion(),28,FColor(217,208,183));
             continue;
         }
         // Furnishings follow the building's role, which the district now decides.
@@ -2749,7 +2702,6 @@ void AVoyagerSettlement::BuildDetails(int32 Key)
         // lounges sit on their physical slabs, with open circulation between.
         for(int32 Level=1;Level<Floors;++Level)
         {
-            if(!DetailLevel(Level))continue;
             const double Z=Level*RoomHeight;
             auto UpperPlace=[&](UInstancedStaticMeshComponent* Mesh,double LX,double LY,double LZ,FVector Size)
             {Add(Mesh,Floor+X*LX+Y*LY+F.Up*(Z+LZ),Size,F.Rotation);};
@@ -2769,14 +2721,9 @@ void AVoyagerSettlement::BuildDetails(int32 Key)
                     Desk(LX,LY,280,true,Z);
                 }
             }
-            const bool GalleryStorey=Voyager::IsCityPlanet(BuiltSystem,Planet)&&(B.Row==1||B.Row==6)&&
-                (B.Column==1||B.Column==2||B.Column==5||B.Column==6)&&(Level==2||Level==16||Level==32);
-            // The side-wall gallery door occupies the former cupboard position.
-            // Move the whole storage assembly off the connecting circulation spine.
-            const double StorageY=GalleryStorey?-B.Depth*.30:0.;
-            UpperPlace(Wood,-B.Width*.5+110,StorageY,130,FVector(130,380,260));
+            UpperPlace(Wood,-B.Width*.5+110,0,130,FVector(130,380,260));
             for(int32 Shelf=0;Shelf<4;++Shelf)
-                UpperPlace(Goods,-B.Width*.5+185,StorageY,40+Shelf*60,FVector(20,340,38));
+                UpperPlace(Goods,-B.Width*.5+185,0,40+Shelf*60,FVector(20,340,38));
             UpperPlace(Fabric,-B.Width*.24,-B.Depth*.23,56,FVector(280,100,40));
             UpperPlace(Fabric,-B.Width*.24,-B.Depth*.23-48,102,FVector(280,20,100));
             UpperPlace(Wood,-B.Width*.24,-B.Depth*.23+155,36,FVector(200,95,12));
@@ -2794,7 +2741,7 @@ void AVoyagerSettlement::BuildDetails(int32 Key)
     if (bFurnitureAudit && FurnitureFailures==0)
         UE_LOG(LogTemp,Display,TEXT("VOYAGER FURNITURE AUDIT PASS seed=%d planet=%d site=%d buildings=%d assemblies=%d parts=%d orientation=1 support=1 circulation=1 radial_instances=1"),
             BuiltSystem,Planet,Site,Plan.Num(),FurnitureAssemblies,FurnitureParts);
-    const VoyagerCityPlan::FCityForm& Form = StreetForm(BuiltSystem,Planet);
+    const VoyagerCityPlan::FCityForm& Form = CityForm();
     int32 SignOrdinal = 0;
     // Street furniture stands on the sidewalk corner pad rather than a fixed offset that
     // now lands on a carriageway of one class and on a plot of another.
@@ -2947,6 +2894,10 @@ void AVoyagerSettlement::BuildDetails(int32 Key)
         City.Details.Add(Light);
         City.StreetLights.Add(Light);
     }
+    // Build physics bodies once with the populated instances.
+    if (City.bCollisionActive)
+        for (int32 I = FirstCollider; I < City.Colliders.Num(); ++I)
+            City.Colliders[I]->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
     UE_LOG(LogTemp,Display,TEXT("VOYAGER CITY DETAIL key=%d components=%d build_ms=%.2f"),Key,City.Details.Num(),(FPlatformTime::Seconds()-DetailStarted)*1000.);
 }
 

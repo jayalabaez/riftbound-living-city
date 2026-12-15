@@ -516,7 +516,7 @@ void AVoyagerWildlifeManager::Tick(float DeltaSeconds)
     {
         const auto Controller=It->Get();APawn* Pawn=Controller?Controller->GetPawn():nullptr;if(!Pawn)continue;
         const int32 Planet=Voyager::NearestPlanet(ActiveSystem,Pawn->GetActorLocation());
-        if(Voyager::IsCityPlanet(ActiveSystem,Planet))continue;
+        if(Voyager::IsCityPlanet(ActiveSystem,Planet)&&AVoyagerSettlement::IsWithinSite(ActiveSystem,Planet,Voyager::SurfaceNormal(ActiveSystem,Planet,Pawn->GetActorLocation()),0.))continue;
         const double Altitude=Voyager::SurfaceAltitude(ActiveSystem,Planet,Pawn->GetActorLocation());
         const auto* Store=UVoyagerExcavationSubsystem::Find(GetWorld());
         const double Lower=Store&&Store->IsCarvedAuthoritative(ActiveSystem,Planet,Pawn->GetActorLocation()-Voyager::PlanetCenter(ActiveSystem,Planet))?-41000.0:-1000.0;

@@ -182,8 +182,8 @@ This remains a prototype with natural ground assets, clothed skeletal residents 
 ## Asterion home world and navigation
 
 Use **Play Voyager Home.cmd** to visit Asterion Prime with your current cargo and archives.
-New expeditions begin there. The city-covered exterior surrounds fifteen detailed service
-settlements. **M** opens a local street map on a planet and a perspective 3D system map in
+New expeditions begin there. Fifteen districts share one capital region surrounded by snowy wilderness.
+**M** opens a local street map on a planet and a perspective 3D system map in
 space. Use **arrows** to rotate the system view, **+/-** or the wheel to zoom, **[ / ]** to
 select a world and **Enter** to request cruise. **Home** requests a return to Asterion from
 space. Surface flight itself remains continuous. See
@@ -245,34 +245,17 @@ phase notes for current validation and limitations.
 - The fifteen city districts are now grouped around the capital. The phone directory follows their
   new positions; residents, household numbers, accounts and existing progress are retained.
 
-Only nearby detailed towers have passenger lifts. Distant skyline fabric and far residents remain
-coarse representations. The global active citizen cap is 144, shared across players; the nearest
-48 receive full-rate skeletal presentation and shadows.
+### Compact Asterion (D-070)
 
-### Rebuilt Asterion metropolis
+All fifteen districts fit inside a 5 km radius. The map shows the connected roads and
+service buildings. Fly away from the capital for open terrain, trees and wildlife. The
+planet-wide skyline and the giant towers have been removed.
 
-Asterion's fifteen service districts form one irregular capital region with eighteen curved
-road connections. The surface map draws those same roads. Six skyline shapes, setbacks and
-crowns now include rare 300-storey landmarks, with nearby upper-floor interior streaming.
-The 54,000 persistent residents retain the established service-building homes, jobs and accounts;
-generic skyline towers do not yet have persistent households assigned to every floor.
+Buildings have three to eighteen floors. Apartment furnishings stream in on foot as you
+approach a residence and move between floors. Stairs and both passenger lifts remain
+available. Up to 72 citizens are active at once across players, with full-rate animation
+for the closest 24. The city keeps its 54,000 resident records.
 
-`Scripts/Play.ps1 -ResetAsterion -Quality High` explicitly resets the capital's city archives and
-local destruction, returns you home and first saves a byte-for-byte dated backup in SaveGames.
-Cargo, equipment upgrades, discoveries and other systems remain. Normal launches do not reset
-anything. The new road layout applies to Asterion even without a reset.
-# Asterion arcology controls (D-069)
-
-Asterion's addressed buildings now include 24–256-storey structural towers, selected
-walkable sky galleries and two express elevators. Use **E** at a lift, wheel to choose a
-floor, **Shift + wheel** to move ten floors, then **E** to travel/exit. Floors retain their
-normal 4.8 m height. Structural damage works above the old 18-floor limit; gallery decks
-are removed if their supporting storey collapses. The bounded Chaos pool remains cosmetic.
-
-`Scripts/Play.ps1 -ResetAsterion -Quality High` backs up the normal expedition, rebuilds
-Asterion's city state, and queues a save after initialization. Inventory, discoveries and
-other-world state remain. Use a normal launch afterward; the reset option is intentional.
-
-The visible citizen cap is 240 with distance/update LOD. There are 54,000 persistent
-residents across the connected districts; the new upper floors are not all assigned
-households. Planetwide background towers remain separate exterior scenery.
+Normal play requires no reset. Use **Play Voyager Home.cmd** to visit the capital.
+Only use `Scripts/Play.ps1 -ResetAsterion` to deliberately restore the local city archives
+and damage state to defaults. It backs up the expedition first.

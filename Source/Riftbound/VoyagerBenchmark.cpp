@@ -32,7 +32,7 @@
 namespace VoyagerBenchmark {
 const TCHAR* Names[]={TEXT("Wilderness"),TEXT("CityExterior"),TEXT("Interior"),TEXT("Orbit"),TEXT("Excavation")};
 constexpr int32 SceneCount=5;
-struct FRun {TWeakObjectPtr<UWorld> World;int32 Scene=-1;double Start=0,Previous=0;bool Done=false;
+struct FRun {TWeakObjectPtr<UWorld> World;int32 Scene=-1;double Start=0,Previous=0,TransitionMaxMs=0;int32 TransitionOver50=0;bool Done=false;
     FRotator Camera=FRotator::ZeroRotator;
     TArray<double> Frames,GPU,Presenter;double GameMs=0,RenderMs=0;FRHIGPUFrameTimeHistory::FState GPUState;
     TArray<TSharedPtr<FJsonValue>> Results;
@@ -119,6 +119,11 @@ void FinishScene(UWorld* W,AVoyagerController* PC) {
     int32 Actors=0,Components=0;for(TActorIterator<AActor> It(W);It;++It){++Actors;Components+=It->GetComponents().Num();}
     int32 Vehicles=0;for(TActorIterator<AVoyagerUrbanTraffic> It(W);It;++It)Vehicles+=It->VehicleCount();
     Row->SetNumberField(TEXT("ambient_vehicles"),Vehicles);
+    Row->SetNumberField(TEXT("settle_frame_max_ms"),Run->TransitionMaxMs);
+    Row->SetNumberField(TEXT("settle_frames_over_50ms"),Run->TransitionOver50);
+    int32 Buildings=0;
+    for(TActorIterator<AVoyagerSettlement> It(W);It;++It)Buildings+=It->ActiveBuildingCount();
+    Row->SetNumberField(TEXT("loaded_buildings"),Buildings);
     int32 Citizens=0;for(TActorIterator<AVoyagerCitizen> It(W);It;++It)if(It->IsAlive())++Citizens;
     Row->SetNumberField(TEXT("embodied_citizens"),Citizens);
     Row->SetNumberField(TEXT("actors"),Actors);Row->SetNumberField(TEXT("components"),Components);
@@ -170,6 +175,11 @@ void Tick(UWorld* W,ELevelTick,float) {
     const double Elapsed=Now-Run->Start;uint64 GPUCycles;
     const auto* StateForSample=W->GetGameState<AVoyagerState>();
     const double Settle=Run->Scene==1&&StateForSample&&StateForSample->SystemSeed==Voyager::HomeSystem?45.:8.;
+    if(Elapsed<Settle){
+        const double Ms=(Now-Run->Previous)*1000.;
+        Run->TransitionMaxMs=FMath::Max(Run->TransitionMaxMs,Ms);
+        if(Ms>50.)++Run->TransitionOver50;
+    }
     while(Run->GPUState.PopFrameCycles(GPUCycles)!=FRHIGPUFrameTimeHistory::EResult::Empty)
         if(Elapsed>=Settle&&Elapsed<Settle+10&&GPUCycles>0)Run->GPU.Add(FPlatformTime::ToMilliseconds64(GPUCycles));
     if(Elapsed>=Settle&&Elapsed<Settle+10) {
@@ -179,7 +189,7 @@ void Tick(UWorld* W,ELevelTick,float) {
     Run->Previous=Now;
     if(Elapsed>=Settle+10&&Run->Frames.Num()) {FinishScene(W,PC);Run->Frames.Reset();Run->GPU.Reset();Run->Presenter.Reset();}
     if(Elapsed<Settle+11)return;
-    if(++Run->Scene<SceneCount){Run->Start=Now;Run->GameMs=Run->RenderMs=0;Place(W,PC,Pawn,Run->Scene);return;}
+    if(++Run->Scene<SceneCount){Run->Start=Now;Run->TransitionMaxMs=0;Run->TransitionOver50=0;Run->GameMs=Run->RenderMs=0;Place(W,PC,Pawn,Run->Scene);return;}
     auto Report=MakeShared<FJsonObject>();auto State=W->GetGameState<AVoyagerState>();
     Report->SetNumberField(TEXT("system"),State->SystemSeed);Report->SetNumberField(TEXT("planet"),State->PlanetIndex);
     Report->SetStringField(TEXT("sampling"),TEXT("8s settle (45s for capital street crowd) + 10s sample; wall frame includes cap/wait; thread times exclude idle; GPU busy from RHI history; counts/memory are end-of-scene samples"));

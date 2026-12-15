@@ -2,15 +2,14 @@
 #include "VoyagerUrbanLayout.h"
 #include <array>
 
-/** Shared spatial plan for the capital's curved boulevard and garden reserve. The same
- * mask is used by exterior and interior streaming: a park can never promote a tower. */
+/** Shared plan for the capital's boulevard, parks, district roads and map. */
 namespace VoyagerMetropolis
 {
-    constexpr double RingRadius=78000., RoadHalfWidth=650., Pavement=320., ParkRadius=5200.;
+    constexpr double RingRadius=56000., RoadHalfWidth=650., Pavement=320., ParkRadius=5200.;
     constexpr int32 RingSegments=192, ParkCount=8;
     // One metropolitan street network. District 0 retains the established metro datum.
     // Distances are centimetres; the asymmetric plan follows two urban growth corridors.
-    constexpr int32 DistrictCount=15, LinkCount=18, LinkSegments=48;
+    constexpr int32 DistrictCount=15, LinkCount=18, LinkSegments=24;
     inline FVector2D District(int32 I)
     {
         static const FVector2D Centres[]={{0,0},{112000,20000},{-102000,-26000},
@@ -31,7 +30,7 @@ namespace VoyagerMetropolis
     {
         const auto E=Link(I);const auto A=District(E.X),B=District(E.Y),D=B-A;
         const bool X=FMath::Abs(D.X)>FMath::Abs(D.Y);
-        const FVector2D Exit=X?FVector2D(D.X>0?52000.:-52000.,0):FVector2D(0,D.Y>0?52000.:-52000.);
+        const FVector2D Exit=X?FVector2D(D.X>0?20800.:-20800.,0):FVector2D(0,D.Y>0?20800.:-20800.);
         const FVector2D Start=A+Exit,End=B-Exit,N=FVector2D(-D.Y,D.X).GetSafeNormal();
         const double Bend=(I%2?1.:-1.)*FMath::Min(12500.,D.Size()*.08);
         return FMath::Lerp(Start,End,T)+N*(FMath::Square(FMath::Sin(T*UE_PI))*Bend);
@@ -51,7 +50,7 @@ namespace VoyagerMetropolis
     inline FVector2D Connector(int32 Index,double T)
     {
         const double Angle=Index*UE_PI*.5+.13*FMath::Sin(T*UE_PI);
-        return FVector2D(FMath::Cos(Angle),FMath::Sin(Angle))*(52000.+(RingRadius-52000.)*T);
+        return FVector2D(FMath::Cos(Angle),FMath::Sin(Angle))*(20800.+(RingRadius-20800.)*T);
     }
     inline bool Reserved(FVector Up,double Padding)
     {
@@ -64,7 +63,7 @@ namespace VoyagerMetropolis
         if(FMath::Abs(P.Size()-RingRadius)<RoadHalfWidth+Pavement+Padding)return true;
         if(P.Size()<RingRadius+Padding)
         {
-            const double T=FMath::Clamp((P.Size()-52000.)/(RingRadius-52000.),0.,1.);
+            const double T=FMath::Clamp((P.Size()-20800.)/(RingRadius-20800.),0.,1.);
             for(int32 I=0;I<4;++I)if((P-Connector(I,T)).Size()<RoadHalfWidth+Pavement+Padding)return true;
         }
         for(int32 I=0;I<ParkCount;++I)if((P-Park(I)).SizeSquared()<FMath::Square(ParkRadius+Padding))return true;

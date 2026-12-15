@@ -50,3 +50,6 @@ roughness and glass/stone response. It contains no external raster or downloaded
 Near walls retain the generated concrete documented above. Curved ribs, galleries and
 expanded room geometry are original code using licensed Engine primitives. This is
 procedural prototype art, not scanned architecture or a claim of photorealism.
+
+2026-12-15 (D-070) retired the arcology material and its authoring script.
+The compact capital uses the existing concrete and furniture assets. No new art was imported.

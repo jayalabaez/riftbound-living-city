@@ -3,8 +3,6 @@
 #include "VoyagerTransitLayout.h"
 #include "VoyagerMetropolis.h"
 #include "VoyagerResidential.h"
-#include "VoyagerTowerPlan.h"
-#include "VoyagerArcology.h"
 #include "livingcity/destruct/BuildingStructure.h"
 #include "Serialization/MemoryWriter.h"
 #include "Serialization/MemoryReader.h"
@@ -39,7 +37,7 @@ bool FVoyagerUrbanRegression::RunTest(const FString&)
         {
             FVoyagerBuildingInfo B;TestTrue(TEXT("Every destination has accessible building data"),AVoyagerSettlement::GetBuildingInfo(Voyager::HomeSystem,0,Key,Index,B));
             if(Key>=3)TestEqual(TEXT("Relocated archive role remains unchanged"),B.Role,Index%6);
-            if(B.Role==4){TestTrue(TEXT("Inhabited high-rise has human-scale floors"),B.FloorCount>=80&&B.FloorCount<=256&&B.FloorHeight==480);for(int32 U=0;U<8;++U){const auto Unit=VoyagerResidential::Unit(B.Width,B.Depth,U);TestTrue(TEXT("Apartment is human scale"),Unit.MaxX-Unit.MinX>350&&Unit.MaxY-Unit.MinY>600);TestEqual(TEXT("Room address round trip"),VoyagerResidential::UnitAt(B.Width,B.Depth,FVector(Unit.X(),Unit.Y(),0)),U);TestTrue(TEXT("Stair strip is reserved"),Unit.MaxX<=B.Width*.5-720);}}
+            if(B.Role==4){TestTrue(TEXT("Inhabited high-rise has human-scale floors"),B.FloorCount==VoyagerResidential::Floors&&B.FloorHeight==480);for(int32 U=0;U<8;++U){const auto Unit=VoyagerResidential::Unit(B.Width,B.Depth,U);TestTrue(TEXT("Apartment is human scale"),Unit.MaxX-Unit.MinX>350&&Unit.MaxY-Unit.MinY>600);TestEqual(TEXT("Room address round trip"),VoyagerResidential::UnitAt(B.Width,B.Depth,FVector(Unit.X(),Unit.Y(),0)),U);TestTrue(TEXT("Stair strip is reserved"),Unit.MaxX<=B.Width*.5-720);}}
             TestEqual(TEXT("Relocated buildings lie on home planet"),Voyager::NearestPlanet(Voyager::HomeSystem,B.Floor),0);
             TestEqual(TEXT("Address inverse still finds the same building"),AVoyagerSettlement::FindBuildingAt(Voyager::HomeSystem,0,Key,B.InteriorPoint),Index);
         }
@@ -74,14 +72,16 @@ bool FVoyagerMetropolisRegression::RunTest(const FString&)
         TestTrue(TEXT("District footprints do not overlap"),(District(I)-District(J)).Size()>60000.);
     for(int32 I=0;I<LinkCount;++I)for(int32 J=0;J<=LinkSegments;++J){const auto P=LinkPoint(I,double(J)/LinkSegments);
         TestTrue(TEXT("Shared road exclusion covers rendered route"),Reserved(Direction(P),1.));
-        for(int32 D=0;D<DistrictCount;++D){const auto Local=P-District(D);TestFalse(TEXT("Connector avoids occupied plots"),FMath::Abs(Local.X)<50000.&&FMath::Abs(Local.Y)<50000.);}}
-    int32 Giants=0;TSet<int32> Shapes;
-    for(uint32 Seed=1;Seed<=512;++Seed){const auto P=VoyagerTower::PlanFor(Seed,4800.,VoyagerTower::SkylineHeightCm);Shapes.Add(int32(P.Footprint));
-        Giants+=VoyagerTower::BuiltHeightCm(P)>100000.;TestTrue(TEXT("Bounded human-height floors"),P.Storeys<=300);
-        for(int32 F=0;F<P.Storeys;++F){TestTrue(TEXT("Every floor has a segment"),VoyagerTower::SegmentAt(P,F)>=0);
-            TestEqual(TEXT("Upper floor streaming follows real podium elevations"),VoyagerTower::StoreyAtHeight(P,VoyagerTower::FloorHeightCm(P,F)+10.),F);}
-        TestEqual(TEXT("Above roof never selects an absent floor"),VoyagerTower::StoreyAtHeight(P,1.e9),P.Storeys-1);}
-    TestTrue(TEXT("Skyline includes kilometre landmarks and all six shapes"),Giants>0&&Shapes.Num()==6);
+        for(int32 D=0;D<DistrictCount;++D){const auto Local=P-District(D);TestFalse(TEXT("Connector avoids occupied plots"),FMath::Abs(Local.X)<20000.&&FMath::Abs(Local.Y)<20000.);}}
+    for(int32 Site=0;Site<DistrictCount;++Site){
+        for(int32 X:{-1,1})for(int32 Y:{-1,1}){
+            const FVector Up=Direction(District(Site)+FVector2D(X*24000.,Y*24000.));
+            TestEqual(TEXT("District and street edges stay level"),Voyager::TerrainHeight(Voyager::HomeSystem,0,Up),0.);
+        }
+    }
+    const FVector Remote=Direction(FVector2D(1800000.,-750000.));
+    TestTrue(TEXT("Terrain varies beyond the plain"),FMath::Abs(Voyager::TerrainHeight(Voyager::HomeSystem,0,Remote))>100.);
+    TestFalse(TEXT("Remote wilderness is clear of all settlements"),AVoyagerSettlement::IsWithinSite(Voyager::HomeSystem,0,Remote,1200.));
     auto* Save=NewObject<UVoyagerSave>();Save->Minerals=713;Save->Upgrades=3;Save->Visited={5,3500005};
     for(int32 S:{1,Voyager::HomeSystem}){FVoyagerCityArchive C;C.System=S;Save->CityArchives.Add(C);
         for(int32 P:{0,1}){FVoyagerBuildingDamage B;B.System=S;B.Planet=P;Save->BuildingDamage.Add(B);FVoyagerBrokenRecord R;R.System=S;R.Planet=P;Save->Broken.Add(R);}}
@@ -125,13 +125,11 @@ bool FVoyagerArcologyRegression::RunTest(const FString&)
     TestTrue(TEXT("Six full records fit beneath network bunch cap"),(lc::StructureSupportCount*2+lc::StructureBreachFieldCount*2+64)*6<60000);
     FMemoryReader Reader(Bytes);FVoyagerBuildingDamage Peer;Peer.NetSerialize(Reader,nullptr,Success);
     TestTrue(TEXT("Peer gets exact high damage and supports"),Success&&Peer.Breaches==Wire.Breaches&&Peer.SupportDamage==Wire.SupportDamage&&Peer.CollapsedFromFloor==220&&Peer.BreachFormat==1);
-    const uint64 FourWindows=uint64(1)|(uint64(17)<<16)|(uint64(33)<<32)|(uint64(61)<<48);
-    for(int32 Floor:{0,64,128,240})TestTrue(TEXT("Four separated player floors can coexist"),VoyagerArcology::DetailedFloor(Floor,FourWindows));
-    TestFalse(TEXT("Unvisited floor does not allocate detailed rooms"),VoyagerArcology::DetailedFloor(180,FourWindows));
-    for(int32 Site=0;Site<15;++Site){FVoyagerBuildingInfo B;TestTrue(TEXT("Landmark has gameplay building data"),AVoyagerSettlement::GetBuildingInfo(Voyager::HomeSystem,0,Site,0,B));
-        TestTrue(TEXT("Landmark exceeds a kilometre without stretching floor height"),B.Height>120000&&B.FloorCount==256&&B.FloorHeight==480);
-        const FVector Upper=B.InteriorPoint+B.Up*(240*B.FloorHeight);
-        TestEqual(TEXT("High room resolves to same destructive address"),AVoyagerSettlement::FindBuildingAt(Voyager::HomeSystem,0,Site,Upper),0);}
+    for(int32 Site=0;Site<15;++Site)for(int32 Index=0;Index<60;++Index){
+        FVoyagerBuildingInfo B;
+        TestTrue(TEXT("Existing building address retained"),AVoyagerSettlement::GetBuildingInfo(Voyager::HomeSystem,0,Site,Index,B));
+        TestTrue(TEXT("Compact structures have at most 18 storeys"),B.FloorCount>=3&&B.FloorCount<=18&&B.FloorHeight==480);
+    }
     return true;
 }
 #endif

@@ -143,9 +143,9 @@ namespace
     void NearbyCells(int32 System,FVector View,int32 Level,double Range,TMap<uint64,double>& Out)
     {
         const int32 Planet=Voyager::NearestPlanet(System,View);
-        if(Voyager::IsCityPlanet(System,Planet))return;
         const double Radius=Voyager::PlanetRadius(System,Planet);
         const FVector Up=Voyager::SurfaceNormal(System,Planet,View);
+        if(Voyager::IsCityPlanet(System,Planet)&&(Up-FVector::UpVector).Size()*Radius+Range+2.*Radius/(1<<Level)<500000.)return;
         const int32 Face=DominantFace(Up),Count=1<<Level;
         double U=0,V=0;FaceUV(Up,Face,U,V);
         const double Span=2./Count;
@@ -645,7 +645,7 @@ void AVoyagerVegetation::PresentScorch(int32 Planet,const FVector& Centre,double
 }
 void AVoyagerVegetation::CollectBreakables(int32 Planet,const FVector& Centre,double Reach,TArray<FVoyagerBreakTarget>& Out)
 {
-    if(BuiltSystem<1||Voyager::IsCityPlanet(BuiltSystem,Planet)||Voyager::NearestPlanet(BuiltSystem,Centre)!=Planet)return;
+    if(BuiltSystem<1||Voyager::NearestPlanet(BuiltSystem,Centre)!=Planet)return;
     TMap<uint64,double> Nearby;NearbyCells(BuiltSystem,Centre,CanopyLevel,Reach+1200.,Nearby);
     for(const auto& Pair:Nearby)
         for(const auto& Placement:CoarsePlacements(Pair.Key))

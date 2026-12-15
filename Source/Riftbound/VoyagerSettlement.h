@@ -172,14 +172,12 @@ struct FVoyagerSettlementRecord
     UPROPERTY() TArray<TObjectPtr<UPointLightComponent>> InteriorLights;
     UPROPERTY() TArray<TObjectPtr<UPointLightComponent>> StreetLights;
     TArray<FVoyagerBuildingInfo> BuildingInfo;
-    TArray<uint64> FloorWindows;
-    struct FGalleryPart {
-        TWeakObjectPtr<UInstancedStaticMeshComponent> Mesh;
-        FTransform Original;
-        int32 Instance=0,West=0,East=0,Floor=0;
-        bool Hidden=false;
-    };
-    TArray<FGalleryPart> Galleries;
+    // Non-owning handles into Details. Each bit is one furnished floor.
+    struct FHomeMeshes
+    {
+        TWeakObjectPtr<UInstancedStaticMeshComponent> Wood, Metal, Fabric, Ceramic, Partitions, LightPanels;
+    } HomeMeshes;
+    TArray<uint32> FurnishedFloors;
     TArray<FVector> StreetLightPositions;
     TArray<FVoyagerBuildingPiece> Pieces;
     TArray<FVoyagerDoor> Doors;
@@ -308,6 +306,7 @@ private:
     UPROPERTY() TArray<TObjectPtr<AVoyagerLifts>> Lifts;
     void BuildCity(int32 Key);
     void BuildDetails(int32 Key);
+    void FurnishNearbyHomes(FVoyagerSettlementRecord& City, int32 Key, FVector Location);
     void RemoveDetails(FVoyagerSettlementRecord& City);
     void UpdateInteriorLights();
     void ProcessPendingRebuilds(double BudgetMs);

@@ -2246,3 +2246,28 @@ backup flow and queues a normal save after initialization so the reset persists 
 Acceptance/evidence and remaining performance limits are recorded in the home-world phase
 document and the arcology benchmark directory. Reverting the presentation plus restoring
 the dated backup is the fallback; do not interpret old damaged support arrays as new heights.
+
+## D-070 - Bound Asterion to a capital region (2026-12-15)
+
+The giant buildings and viewer-relative towers made even a flight away from the
+capital load city geometry. Lowering the resolution would leave the same instance,
+physics and actor creation costs. Retire the global tower and shell presenters,
+restore the 3-18 floor building plan and limit the active crowd to 72. Keep the
+fifteen districts, their 900 buildings, residents and save codec. There is no
+automatic reset. Damage above a restored roof has no corresponding visible floor
+and old impacts may no longer line up with the smaller geometry.
+
+Stream each district with separate entry and exit radii. During approach enable one
+collision component per frame across the home region. Finish synchronously inside
+440 m of the district centre or on a dedicated server. Keep the nearest loaded
+district's detail during short climbs up to 825 m while directly overhead. This
+spends memory on one visited district to avoid tearing it down and rebuilding
+it on a quick return to street level. Build residential interiors
+by floor near walkers using the same instanced meshes and damage capture as before.
+Keep visited floors until district detail unload so physics and breakable instance
+indices remain stable. The tradeoff is that exploring every apartment can still
+accumulate a district's worth of furnishings. The cap reduces visible crowds, and
+the smaller view distance makes district arrival visible from the air. If streaming
+is revised again, retain the wilderness unload test and measure transition frames
+separately from steady performance. The previous build and its matching save backup
+are the fallback for investigating old structural damage.

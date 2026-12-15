@@ -2,7 +2,7 @@
 #include "VoyagerUrbanTraffic.h"
 #include "VoyagerCityLife.h"
 #include "VoyagerMetropolis.h"
-#include "VoyagerUrbanLayout.h"
+#include "VoyagerVegetation.h"
 #include "VoyagerCharacter.h"
 #include "VoyagerGameMode.h"
 #include "VoyagerShip.h"
@@ -32,9 +32,12 @@ void Tick(UWorld* W,ELevelTick,float)
     if(Stage==0)
     {
         if(!Voyager::IsCityPlanet(State->SystemSeed,State->PlanetIndex)){Fail(TEXT("HOME_DESTINATION"));return;}Pass(TEXT("HOME_DESTINATION"));
-        AVoyagerEcumenopolis* City=nullptr;for(TActorIterator<AVoyagerEcumenopolis> It(W);It;++It){City=*It;break;}
-        if(!City||City->ActiveCellCount()<=0||City->ActiveCellCount()>48||City->InstanceCount()<200){Fail(TEXT("BOUNDED_URBAN_STREAM"));return;}
-        UE_LOG(LogTemp,Display,TEXT("VOYAGER HOME COUNTS cells=%d instances=%d"),City->ActiveCellCount(),City->InstanceCount());Pass(TEXT("BOUNDED_URBAN_STREAM"));
+        auto* City=AVoyagerEcumenopolis::Find(W);
+        AVoyagerSettlement* Settlement=nullptr;
+        for(TActorIterator<AVoyagerSettlement> It(W);It;++It){Settlement=*It;break;}
+        if(!City||City->ActiveCellCount()!=1||!Settlement||Settlement->ActiveBuildingCount()!=60){Fail(TEXT("CAPITAL_BUDGET"));return;}
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER HOME COUNTS districts=%d buildings=%d road_parts=%d"),Settlement->ActiveCityCount(),Settlement->ActiveBuildingCount(),City->InstanceCount());
+        Pass(TEXT("CAPITAL_BUDGET"));
         auto* Life=AVoyagerCityLife::Find(W);
         if(!Life||Life->BuildView(PC).SystemPopulation!=54000){Fail(TEXT("CONSOLIDATED_POPULATION"));return;}
         for(int32 Key=0;Key<15;++Key)
@@ -47,10 +50,10 @@ void Tick(UWorld* W,ELevelTick,float)
         Pass(TEXT("CONSOLIDATED_POPULATION"));
         int32 Vehicles=0;for(TActorIterator<AVoyagerUrbanTraffic> It(W);It;++It)Vehicles+=It->VehicleCount();
         if(Vehicles<1||Vehicles>88){Fail(TEXT("BOUNDED_TRANSIT"));return;}Pass(TEXT("BOUNDED_TRANSIT"));
-        TArray<UInstancedStaticMeshComponent*> Meshes;City->GetComponents(Meshes);bool HitCity=false;
+        TArray<UInstancedStaticMeshComponent*> Meshes;Settlement->GetComponents(Meshes);bool HitCity=false;
         for(auto* M:Meshes)if(M->GetCollisionEnabled()!=ECollisionEnabled::NoCollision&&M->GetInstanceCount()>0)
         {FTransform T;M->GetInstanceTransform(0,T,true);FVector Up=Voyager::SurfaceNormal(State->SystemSeed,0,T.GetLocation());FHitResult Hit;
-            if(W->LineTraceSingleByChannel(Hit,T.GetLocation()+Up*100000,T.GetLocation(),ECC_Visibility)&&Hit.GetActor()==City){HitCity=true;break;}}
+            if(W->LineTraceSingleByChannel(Hit,T.GetLocation()+Up*100000,T.GetLocation(),ECC_Visibility)&&Hit.GetActor()==Settlement){HitCity=true;break;}}
         if(!HitCity){Fail(TEXT("URBAN_COLLISION"));return;}Pass(TEXT("URBAN_COLLISION"));
         GM->ReturnHome(PC);if(State->bTransitioning){Fail(TEXT("ON_FOOT_HOME_GATE"));return;}Pass(TEXT("ON_FOOT_HOME_GATE"));
         PC->ToggleNavigation();if(!PC->bNavigationOpen||!PC->IsMoveInputIgnored()){Fail(TEXT("MAP_INPUT_OWNERSHIP"));return;}Pass(TEXT("MAP_INPUT_OWNERSHIP"));
@@ -61,10 +64,28 @@ void Tick(UWorld* W,ELevelTick,float)
     {
         PC->CloseNavigation();if(PC->bNavigationOpen||PC->IsMoveInputIgnored()){Fail(TEXT("MAP_INPUT_RELEASE"));return;}Pass(TEXT("MAP_INPUT_RELEASE"));
         auto* Ship=GM->ShipFor(PC);APawn* Old=PC->GetPawn();PC->Possess(Ship);if(Old!=Ship)Old->Destroy();
-        const FVector Up=AVoyagerSettlement::SiteDirection(State->SystemSeed,0);Ship->ResetFlight(Voyager::SurfacePoint(State->SystemSeed,0,Up,160000),FRotator(-32,28,0),false);
+        const FVector Up=AVoyagerSettlement::SiteDirection(State->SystemSeed,0);Ship->ResetFlight(Voyager::SurfacePoint(State->SystemSeed,0,Up,28500),FRotator(-50,28,0),false);
         Stage=2;At=Now;return;
     }
-    if(Stage==2){Capture(TEXT("CitySkyline"));Stage=3;At=Now;return;}
+    if(Stage==2){Capture(TEXT("CitySkyline"));Stage=9;At=Now;return;}
+    if(Stage==9){
+        const FVector Up=VoyagerMetropolis::Direction(FVector2D(1800000.,-750000.));
+        auto* Ship=Cast<AVoyagerShip>(PC->GetPawn());
+        Ship->ResetFlight(Voyager::SurfacePoint(State->SystemSeed,0,Up,5500),FRotator(-20,18,0),false);
+        At=Now;Stage=10;return;
+    }
+    if(Stage==10){
+        int32 Buildings=0,Plants=0;
+        for(TActorIterator<AVoyagerSettlement> It(W);It;++It)Buildings+=It->ActiveBuildingCount();
+        for(TActorIterator<AVoyagerVegetation> It(W);It;++It)Plants+=It->ActiveInstanceCount();
+        const auto* Roads=AVoyagerEcumenopolis::Find(W);
+        if(Buildings||!Roads||Roads->InstanceCount()||!Plants){
+            if(Now-At<12)return;
+            Fail(TEXT("WILDERNESS_STREAM"));return;
+        }
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER HOME WILDERNESS buildings=%d roads=%d nature=%d"),Buildings,Roads->InstanceCount(),Plants);
+        Pass(TEXT("WILDERNESS_STREAM"));Capture(TEXT("Wilderness"));Stage=3;At=Now;return;
+    }
     if(Stage==3)
     {
         auto* Ship=Cast<AVoyagerShip>(PC->GetPawn());Ship->ResetFlight(Voyager::SurfacePoint(State->SystemSeed,0,FVector::UpVector,9000000),FRotator(-35,20,0),false);

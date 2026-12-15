@@ -20,7 +20,6 @@ private:
     int32 MapSystem=INDEX_NONE,MapPlanet=INDEX_NONE,MapSite=INDEX_NONE;
     struct FMapBuilding{FVector Corners[4];FVector Door;int32 Role=0;};
     TArray<FMapBuilding> MapBuildings;
-    TArray<FMapBuilding> MapUrbanBuildings;
     void DrawCityPhone(class AVoyagerController* Controller);
     void DrawBackpack(class AVoyagerController* Controller);
     void DrawCityGuide(class AVoyagerController* Controller);

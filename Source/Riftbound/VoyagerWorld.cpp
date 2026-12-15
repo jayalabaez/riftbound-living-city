@@ -5,7 +5,6 @@
 #include "VoyagerEcumenopolis.h"
 #include "VoyagerUrbanTraffic.h"
 #include "VoyagerMetro.h"
-#include "VoyagerTowerInterior.h"
 #include "VoyagerWildlife.h"
 #include "VoyagerCitizen.h"
 #include "VoyagerVegetation.h"
@@ -267,8 +266,6 @@ void AVoyagerWorld::BeginPlay()
     Cosmos=GetWorld()->SpawnActor<AVoyagerCosmos>(FVector::ZeroVector,FRotator::ZeroRotator);
     GetWorld()->SpawnActor<AVoyagerEcumenopolis>();
     GetWorld()->SpawnActor<AVoyagerUrbanTraffic>();
-    // Promotes nearby skyline towers to enterable buildings; inert off the city planet.
-    GetWorld()->SpawnActor<AVoyagerTowerInterior>();
     if(HasAuthority())
     {
         FActorSpawnParameters Params;Params.Owner=this;
@@ -340,9 +337,7 @@ void AVoyagerWorld::RebuildNow()
     for (int32 P = 0; P < Voyager::PlanetCount; ++P)
     {
         const FLinearColor Tint = Voyager::BiomeColor(Voyager::Biome(BuiltSystem, P));
-        UMaterialInterface* PlanetSurface=Surface;
-        if(Voyager::IsCityPlanet(BuiltSystem,P))if(auto* Urban=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Urban/M_UrbanPlanet.M_UrbanPlanet")))PlanetSurface=Urban;
-        UMaterialInstanceDynamic* Material = PlanetSurface ? UMaterialInstanceDynamic::Create(PlanetSurface, this) : RiftVisual::Material(this, Tint * .72f);
+        UMaterialInstanceDynamic* Material = Surface ? UMaterialInstanceDynamic::Create(Surface, this) : RiftVisual::Material(this, Tint * .72f);
         const FVector Center = Voyager::PlanetCenter(BuiltSystem, P);
         const uint32 Seed = uint32(Voyager::PlanetSeed(BuiltSystem, P));
         Material->SetVectorParameterValue(TEXT("Tint"), Tint * .67f);

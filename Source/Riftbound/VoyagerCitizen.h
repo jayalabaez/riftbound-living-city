@@ -168,8 +168,8 @@ public:
     void RecordDeath(const AVoyagerCitizen* Citizen);
     static float CityHour(const UWorld* World);
     static FString ClockText(const UWorld* World);
-    static constexpr int32 CitizensPerCity=240;
-    static constexpr int32 MaximumPopulation=240;
+    static constexpr int32 CitizensPerCity=72;
+    static constexpr int32 MaximumPopulation=72;
 
 private:
     UPROPERTY() TArray<TObjectPtr<AVoyagerCitizen>> Citizens;

@@ -113,7 +113,7 @@ void AVoyagerHUD::DrawHUD()
     Text(TEXT("V O Y A G E R"), 47, 51, 1.28f, White);
     Text(Voyager::SystemName(State->SystemSeed) + TEXT("  /  PROCEDURAL FRONTIER"), 33, 108, .62f, Muted);
     Text(Voyager::PlanetName(State->SystemSeed, NearestPlanet).ToUpper(), 32, 139, 1.22f, White);
-    Text(FString::Printf(TEXT("%s  /  %s"), Zone, Voyager::IsCityPlanet(State->SystemSeed,NearestPlanet)?TEXT("ECUMENOPOLIS / HOME"):Voyager::BiomeName(Voyager::Biome(State->SystemSeed, NearestPlanet))), 34, 177, .60f, Mint);
+    Text(FString::Printf(TEXT("%s  /  %s"), Zone, Voyager::IsCityPlanet(State->SystemSeed,NearestPlanet)?TEXT("FROZEN FRONTIER / HOME"):Voyager::BiomeName(Voyager::Biome(State->SystemSeed, NearestPlanet))), 34, 177, .60f, Mint);
     Text(FString::Printf(TEXT("NEAREST WORLD  /  DIAMETER %.0f km"), Voyager::PlanetRadius(State->SystemSeed, NearestPlanet) * 2.0 / 100000.0), 34, 201, .49f, Muted);
     bool bDepthLine = false;
     if (Explorer)

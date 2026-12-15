@@ -58,8 +58,13 @@ namespace Voyager
     {return (Position-PlanetCenter(System,Index)).GetSafeNormal(UE_SMALL_NUMBER,FVector::UpVector);}
     inline double TerrainHeight(int32 System,int32 Index,FVector Direction)
     {
-        if(IsCityPlanet(System,Index))return 0.0; // continuous engineered spherical datum
+        // Keep the capital, its rail line and every road on the existing datum.
+        // Beyond the settlement plain, use the same terrain for flight and collision.
+        const bool Home=IsCityPlanet(System,Index);
         Direction=Direction.GetSafeNormal(UE_SMALL_NUMBER,FVector::UpVector);
+        const double ArcDistance=(Direction-FVector::UpVector).Size()*PlanetRadius(System,Index);
+        const double Clearing=Home?500000.:80000.;
+        if(ArcDistance<=Clearing)return 0.;
         const uint32 Seed=uint32(PlanetSeed(System,Index));
         const FVector Offset(double(Seed%997)*.117,double(Hash(Seed)%991)*.131,double(Hash(Seed+37)%983)*.109);
         const FVector P=Direction*(PlanetRadius(System,Index)/2200000.0)+Offset;
@@ -69,8 +74,7 @@ namespace Voyager
         const double Detail=FMath::PerlinNoise3D(P*23.17+FVector(-3.7,2.3,8.1))*1500.0;
         // A small shared north-pole landing clearing; every other point uses the same
         // radial field for collision, low-altitude patches and the orbital silhouette.
-        const double ArcDistance=(Direction-FVector::UpVector).Size()*PlanetRadius(System,Index);
-        double Blend=FMath::Clamp((ArcDistance-80000.0)/520000.0,0.0,1.0);
+        double Blend=FMath::Clamp((ArcDistance-Clearing)/520000.0,0.0,1.0);
         Blend=Blend*Blend*(3.0-2.0*Blend);
         return (Continents+Mountains+Hills+Detail)*Blend;
     }

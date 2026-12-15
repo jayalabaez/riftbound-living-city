@@ -6,8 +6,6 @@
 #include "VoyagerUrbanLayout.h"
 #include "VoyagerMetropolis.h"
 #include "VoyagerMetroLayout.h"
-#include "VoyagerEcumenopolis.h"
-#include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
@@ -90,33 +88,13 @@ void AVoyagerHUD::DrawNavigation(AVoyagerController* PC)
         auto Point=[&](FVector P){return C+VoyagerUrban::LocalMap(P,Position,East,North,Pixels);};
         if(MapSystem!=State->SystemSeed||MapPlanet!=Planet||MapSite!=Site||GetWorld()->TimeSeconds>=NextMapSample)
         {
-            MapSystem=State->SystemSeed;MapPlanet=Planet;MapSite=Site;NextMapSample=GetWorld()->TimeSeconds+1;MapBuildings.Reset();MapUrbanBuildings.Reset();
+            MapSystem=State->SystemSeed;MapPlanet=Planet;MapSite=Site;NextMapSample=GetWorld()->TimeSeconds+1;MapBuildings.Reset();
             if(Best<FMath::Square(300000.))for(int32 I=0;I<AVoyagerSettlement::BuildingCount();++I)
             {FVoyagerBuildingInfo B;if(!AVoyagerSettlement::GetBuildingInfo(MapSystem,Planet,Site,I,B))continue;FMapBuilding M;M.Role=B.Role;M.Door=B.DoorOutside;
                 M.Corners[0]=B.Floor-B.Forward*B.Width*.5f-B.Right*B.Depth*.5f;M.Corners[1]=B.Floor+B.Forward*B.Width*.5f-B.Right*B.Depth*.5f;
                 M.Corners[2]=B.Floor+B.Forward*B.Width*.5f+B.Right*B.Depth*.5f;M.Corners[3]=B.Floor-B.Forward*B.Width*.5f+B.Right*B.Depth*.5f;MapBuildings.Add(M);}
-            if(Voyager::IsCityPlanet(MapSystem,Planet))for(TActorIterator<AVoyagerEcumenopolis> It(GetWorld());It;++It)
-            {
-                TArray<UInstancedStaticMeshComponent*> Meshes;It->GetComponents(Meshes);
-                for(auto* Mesh:Meshes)if(!Mesh->ComponentHasTag(TEXT("UrbanInfrastructure"))&&Mesh->GetCollisionEnabled()!=ECollisionEnabled::NoCollision)for(int32 I=0;I<Mesh->GetInstanceCount();++I)
-                {
-                    FTransform T;Mesh->GetInstanceTransform(I,T,true);const FVector Center=T.GetLocation();
-                    if(FVector::DistSquared(Center,Position)>FMath::Square(Range*1.7+60000))continue;
-                    FMapBuilding B;B.Door=Center;B.Role=-1;const FVector A=T.GetRotation().GetAxisX()*T.GetScale3D().X*50,BV=T.GetRotation().GetAxisY()*T.GetScale3D().Y*50;
-                    B.Corners[0]=Center-A-BV;B.Corners[1]=Center+A-BV;B.Corners[2]=Center+A+BV;B.Corners[3]=Center-A+BV;MapUrbanBuildings.Add(B);
-                }
-                MapUrbanBuildings.Sort([&](const FMapBuilding& A,const FMapBuilding& B){return FVector::DistSquared(A.Door,Position)<FVector::DistSquared(B.Door,Position);});
-                if(MapUrbanBuildings.Num()>512)MapUrbanBuildings.SetNum(512);
-            }
         }
-        if(Voyager::IsCityPlanet(State->SystemSeed,Planet))
-        {
-            int32 Face;double U,V;VoyagerUrban::Address(Up,Face,U,V);constexpr int32 Count=1<<(VoyagerUrban::FineLevel+3);
-            const int32 GX=FMath::FloorToInt((U+1)*.5f*Count),GY=FMath::FloorToInt((V+1)*.5f*Count);
-            auto Grid=[&](int32 A,int32 B){return Point(Voyager::SurfacePoint(State->SystemSeed,Planet,VoyagerUrban::Direction(Face,-1+A*2./Count,-1+B*2./Count)));};
-            for(int32 I=-18;I<=18;++I){Line(Grid(GX+I,GY-18),Grid(GX+I,GY+18),FLinearColor(.08f,.12f,.16f));Line(Grid(GX-18,GY+I),Grid(GX+18,GY+I),FLinearColor(.08f,.12f,.16f));}
-        }
-        if(Voyager::IsCityPlanet(State->SystemSeed,Planet))
+        if(Voyager::IsCityPlanet(State->SystemSeed,Planet)&&Best<FMath::Square(Range+160000.))
         {
             const FLinearColor TransitColor(.3f,.85f,.92f);
             Line(Point(VoyagerMetroLayout::Point(FVector(0,-26000,0))),Point(VoyagerMetroLayout::Point(FVector(0,26000,0))),TransitColor,Full?3:1);
@@ -136,7 +114,6 @@ void AVoyagerHUD::DrawNavigation(AVoyagerController* PC)
             static const FLinearColor Colors[]={FLinearColor(.30f,.60f,.61f),FLinearColor(.83f,.65f,.36f),FLinearColor(.58f,.50f,.70f),FLinearColor(.80f,.42f,.37f),FLinearColor(.38f,.67f,.48f),FLinearColor(.40f,.54f,.76f)};
             for(const auto& B:MapBuildings){for(int I=0;I<4;++I)Line(Point(B.Corners[I]),Point(B.Corners[(I+1)%4]),Colors[FMath::Clamp(B.Role,0,5)],Full?3:1);if(Full)Disc(Point(B.Door),2*Scale,Gold);}
         }
-        for(const auto& B:MapUrbanBuildings)for(int I=0;I<4;++I)Line(Point(B.Corners[I]),Point(B.Corners[(I+1)%4]),FLinearColor(.25f,.34f,.40f),Full?2:1);
         for(int32 I=0;I<Voyager::CitySiteCount(State->SystemSeed,Planet);++I)
         {const FVector2D P=Point(Voyager::SurfacePoint(State->SystemSeed,Planet,AVoyagerSettlement::SiteDirection(State->SystemSeed,Planet,I)));if(Inside(P)){Disc(P,5*Scale,Gold);if(Full)Label(I==0&&Voyager::IsCityPlanet(State->SystemSeed,Planet)?TEXT("HOME / CAPITAL PLAZA"):AVoyagerSettlement::SiteName(State->SystemSeed,Planet,I),P.X+9*Scale,P.Y-25*Scale,1.1f,Gold);}}
         for(TActorIterator<AVoyagerShip> It(GetWorld());It;++It)if(It->GetOwner()==PC){const auto P=Point(It->GetActorLocation());Disc(P,4*Scale,Cyan);if(Full&&Inside(P))Label(TEXT("YOUR SHIP"),P.X+7*Scale,P.Y+6*Scale,1.f,Cyan);}

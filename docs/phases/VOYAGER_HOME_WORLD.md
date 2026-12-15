@@ -9,8 +9,7 @@ already in its system. Surface-to-space flight remains continuous.
 ## Controls
 
 - **M** opens/closes navigation; a small map remains visible during ordinary play.
-- The local map projects real streets, detailed building footprints, streamed exterior
-  footprints, entrances, the capital plaza, player heading and owned ship into the
+- The local map projects real streets, detailed building footprints, entrances, the capital plaza, player heading and owned ship into the
   player's radial tangent frame. **+/-** or the mouse wheel changes scale.
 - Above 60 km it becomes a perspective 3D map of actual planetary positions and radii.
   **Arrows** rotate, **+/-** zooms, **[ / ]** selects, **Enter** requests cruise.
@@ -19,41 +18,22 @@ already in its system. Surface-to-space flight remains continuous.
 - Opening releases held tools/thrust and gates pawn input. Closing restores it. The
   world continues simulating; phone/menu/map state is mutually exclusive.
 
-## Representation and limits
+## Current representation (D-070, 2026-12-15)
 
-The spherical terrain uses an original cube-addressed urban material. Nearby districts
-generate from canonical face/cell addresses, including seams. Every tower is now generated
-from `Source/Riftbound/VoyagerTowerPlan.h` (D-056) rather than from six fixed arrangements:
-a podium, up to five setback segments that step in and twist, one of six footprints (rect,
-chamfered, cross, round, twin, slab) and one of six crowns (flat, mast, dome, blade,
-terrace, cluster), all storey-aligned. Close towers have query/physics collision in the
-same radial world frame. Ship obstruction sweeps include them through a 600-metre height
-band.
+Asterion has one urban region and a natural exterior. The fifteen districts share a
+5 km landing plain. Terrain transitions to the planet's seeded relief over the next
+5.2 km. The road and park network loads within 6 km and leaves beyond 6.7 km.
+A district enters at 950 m and leaves at 1,150 m, using distance to its centre.
+Collision streams in from 590 m, with a synchronous safety margin at 440 m.
+Details load at 395 m. They leave at 490 m except for a short ascent over the nearest
+district, where existing details can stay until 825 m.
+Apartment walls and furniture are created for nearby floors on foot and retained
+until detail unload. City addresses and the save format are unchanged.
 
-One additional presenter retains at most **24 close + 24 coarse cells**, four instanced
-components per cell and two cell installations per update. Far districts use masked
-horizon geometry and the terrain shader. They do not spawn individual building actors.
-The total streaming allowance is bounded across up to four player views.
-
-**Asterion Capital**, **Meridian Port** and **Helix Commons** retain the existing detailed
-settlement interiors, jobs, shops, homes, citizens, destruction and persistence. Exterior
-towers reserve these clearances. Vegetation, wildlife and mineral scatter are excluded
-from the engineered urban world. CityLife retains its existing ownership and population
-budget; there is no new population manager or Actor-per-citizen scheme.
-
-The surrounding skyline is exterior city fabric, **not billions of fully simulated
-buildings**. It has no support-damage records, resident accounts or traffic; those
-functions exist in the detailed settlements. Coarse skyline shapes approximate groups of
-blocks rather than every individual close tower; transitions still need refinement.
-Existing procedural art is not being labelled photorealistic.
-
-What did change (D-057) is that **any tower a player walks up to can be entered**. Up to
-four towers within 110 m are promoted to real geometry — floor slabs, a glazed perimeter
-with a street door, a stair core, a corridor and partitioned rooms — and demoted back to
-fabric on leaving. A nine-storey window follows the player up the stairs; the storeys
-outside it stand as solid fabric so the silhouette is never a floating slice. Promoted
-towers are walkable shells: they carry no citizens, no economy, no furniture and no
-destruction records, and nothing about them is saved.
+Run `Scripts/Test-VoyagerHome.ps1 -Packaged -Render` for both the capital and an
+outlying location about 20 km away. The latter must unload buildings and roads,
+and stream vegetation. The following development history describes older builds.
+The planet-wide tower presenter and its walkable shells are retired.
 
 ## Towers — what was built (2026-09-21)
 

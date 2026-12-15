@@ -746,14 +746,14 @@ void AVoyagerCitizenManager::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
     // Rank visual cost independently on each peer. The server still owns every identity,
-    // schedule and route. Only the closest 48 get full-rate skeletons and shadows.
+    // schedule and route. Only the closest 24 get full-rate skeletons and shadows.
     TArray<TPair<double,AVoyagerCitizen*>> Ranked;
     for(TActorIterator<AVoyagerCitizen> It(GetWorld());It;++It){double D=DBL_MAX;
         for(FConstPlayerControllerIterator P=GetWorld()->GetPlayerControllerIterator();P;++P)
             if(auto* C=P->Get();C&&C->GetPawn()&&(HasAuthority()||C->IsLocalController()))D=FMath::Min(D,FVector::DistSquared(It->GetActorLocation(),C->GetPawn()->GetActorLocation()));
         Ranked.Emplace(D,*It);}
     Ranked.Sort([](const auto& A,const auto& B){return A.Key!=B.Key?A.Key<B.Key:A.Value->OrdinalIndex()<B.Value->OrdinalIndex();});
-    for(int32 I=0;I<Ranked.Num();++I)Ranked[I].Value->SetCrowdTier(I<48?0:I<96?1:2);
+    for(int32 I=0;I<Ranked.Num();++I)Ranked[I].Value->SetCrowdTier(I<24?0:I<48?1:2);
     if(!HasAuthority())return;
     const auto State=GetWorld()->GetGameState<AVoyagerState>();if(!State)return;
     if(ActiveSystem!=State->SystemSeed){ClearPopulation();DeadCitizens.Empty();ActiveSystem=State->SystemSeed;}
