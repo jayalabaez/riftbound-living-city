@@ -138,7 +138,10 @@ public:
     bool IsReady() const;
 private:
     TUniquePtr<FVoyagerCityLifeHost,FVoyagerCityLifeHostDeleter> Host;
-    UPROPERTY() TArray<FVoyagerCityArchive> Archives;
+    // Published snapshots contain only value data. Travel replaces them while
+    // an in-flight save can finish reading the old generation on a worker.
+    TSharedRef<const TArray<FVoyagerCityArchive>,ESPMode::ThreadSafe> Archives =
+        MakeShared<TArray<FVoyagerCityArchive>,ESPMode::ThreadSafe>();
     UPROPERTY(Replicated) float ReplicatedHour=9;
     UPROPERTY(Replicated) int32 ReplicatedPopulation=0;
     TMap<TWeakObjectPtr<AController>,int32> PlayerSlots;

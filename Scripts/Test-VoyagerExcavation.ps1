@@ -1,7 +1,7 @@
 <# Runs the already built excavation audit (D-048 option A). By default (S3) it drives the record
    subsystem directly: cell addressing, invalid cuts, air bursts, the depth limit, a cell filled
    by 1,000 craters that merge without restoring rock, the protected pole, sites and city planet,
-   VEX1 save and restore, corrupt and legacy archives, the disk write under schema 8 and the save
+   VEX1 save and restore, corrupt and legacy archives, the disk write under the current schema and the save
    debounce. -Network adds a late-joining peer that must receive the same cells. -Probe runs the
    S0 runtime-mesh measurement instead. Uses Voyager-Automation-Excavation; normal expedition
    saves are never touched. #>
@@ -73,7 +73,7 @@ try{
             'DEPTH_LIMIT_REFUSES_WITH_NOTICE','FULL_CELL_MERGES_NEVER_RESTORE','FULL_CELL_REFUSALS_ZERO','CUT_WITHIN_BUDGET',
             'PROTECTED_POLE_REFUSES_SURFACE_CUT','PROTECTED_SITE_REFUSES_SURFACE_CUT_KEEPS_BUILDING_DAMAGE','PROTECTED_SITE_ALLOWS_DEEP_TUNNEL',
             'CITY_PLANET_REFUSES_CUT','MERGE_NEVER_ENTERS_PROTECTED_VOLUME','RESTORE_HASH_EQUALS_SAVED_HASH','TERRAIN_SIGNATURE_MATCHES',
-            'OTHER_SYSTEM_ARCHIVES_PASS_THROUGH','CORRUPT_ARCHIVE_PRESERVED_NOT_LOADED','LEGACY_SCHEMA_6_LOADS_EMPTY','WRITTEN_TO_DISK_SCHEMA_8_VEX1',
+            'OTHER_SYSTEM_ARCHIVES_PASS_THROUGH','CORRUPT_ARCHIVE_PRESERVED_NOT_LOADED','LEGACY_SCHEMA_6_LOADS_EMPTY','WRITTEN_TO_DISK_CURRENT_SCHEMA_VEX1',
             'TEARDOWN_SAVE_KEEPS_EXCAVATION','SAVE_DEBOUNCED_5S','FORCED_CHAIN_SHOWS_ONLY_WHEN_COOKED','FORCED_INSTALL_WITHIN_BUDGET',
             'FORCED_COLUMNS_VISIBLE_AT_L17','FORCED_RELEASE_RETIRES_CHAIN',
             'CRATER_PRESENTED_AFTER_COOK','PRESENTED_EVENT_MATCHES_PLANET','COOK_READINESS_GATES_COMMIT','NO_LID_AFTER_COMMIT','UNEDITED_VOXEL_SURFACE_MATCHES_ANALYTIC','SKIRTS_BURIED',
@@ -161,7 +161,7 @@ try{
         evidence=@([regex]::Matches($log,'VOYAGER EXCAVATION (AUDIT|PROBE|SYNC|RESTORE|SYSTEM|COST|COMMIT)[^\r\n]*')|ForEach-Object{$_.Value});
         peer_evidence=@([regex]::Matches($peerText,'VOYAGER EXCAVATION (AUDIT|REMOTE)[^\r\n]*')|ForEach-Object{$_.Value});
         coverage=$(if($Probe){'S0 measurement only: runtime mesh components with inert async collision installed on the real world actor for 2k-16k triangle heightfields, a tunnel bore and an eight-component burst; cook latency, cook-finish frame time, collision flips with and without overlap events, show-frame time and disposal; plus the existing terrain patch install and visibility costs. No gameplay change.'}
-            else{'S3 records: the pure cell of 10,000 directions matches the host face and gnomonic index; invalid cuts change nothing; an air burst and a cut below the depth limit leave no record; 1,000 craters in one cell apply within the 1 ms budget, merge when full and never restore a carved point; the pole, a site slab and the city planet refuse surface cuts while a tunnel under the slab is allowed; no merged cover enters a protected volume; VEX1 archives round-trip with equal digests and terrain signature, other systems pass through untouched, a corrupt archive is preserved but not loaded and disables digging, a legacy save loads empty; the disk save carries schema 8 and restores the same digest; saves are debounced to 5 s; a forced 3x3 block of level-17 columns 600 m away installs its chains with asynchronous cooking, is shown only when cooked, stays at level 17 and retires when released. Network: a late-joining peer refuses cuts, receives the dormant cells and reports the host digest with no rejected cell. Not covered here: the live system switch (travel audits, S8), relevancy return (S5, with the presenter).'})}
+            else{'S3 records: the pure cell of 10,000 directions matches the host face and gnomonic index; invalid cuts change nothing; an air burst and a cut below the depth limit leave no record; 1,000 craters in one cell apply within the 1 ms budget, merge when full and never restore a carved point; the pole, a site slab and the city planet refuse surface cuts while a tunnel under the slab is allowed; no merged cover enters a protected volume; VEX1 archives round-trip with equal digests and terrain signature, other systems pass through untouched, a corrupt archive is preserved but not loaded and disables digging, a legacy save loads empty; the disk save carries the current schema and restores the same digest; saves are debounced to 5 s; a forced 3x3 block of level-17 columns 600 m away installs its chains with asynchronous cooking, is shown only when cooked, stays at level 17 and retires when released. Network: a late-joining peer refuses cuts, receives the dormant cells and reports the host digest with no rejected cell. Not covered here: the live system switch (travel audits, S8), relevancy return (S5, with the presenter).'})}
     $json=$report|ConvertTo-Json -Depth 8;[IO.File]::WriteAllText((Join-Path $directory 'Report.json'),$json)
     [IO.File]::WriteAllText((Join-Path $projectRoot ('Saved\VoyagerExcavation'+$variant+'Report.json')),$json)
 }

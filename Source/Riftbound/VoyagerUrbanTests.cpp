@@ -7,9 +7,35 @@
 #include "Serialization/MemoryWriter.h"
 #include "Serialization/MemoryReader.h"
 #include "VoyagerGameMode.h"
+#include "VoyagerCityPayload.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/AutomationTest.h"
 #if WITH_DEV_AUTOMATION_TESTS
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVoyagerCityPayloadTest,"Riftbound.Voyager.Save.CityPayload",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FVoyagerCityPayloadTest::RunTest(const FString&)
+{
+    auto* Save=NewObject<UVoyagerSave>();
+    Save->WrittenSchema=UVoyagerSave::CurrentSchema;
+    Save->Minerals=173;
+    Save->DeferredCityCount=2;
+    TArray<FVoyagerCityArchive> Cities;
+    Cities.AddDefaulted(2);
+    Cities[0].System=18;Cities[0].PackedState=TEXT("YWJjZA==");
+    Cities[1].System=21;Cities[1].State={0,3,5,255};
+    TArray<uint8> Bytes;
+    if(!UGameplayStatics::SaveGameToMemory(Save,Bytes)||!VoyagerCityPayload::Append(Bytes,Cities))return false;
+    auto* Loaded=Cast<UVoyagerSave>(UGameplayStatics::LoadGameFromMemory(Bytes));
+    TestTrue(TEXT("Packed and raw city records survive"),Loaded&&!Loaded->bInvalidCityPayload&&Loaded->Minerals==173&&
+        Loaded->DeferredCityCount==0&&Loaded->CityArchives.Num()==2&&Loaded->CityArchives[0].PackedState==Cities[0].PackedState&&
+        Loaded->CityArchives[1].State==Cities[1].State);
+    Bytes.Last()^=1;
+    auto* Bad=Cast<UVoyagerSave>(UGameplayStatics::LoadGameFromMemory(Bytes));
+    TestTrue(TEXT("Checksum failure rejects all records"),Bad&&Bad->bInvalidCityPayload&&Bad->CityArchives.IsEmpty());
+    Bytes.SetNum(Bytes.Num()-14);
+    Bad=Cast<UVoyagerSave>(UGameplayStatics::LoadGameFromMemory(Bytes));
+    TestTrue(TEXT("Short payload rejected"),Bad&&Bad->bInvalidCityPayload&&Bad->CityArchives.IsEmpty());
+    return true;
+}
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FVoyagerUrbanRegression,"Riftbound.Voyager.Home.SpatialAddressAndMap",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
 bool FVoyagerUrbanRegression::RunTest(const FString&)
 {

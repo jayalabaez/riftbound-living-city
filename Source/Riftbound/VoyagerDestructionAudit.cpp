@@ -32,6 +32,11 @@ struct FRun
     TWeakObjectPtr<AVoyagerSettlement> City;
     TWeakObjectPtr<AVoyagerDemolitionCharge> Charge;
     TStrongObjectPtr<UVoyagerSave> Saved;
+    TStrongObjectPtr<UVoyagerSave> Retained;
+    double PreviousFrame=0,PeakWallFrameMs=0;
+    int32 WallFrames=0,WallOver50=0;
+    double PeakCollapseMs=0;
+    int32 CollapseFrames=0,CollapseOver50=0;
     TStrongObjectPtr<UVoyagerSave> SupportSaved;
     TMap<TWeakObjectPtr<AVoyagerDebris>,FVector> DebrisPositions;
     TMap<TWeakObjectPtr<AVoyagerDebris>,FVector> PoolPositions;
@@ -371,6 +376,24 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
     if(!Run){Run=MakeUnique<FRun>();Run->World=World;Run->Started=Run->StageStarted=FPlatformTime::Seconds();Run->System=State->SystemSeed;}
     if(Run->Finished||Run->World.Get()!=World)return;
     const double Now=FPlatformTime::Seconds(),Elapsed=Now-Run->StageStarted;
+    // Measure whole frames after the real wall shot, including deferred saves.
+    // Stage 5 ends before the next synthetic burst or screenshot.
+    if(Run->Stage==5 && Run->PreviousFrame>0)
+    {
+        const double Ms=(Now-Run->PreviousFrame)*1000.;
+        Run->PeakWallFrameMs=FMath::Max(Run->PeakWallFrameMs,Ms);
+        ++Run->WallFrames;
+        if(Ms>50.)++Run->WallOver50;
+    }
+    // The first second includes the collapse and save, ending before capture.
+    if((Run->Stage==8 || Run->Stage==9) && Elapsed<=1.0 && Run->PreviousFrame>0)
+    {
+        const double Ms=(Now-Run->PreviousFrame)*1000.;
+        Run->PeakCollapseMs=FMath::Max(Run->PeakCollapseMs,Ms);
+        ++Run->CollapseFrames;
+        if(Ms>50.)++Run->CollapseOver50;
+    }
+    Run->PreviousFrame=Now;
     if(Now-Run->Started>150){Fail(TEXT("TIMEOUT"));return;}
     if(World->GetNetMode()==NM_Client&&!ObserveReplicatedRecycling(World))
     {Fail(TEXT("REMOTE_RECYCLED_FRAGMENT_DID_NOT_SNAP"));return;}
@@ -447,6 +470,33 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
         if(Entry){Fail(TEXT("DIRTY_AUDIT_WORLD"));return;}
         Run->Before=City->VisiblePieceCount(0,0,0);Run->OtherBefore=City->VisiblePieceCount(0,0,1);
         if(Run->Before<20||Run->OtherBefore<20)return;
+        if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerLargeArchive")))
+        {
+            // Mirror a long expedition without ever reading the player's own slot.
+            auto* Life=AVoyagerCityLife::Find(World);
+            if(!Life||!Life->IsReady())return;
+            auto* Base=NewObject<UVoyagerSave>();
+            Life->SaveTo(Base);
+            if(Base->CityArchives.Num()!=15){Fail(TEXT("ARCHIVE_FIXTURE"));return;}
+            Run->Retained.Reset(NewObject<UVoyagerSave>());
+            int64 Chars=0;
+            for(int32 I=0;Chars<65000000 && I<600;++I)
+            {
+                auto& Copy=Run->Retained->CityArchives.Add_GetRef(Base->CityArchives[I%15]);
+                Copy.System=Run->System+1+I/15;
+                Chars+=Copy.PackedState.Len();
+            }
+            if(Chars<65000000){Fail(TEXT("ARCHIVE_SIZE"));return;}
+            Run->Retained->CityResidentLocations=Base->CityResidentLocations;
+            Run->Retained->WrittenSchema=9;
+            TArray<uint8> Legacy;
+            const double Begin=FPlatformTime::Seconds();
+            if(!UGameplayStatics::SaveGameToMemory(Run->Retained.Get(),Legacy)){Fail(TEXT("ARCHIVE_BASELINE"));return;}
+            UE_LOG(LogTemp,Display,TEXT("VOYAGER DESTRUCTION LEGACY bytes=%d serialize_gt_ms=%.3f"),Legacy.Num(),(FPlatformTime::Seconds()-Begin)*1000.);
+            auto* Loaded=Cast<UVoyagerSave>(UGameplayStatics::LoadGameFromMemory(Legacy));
+            if(!Loaded||Loaded->CityArchives.Num()!=Run->Retained->CityArchives.Num()){Fail(TEXT("ARCHIVE_IMPORT"));return;}
+            Life->RestoreFrom(Loaded);
+        }
         PlaceCamera(Pawn);Pass(TEXT("INTACT_BUILDINGS_READY"));Next(Now,1);return;
     case 1:
         if(Elapsed<1.2)return;Capture(TEXT("Intact"));Next(Now,2);return;
@@ -507,6 +557,7 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
     case 5:
     {
         if(Elapsed<1.2)return;
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER DESTRUCTION WALL FRAMES count=%d peak_ms=%.3f over_50ms=%d"),Run->WallFrames,Run->PeakWallFrameMs,Run->WallOver50);
         Run->AfterOpening=City->VisiblePieceCount(0,0,0);FHitResult Hit;
         if(!Entry||Entry->Integrity!=1200||BreachCount(Entry)!=2||!Entry->SupportDamage.IsEmpty()||
             AVoyagerDestruction::SurvivingFloors(Entry,B.FloorCount)!=B.FloorCount||Run->AfterOpening>=Run->AfterGlass)
@@ -638,6 +689,7 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
         Run->AfterFull=City->VisiblePieceCount(0,0,0);
         if(!Entry||Entry->Integrity!=450||AVoyagerDestruction::SurvivingFloors(Entry,B.FloorCount)!=0||Run->AfterFull<=0||Run->AfterFull>=Run->AfterPartial)
         {Fail(TEXT("FINAL_COLLAPSE"));return;}
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER DESTRUCTION COLLAPSE FRAMES count=%d peak_ms=%.3f over_50ms=%d"),Run->CollapseFrames,Run->PeakCollapseMs,Run->CollapseOver50);
         Pass(TEXT("GROUND_BLAST_BRINGS_DOWN_THE_REST"));Pass(TEXT("FULL_COLLAPSE_PERSISTS_FOUNDATION"));
         // The fallen storeys leave a lasting heap with collision where the building stood (D-050).
         City->PresentRubbleNow();
@@ -718,6 +770,17 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
         if(Elapsed<1.2)return;
         Run->Saved.Reset(Cast<UVoyagerSave>(UGameplayStatics::LoadGameFromSlot(TEXT("Voyager-Automation-Destruction"),0)));
         if(!Run->Saved.IsValid()){Fail(TEXT("DAMAGE_SAVE_MISSING"));return;}
+        if(Run->Retained.IsValid())
+        {
+            const auto& Expected=Run->Retained->CityArchives;
+            const auto& Seen=Run->Saved->CityArchives;
+            if(Run->Saved->bInvalidCityPayload||Seen.Num()!=Expected.Num()+15){Fail(TEXT("ARCHIVE_COUNT"));return;}
+            for(int32 I=0;I<Expected.Num();++I)
+                if(Seen[I].System!=Expected[I].System || Seen[I].Planet!=Expected[I].Planet ||
+                    Seen[I].Site!=Expected[I].Site || Seen[I].PackedState!=Expected[I].PackedState)
+                {Fail(TEXT("ARCHIVE_MISMATCH"));return;}
+            Pass(TEXT("LARGE_ARCHIVE_DAMAGE_ROUND_TRIP"));
+        }
         int32 Matching=0;
         for(const auto& D:Run->Saved->BuildingDamage)
             if(D.Matches(Run->System,0,0,0)&&D.Integrity==450&&D.CollapsedFromFloor==0&&Entry&&D.Breaches==Entry->Breaches&&!D.Breaches.IsEmpty())++Matching;

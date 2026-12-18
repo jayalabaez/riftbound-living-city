@@ -64,7 +64,12 @@ public:
     // 6: building damage stores local breaches; integrity no longer removes whole storeys.
     // 7: broken world instances (trees, boulders, shrubs, street fixtures, landmarks) and scorches.
     // 8: planetary excavation archives (VEX1), one per visited system.
-    static constexpr int32 CurrentSchema=9;
+    // 10: production writes append packed city data after the reflected fields.
+    static constexpr int32 CurrentSchema=10;
+    virtual void Serialize(FArchive& Ar) override;
+    // Only set on the short-lived header passed to SaveGameToMemory.
+    UPROPERTY() int32 DeferredCityCount=0;
+    bool bInvalidCityPayload=false;
     // Save serialization skips properties equal to the class default, so a schema field with a
     // default never reaches disk; StartSave writes this one. 0 marks a file from before the marker.
     UPROPERTY() int32 WrittenSchema=0;
@@ -138,7 +143,7 @@ private:
     float PirateTimer=2.f;
     TFuture<FVoyagerEncodedSave> SaveEncoding;
     TFuture<bool> SaveWriting;
-    bool bSaveRequested=false,bEndingPlay=false,bSaveSystemPrimed=false;
+    bool bSaveRequested=false,bEndingPlay=false,bSaveSystemPrimed=false,bSaveReadOnly=false;
     double NextAutosaveTime=0;
     uint64 NextSaveSerial=0,ActiveSaveSerial=0,LastWrittenSaveSerial=0;
     FString ActiveSaveSlot;

@@ -19,6 +19,7 @@
 #include "Misc/CommandLine.h"
 #include "Async/Async.h"
 #include "Misc/DateTime.h"
+#include "VoyagerCityPayload.h"
 
 namespace
 {
@@ -97,6 +98,23 @@ AVoyagerGameMode::AVoyagerGameMode()
     PrimaryActorTick.bCanEverTick=true;DefaultPawnClass=AVoyagerCharacter::StaticClass();PlayerControllerClass=AVoyagerController::StaticClass();
     PlayerStateClass=AVoyagerPlayerState::StaticClass();GameStateClass=AVoyagerState::StaticClass();HUDClass=AVoyagerHUD::StaticClass();
 }
+void UVoyagerSave::Serialize(FArchive& Ar)
+{
+    Super::Serialize(Ar);
+    if (!Ar.IsLoading()) return;
+    if (Ar.IsError()) { bInvalidCityPayload=true; return; }
+    if (DeferredCityCount == 0) return;
+    // LoadGameFromMemory returns the object even if the reader reports an error.
+    // Publish only a complete payload and block writes on an invalid load.
+    if (WrittenSchema != 10 || !CityArchives.IsEmpty() ||
+        !VoyagerCityPayload::Read(Ar, DeferredCityCount, CityArchives))
+    {
+        bInvalidCityPayload=true;
+        Ar.SetError();
+    }
+    DeferredCityCount=0;
+}
+
 void UVoyagerSave::ResetAsterion()
 {
     CityArchives.RemoveAll([](const auto& A){return A.System==Voyager::HomeSystem;});
@@ -109,6 +127,12 @@ void AVoyagerGameMode::InitGame(const FString& MapName,const FString& Options,FS
 {
     Super::InitGame(MapName,Options,ErrorMessage);
     if(!IsVoyagerTest()&&!FParse::Param(FCommandLine::Get(),TEXT("VoyagerFresh")))LoadedSave=Cast<UVoyagerSave>(UGameplayStatics::LoadGameFromSlot(SaveSlot(),0));
+    if(LoadedSave && (LoadedSave->bInvalidCityPayload || LoadedSave->WrittenSchema>UVoyagerSave::CurrentSchema))
+    {
+        bSaveReadOnly=true;
+        UE_LOG(LogTemp,Error,TEXT("VOYAGER SAVE invalid or unsupported city payload. Writes disabled to preserve the expedition."));
+        return;
+    }
     if(LoadedSave&&!IsVoyagerTest()&&FParse::Param(FCommandLine::Get(),TEXT("VoyagerResetAsterion")))
     {
         TArray<uint8> Original;
@@ -384,7 +408,7 @@ void AVoyagerGameMode::UpgradeShip(AController* Pilot)
 }
 bool AVoyagerGameMode::SaveExpedition(bool bImmediate,AVoyagerCityLife* SaveSource)
 {
-    if(!HasAuthority())return false;
+    if(!HasAuthority()||bSaveReadOnly)return false;
     if(!bImmediate)
     {
         if(bEndingPlay)return false;
@@ -400,7 +424,8 @@ bool AVoyagerGameMode::SaveExpedition(bool bImmediate,AVoyagerCityLife* SaveSour
 }
 bool AVoyagerGameMode::StartSave(bool bWaitForCommands,AVoyagerCityLife* SaveSource)
 {
-    if(SaveEncoding.IsValid()||SaveWriting.IsValid())return false;
+    if(bSaveReadOnly||SaveEncoding.IsValid()||SaveWriting.IsValid())return false;
+    const double CaptureStarted=FPlatformTime::Seconds();
     auto State=GetGameState<AVoyagerState>();if(!State)return false;
     AVoyagerPlayerState* HostProgress=nullptr;AController* HostController=nullptr;
     for(FConstPlayerControllerIterator It=GetWorld()->GetPlayerControllerIterator();It;++It)
@@ -449,6 +474,7 @@ bool AVoyagerGameMode::StartSave(bool bWaitForCommands,AVoyagerCityLife* SaveSou
         // uses its initialized byte-only API and cannot lazily load a module off-thread.
         UGameplayStatics::DoesSaveGameExist(ActiveSaveSlot,0);bSaveSystemPrimed=true;
     }
+    UE_LOG(LogTemp,Display,TEXT("VOYAGER SAVE SNAPSHOT serial=%llu capture_gt_ms=%.3f immediate=%d"),ActiveSaveSerial,(FPlatformTime::Seconds()-CaptureStarted)*1000.,bWaitForCommands);
     SaveEncoding=Async(EAsyncExecution::ThreadPool,[Encode=MoveTemp(Encode),ExcavationInput=MoveTemp(ExcavationInput)]() mutable
     {
         FVoyagerEncodedSave Out;Out.Cities=Encode();Out.Excavations=UVoyagerExcavationSubsystem::Encode(ExcavationInput);return Out;
@@ -462,12 +488,14 @@ bool AVoyagerGameMode::PumpSave(bool bWait)
         if(!bWait&&!SaveEncoding.IsReady())return false;
         if(bWait)SaveEncoding.Wait();
         FVoyagerEncodedSave Encoded=SaveEncoding.Consume();
-        PendingSave->CityArchives=MoveTemp(Encoded.Cities);PendingSave->ExcavationArchives=MoveTemp(Encoded.Excavations);
+        PendingSave->DeferredCityCount=Encoded.Cities.Num();
+        PendingSave->ExcavationArchives=MoveTemp(Encoded.Excavations);
         int32 ExcavationBytes=0;for(const FVoyagerExcavationArchive& Archive:PendingSave->ExcavationArchives)ExcavationBytes+=Archive.Packed.Len();
         TArray<uint8> Bytes;
         const double Started=FPlatformTime::Seconds();
         const bool Serialized=UGameplayStatics::SaveGameToMemory(PendingSave,Bytes);
-        UE_LOG(LogTemp,Display,TEXT("VOYAGER SAVE SERIALIZE serial=%llu bytes=%d excavation_bytes=%d serialize_gt_ms=%.3f"),ActiveSaveSerial,Bytes.Num(),ExcavationBytes,(FPlatformTime::Seconds()-Started)*1000.0);
+        PendingSave->DeferredCityCount=0;
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER SAVE SERIALIZE serial=%llu header_bytes=%d excavation_bytes=%d serialize_gt_ms=%.3f"),ActiveSaveSerial,Bytes.Num(),ExcavationBytes,(FPlatformTime::Seconds()-Started)*1000.0);
         if(!Serialized)
         {
             UE_LOG(LogTemp,Error,TEXT("VOYAGER SAVE FAIL serialization serial=%llu"),ActiveSaveSerial);
@@ -477,7 +505,13 @@ bool AVoyagerGameMode::PumpSave(bool bWait)
         // Match Unreal's save-game serialization but write immutable bytes on a
         // joinable worker. No callback requires the game thread while an explicit
         // save/quit waits, and no UObject is accessed by this job.
-        SaveWriting=Async(EAsyncExecution::ThreadPool,[Bytes=MoveTemp(Bytes),Slot]() {return UGameplayStatics::SaveDataToSlot(Bytes,Slot,0);});
+        SaveWriting=Async(EAsyncExecution::ThreadPool,[Bytes=MoveTemp(Bytes),Cities=MoveTemp(Encoded.Cities),Slot,Serial=ActiveSaveSerial]() mutable
+        {
+            const double Start=FPlatformTime::Seconds();
+            if(!VoyagerCityPayload::Append(Bytes,Cities))return false;
+            UE_LOG(LogTemp,Display,TEXT("VOYAGER SAVE PAYLOAD serial=%llu bytes=%d cities=%d pack_worker_ms=%.3f"),Serial,Bytes.Num(),Cities.Num(),(FPlatformTime::Seconds()-Start)*1000.);
+            return UGameplayStatics::SaveDataToSlot(Bytes,Slot,0);
+        });
     }
     if(SaveWriting.IsValid())
     {

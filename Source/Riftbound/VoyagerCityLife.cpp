@@ -275,7 +275,7 @@ void AVoyagerCityLife::EndPlay(const EEndPlayReason::Type Reason)
 }
 bool AVoyagerCityLife::IsReady() const{return Host.IsValid();}
 void AVoyagerCityLife::RestoreFrom(const UVoyagerSave* Save)
-{if(Save){Archives=Save->CityArchives;ResidentLocations=Save->CityResidentLocations;}ResidentLocations.SetNum(4);}
+{if(Save){Archives=MakeShared<TArray<FVoyagerCityArchive>,ESPMode::ThreadSafe>(Save->CityArchives);ResidentLocations=Save->CityResidentLocations;}ResidentLocations.SetNum(4);}
 void AVoyagerCityLife::SaveTo(UVoyagerSave* Save)
 {
     TUniqueFunction<TArray<FVoyagerCityArchive>()> Encode;
@@ -306,13 +306,15 @@ bool AVoyagerCityLife::TryPrepareSave(UVoyagerSave* Save,TUniqueFunction<TArray<
     const double CloneMs=(FPlatformTime::Seconds()-Started)*1000.0;
     for(const auto& Result:Completed)SettleAction(Result.Id,uint8(Result.Result));
     Save->CityResidentLocations=ResidentLocations;
-    TArray<FVoyagerCityArchive> Previous=Archives;
+    const auto Snapshot=Archives;
     const int32 System=ActiveSystem;
     UE_LOG(LogTemp,Display,TEXT("VOYAGER SAVE CAPTURE system=%d cities=%d clone_gt_ms=%.3f settled_results=%d"),System,int32(Copies.size()),CloneMs,Completed.Num());
-    Encode=[Copies=MoveTemp(Copies),Previous=MoveTemp(Previous),System]() mutable
+    Encode=[Copies=MoveTemp(Copies),Snapshot,System]() mutable
     {
         const double EncodeStarted=FPlatformTime::Seconds();
-        Previous.RemoveAll([System](const auto& Item){return Item.System==System;});
+        TArray<FVoyagerCityArchive> Previous;
+        Previous.Reserve(Snapshot->Num()+CityCount);
+        for(const auto& Item:*Snapshot)if(Item.System!=System)Previous.Add(Item);
         // Migrate retained systems from old raw saves on this same background job.
         // Otherwise their reflected byte arrays would preserve the original hitch.
         for(auto& Archive:Previous)if(Archive.PackedState.IsEmpty()&&!Archive.State.IsEmpty())
@@ -335,7 +337,7 @@ bool AVoyagerCityLife::TryPrepareSave(UVoyagerSave* Save,TUniqueFunction<TArray<
 void AVoyagerCityLife::RefreshSystem(int32 System)
 {
     if(Host){Host->Flush();SettleActions();Host->Stop();Host->Thread->WaitForCompletion();}
-    TUniquePtr<FVoyagerCityLifeHost,FVoyagerCityLifeHostDeleter> NextHost(new FVoyagerCityLifeHost(System,Archives));
+    TUniquePtr<FVoyagerCityLifeHost,FVoyagerCityLifeHostDeleter> NextHost(new FVoyagerCityLifeHost(System,*Archives));
     if(Host)
     {
         const auto State=GetWorld()->GetGameState<AVoyagerState>();const int32 Arrival=State?State->PlanetIndex*3:0;
@@ -346,7 +348,9 @@ void AVoyagerCityLife::RefreshSystem(int32 System)
                 Host->Cities[Source]->EmergencyRecovery(FirstVisitor+Slot);
             if(Host->Cities[Source]->SwapResident(*NextHost->Cities[Arrival],FirstVisitor+Slot,FirstVisitor+Slot))ResidentLocations[Slot]=Arrival;
         }
-        Host->Capture(ActiveSystem,Archives);Host.Reset();
+        auto Updated=MakeShared<TArray<FVoyagerCityArchive>,ESPMode::ThreadSafe>(*Archives);
+        Host->Capture(ActiveSystem,*Updated);Host.Reset();
+        Archives=Updated;
     }
     PendingPlayerHealth.Reset();PendingRecovery.Reset();LastCoreHealth.Reset();LastCorePawn.Reset();
     ActiveSystem=System;Host=MoveTemp(NextHost);Host->Start();

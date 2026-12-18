@@ -745,8 +745,8 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
         if(!GM->SaveExpedition(true)){Fail(TEXT("DISK_SAVE"));return;}
         TStrongObjectPtr<UVoyagerSave> Loaded(Cast<UVoyagerSave>(UGameplayStatics::LoadGameFromSlot(TEXT("Voyager-Automation-Excavation"),0)));
         bool bOurs=false;for(const FVoyagerExcavationArchive& A:Loaded.IsValid()?Loaded->ExcavationArchives:TArray<FVoyagerExcavationArchive>())if(A.System==System&&A.Packed.StartsWith(TEXT("Vlha")))bOurs=true;
-        if(!Loaded.IsValid()||Loaded->WrittenSchema!=UVoyagerSave::CurrentSchema||Loaded->WrittenSchema!=8||!bOurs){Fail(TEXT("WRITTEN_TO_DISK_SCHEMA_8_VEX1"));return;}
-        Pass(TEXT("WRITTEN_TO_DISK_SCHEMA_8_VEX1"));
+        if(!Loaded.IsValid()||Loaded->WrittenSchema!=UVoyagerSave::CurrentSchema||Loaded->WrittenSchema<8||!bOurs){Fail(TEXT("WRITTEN_TO_DISK_CURRENT_SCHEMA_VEX1"));return;}
+        Pass(TEXT("WRITTEN_TO_DISK_CURRENT_SCHEMA_VEX1"));
         const uint64 Digest=Store->SystemDigest(System);
         Store->RestoreFrom(Loaded.Get(),System);
         if(Store->SystemDigest(System)!=Digest){Fail(TEXT("TEARDOWN_SAVE_KEEPS_EXCAVATION"));return;}

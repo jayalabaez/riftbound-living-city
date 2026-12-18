@@ -1,7 +1,7 @@
 <# Runs the already built destruction integration audit. Uses Voyager-Automation-Destruction;
    actual instance traces, structural thresholds and Chaos debris never touch normal saves. #>
 [CmdletBinding()]
-param([switch]$Render,[switch]$Packaged,[switch]$Network,[ValidateRange(150,300)][int]$TimeoutSeconds=180)
+param([switch]$LargeArchive,[switch]$Render,[switch]$Packaged,[switch]$Network,[ValidateRange(150,300)][int]$TimeoutSeconds=180)
 $ErrorActionPreference='Stop'
 $projectRoot=[IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
 $variant=$(if($Packaged){'Packaged'}else{'Editor'})+$(if($Network){'Network'}else{'Solo'})+$(if($Render){'Rendered'}else{'Headless'})
@@ -26,6 +26,7 @@ function Save-Hashes {
 $map='/Game/Maps/Forest?game=/Script/Riftbound.VoyagerGameMode';if($Network){$map+='?listen'}
 $common=@('-game','-nosound','-unattended','-NoSplash','-NoScreenMessages','-NoVoyagerLocalAI','-VoyagerDestructionAudit','-VoyagerCityVisit','-ExecCmds="t.MaxFPS 60"')
 $arguments=@(('"'+(Join-Path $projectRoot 'Riftbound.uproject')+'"'),$map)+$common+@('-port=7797',('-abslog="'+$logPath+'"'),('-VoyagerDestructionOutput="'+$directory+'"'))
+if($LargeArchive){$arguments+='-VoyagerLargeArchive'}
 if($Packaged){$arguments=$arguments[1..($arguments.Length-1)]}
 if($Render){$arguments+=@('-windowed','-ResX=1280','-ResY=720','-VoyagerDestructionCapture')}else{$arguments+='-NullRHI'}
 $before=@(Save-Hashes);$after=@();$hostProcess=$null;$peer=$null;$failure=$null;$log='';$peerText=''
@@ -71,6 +72,12 @@ try{
         'LEGACY_INTEGRITY_AND_GLASS_SAVE_PRESERVED','CURRENT_SCHEMA_INTEGRITY_DOES_NOT_REMOVE_STOREYS','UNMARKED_SUPPORT_RECORD_KEEPS_ITS_STOREYS',
         'SUPPORT_DISK_RESTORE_RETAINS_COLLAPSE_AND_OPENINGS','GROUND_SUPPORT_LOSS_COLLAPSES_WITH_POSITIVE_INTEGRITY',
         'POSITIVE_INTEGRITY_RUINS_REFUSE_CITY_SERVICES','BLAST_ABOVE_RUIN_DAMAGES_REMAINING_SUPPORT')
+    if($LargeArchive){
+        $required+='LARGE_ARCHIVE_DAMAGE_ROUND_TRIP'
+        $checks['WALL_AUTOSAVE_FINISHED']=$log -match '(?s)COST event=wall_shot.*?VOYAGER SAVE PASS [^\r\n]+.*?VOYAGER DESTRUCTION WALL FRAMES'
+        $checks['SMALL_GAME_THREAD_HEADER']=$log -match 'VOYAGER SAVE SERIALIZE [^\r\n]*header_bytes=[0-9]{1,6} '
+        $checks['WORKER_WRITES_FULL_HISTORY']=$log -match 'VOYAGER SAVE PAYLOAD [^\r\n]*bytes=[6-9][0-9]{7} '
+    }
     foreach($name in $required){$checks[$name]=$log -match ("VOYAGER DESTRUCTION AUDIT PASS $name\b")}
     $checks['COMPLETE']=$log -match 'VOYAGER DESTRUCTION AUDIT COMPLETE PASS';$checks['NO_ENGINE_ERRORS']=$log -notmatch $errorsPattern
     if($Network){

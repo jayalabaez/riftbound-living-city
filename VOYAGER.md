@@ -259,3 +259,11 @@ for the closest 24. The city keeps its 54,000 resident records.
 Normal play requires no reset. Use **Play Voyager Home.cmd** to visit the capital.
 Only use `Scripts/Play.ps1 -ResetAsterion` to deliberately restore the local city archives
 and damage state to defaults. It backs up the expedition first.
+
+### Destruction and long expeditions (D-071)
+
+The game saves wall damage automatically. City history now packs on a worker.
+F5, travel and closing the game still wait for the write to finish. Existing
+saves load normally. Keep a pre-update backup for downgrades because older
+builds cannot read the new city block. See the
+[wall shot measurements](docs/benchmarks/destruction-20261218/README.md).

@@ -2271,3 +2271,27 @@ the smaller view distance makes district arrival visible from the air. If stream
 is revised again, retain the wilderness unload test and measure transition frames
 separately from steady performance. The previous build and its matching save backup
 are the fallback for investigating old structural damage.
+
+## D-071 - Keep city history off the game thread during damage saves (2026-12-18)
+
+A wall hit requests an expedition checkpoint. Prior to this change, background
+encoding and disk writes still left a deep copy of retained cities and a second
+pass over all packed city strings in Unreal's game-thread serializer. A 65 MB
+fixture spent 109.879 ms in that serializer alone. Limiting debris would leave
+this pause intact. Delaying checkpoints would widen the progress-loss window.
+
+Keep the same checkpoint cadence, single writer, transaction boundary and
+authoritative damage records. CityLife publishes immutable value snapshots and
+replaces them on travel. Only the worker copies retained archives for encoding.
+Schema 10 saves a small reflected object with a deferred count. The same writer
+appends a VCA1 city block with bounded lengths and a CRC32 to the in-memory
+buffer before issuing one slot write. Loading validates the block before
+publishing any cities. A detected invalid payload disables writes for the session.
+The game thread still serializes other fields, including building damage and
+excavation. Manual save, travel and shutdown still wait for the ordered writer.
+
+Old reflected city records remain readable. A schema 10 production save needs
+this reader. Restore the matching pre-update backup before using an older build.
+The large archive still costs CPU, memory and disk bandwidth on the worker.
+The current approach avoids a second save file and its cross-file consistency
+risks. See docs/benchmarks/destruction-20261218/README.md for measurements.
