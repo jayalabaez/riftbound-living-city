@@ -259,7 +259,11 @@ constexpr i32 SiegeMaxGridSide = 160;
 constexpr i32 SiegeUnreachable = 0x3fffffff;
 constexpr i32 SiegeMaxPlayers = 4;
 struct SiegeArena { i32 width = 0, height = 0, cellCm = 800; std::span<const u8> blocked; };
-struct SiegePlayer { i32 x = 0, y = 0; bool active = false; };
+struct SiegePlayer {
+    i32 x = 0, y = 0; // Walkable destination, usually the door when sheltered.
+    bool active = false;
+    i32 indoorX = -1, indoorY = -1; // Actual position on a blocked cell.
+};
 inline bool ValidSiegeArena(const SiegeArena& a) {
     return a.width >= 8 && a.height >= 8 && a.width <= SiegeMaxGridSide && a.height <= SiegeMaxGridSide && a.cellCm >= 100 && a.cellCm <= 5000 &&
         a.blocked.size() == static_cast<std::size_t>(a.width) * static_cast<std::size_t>(a.height);
@@ -484,7 +488,16 @@ inline void Emit(SiegeHorde& h, std::span<SiegeEvent> events, i32& count, SiegeE
 }
 inline i64 NearestPlayerSq(std::span<const SiegePlayer> players, i32 x, i32 y) {
     i64 best = i64(1) << 60;
-    for (const SiegePlayer& p : players) { if (!p.active) continue; const i64 dx = p.x - x, dy = p.y - y; best = std::min(best, dx * dx + dy * dy); }
+    for (const SiegePlayer& p : players) {
+        if (!p.active) continue;
+        const i64 dx = p.x - x, dy = p.y - y;
+        best = std::min(best, dx * dx + dy * dy);
+        // Keep the entrance relevant and also cover the occupied side of deep lots.
+        if (p.indoorX >= 0 && p.indoorY >= 0) {
+            const i64 ix = p.indoorX - x, iy = p.indoorY - y;
+            best = std::min(best, ix * ix + iy * iy);
+        }
+    }
     return best;
 }
 inline bool Hidden(const SiegeArena& a, std::span<const SiegePlayer> players, i32 x, i32 y, i32 visibilityCells) {

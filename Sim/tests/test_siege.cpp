@@ -183,6 +183,12 @@ LC_TEST(siege_director_closes_the_ring_in_a_peak_and_opens_it_after) {
     // Every squad stands on an open cell it could have walked to.
     for (i32 i = 0; i < h.squadCount; ++i) { LC_CHECK(SiegeOpen(city.arena, h.squads[i].x, h.squads[i].y)); LC_CHECK(city.dist[static_cast<std::size_t>(h.squads[i].y * 96 + h.squads[i].x)] < SiegeUnreachable); }
 }
+LC_TEST(siege_occupied_room_and_door_both_count_for_squad_distance) {
+    const std::array<SiegePlayer, 2> players = {SiegePlayer{48, 48, true, 48, 53}, SiegePlayer{48, 57, false}};
+    LC_CHECK_EQ(siege_detail::NearestPlayerSq(players, 48, 57), 16);
+    LC_CHECK_EQ(siege_detail::NearestPlayerSq(players, 48, 47), 1);
+    LC_CHECK_EQ(siege_detail::NearestPlayerSq(players, 48, 53), 0);
+}
 LC_TEST(siege_director_is_deterministic_and_seed_sensitive) {
     auto run = [](u64 seed, bool killSome) {
         CityArena city; SiegeDirectorRules rules; rules.calmTicks = 10; SiegeHorde h; StartSiegeHorde(h, seed, rules);

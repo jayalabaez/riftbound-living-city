@@ -377,6 +377,7 @@ void AVoyagerCityfall::SyncSurvivors()
         X = FMath::Clamp(X, 0, Side - 1); Y = FMath::Clamp(Y, 0, Side - 1);
         if (!IsCellOpen(X, Y))
         {
+            P.indoorX = X; P.indoorY = Y;
             // Indoors the horde walks to the door; anywhere else blocked, to the nearest open cell.
             bool bFound = false; const int32 Building = AVoyagerSettlement::FindBuildingAt(System, Planet, 0, Pawn->GetActorLocation());
             FVoyagerBuildingInfo Info; int32 DX = 0, DY = 0;
@@ -510,14 +511,17 @@ void AVoyagerCityfall::MaterialiseSquads()
     {
         const lc::SiegeSquad& Squad = HordeState.squads[I];
         if (Squad.tier != lc::SiegeTier::Close) continue;
+        const bool CanBreach = Squad.kind == lc::SiegeMonster::Breacher || Squad.kind == lc::SiegeMonster::Colossus;
         int32& Living = Materialised.FindOrAdd(Squad.id);
         while (Living < Squad.alive && Actors.Num() < S.MaxCloseMonsters && Budget > 0)
         {
             FRandomStream Random(int32(Squad.id * 7919u + uint32(Living) * 104729u + uint32(RunSeed)));
             int32 X = Squad.x, Y = Squad.y;
-            for (int32 Try = 0; Try < 8; ++Try) { const int32 TX = Squad.x + Random.RandRange(-2, 2), TY = Squad.y + Random.RandRange(-2, 2); if (IsCellOpen(TX, TY)) { X = TX; Y = TY; break; } }
+            if(!CanBreach||Living>0)for (int32 Try = 0; Try < 8; ++Try) { const int32 TX = Squad.x + Random.RandRange(-2, 2), TY = Squad.y + Random.RandRange(-2, 2); if (IsCellOpen(TX, TY)) { X = TX; Y = TY; break; } }
             const double Cell = S.CellCm;
-            const FVector At = GroundAt(CellToWorld(X, Y) + FrameForward * Random.FRandRange(-.35f, .35f) * Cell + FrameRight * Random.FRandRange(-.35f, .35f) * Cell, 3.0);
+            const FVector Scatter=CanBreach&&Living==0?FVector::ZeroVector:
+                (FrameForward*Random.FRandRange(-.35f,.35f)+FrameRight*Random.FRandRange(-.35f,.35f))*Cell;
+            const FVector At = GroundAt(CellToWorld(X,Y)+Scatter,3.0);
             FActorSpawnParameters Params; Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
             AVoyagerMonster* Monster = GetWorld()->SpawnActor<AVoyagerMonster>(At, Voyager::TangentRotation(Voyager::SurfaceNormal(System, Planet, At), FrameForward), Params);
             if (!Monster) break;
@@ -594,6 +598,19 @@ void AVoyagerCityfall::TickMonsters(float DeltaSeconds)
         // ---- abilities: each kind has one, on its own cooldown, from the monster table
         int32 AX = 0, AY = 0; WorldToCell(Target->GetActorLocation(), AX, AY);
         const bool bIndoors = !IsCellOpen(AX, AY);
+        // Measure reach to a facade, not to an arbitrary point deep inside the lobby.
+        FVoyagerBuildingInfo Building;
+        bool HasBuilding = false;
+        if (bIndoors && Rule.structureDamage > 0 && Flat < S.Director.closeCells * Cell)
+        {
+            const int32 Index = AVoyagerSettlement::FindBuildingAt(System, Planet, 0, Target->GetActorLocation());
+            HasBuilding = Index != INDEX_NONE && AVoyagerSettlement::GetBuildingInfo(System, Planet, 0, Index, Building);
+        }
+        auto WallDistance = [&](const FVector& Point)
+        {
+            const auto AtWall = Building.Rotation.UnrotateVector(Point - Building.Floor);
+            return FMath::Max(FMath::Abs(AtWall.X) - Building.Width * .5, FMath::Abs(AtWall.Y) - Building.Depth * .5);
+        };
         const bool bClear = !bIndoors && IsCellOpen(X, Y) && lc::SiegeLineOfSight(A, X, Y, FMath::Clamp(AX, 0, Side - 1), FMath::Clamp(AY, 0, Side - 1));
         const bool bReady = Now >= Monster->NextAbility && Now >= Monster->StaggerUntil && Rule.abilityCooldownMs > 0;
         const double Cooldown = Rule.abilityCooldownMs / 1000.0;
@@ -634,7 +651,7 @@ void AVoyagerCityfall::TickMonsters(float DeltaSeconds)
             // street's flow, walks straight at its prey until the wall stops it, opens the wall, widens the opening
             // with a blow to its rim, and goes in through it.
             if (!bIndoors) Monster->WallStrikes = 0;
-            else if (Flat < 2600.0 && Rule.structureDamage > 0 && !Monster->bPastDoor)
+            else if ((Flat < 2600.0 || (HasBuilding && WallDistance(Position) < 800.0)) && Rule.structureDamage > 0 && !Monster->bPastDoor)
             {
                 bBreaching = true;
                 if (Now >= Monster->NextAbility)
@@ -682,7 +699,7 @@ void AVoyagerCityfall::TickMonsters(float DeltaSeconds)
         {
             int32 TX = 0, TY = 0; WorldToCell(Target->GetActorLocation(), TX, TY);
             const bool bTargetIndoors = !IsCellOpen(TX, TY);
-            const bool bSees = Flat < 1600.0 && (bTargetIndoors ? Monster->bPastDoor : lc::SiegeLineOfSight(A, X, Y, FMath::Clamp(TX, 0, Side - 1), FMath::Clamp(TY, 0, Side - 1)));
+            const bool bSees = bTargetIndoors ? Monster->bPastDoor : (Flat < 1600.0 && lc::SiegeLineOfSight(A, X, Y, FMath::Clamp(TX, 0, Side - 1), FMath::Clamp(TY, 0, Side - 1)));
             lc::i32 DX = 0, DY = 0;
             if (bSees) Wish = ToTarget / FMath::Max(1.0, Flat);
             else if (IsCellOpen(X, Y) && lc::SiegeFlowStep(A, FieldSpan, X, Y, DX, DY))
@@ -716,9 +733,29 @@ void AVoyagerCityfall::TickMonsters(float DeltaSeconds)
         else if (StateNow == 2) Step = Push * 60.0 * DeltaSeconds;
         FVector Candidate = Position + Step;
         int32 CX = 0, CY = 0;
-        // Never into a building from the street; a monster past a door keeps the floor it entered.
-        if (!Monster->bPastDoor && (!WorldToCell(Candidate, CX, CY) || !IsCellOpen(CX, CY))) { Candidate = Position + Wish * Speed * DeltaSeconds; if (!WorldToCell(Candidate, CX, CY) || !IsCellOpen(CX, CY)) Candidate = Position; }
-        const FVector Next = GroundAt(Candidate, 3.0);
+        // The coarse blocked cell may start several metres before a rotated wall.
+        // Allow the final approach only outside that wall. Entry still needs a breach.
+        auto CanAdvance = [&](const FVector& Point)
+        {
+            if (!WorldToCell(Point, CX, CY)) return false;
+            if (IsCellOpen(CX, CY)) return true;
+            if (!bBreaching || !HasBuilding) return false;
+            const double Edge = WallDistance(Point);
+            return Edge >= 110.0 && Edge < 650.0;
+        };
+        if (!Monster->bPastDoor && !CanAdvance(Candidate))
+        {
+            Candidate = Position + Wish * Speed * DeltaSeconds;
+            if (!CanAdvance(Candidate)) Candidate = Position;
+        }
+        FVector Next = GroundAt(Candidate, 3.0);
+        if (HasBuilding && (bBreaching || Monster->bPastDoor))
+        {
+            const double Edge = WallDistance(Next);
+            const double Lift = 3.0 - FVector::DotProduct(Next - Building.Floor, Building.Up);
+            if (Edge < 460.0 && Lift > 0.0)
+                Next += Building.Up * (Lift * FMath::Clamp((460.0 - Edge) / 235.0, 0.0, 1.0));
+        }
         const FVector Facing = StateNow == 2 || Step.IsNearlyZero() ? (ToTarget.IsNearlyZero() ? Monster->GetActorForwardVector() : ToTarget.GetSafeNormal()) : Step.GetSafeNormal();
         const FQuat Rotation = FQuat::Slerp(Monster->GetActorQuat(), Voyager::TangentRotation(Up, Facing).Quaternion(), 1.0 - FMath::Exp(-DeltaSeconds * 9.0)).GetNormalized();
         Monster->SetActorLocationAndRotation(Next, Rotation, false);
