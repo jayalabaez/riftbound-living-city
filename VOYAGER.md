@@ -269,3 +269,14 @@ F5, travel and closing the game still wait for the write to finish. Existing
 saves load normally. Keep a pre-update backup for downgrades because older
 builds cannot read the new city block. See the
 [wall shot measurements](docs/benchmarks/destruction-20261218/README.md).
+
+## Checking the flight transition
+
+On the plaza, board with **E**. Hold **Space + Shift** to climb through the
+60 km atmosphere. At 90 km, use **Ctrl + Shift** to descend over the same
+pad, or select another planet with **Tab**, engage cruise with **J** and
+descend on arrival. A direct return keeps one district ready. When you
+leave its footprint, collision streams out in groups.
+
+For reproducible frame measurements see [the flight report](docs/benchmarks/orbit-20261219/README.md).
+The tests use an isolated benchmark save. Normal expedition progress stays separate.

@@ -38,7 +38,20 @@ void AVoyagerEcumenopolis::Tick(float DeltaSeconds)
     const double Range=Cells.IsEmpty()?600000.:670000.;
     for(FConstPlayerControllerIterator It=GetWorld()->GetPlayerControllerIterator();It;++It)
         if(auto* PC=It->Get())if(const APawn* Pawn=PC->GetPawn())
-            if(FVector::DistSquared(Pawn->GetActorLocation(),Centre)<Range*Range){NearCapital=true;break;}
+        {
+            const FVector Delta=Pawn->GetActorLocation()-Centre;
+            if(Delta.SizeSquared()<Range*Range){NearCapital=true;break;}
+            // The boulevard already has a 2.9 km render cutoff. Reuse its
+            // static bodies while over the capital, never load them from orbit.
+            if(!Cells.IsEmpty())
+            {
+                const FVector Up=Voyager::SurfaceNormal(BuiltSystem,0,Centre);
+                const double Height=FVector::DotProduct(Delta,Up);
+                if(Height>0. && Height<=2.5*Voyager::AtmosphereHeight &&
+                   FVector::VectorPlaneProject(Delta,Up).SizeSquared()<Range*Range)
+                {NearCapital=true;break;}
+            }
+        }
     constexpr uint64 CapitalKey=0;
     if(!NearCapital){Remove(CapitalKey);return;}
     if(Cells.Contains(CapitalKey))return;

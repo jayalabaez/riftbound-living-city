@@ -2319,3 +2319,33 @@ share the lane clock so the slowdown at a bend propagates through the queue.
 These vehicles provide visual motion only. The server does not simulate traffic
 collisions. Set the two vehicle counts in Content/CityData/urban_transit.json
 to zero to turn ambient transit off. Leaving a district clears its instances.
+
+## D-073 - Stream collision by flight path (2026-12-19)
+
+A vertical launch crossed the distance cutoffs for interiors, static bodies,
+then the entire settlement within a fraction of a second. Profiling in the
+ship showed the worst frames near populated ground. Unreal creates or releases
+all the Chaos bodies of an instanced component together. One component per
+frame was still too coarse. Raising the global city radius would make a
+low pass through the capital load several districts at once.
+
+Keep at most one already detailed district under a climbing pilot within a
+650 m lateral footprint up to 150 km. Use normal mesh distance culling and
+the existing crowd and traffic rules. Keep the boulevard's static bodies while
+directly above the capital. Crossing the city laterally or leaving the planet
+still retires the district. Normal city slots take priority over retention.
+For descent into a new city, start collision within 29 km over its footprint
+and prepare furnishings within 20 km. Split large static instance groups
+between buildings at about 400 instances, sharing materials and recording
+the actual owning component for damage and hit tests. Stop after a 1.3 ms
+slice between components. This is a soft limit since a single component must
+finish. Approaches within 440 m, teleports into that range and dedicated
+servers retain synchronous collision for safety.
+
+The tradeoff is memory for a single return location and additional draw
+calls. The continuous flight profile uses the existing ship controls and
+records frame intervals without screenshot or resource queries during flight.
+The original scene teleport test remains separate. The simulation, city
+geometry, breach keys and save format are unchanged. For comparison use
+af7370a with the flight recorder alone. Measurements and commands are in
+[the flight report](docs/benchmarks/orbit-20261219/README.md).

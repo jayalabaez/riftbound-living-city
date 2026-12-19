@@ -52,18 +52,34 @@ namespace
     constexpr double HomePhysicsEnter = 59000., HomePhysicsExit = 85000.;
     constexpr double HomePhysicsRequired = 44000.;
     constexpr double HomeDetailEnter = 39500., HomeDetailExit = 49000.;
-    constexpr double HomeAscentRetention = 82500.;
+    // Keep one fully populated pad beneath a vertical flight. Use surface
+    // distance so orbit changes neither the footprint nor the body transforms.
+    constexpr double ReturnFootprint = 65000.;
+    constexpr double ReturnHeight = 2.5 * Voyager::AtmosphereHeight;
+    constexpr double ApproachHeight = 2900000.;
+    constexpr double ApproachDetailHeight = 2000000.;
+    constexpr double CollisionSliceSeconds = .0013;
+    constexpr double ApproachFootprint = 52500.;
+    constexpr int32 CollisionBatchSize = 400;
+
+    bool HasLiveCollision(const FVoyagerSettlementRecord& City)
+    {
+        return City.Colliders.ContainsByPredicate([](const UPrimitiveComponent* C)
+        {return IsValid(C) && C->GetCollisionEnabled()!=ECollisionEnabled::NoCollision;});
+    }
 
     bool StreamCollision(FVoyagerSettlementRecord& City, bool Immediate)
     {
         const auto Mode = City.bCollisionActive ? ECollisionEnabled::QueryAndPhysics : ECollisionEnabled::NoCollision;
+        const double Started=FPlatformTime::Seconds();
         bool Changed = false;
         for (UPrimitiveComponent* Collider : City.Colliders)
         {
             if (!IsValid(Collider) || Collider->GetCollisionEnabled() == Mode) continue;
             Collider->SetCollisionEnabled(Mode);
             Changed = true;
-            if (!Immediate) break;
+            // Several empty or small components fit into the same slice.
+            if (!Immediate && FPlatformTime::Seconds()-Started>=CollisionSliceSeconds) break;
         }
         return Changed;
     }
@@ -374,12 +390,47 @@ namespace
         Mesh->SetCollisionEnabled(bCollision && Record.bCollisionActive && !bDetail ? ECollisionEnabled::QueryAndPhysics : ECollisionEnabled::NoCollision);
         Mesh->SetGenerateOverlapEvents(false);
         Mesh->SetCanEverAffectNavigation(false);
+        // Retained static collision must not keep the whole city in the orbital pass.
+        if (bDetail) Mesh->SetCullDistances(48000,85000);
+        else Mesh->SetCullDistances(250000,650000);
         Mesh->SetCastShadow(!bGlow);
         Mesh->SetMobility(bMovable ? EComponentMobility::Movable : EComponentMobility::Static);
         Mesh->RegisterComponent();
         (bDetail ? Record.Details : Record.Core).Add(Mesh);
         if (bCollision) Record.Colliders.Add(Mesh);
         return Mesh;
+    }
+    // Chaos creates or releases every body in an ISM together. Split large
+    // colliders only between buildings so geometry, hit indices and damage
+    // capture all use the same component. Share the original material.
+    void NextBatch(AActor* Owner,FVoyagerSettlementRecord& City,UInstancedStaticMeshComponent*& Mesh,
+                   int32 Building,bool Detail)
+    {
+        if(!Mesh || Mesh->GetInstanceCount()<CollisionBatchSize)return;
+        FString Prefix=Mesh->GetName();
+        const int32 Suffix=Prefix.Find(TEXT("_Batch"));
+        if(Suffix!=INDEX_NONE)Prefix.LeftInline(Suffix);
+        auto* Batch=NewObject<UInstancedStaticMeshComponent>(Owner,
+            FName(*FString::Printf(TEXT("%s_Batch%d"),*Prefix,Building)));
+        Batch->SetNetAddressable();
+        Owner->AddInstanceComponent(Batch);
+        Batch->SetupAttachment(Owner->GetRootComponent());
+        Batch->SetRelativeTransform(Mesh->GetRelativeTransform());
+        Batch->SetStaticMesh(Mesh->GetStaticMesh());
+        Batch->SetMaterial(0,Mesh->GetMaterial(0));
+        Batch->SetCollisionProfileName(TEXT("BlockAll"));
+        Batch->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Batch->SetGenerateOverlapEvents(false);
+        Batch->SetCanEverAffectNavigation(false);
+        Batch->SetCullDistances(Mesh->InstanceStartCullDistance,Mesh->InstanceEndCullDistance);
+        Batch->SetCastShadow(Mesh->CastShadow);
+        Batch->SetVisibility(Mesh->GetVisibleFlag());
+        Batch->SetMobility(Mesh->Mobility);
+        Batch->ComponentTags=Mesh->ComponentTags;
+        Batch->RegisterComponent();
+        (Detail?City.Details:City.Core).Add(Batch);
+        City.Colliders.Add(Batch);
+        Mesh=Batch;
     }
     int32 Add(UInstancedStaticMeshComponent* Mesh, FVector WorldPosition, FVector DimensionsCm,
         FQuat Rotation = FQuat::Identity)
@@ -576,7 +627,7 @@ void AVoyagerSettlement::Tick(float DeltaSeconds)
     }
     // A single shared budget for all approaching districts. Dedicated servers
     // use the synchronous path in Refresh because they can tick at 4 Hz.
-    if (BuiltSystem == Voyager::HomeSystem && GetNetMode() != NM_DedicatedServer)
+    if (GetNetMode() != NM_DedicatedServer)
         for (auto& Pair : Cities)
             if (StreamCollision(Pair.Value,false)) break;
     AnimateDoors(DeltaSeconds);
@@ -1659,6 +1710,7 @@ void AVoyagerSettlement::ClearAll()
 }
 void AVoyagerSettlement::RemoveCity(int32 Key)
 {
+    const double Started=FPlatformTime::Seconds();
     if (FVoyagerSettlementRecord* City = Cities.Find(Key))
     {
         RemoveDetails(*City);
@@ -1666,9 +1718,11 @@ void AVoyagerSettlement::RemoveCity(int32 Key)
         City->Colliders.Empty();
     }
     Cities.Remove(Key);
+    if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerBenchmark")))UE_LOG(LogTemp,Display,TEXT("VOYAGER REMOVE CITY key=%d ms=%.3f"),Key,(FPlatformTime::Seconds()-Started)*1000.);
 }
 void AVoyagerSettlement::RemoveDetails(FVoyagerSettlementRecord& City)
 {
+    const double Started=FPlatformTime::Seconds();
     City.Colliders.RemoveAll([&City](const TObjectPtr<UPrimitiveComponent>& Component)
     {
         return !IsValid(Component) || City.Details.Contains(Component.Get());
@@ -1687,6 +1741,7 @@ void AVoyagerSettlement::RemoveDetails(FVoyagerSettlementRecord& City)
     City.PresentedDamage.Reset();City.PresentedOpenings.Reset();City.BreakableFor=INDEX_NONE;City.BuildingPiecesFor=INDEX_NONE;
     City.PendingRebuilds.Reset();City.PendingKeys.Reset();City.PendingCursor=0;
     City.DamageRevision=0;
+    if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerBenchmark")))UE_LOG(LogTemp,Display,TEXT("VOYAGER REMOVE DETAIL ms=%.3f"),(FPlatformTime::Seconds()-Started)*1000.);
 }
 void AVoyagerSettlement::UpdateInteriorLights()
 {
@@ -1758,14 +1813,39 @@ void AVoyagerSettlement::Refresh()
     if (!State) return;
     if (BuiltSystem != State->SystemSeed) { ClearAll(); BuiltSystem = State->SystemSeed; }
     TArray<FVector> Views;
+    TArray<FVector,TInlineAllocator<4>> Velocities;
     for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
     {
         const APlayerController* PC = It->Get();
         if (PC && (HasAuthority() || PC->IsLocalController()))
-            if (const APawn* Pawn = PC->GetPawn()) Views.Add(Pawn->GetActorLocation());
+            if (const APawn* Pawn = PC->GetPawn())
+            {
+                Views.Add(Pawn->GetActorLocation());
+                Velocities.Add(Pawn->GetVelocity());
+            }
     }
     if (Views.IsEmpty()) return;
-    struct FCandidate { int32 Key; double Distance; };
+    // Retain only a district with collision and furnishings. The closest
+    // projected view wins, including on a listen server with several pilots.
+    int32 ReturnKey=INDEX_NONE;
+    double BestOffset=ReturnFootprint;
+    if (GetNetMode()!=NM_DedicatedServer)
+        for (const auto& Pair:Cities)
+        {
+            if (!Pair.Value.bCollisionActive || Pair.Value.Details.IsEmpty()) continue;
+            const int32 Planet=Voyager::CityPlanet(BuiltSystem,Pair.Key);
+            const FVector Up=SiteDirection(BuiltSystem,Planet,Voyager::CitySite(BuiltSystem,Pair.Key));
+            const FVector Pad=Voyager::SurfacePoint(BuiltSystem,Planet,Up);
+            for (const FVector& View:Views)
+            {
+                const double Height=FVector::DotProduct(View-Pad,Up);
+                if (Height<25000. || Height>ReturnHeight) continue;
+                const double Offset=FVector::VectorPlaneProject(View-Pad,Up).Size();
+                if (Offset<BestOffset || (Offset==BestOffset && Pair.Key<ReturnKey))
+                {BestOffset=Offset;ReturnKey=Pair.Key;}
+            }
+        }
+    struct FCandidate { int32 Key; double Distance; bool Approach=false; };
     TArray<FCandidate> Wanted;
     for (int32 Planet = 0; Planet < Voyager::PlanetCount; ++Planet)
         for (int32 Site = 0; Site < Voyager::CitySiteCount(BuiltSystem,Planet); ++Site)
@@ -1779,21 +1859,53 @@ void AVoyagerSettlement::Refresh()
             const double Range = Voyager::IsCityPlanet(BuiltSystem,Planet)
                 ? (Cities.Contains(Key) ? 115000. : 95000.)
                 : (GetNetMode() == NM_DedicatedServer ? CollisionExit : Cities.Contains(Key) ? CoreExit : CoreEnter);
-            if (Distance <= Range) Wanted.Add({Key,Distance});
+            bool Approach=false;
+            if(GetNetMode()!=NM_DedicatedServer && Distance<ApproachHeight && Distance>HomePhysicsRequired)
+            {
+                const FVector Up=SiteDirection(BuiltSystem,Planet,Site);
+                for(int32 I=0;I<Views.Num();++I)
+                {
+                    const FVector Delta=Views[I]-Position;
+                    if(Delta.SizeSquared()<FMath::Square(ApproachHeight) &&
+                       FVector::DotProduct(Delta,Up)>25000. && FVector::DotProduct(Velocities[I],Up)<-100. &&
+                       FVector::VectorPlaneProject(Delta,Up).SizeSquared()<FMath::Square(ApproachFootprint))
+                    {Approach=true;break;}
+                }
+            }
+            if (Distance <= Range || Approach) Wanted.Add({Key,Distance,Approach});
         }
     Wanted.Sort([](const FCandidate& A,const FCandidate& B) { return A.Distance == B.Distance ? A.Key < B.Key : A.Distance < B.Distance; });
     if (Wanted.Num() > MaxCities) Wanted.SetNum(MaxCities);
+    if(ReturnKey!=INDEX_NONE && Wanted.Num()<MaxCities &&
+       !Wanted.ContainsByPredicate([ReturnKey](const FCandidate& C){return C.Key==ReturnKey;}))
+        Wanted.Add({ReturnKey,TNumericLimits<double>::Max()});
     TSet<int32> Keep;
     for (const FCandidate& Candidate : Wanted) Keep.Add(Candidate.Key);
     TArray<int32> Existing;
     Cities.GetKeys(Existing);
-    for (int32 Key : Existing) if (!Keep.Contains(Key)) RemoveCity(Key);
+    for (int32 Key : Existing) if (!Keep.Contains(Key))
+    {
+        // After leaving the pad's column, retire the static bodies over
+        // multiple frames. A quick reversal can reuse the remaining batches.
+        auto& Leaving=Cities.FindChecked(Key);
+        Leaving.bCollisionActive=false;
+        if(GetNetMode()!=NM_DedicatedServer && HasLiveCollision(Leaving))
+            continue;
+        RemoveCity(Key);
+    }
     bool bBuiltCore = false, bBuiltDetails = false;
     for (const FCandidate& Candidate : Wanted)
     {
         if (!Cities.Contains(Candidate.Key))
         {
             if (bBuiltCore) continue;
+            if(Cities.Num()>=MaxCities)
+            {
+                // Off-screen retirements never deny a nearby player collision.
+                if(Candidate.Distance>HomePhysicsRequired)continue;
+                for(int32 Key:Existing)if(!Keep.Contains(Key)&&Cities.Contains(Key)){RemoveCity(Key);break;}
+                if(Cities.Num()>=MaxCities)continue;
+            }
             BuildCity(Candidate.Key); bBuiltCore = true;
         }
         FVoyagerSettlementRecord& City = Cities.FindChecked(Candidate.Key);
@@ -1801,31 +1913,23 @@ void AVoyagerSettlement::Refresh()
         const double PhysicsRange = Home
             ? (City.bCollisionActive ? HomePhysicsExit : HomePhysicsEnter)
             : (City.bCollisionActive ? CollisionExit : CollisionEnter);
-        const bool bCollision = Candidate.Distance < PhysicsRange;
-        const bool Changed = bCollision != City.bCollisionActive;
-        City.bCollisionActive = bCollision;
-        if (Home ? (Candidate.Distance < HomePhysicsRequired || GetNetMode() == NM_DedicatedServer) : Changed)
-            StreamCollision(City,true);
-
-        // Retain one previously visited district during a vertical climb. A
-        // lateral departure uses the tighter exit radius. No flyover triggers
-        // new furnishings outside the normal entry radius.
-        double Exit = Home ? HomeDetailExit : DetailExit;
-        if (Home && Candidate.Key == Wanted[0].Key && !City.Details.IsEmpty() &&
-            Candidate.Distance < HomeAscentRetention)
+        const bool Warm=Candidate.Key==ReturnKey || Candidate.Approach;
+        City.bCollisionActive=Warm || Candidate.Distance<PhysicsRange;
+        const bool Immediate=Candidate.Distance<HomePhysicsRequired || GetNetMode()==NM_DedicatedServer;
+        const double Exit=Home ? HomeDetailExit : DetailExit;
+        // Details share the collision budget. A sideways move from orbit to
+        // an adjoining park can leave the shell active. Wait for all static
+        // bodies to retire before releasing the meshes that own them.
+        if (!Warm && !City.Details.IsEmpty() && Candidate.Distance>Exit &&
+            !City.bCollisionActive && !HasLiveCollision(City))
+            RemoveDetails(City);
+        const bool NeedDetail=Candidate.Distance<(Home ? HomeDetailEnter : DetailEnter) ||
+            (Candidate.Approach && Candidate.Distance<ApproachDetailHeight);
+        if(City.Details.IsEmpty() && NeedDetail && (!bBuiltDetails || Immediate))
         {
-            const FVector Up = SiteDirection(BuiltSystem,0,Candidate.Key);
-            const FVector Origin = Voyager::SurfacePoint(BuiltSystem,0,Up);
-            for (const FVector& View : Views)
-                if (FVector::DistSquared(View,Origin) < FMath::Square(HomeAscentRetention) &&
-                    FVector::VectorPlaneProject(View-Origin,Up).SizeSquared() < FMath::Square(HomeDetailExit))
-                    Exit = HomeAscentRetention;
+            BuildDetails(Candidate.Key); bBuiltDetails=true;
         }
-        if (!City.Details.IsEmpty() && Candidate.Distance > Exit) RemoveDetails(City);
-        if (City.Details.IsEmpty() && Candidate.Distance < (Home ? HomeDetailEnter : DetailEnter) && !bBuiltDetails)
-        {
-            BuildDetails(Candidate.Key); bBuiltDetails = true;
-        }
+        if(Immediate)StreamCollision(City,true);
         if (!City.FurnishedFloors.IsEmpty() && City.PendingCursor >= City.PendingRebuilds.Num())
         {
             for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
@@ -1889,8 +1993,7 @@ void AVoyagerSettlement::BuildCity(int32 Key)
     City.Rubble.Empty(); City.PresentedStanding.Empty();
     auto* Silhouette = Instances(this,City,false,Name + TEXT("SpireTops"),TEXT("Cylinder"),Frame.Origin,Colors.Secondary,false,false);
     auto* Beacons = Instances(this,City,false,Name + TEXT("RoofBeacons"),TEXT("Sphere"),Frame.Origin,Colors.Glow,true);
-    // One wall component per finish actually used, created on first use. The shared room
-    // material takes one tint per component, so this is the whole cost of the variety.
+    // One open batch per finish. Subsequent batches share its tinted material.
     UInstancedStaticMeshComponent* WallFinishes[VoyagerCityPlan::WallFinishCount] = {};
     auto WallsFor = [&](int32 Finish) -> UInstancedStaticMeshComponent*
     {
@@ -1937,6 +2040,9 @@ void AVoyagerSettlement::BuildCity(int32 Key)
         GetBuildingInfo(BuiltSystem,Planet,Site,Index,Info);
         City.BuildingInfo.Add(Info);
         FPieceCapture Capture(City,Index);
+        for(auto** Mesh:{&Hull,&Upper,&Floors,&Rails,&Glass,&StairCollision,&Roofs})
+            NextBatch(this,City,*Mesh,Index,false);
+        NextBatch(this,City,WallFinishes[FMath::Clamp(int32(B.WallFinish),0,VoyagerCityPlan::WallFinishCount-1)],Index,false);
         Add(Base,F.Ground + F.Up * (F.Top + F.Bottom) * .5,FVector(B.Width + 450,B.Depth + 450,F.Top - F.Bottom),F.Rotation);
         const FVector Floor = F.Floor();
         const FVector X = F.Rotation.GetAxisX(), Y = F.Rotation.GetAxisY();
@@ -2419,7 +2525,6 @@ void AVoyagerSettlement::BuildDetails(int32 Key)
 {
     FVoyagerSettlementRecord* Found = Cities.Find(Key);
     if (!Found || !Found->Details.IsEmpty()) return;
-    const int32 FirstCollider = Found->Colliders.Num();
     const double DetailStarted=FPlatformTime::Seconds();
     FVoyagerSettlementRecord& City = *Found;
     const int32 Planet = Voyager::CityPlanet(BuiltSystem,Key), Site = Voyager::CitySite(BuiltSystem,Key), Biome = Voyager::Biome(BuiltSystem,Planet);
@@ -2462,6 +2567,8 @@ void AVoyagerSettlement::BuildDetails(int32 Key)
     for (int32 BuildingIndex = 0; BuildingIndex < Plan.Num(); ++BuildingIndex)
     {
         FPieceCapture Capture(City,BuildingIndex);
+        for(auto** Mesh:{&Wood,&Metal,&Fabric,&Ceramic,&Partitions})
+            NextBatch(this,City,*Mesh,BuildingIndex,true);
         const FBuilding& B = Plan[BuildingIndex];
         const FBuildingBase F = Foundation(Frame,B);
         const FVector Floor = F.Floor(), X = F.Rotation.GetAxisX(), Y = F.Rotation.GetAxisY();
@@ -2948,10 +3055,6 @@ void AVoyagerSettlement::BuildDetails(int32 Key)
         City.Details.Add(Light);
         City.StreetLights.Add(Light);
     }
-    // Build physics bodies once with the populated instances.
-    if (City.bCollisionActive)
-        for (int32 I = FirstCollider; I < City.Colliders.Num(); ++I)
-            City.Colliders[I]->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
     UE_LOG(LogTemp,Display,TEXT("VOYAGER CITY DETAIL key=%d components=%d build_ms=%.2f"),Key,City.Details.Num(),(FPlatformTime::Seconds()-DetailStarted)*1000.);
 }
 

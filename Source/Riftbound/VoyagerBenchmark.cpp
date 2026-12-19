@@ -1,5 +1,6 @@
 // Opt-in reproducible scene sampler. Rendering measurements never enter simulation state.
 #include "VoyagerCharacter.h"
+#include "VoyagerShip.h"
 #include "VoyagerGameMode.h"
 #include "VoyagerCityLife.h"
 #include "VoyagerCitizen.h"
@@ -164,9 +165,112 @@ void FinishScene(UWorld* W,AVoyagerController* PC) {
     FScreenshotRequest::RequestScreenshot(Folder/(FString(Names[Run->Scene])+TEXT(".png")),false,false);
     UE_LOG(LogTemp,Display,TEXT("VOYAGER BENCHMARK SCENE %s frames=%d gpu_samples=%d"),Names[Run->Scene],Run->Frames.Num(),Run->GPU.Num());
 }
+// Keep the flight recorder independent of scene placement, screenshots and
+// resource walks. One possessed ship, normal 120 Hz input and no position
+// correction between the first lift command and the return to the pad.
+struct FFlightRecorder
+{
+    TWeakObjectPtr<AVoyagerShip> Ship;
+    double Previous=0,Start=0;
+    int32 Phase=0,Planet=0,Destination=INDEX_NONE;
+    struct FSample {int32 Phase;double Altitude,Wall,Game,Render,Presenter;};
+    TArray<FSample> Samples;
+
+    void Tick(UWorld* W,AVoyagerController* PC)
+    {
+        if(Phase==4 || !PC || W->TimeSeconds<12.)return;
+        auto* State=W->GetGameState<AVoyagerState>();
+        if(!State)return;
+        const double Now=FPlatformTime::Seconds();
+        if(!Phase)
+        {
+            auto* GM=W->GetAuthGameMode<AVoyagerGameMode>();
+            auto* Pilot=GM?GM->ShipFor(PC):nullptr;
+            if(!Pilot)return;
+            Planet=State->PlanetIndex;
+            if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerTransfer")))
+                Destination=Planet==0?1:0;
+            APawn* Old=PC->GetPawn();
+            PC->Possess(Pilot);
+            if(Old && Old!=Pilot)Old->Destroy();
+            const FVector Up=AVoyagerSettlement::SiteDirection(State->SystemSeed,Planet,0);
+            Pilot->ResetFlight(Voyager::SurfacePoint(State->SystemSeed,Planet,Up,170.),Voyager::TangentRotation(Up),true);
+            Ship=Pilot;
+            FVector2D Size=FVector2D::ZeroVector;
+            if(GEngine && GEngine->GameViewport)GEngine->GameViewport->GetViewportSize(Size);
+            UE_LOG(LogTemp,Display,TEXT("VOYAGER FLIGHT DISPLAY width=%d height=%d quality=%d"),int32(Size.X),int32(Size.Y),PC->GraphicsLevel);
+            Samples.Reserve(9600);
+            Phase=1;
+            Start=Previous=Now;
+            Pilot->SetFlightTestInput(0,1,true);
+            UE_LOG(LogTemp,Display,TEXT("VOYAGER FLIGHT ASCENT planet=%d"),Planet);
+            return;
+        }
+        if(!Ship.IsValid() || PC->GetPawn()!=Ship.Get() || (Phase!=5 && Ship->NearestPlanetIndex()!=Planet) || State->bTransitioning || Now-Start>150.)
+        {
+            UE_LOG(LogTemp,Error,TEXT("VOYAGER FLIGHT FAIL phase=%d"),Phase);
+            Phase=4;FPlatformMisc::RequestExit(false);return;
+        }
+        const double Alt=Ship->SurfaceAltitude()/100.;
+        auto* Terrain=AVoyagerWorld::Find(W);
+        const double Presenter=Terrain?Terrain->ExcavationStats().LastFrameMs:0.;
+        const double Wall=(Now-Previous)*1000.;
+        Previous=Now;
+        Samples.Add({Phase,Alt,Wall,FPlatformTime::ToMilliseconds(GGameThreadTime),FPlatformTime::ToMilliseconds(GRenderThreadTime),Presenter});
+        if(Wall>25.)UE_LOG(LogTemp,Display,TEXT("VOYAGER FLIGHT SLOW phase=%d altitude_m=%.1f wall_ms=%.2f game_ms=%.2f render_ms=%.2f presenter_ms=%.2f"),
+            Phase,Alt,Wall,Samples.Last().Game,Samples.Last().Render,Presenter);
+        if(Phase==1 && Alt>=90000. && Destination!=INDEX_NONE)
+        {
+            Ship->ClearFlightTestInput();
+            Ship->StartCruise(Destination);
+            Phase=5;
+            UE_LOG(LogTemp,Display,TEXT("VOYAGER FLIGHT TRANSFER from=%d to=%d"),Planet,Destination);
+        }
+        else if((Phase==1 && Alt>=90000.) || (Phase==5 && !Ship->bCruising))
+        {
+            if(Phase==5)
+            {
+                if(Ship->NearestPlanetIndex()!=Destination)
+                {
+                    UE_LOG(LogTemp,Error,TEXT("VOYAGER FLIGHT FAIL wrong destination"));
+                    Phase=4;FPlatformMisc::RequestExit(false);return;
+                }
+                Planet=Destination;
+            }
+            Phase=2;
+            Ship->SetFlightTestInput(0,-1,true);
+            UE_LOG(LogTemp,Display,TEXT("VOYAGER FLIGHT DESCENT altitude_m=%.1f"),Alt);
+        }
+        else if(Phase==2 && Alt<=4.)
+        {
+            Phase=3;
+            Ship->ClearFlightTestInput();
+            Start=Now;
+        }
+        else if(Phase==3 && Now-Start>4.)
+        {
+            Phase=4;
+            FString Folder;
+            FParse::Value(FCommandLine::Get(),TEXT("VoyagerBenchmarkOutput="),Folder);
+            FString Csv=TEXT("phase,altitude_m,wall_ms,game_ms,render_ms,presenter_ms\n");
+            for(const auto& F:Samples)Csv.Appendf(TEXT("%d,%.3f,%.4f,%.4f,%.4f,%.4f\n"),F.Phase,F.Altitude,F.Wall,F.Game,F.Render,F.Presenter);
+            const bool Saved=FFileHelper::SaveStringToFile(Csv,*(Folder/TEXT("Flight.csv")),FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+            UE_LOG(LogTemp,Display,TEXT("VOYAGER FLIGHT COMPLETE saved=%d frames=%d planet=%d"),Saved,Samples.Num(),Planet);
+            FPlatformMisc::RequestExit(false);
+        }
+    }
+};
+
 void Tick(UWorld* W,ELevelTick,float) {
     if(!FParse::Param(FCommandLine::Get(),TEXT("VoyagerBenchmark"))||!W||!W->IsGameWorld()||W->GetNetMode()!=NM_Standalone)return;
-    auto PC=Cast<AVoyagerController>(W->GetFirstPlayerController());auto Pawn=PC?Cast<AVoyagerCharacter>(PC->GetPawn()):nullptr;
+    auto PC=Cast<AVoyagerController>(W->GetFirstPlayerController());
+    if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerFlightProfile")))
+    {
+        static FFlightRecorder Flight;
+        Flight.Tick(W,PC);
+        return;
+    }
+    auto Pawn=PC?Cast<AVoyagerCharacter>(PC->GetPawn()):nullptr;
     if(!Pawn||W->GetTimeSeconds()<9)return;
     if(!Run){Run=MakeUnique<FRun>();Run->World=W;if(auto* S=W->GetGameState<AVoyagerState>();S&&Voyager::IsCityPlanet(S->SystemSeed,S->PlanetIndex))Names[4]=TEXT("BoulevardPark");}
     if(Run->World.Get()!=W||Run->Done)return;
@@ -179,6 +283,8 @@ void Tick(UWorld* W,ELevelTick,float) {
         const double Ms=(Now-Run->Previous)*1000.;
         Run->TransitionMaxMs=FMath::Max(Run->TransitionMaxMs,Ms);
         if(Ms>50.)++Run->TransitionOver50;
+        if(Ms>25.)UE_LOG(LogTemp,Display,TEXT("VOYAGER BENCHMARK SLOW scene=%s time=%.3f wall_ms=%.2f game_ms=%.2f render_ms=%.2f"),
+            Names[Run->Scene],Elapsed,Ms,FPlatformTime::ToMilliseconds(GGameThreadTime),FPlatformTime::ToMilliseconds(GRenderThreadTime));
     }
     while(Run->GPUState.PopFrameCycles(GPUCycles)!=FRHIGPUFrameTimeHistory::EResult::Empty)
         if(Elapsed>=Settle&&Elapsed<Settle+10&&GPUCycles>0)Run->GPU.Add(FPlatformTime::ToMilliseconds64(GPUCycles));

@@ -1,15 +1,20 @@
 <#
 .SYNOPSIS
-    Runs isolated production landing regressions or four rendered reference scenes.
+    Runs isolated production landing regressions or five rendered reference scenes and a continuous flight profile.
 .DESCRIPTION
     Safety uses real possession, flight velocity, obstacle queries and save/load.
-    Benchmark settles 8 s (28 s on capital streets for crowd fill), then samples 10 s at 1080p/60 cap.
+    Benchmark settles 8 s (45 s on capital streets for crowd fill), then samples 10 s at 1080p/60 cap.
+    FlightProfile records boosted ascent, descent and four seconds near ground.
+    Transfer adds a cruise to another planet. MaxFlightFrameMs gates each leg.
     Normal expedition saves are hashed before and after. Only owned processes stop.
 #>
 [CmdletBinding()]
 param(
     [switch]$Packaged,
     [switch]$Benchmark,
+    [switch]$FlightProfile,
+    [switch]$Transfer,
+    [ValidateRange(1,1000)][double]$MaxFlightFrameMs=50,
     [switch]$HomeBase,
     [switch]$TrafficStress,
     [ValidateRange(0,2)][int]$Quality=2,
@@ -18,7 +23,9 @@ param(
 )
 $ErrorActionPreference='Stop'
 $root=[IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
-$kind=if($Benchmark){'Benchmark'}else{'Safety'}
+if($Transfer){$FlightProfile=$true}
+if($FlightProfile){$Benchmark=$true}
+$kind=if($FlightProfile){'Flight'}elseif($Benchmark){'Benchmark'}else{'Safety'}
 $variant=if($Packaged){'Packaged'}else{'Editor'}
 $stamp=[DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss')+'-'+[Guid]::NewGuid().ToString('N').Substring(0,8)
 $folder=Join-Path $root "Saved\VoyagerProduction\$kind-$variant-$stamp"
@@ -51,6 +58,8 @@ try {
             '-game','-nosound','-unattended','-NoSplash','-NoScreenMessages','-NoVoyagerLocalAI','-VoyagerNatureVisit',
             "-VoyagerAuditSeed=$seed",('-abslog="'+$log+'"'),'-ExecCmds="t.MaxFPS 60"')
         if($Packaged){$arguments=$arguments[1..($arguments.Length-1)]}
+        if($Transfer){$arguments+='-VoyagerTransfer'}
+        if($FlightProfile){$arguments+='-VoyagerFlightProfile'}
         if($HomeBase){$arguments+='-VoyagerHomeBase'}
         if($TrafficStress){$arguments+='-VoyagerTrafficStress'}
         if($Benchmark){$arguments+=@('-VoyagerBenchmark',"-VoyagerQuality=$Quality",'-windowed','-ResX=1920','-ResY=1080',('-VoyagerBenchmarkOutput="'+$sceneFolder+'"'))}
@@ -66,11 +75,34 @@ try {
         if(!$owned.HasExited){throw "Timed out: $log"}
         $text=ReadLog $log
         if($owned.ExitCode -ne 0 -or $text -match $errors){throw "Game failed: $log"}
-        if($Benchmark) {
+        if($FlightProfile) {
+            if($text -notmatch 'VOYAGER FLIGHT COMPLETE saved=1'){throw "Flight incomplete: $log"}
+            if($text -notmatch "VOYAGER FLIGHT DISPLAY width=1920 height=1080 quality=$Quality"){throw "Unexpected flight resolution or quality: $log"}
+            $frames=Import-Csv -LiteralPath (Join-Path $sceneFolder 'Flight.csv')
+            $phases=if($Transfer){1,5,2,3}else{1,2,3}
+            $worst=0
+            foreach($phase in $phases){
+                $leg=@($frames | Where-Object { $_.phase -eq $phase })
+                $times=@($leg | ForEach-Object { [double]$_.wall_ms } | Sort-Object)
+                if($times.Count -lt 100){throw "Missing flight samples for phase $phase"}
+                $first=[double]$leg[0].altitude_m
+                $last=[double]$leg[-1].altitude_m
+                if(($phase -eq 1 -and ($first -gt 15 -or $last -lt 90000)) -or
+                   ($phase -eq 2 -and ($first -lt 85000 -or $last -gt 5)) -or
+                   ($phase -eq 3 -and $last -gt 5)){throw "Invalid flight heights $phase ($first to $last)"}
+                $worst=[Math]::Max([double]$worst,[double]$times[-1])
+                $over=@($times | Where-Object {$_ -gt 50}).Count
+                Write-Host ("Leg {0} frames={1} p95={2:F2} max={3:F2} over50={4}" -f $phase,$times.Count,$times[[math]::Floor(.95*$times.Count)],$times[-1],$over)
+            }
+            if($worst -gt $MaxFlightFrameMs){throw "Flight frame budget exceeded ($worst ms, budget $MaxFlightFrameMs ms). See $sceneFolder/Flight.csv"}
+        } elseif($Benchmark) {
             if($text -notmatch 'VOYAGER BENCHMARK COMPLETE saved=1'){throw "Benchmark incomplete: $log"}
             $measurements=Get-Content -LiteralPath (Join-Path $sceneFolder 'Measurements.json') -Raw|ConvertFrom-Json
             if($measurements.scenes.Count -ne 5 -or $measurements.width -ne 1920 -or $measurements.height -ne 1080){throw 'Incorrect scene count or resolution.'}
             foreach($scene in $measurements.scenes){
+                if($HomeBase -and $scene.scene -in @('Orbit','BoulevardPark') -and $scene.settle_frame_max_ms -gt $MaxFlightFrameMs){
+                    throw "$($scene.scene) transition exceeded $MaxFlightFrameMs ms ($($scene.settle_frame_max_ms) ms)."
+                }
                 if($scene.frames -lt 100 -or $scene.view_alignment -lt .995 -or !(Test-Path -LiteralPath (Join-Path $sceneFolder ($scene.scene+'.png')))){throw 'Insufficient measured frames, moved camera, or missing image.'}
                 if($TrafficStress){
                     $expected=if($scene.scene -eq 'Orbit'){0}else{88}
@@ -78,7 +110,7 @@ try {
                 }
             }
         } elseif($text -notmatch "VOYAGER SAFETY COMPLETE seed=$seed checks=9") {throw "Safety sequence incomplete: $log"}
-        $runs += [pscustomobject]@{seed=$seed;seconds=[Math]::Round($timer.Elapsed.TotalSeconds,2);log=$log;evidence=@([regex]::Matches($text,'VOYAGER (?:SAFETY|BENCHMARK) (?:PASS|SCENE|COMPLETE)[^\r\n]*')|ForEach-Object{$_.Value})}
+        $runs += [pscustomobject]@{seed=$seed;seconds=[Math]::Round($timer.Elapsed.TotalSeconds,2);log=$log;evidence=@([regex]::Matches($text,'VOYAGER (?:SAFETY|BENCHMARK|FLIGHT) (?:PASS|SCENE|COMPLETE|ASCENT|DESCENT|TRANSFER|DISPLAY)[^\r\n]*')|ForEach-Object{$_.Value})}
     }
 } catch {$failure=$_.Exception.Message}
 finally {
