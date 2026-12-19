@@ -29,6 +29,15 @@ namespace VoyagerCityPlan
 
     constexpr double PlotSpacingCm = 5200.0;
     constexpr double HalfCellCm = PlotSpacingCm * .5;
+    // Four open-air stalls occupy the unused corners outside the landing
+    // lights. Use the same local frame for customers and the stall builder.
+    constexpr int32 PlazaStalls = 4;
+    constexpr double StallY = 3770.;
+    inline FVector2D StallPoint(int32 Index,double Along=0.,double Outward=0.)
+    {
+        return FVector2D((Index&1?1.:-1.)*HalfCellCm + Along,
+                         (Index&2?1.:-1.)*(StallY+Outward));
+    }
     constexpr double CityHalfWidthCm = GridSize * .5 * PlotSpacingCm + 2900.0;
     /** Clear gap from the footprint to the cell boundary. It has to cover the 225 cm
      * foundation apron the presenter draws around every building, or neighbouring

@@ -2295,3 +2295,27 @@ this reader. Restore the matching pre-update backup before using an older build.
 The large archive still costs CPU, memory and disk bandwidth on the worker.
 The current approach avoids a second save file and its cross-file consistency
 risks. See docs/benchmarks/destruction-20261218/README.md for measurements.
+
+## D-072 - Give public breaks a place on the sidewalk (2026-12-19)
+
+A full district could look empty once its commuters reached work. Adding more
+actors would increase animation and replication cost without giving people a
+reason to come back outside. LivingCitySim now staggers a 90-minute break by
+identity within the existing nine-hour shift. A social goal with no building
+represents a free walk. Shops and paid venues keep their arrival and payment
+rules. Breaks can reduce paid time. Save layout and citizen identities stay
+unchanged. Old snapshots pick up the new schedule at the next minute update.
+
+The existing server citizen manager splits its budget of 72 across active
+districts. Four leaf destinations connect to plaza sidewalks. Each resident has
+a regular stall and a separate visiting slot. Returning to a district restores
+the activity, without preserving the exact foot position. Pose playback varies
+by identity. The renderer uses the existing animation clips and mesh instances.
+This keeps the same path on AMD and NVIDIA hardware without another crowd plugin.
+
+Ambient traffic follows the nearest settlement to each viewer. Integer timetable
+offsets vary spacing and pace, with interpolation between 20 Hz samples. Cars
+share the lane clock so the slowdown at a bend propagates through the queue.
+These vehicles provide visual motion only. The server does not simulate traffic
+collisions. Set the two vehicle counts in Content/CityData/urban_transit.json
+to zero to turn ambient transit off. Leaving a district clears its instances.

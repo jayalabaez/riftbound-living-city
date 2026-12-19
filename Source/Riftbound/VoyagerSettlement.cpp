@@ -2837,6 +2837,60 @@ void AVoyagerSettlement::BuildDetails(int32 Key)
             }
         }
     }
+    // Open market on the outer plaza. The counter faces the pedestrian
+    // waiting area. Keep the approach to the landing lights and roads clear.
+    static const TCHAR* Kiosks[]={TEXT("ORCHARD"),TEXT("NIGHT OWL"),TEXT("RELAY"),TEXT("SUNDIAL")};
+    const uint32 MarketSeed=Voyager::CitySeed(BuiltSystem,Planet,Site);
+    for(int32 I=0;I<VoyagerCityPlan::PlazaStalls;++I)
+    {
+        const FVector2D Point=VoyagerCityPlan::StallPoint(I);
+        const FVector Up=Frame.Direction(Point.X,Point.Y);
+        const FVector Facing=Frame.Right*((I&2)?1.:-1.);
+        const FQuat Basis=FRotationMatrix::MakeFromYZ(Facing,Up).ToQuat();
+        const FVector Origin=Frame.Ground(Point.X,Point.Y,3.);
+        const int32 Style=(I+MarketSeed)%4;
+        auto Part=[&](UInstancedStaticMeshComponent* Mesh,FVector Local,FVector Size)
+        {
+            Add(Mesh,Origin+Basis.RotateVector(Local),Size,Basis);
+        };
+        // A slatted service bar, rain canopy, painted valance and recessed task lighting.
+        Part(Metal,{0,95,50},{604,90,100});
+        Part(Wood,{0,95,105},{625,108,10});
+        for(int32 Slat=-10;Slat<=10;++Slat)Part(Wood,{Slat*28.,143,53},{20,7,76});
+        for(int32 Side:{-1,1})
+        {
+            for(int32 End:{-1,1})Part(Metal,{Side*316.,End*128.,154},{14,14,312});
+            Part(LightPanels,{Side*160.,32,292},{254,12,7});
+            Part(Metal,{Side*318.,0,295},{20,384,16});
+            // Planters at the ends leave an open gap to the next stall.
+            Part(Ceramic,{Side*416.,0,41},{116,194,82});
+            for(int32 Bush=-1;Bush<=1;++Bush)
+                Part(RoofGarden,{Side*416.,Bush*62.,96},{105,97,95.+12.*Bush});
+        }
+        for(int32 Strip=-6;Strip<=6;++Strip)
+            Part((Strip&1)?Ceramic:(Style%2?Fabric:Wood),{Strip*54.,0,313},{54,406,12});
+        Part(StreetSigns,{0,197,280},{704,14,57});
+        Part(Signs,{0,206,253},{700,4,4});
+        Part(Metal,{0,-120,98},{572,38,196});
+        for(int32 Level=0;Level<3;++Level)
+        {
+            Part(Wood,{0,-76,81.+55*Level},{548,59,6});
+            for(int32 Bin=-4;Bin<=4;++Bin)
+            {
+                const double H=19.+Voyager::Hash(MarketSeed+I*257+Level*37+Bin)%25;
+                Part((Bin+Style)%3?Goods:Ceramic,{Bin*56.,-76,84.+55*Level+H*.5},{44,46,H});
+            }
+        }
+        for(int32 Tray=-2;Tray<=2;++Tray)
+        {
+            Part(Metal,{Tray*102.,90,115},{91,62,10});
+            for(int32 Fruit=-1;Fruit<=1;++Fruit)
+                Part((Style+Tray)%2?RoofGarden:Goods,{Tray*102.+Fruit*24,92,131},{23,32,22});
+        }
+        if(GetNetMode()!=NM_DedicatedServer)
+            Label(this,City,Name+FString::Printf(TEXT("Plaza%d"),I),Kiosks[Style],
+                Origin+Basis.RotateVector(FVector(0,208,282)),Voyager::TangentRotation(Up,Facing).Quaternion(),38,FColor(241,226,182));
+    }
     const double Square = PlotSpacing * 2.0;
     for (int32 I = 0; I < 24; ++I)
     {

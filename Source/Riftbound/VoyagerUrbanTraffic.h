@@ -16,7 +16,10 @@ private:
     UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> Cars;
     UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> Ships;
     UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> Canopies;
+    UPROPERTY() TArray<TObjectPtr<UInstancedStaticMeshComponent>> Fleet;
     int32 CarBudget=40,ShipBudget=12,CurrentSite=INDEX_NONE;
+    int32 CurrentSystem=INDEX_NONE,CurrentPlanet=INDEX_NONE;
+    int32 InnerTicks=475,OuterTicks=635;
     double NextSelection=0;
     void ResetVehicles();
 };

@@ -4,7 +4,9 @@ An original procedural space-adventure prototype made in Unreal Engine 5.8.2. Be
 
 ## Play
 
-**[Play Voyager City.cmd](Play%20Voyager%20City.cmd)** starts beside a market entrance on your saved planet, with your ship parked on the central plaza. It keeps your expedition progress. Use this launcher to try the new city interiors and residents immediately.
+**[Play Voyager Home.cmd](Play%20Voyager%20Home.cmd)** takes you to Asterion Prime. **[Play Voyager City.cmd](Play%20Voyager%20City.cmd)** visits a settlement on your saved planet when one is available. Your ship waits on the central plaza.
+
+Walk the outer edge of the landing plaza to find four striped market stalls. During the day, residents leave work at different times, stop at counters and walk to another stall or back to work. Look at a nearby resident and press **E** to talk. The outdoor counters are meeting spots. Use the signed indoor shops to trade. The passing hovercars and ships are ambient traffic and cannot be boarded.
 
 Double-click **[Play Voyager.cmd](Play%20Voyager.cmd)**, **[Play Riftbound.cmd](Play%20Riftbound.cmd)**, or the **VOYAGER** desktop shortcut. The launcher uses the standalone Windows build when present, otherwise the compiled game through the installed Unreal executable. The previous forest horde game is still available through **[Play Survival.cmd](Play%20Survival.cmd)**; see the [survival guide](SURVIVAL.md).
 

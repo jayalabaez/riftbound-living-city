@@ -1,5 +1,6 @@
 #include "VoyagerCharacter.h"
 #include "VoyagerCitizen.h"
+#include "VoyagerUrbanTraffic.h"
 #include "VoyagerSettlement.h"
 #include "VoyagerGameMode.h"
 #include "VoyagerData.h"
@@ -210,6 +211,10 @@ void AVoyagerController::RunCityAudit(float DeltaSeconds)
     }
     if(TestStage==29&&Elapsed>7)
     {
+        int32 Vehicles=0;
+        for(TActorIterator<AVoyagerUrbanTraffic> It(GetWorld());It;++It)Vehicles+=It->VehicleCount();
+        if(GetNetMode()!=NM_DedicatedServer&&(Vehicles<=0||Vehicles>88)){Fail(TEXT("LOCAL_TRAFFIC"));return;}
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER CITY AUDIT PASS LOCAL_TRAFFIC planet=%d site=%d vehicles=%d"),RemotePlanet,RemoteSite,Vehicles);
         int32 Moving=0,Indoors=0,Outdoors=0,OnSidewalk=0;TSet<FString> Roles;
         for(const auto& Pair:LifeAuditPositions)
             if(auto* Citizen=Cast<AVoyagerCitizen>(Pair.Key.Get()))

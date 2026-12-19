@@ -141,9 +141,22 @@ void AVoyagerCitizen::Animate(float D)
     else if(Clip==VoyagerCitizenVisual::Walk||Clip==VoyagerCitizenVisual::Run)
     {
         const float Stride=(Clip==VoyagerCitizenVisual::Run?210.f:124.f)*Identity.Scale;
-        Position=FMath::Fmod((Pose.GaitDistance+Speed*Extrapolation)/Stride,1.f)*Length;
+        Position=FMath::Fmod((Pose.GaitDistance+Speed*Extrapolation)/Stride+float(Identity.Seed%101)*.01f,1.f)*Length;
     }
-    else Position=float(FMath::Fmod(Time+double(Identity.Ordinal)*.37,double(Length)));
+    else
+    {
+        // A stable tempo and phase per person. When idle outdoors, turn toward
+        // nearby activity occasionally. Never steer an aimed weapon or a conversation.
+        const double Rate=.88+.015*(Identity.Seed%17);
+        Position=float(FMath::Fmod(Time*Rate+double(Identity.Seed%109)*.37,double(Length)));
+        if(Clip==VoyagerCitizenVisual::Idle && !Pose.bAlarmed && !IsIndoors() && CrowdTier==0)
+        {
+            const double Phase=Time*Rate+Identity.Seed%91;
+            const double Look=FMath::Max(0.,FMath::Sin(Phase*.69)) * FMath::Sin(Phase*.31);
+            const FQuat Glance=Pose.Rotation.Quaternion()*FQuat(FVector::UpVector,Look*.44);
+            VisualRoot->SetWorldRotation(FQuat::Slerp(VisualRoot->GetComponentQuat(),Glance,1.-FMath::Exp(-D*11.)).GetNormalized());
+        }
+    }
     // Authoritative gait distance and death timestamp keep all clients on the
     // same skinned pose without replicating bones or simulating local ragdolls.
     Animation->SetPosition(Position,false);

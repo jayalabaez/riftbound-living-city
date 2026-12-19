@@ -1,6 +1,8 @@
 #include "VoyagerEcumenopolis.h"
 #include "VoyagerUrbanTraffic.h"
 #include "VoyagerCityLife.h"
+#include "VoyagerCityPlan.h"
+#include "VoyagerCitizen.h"
 #include "VoyagerMetropolis.h"
 #include "VoyagerVegetation.h"
 #include "VoyagerCharacter.h"
@@ -63,6 +65,38 @@ void Tick(UWorld* W,ELevelTick,float)
     if(Stage==1)
     {
         PC->CloseNavigation();if(PC->bNavigationOpen||PC->IsMoveInputIgnored()){Fail(TEXT("MAP_INPUT_RELEASE"));return;}Pass(TEXT("MAP_INPUT_RELEASE"));
+        Stage=30;At=Now;return;
+    }
+    if(Stage==30)
+    {
+        int32 Walking=0,Outdoors=0,Social=0,AtMarkets=0;
+        const auto* Life=AVoyagerCityLife::Find(W);
+        const FVector Pole=AVoyagerSettlement::SiteDirection(State->SystemSeed,0);
+        const FVector Centre=Voyager::SurfacePoint(State->SystemSeed,0,Pole);
+        const FQuat Basis=Voyager::TangentRotation(Pole).Quaternion();
+        TSet<int32> Paces;
+        for(TActorIterator<AVoyagerCitizen> It(W);It;++It)
+        {
+            if(!It->IsAlive()||It->IsIndoors()||It->SiteIndex()!=0||It->PlanetIndex()!=0)continue;
+            ++Outdoors;
+            const double Speed=It->GetVelocity().Size();
+            if(Speed>65. && Speed<195.){++Walking;Paces.Add(FMath::FloorToInt(Speed/10.));}
+            FVoyagerCitizenLifeView Resident;
+            if(Life && Life->GetCitizen(State->SystemSeed,0,0,It->OrdinalIndex(),Resident) && Resident.GoalBuilding==INDEX_NONE)
+            {
+                ++Social;
+                const FVector Local=Basis.UnrotateVector(It->GetActorLocation()-Centre);
+                for(int32 I=0;I<VoyagerCityPlan::PlazaStalls;++I)
+                    if(FVector2D::Distance(FVector2D(Local),VoyagerCityPlan::StallPoint(I,0.,320.))<410.)++AtMarkets;
+            }
+        }
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER HOME STREET outdoors=%d walking=%d speed_bands=%d public_goals=%d at_markets=%d"),Outdoors,Walking,Paces.Num(),Social,AtMarkets);
+        if(Walking<5||Paces.Num()<3||Social<1||AtMarkets<1){Fail(TEXT("STREET_ACTIVITY"));return;}
+        Pass(TEXT("STREET_ACTIVITY"));
+        Capture(TEXT("MarketWalk"));Stage=31;At=Now;return;
+    }
+    if(Stage==31)
+    {
         auto* Ship=GM->ShipFor(PC);APawn* Old=PC->GetPawn();PC->Possess(Ship);if(Old!=Ship)Old->Destroy();
         const FVector Up=AVoyagerSettlement::SiteDirection(State->SystemSeed,0);Ship->ResetFlight(Voyager::SurfacePoint(State->SystemSeed,0,Up,28500),FRotator(-50,28,0),false);
         Stage=2;At=Now;return;
@@ -79,7 +113,9 @@ void Tick(UWorld* W,ELevelTick,float)
         for(TActorIterator<AVoyagerSettlement> It(W);It;++It)Buildings+=It->ActiveBuildingCount();
         for(TActorIterator<AVoyagerVegetation> It(W);It;++It)Plants+=It->ActiveInstanceCount();
         const auto* Roads=AVoyagerEcumenopolis::Find(W);
-        if(Buildings||!Roads||Roads->InstanceCount()||!Plants){
+        int32 Traffic=0;
+        for(TActorIterator<AVoyagerUrbanTraffic> It(W);It;++It)Traffic+=It->VehicleCount();
+        if(Buildings||!Roads||Roads->InstanceCount()||!Plants||Traffic){
             if(Now-At<12)return;
             Fail(TEXT("WILDERNESS_STREAM"));return;
         }

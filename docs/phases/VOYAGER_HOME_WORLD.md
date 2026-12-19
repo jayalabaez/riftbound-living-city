@@ -579,3 +579,34 @@ backup, `Voyager-PreAsterionReset-20260925-065531.sav`. The standalone was left 
 The local required commit gate passed all 280 tests, selfcheck, determinism and replay without
 security or hook bypasses. D-068's recorded earlier blocked gate is historical and is superseded
 by this passing gate. No GitHub publication retry was made.
+
+## D-072 · Street life in the compact capital (2026-12-19)
+
+The current limit is 72 embodied citizens shared across active districts.
+The older arcology measurements above describe an earlier build. Asterion
+remains a compact capital with wilderness outside it. Other systems also
+stream local ambient vehicles when you approach a settlement.
+
+Four plaza stops branch from existing sidewalks. The server sets the route
+and varies cadence, turn speed and pauses. The renderer offsets animation
+phases. Citizens already on a public break can start at a counter. Preserve
+the original deferred spawn transform when finishing a citizen. Reapplying
+the adjusted pose offset previously put stationary interaction capsules
+away from the location chosen by navigation.
+
+### Reproduction
+
+- Run `Scripts/Test-VoyagerHome.ps1 -Packaged -Render` for seed 700001.
+  Check `MarketWalk.png` and the `VOYAGER HOME STREET` line. The fixture
+  measures actual resident locations near a counter, outdoor goals and
+  distinct walking speed bands. It also requires the fleet to unload in
+  wilderness and verifies return travel and the save round trip.
+- Run `Scripts/Test-VoyagerCity.ps1 -Packaged -Seed 42` for the off-world
+  traffic check, door crossings and resident behavior. The stock fleet has
+  40 hovercars and 12 aircraft. Check replication separately with
+  `Scripts/Test-VoyagerCityNetwork.ps1 -Packaged`.
+- Run `Scripts/Test-VoyagerProduction.ps1 -Packaged -Benchmark -HomeBase -TrafficStress -Quality 2`
+  for a 1080p 60 FPS capped sample with 64 cars and 24 ships. This verifies
+  presentation load. The vehicles follow fixed lanes and have no collision,
+  passenger simulation, or impact on city accounts. Outdoor counters do not
+  transact. The signed indoor stores still handle commerce.

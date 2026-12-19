@@ -1,4 +1,6 @@
 {
   "hovercars": 40,
-  "airships": 12
+  "airships": 12,
+  "inner_quarter_seconds": 23.75,
+  "outer_quarter_seconds": 31.75
 }

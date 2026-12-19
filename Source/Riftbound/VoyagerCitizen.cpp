@@ -1,4 +1,5 @@
 #include "VoyagerCitizen.h"
+#include "VoyagerCityPlan.h"
 #include "VoyagerResidential.h"
 #include "VoyagerCityfall.h"
 #include "VoyagerExcavation.h"
@@ -30,9 +31,13 @@ namespace
     constexpr int32 NodesPerBuilding=5;
     enum EBuildingNode : int32 { FrontSidewalk=0,Approach=1,RampLip=2,Doorway=3,Room=4 };
     int32 BuildingNode(int32 Building,int32 Offset=Room) { return StreetNodes+Building*NodesPerBuilding+Offset; }
-    int32 BaseNodes(){return StreetNodes+AVoyagerSettlement::BuildingCount()*NodesPerBuilding;}
-    bool IsStreetNode(int32 Node) { return Node<BaseNodes()&&(Node<StreetNodes||(Node-StreetNodes)%NodesPerBuilding<=Approach); }
-    bool IsIndoorNode(int32 Node) { return Node>=BaseNodes()||(Node>=StreetNodes&&(Node-StreetNodes)%NodesPerBuilding>=Doorway); }
+    int32 StallNode(int32 Index){return StreetNodes+AVoyagerSettlement::BuildingCount()*NodesPerBuilding+Index;}
+    // Rotate the four shift cohorts through all four counters.
+    int32 RegularStall(int32 Ordinal){return (Ordinal+Ordinal/4)%VoyagerCityPlan::PlazaStalls;}
+    int32 BaseNodes(){return StallNode(VoyagerCityPlan::PlazaStalls);}
+    bool AtStall(int32 Node){return Node>=StallNode(0)&&Node<BaseNodes();}
+    bool IsStreetNode(int32 Node) { return AtStall(Node)||(Node<StallNode(0)&&(Node<StreetNodes||(Node-StreetNodes)%NodesPerBuilding<=Approach)); }
+    bool IsIndoorNode(int32 Node) { return Node>=BaseNodes()||(Node<StallNode(0)&&Node>=StreetNodes&&(Node-StreetNodes)%NodesPerBuilding>=Doorway); }
     int32 RoleForWorkplace(int32 System,int32 Planet,int32 Site,int32 Workplace,int32 Ordinal)
     {
         FVoyagerBuildingInfo Info;
@@ -92,10 +97,34 @@ void AVoyagerCitizen::InitializeCitizen(int32 System,int32 Planet,int32 Site,int
         bCityLifeBound=true;CityLife->SetEmbodied(System,Planet,Site,Ordinal,true);
     }
     Identity.bInitialized=true;BuildNavigation();CurrentNode=FMath::Clamp(StartNode,0,Navigation.Num()-1);
+    // Residents who are already spending free time outside can be mid-visit
+    // when their district streams in. Never override an indoor appointment.
+    if(bCityLifeBound && Life.Activity==LifeSocializing && Life.GoalBuilding==INDEX_NONE)
+    {
+        CurrentNode=StallNode(RegularStall(Ordinal));
+        CoreActivity=Life.Activity;
+        CoreGoalBuilding=Life.GoalBuilding;
+    }
     PathPosition=Navigation[CurrentNode].Position;SetActorLocation(PathPosition);
+    if(AtStall(CurrentNode))
+    {
+        const auto Pole=AVoyagerSettlement::SiteDirection(System,Planet,Site);
+        const FVector Facing=Voyager::TangentRotation(Pole).Quaternion().GetAxisY()*(RegularStall(Ordinal)&2?-1.:1.);
+        SetActorRotation(Voyager::TangentRotation(Voyager::SurfaceNormal(System,Planet,PathPosition),Facing));
+    }
+    if(CurrentNode<StreetNodes&&!Navigation[CurrentNode].Links.IsEmpty())
+    {
+        const int32 First=Navigation[CurrentNode].Links[Identity.Seed%Navigation[CurrentNode].Links.Num()];
+        SetActorRotation(Voyager::TangentRotation(Voyager::SurfaceNormal(System,Planet,PathPosition),Navigation[First].Position-PathPosition));
+    }
     Pose.Location=PathPosition;Pose.Rotation=GetActorRotation();Pose.ServerTime=float(SynchronizedTime());
     ThinkRemaining=Random.FRandRange(.2f,2.f);IdleRemaining=Ordinal<6?Random.FRandRange(3.f,9.f):0.f;
     ArrivalActivity=Pose.Activity=Ordinal%6==4?Patrol:Social;
+    if(AtStall(CurrentNode))
+    {
+        ArrivalActivity=Pose.Activity=Social;
+        IdleRemaining=Random.FRandRange(10.f,36.f);
+    }
     if(IsIndoorNode(CurrentNode))
     {
         Pose.Building=Navigation[CurrentNode].Building;
@@ -181,6 +210,24 @@ void AVoyagerCitizen::BuildNavigation()
 {
     Navigation.Reset();Navigation.SetNum(BaseNodes());
     auto Connect=[this](int32 A,int32 B){Navigation[A].Links.AddUnique(B);Navigation[B].Links.AddUnique(A);};
+    // Each waiting spot is a leaf linked to the sidewalk on its own side
+    // of the avenue. Nobody takes a shortcut across the landing pad.
+    const FVector Pole=AVoyagerSettlement::SiteDirection(Identity.System,Identity.Planet,Identity.Site);
+    const FQuat Basis=Voyager::TangentRotation(Pole).Quaternion();
+    for(int32 I=0;I<VoyagerCityPlan::PlazaStalls;++I)
+    {
+        const int32 Slot=Identity.Ordinal/4;
+        // Leave a separate pair of rows for people visiting the next stall.
+        const bool Visiting=I!=RegularStall(Identity.Ordinal);
+        const double Offset=240.+(Slot/9)*76.+(Visiting?152.:0.)+Identity.Seed%15;
+        const auto P=VoyagerCityPlan::StallPoint(I,(Slot%9-4)*78.+(Identity.Seed%13-6),Offset);
+        const FVector Dir=Pole+Basis.RotateVector(FVector(P,0))/Voyager::PlanetRadius(Identity.System,Identity.Planet);
+        Navigation[StallNode(I)].Position=Voyager::SurfacePoint(Identity.System,Identity.Planet,Dir,20.);
+        const int32 Axis=(I&1)?4:3;
+        const bool East=Slot%9>=4;
+        const int32 Corner=AVoyagerSettlement::StreetNodeAt(Axis+int32(East),(I&2)?5:3);
+        Connect(StallNode(I),AVoyagerSettlement::SidewalkNodeAt(Corner,(East?0:1)|((I&2)?0:2)));
+    }
     // The walking topology comes from the settlement. Each undirected edge is added once,
     // from the higher node.
     for(int32 Node=0;Node<StreetNodes;++Node)
@@ -297,28 +344,38 @@ void AVoyagerCitizen::ChooseActivity()
         if(Life.GoalBuilding>=0&&Life.GoalBuilding<AVoyagerSettlement::BuildingCount())
             RouteTo(BuildingNode(Life.GoalBuilding),NextActivity);
         else if(Life.Activity==LifeSocializing)
-            RouteTo(2+(Identity.Ordinal%5)+(2+(Identity.Ordinal/5)%5)*9,Social);
+        {
+            // Each resident has a unique spot at their local counter. On a
+            // longer break continue to the opposite counter along the walk.
+            int32 Stall=RegularStall(Identity.Ordinal);
+            if(CurrentNode==StallNode(Stall))Stall^=1;
+            RouteTo(StallNode(Stall),Social);
+        }
         else if(Identity.Home>=0&&Identity.Home<AVoyagerSettlement::BuildingCount())
             RouteTo(BuildingNode(Identity.Home),Rest);
         return;
     }
+    auto PatrolCorner=[this](){
+        const int32 Junction=Random.RandRange(0,AVoyagerSettlement::StreetNodes-1);
+        return AVoyagerSettlement::SidewalkNodeAt(Junction,Identity.Ordinal%4);
+    };
     const float Hour=AVoyagerCitizenManager::CityHour(GetWorld());
     if(Hour>=22.f||Hour<6.f)
     {
-        if(Identity.Role==4&&Identity.Ordinal%2==0)RouteTo(Random.RandRange(0,80),Patrol);
+        if(Identity.Role==4&&Identity.Ordinal%2==0)RouteTo(PatrolCorner(),Patrol);
         else RouteTo(BuildingNode(Identity.Home),Rest);
         return;
     }
     if((Hour>=12.f&&Hour<14.f)||(Hour>=18.f&&Hour<20.f))
     {RouteTo(BuildingNode(BuildingForRole(0,Identity.Ordinal/3)),Eat);return;}
-    if(Identity.Role==4){RouteTo(Random.RandRange(0,80),Patrol);return;}
+    if(Identity.Role==4){RouteTo(PatrolCorner(),Patrol);return;}
     if(Identity.Role==5)
     {RouteTo(BuildingNode(BuildingForRole(Random.RandRange(0,3),Random.RandRange(0,9))),Work);return;}
     if(Random.FRand()<.30f)
     {
         // The public square and the streets around it are always reachable on
         // the same graph used for work commutes and building entrances.
-        RouteTo(Random.RandRange(2,6)+Random.RandRange(2,6)*9,Social);return;
+        RouteTo(StallNode(Identity.Ordinal%VoyagerCityPlan::PlazaStalls),Social);return;
     }
     if(Identity.Role==0)
     {RouteTo(BuildingNode(BuildingForRole(Random.FRand()<.5f?2:0,Identity.Ordinal)),Random.FRand()<.5f?Social:Eat);return;}
@@ -528,6 +585,12 @@ void AVoyagerCitizen::Simulate(float D)
     if(!Route.IsValidIndex(RouteCursor))
     {
         IdleRemaining-=D;Pose.Velocity=FVector::ZeroVector;Pose.ServerTime=Time;
+        if(!Pose.bAlarmed && AtStall(CurrentNode))
+        {
+            const auto Pole=AVoyagerSettlement::SiteDirection(Identity.System,Identity.Planet,Identity.Site);
+            const FVector Facing=Voyager::TangentRotation(Pole).Quaternion().GetAxisY()*((CurrentNode-StallNode(0))&2?-1.:1.);
+            Pose.Rotation=FQuat::Slerp(GetActorQuat(),Voyager::TangentRotation(Up,Facing).Quaternion(),1.-FMath::Exp(-D*5.)).Rotator();
+        }
         if(Pose.bAlarmed&&Identity.Role==4)
         {
             const FVector Facing=FVector::VectorPlaneProject(AlarmPosition-Position,Up).GetSafeNormal();
@@ -538,6 +601,21 @@ void AVoyagerCitizen::Simulate(float D)
     const int32 NextNode=Route[RouteCursor];const FVector Destination=Navigation[NextNode].Position;
     const FVector Delta=Destination-Position;const double Distance=Delta.Size();
     float Speed=Pose.bAlarmed?(Identity.Role==4?320.f:390.f):(Identity.Role==5?170.f:135.f);
+    // Identity controls cadence. Anticipate corners, but keep a continuous
+    // pace through an intermediate waypoint on the same stretch of pavement.
+    if(!Pose.bAlarmed)
+    {
+        const float Pace=.83f+.32f*float(Identity.Seed%101)/100.f;
+        Speed*=Pace*(1.f+.035f*FMath::Sin(Time*.84f+float(Identity.Seed%127)));
+        if(Distance<155. && Distance>1.)
+        {
+            const FVector Ahead=Route.IsValidIndex(RouteCursor+1)?
+                (Navigation[Route[RouteCursor+1]].Position-Destination).GetSafeNormal():FVector::ZeroVector;
+            const double Turn=1.-FMath::Clamp(FVector::DotProduct(Ahead,Delta/Distance),0.,1.);
+            Speed*=float(1.-Turn*.54*(1.-Distance/155.));
+        }
+        Speed=FMath::Min(Speed,180.f);
+    }
     if(!IsStreetNode(CurrentNode)||!IsStreetNode(NextNode))Speed=FMath::Min(Speed,190.f);
     const FVector Direction=Delta.GetSafeNormal();
     // Turn at corners before advancing. The previous instantaneous path change
@@ -562,7 +640,15 @@ void AVoyagerCitizen::Simulate(float D)
         const FVector ToOther=FVector::VectorPlaneProject(Other->GetActorLocation()-GetActorLocation(),Up);
         if(ToOther.SizeSquared()>FMath::Square(105.f)||FVector::DotProduct(ToOther,Direction)<15.f)continue;
         const double Alignment=FVector::DotProduct(Direction,Other->GetActorForwardVector());
-        if(Alignment>.35||Identity.Ordinal>Other->Identity.Ordinal)Speed=0.f;
+        // Passing lanes already separate opposing walkers. Brake progressively
+        // behind a leader and let an arriving customer walk past a bystander.
+        const double Along=FVector::DotProduct(Direction,ToOther);
+        if((ToOther-Direction*Along).SizeSquared()>FMath::Square(59.))continue;
+        if(Alignment>.35 || Identity.Ordinal>Other->Identity.Ordinal)
+        {
+            if(Other->Pose.Velocity.IsNearlyZero() && (!Other->Route.IsValidIndex(Other->RouteCursor)||AtStall(NextNode)))continue;
+            Speed*=float(FMath::Clamp((Along-57.)/48.,0.,1.));
+        }
     }
     const float Step=FMath::Min(float(Distance),Speed*D);FVector NewPosition=Position+Direction*Step;
     // Feet follow what is underneath: up the kerb onto a sidewalk, down to the carriageway
@@ -586,11 +672,13 @@ void AVoyagerCitizen::Simulate(float D)
     const bool bOnStreet=IsStreetNode(CurrentNode)&&IsStreetNode(NextNode);
     // Opposing pedestrians keep to their own side of a sidewalk. The offset stays inside the
     // narrowest 1.4 m sidewalk and fades out at ramps.
-    const FVector DesiredPassing=Step<=0.f?PassingOffset:(bOnStreet?FVector::CrossProduct(Up,Direction).GetSafeNormal()*38.f:FVector::ZeroVector);
+    const bool OnWalk=bOnStreet&&!AtStall(CurrentNode)&&!AtStall(NextNode);
+    const double Side=34.+(Identity.Seed%7);
+    const FVector DesiredPassing=Step<=0.f?PassingOffset:(OnWalk?FVector::CrossProduct(Up,Direction).GetSafeNormal()*Side:FVector::ZeroVector);
     PassingOffset=FMath::VInterpTo(PassingOffset,DesiredPassing,D,5.f);
     const FVector BodyPosition=NewPosition+PassingOffset;
     Pose.Velocity=(BodyPosition-Pose.Location)/FMath::Max(D,.001f);Pose.GaitDistance+=float((NewPosition-Position).Size());
-    if(Speed>0.f)
+    if(!TangentDirection.IsNearlyZero())
     {
         const FQuat Target=Voyager::TangentRotation(Voyager::SurfaceNormal(Identity.System,Identity.Planet,NewPosition),Direction).Quaternion();
         Pose.Rotation=FQuat::Slerp(GetActorQuat(),Target,1.f-FMath::Exp(-D*9.f)).GetNormalized().Rotator();
@@ -719,6 +807,16 @@ bool AVoyagerCitizenManager::SpawnCitizen(int32 Planet,int32 Site)
         if(AVoyagerSettlement::GetBuildingInfo(ActiveSystem,Planet,Site,Building,Info))
         {StartNode=BuildingNode(Building,Approach);Position=Info.DoorOutside;}
     }
+    else if(Ordinal%8==7)
+    {
+        // Arrivals along the market walk give the square foot traffic while
+        // other residents commute from the outer blocks.
+        const int32 Corner=(Ordinal/8)%4;
+        const int32 X=(Corner&1)?5:3,Y=(Corner&2)?5:3;
+        StartNode=AVoyagerSettlement::SidewalkNodeAt(
+            AVoyagerSettlement::StreetNodeAt(X,Y),Corner^3^((Ordinal/32)%4));
+        if(!AVoyagerSettlement::GetSidewalkNode(ActiveSystem,Planet,Site,StartNode,Position))return false;
+    }
     else if(Ordinal%6==0)
     {
         FVoyagerBuildingInfo Info;
@@ -731,7 +829,11 @@ bool AVoyagerCitizenManager::SpawnCitizen(int32 Planet,int32 Site)
     auto Citizen=GetWorld()->SpawnActorDeferred<AVoyagerCitizen>(AVoyagerCitizen::StaticClass(),Transform,this,nullptr,ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
     if(!Citizen)return false;
     Citizen->InitializeCitizen(ActiveSystem,Planet,Site,Ordinal,StartNode);
-    Citizen->FinishSpawning(Citizen->GetActorTransform());Citizens.Add(Citizen);return true;
+    // Initialization already moved the root to its navigation pose. Passing
+    // that pose as a new spawn transform applies the deferred delta twice.
+    Citizen->FinishSpawning(Transform);
+    Citizens.Add(Citizen);
+    return true;
 }
 
 void AVoyagerCitizenManager::ReportDisturbance(const FVector& Position)

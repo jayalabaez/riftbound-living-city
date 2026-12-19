@@ -260,3 +260,25 @@ LC_TEST(lift_travel_is_monotonic_bounded_and_reversible) {
     }
     const auto same=StartLift(960,960,0);LC_CHECK_EQ(LiftPosition(same,999),960);
 }
+
+LC_TEST(planetary_public_breaks_stagger_and_survive_reload) {
+    auto city = TestPlanetaryCity(431,360);
+    const auto issued = city.Stats().issuedMoneyMinor;
+    CityMinutes(city,75);
+    u32 working=0, walking=0;
+    for(u32 i=0;i<city.CitizenCount();++i) {
+        const auto& c=*city.Citizen(i);
+        if(c.work==kPlanetaryInvalidBuilding) continue;
+        if(c.activity==PlanetaryActivity::Working) { ++working; LC_CHECK_EQ(c.goalBuilding,c.work); }
+        if(c.activity==PlanetaryActivity::Socializing && c.goalBuilding==kPlanetaryInvalidBuilding) {
+            ++walking; LC_CHECK_EQ(c.presence,kPlanetaryInvalidBuilding);
+        }
+    }
+    LC_CHECK(walking>0 && working>walking);
+    auto other=TestPlanetaryCity(431,360);
+    LC_CHECK(other.LoadDelta(city.SaveDelta()));
+    CityMinutes(city,115); CityMinutes(other,115);
+    LC_CHECK_EQ(city.Hash(),other.Hash());
+    LC_CHECK_EQ(city.Stats().issuedMoneyMinor,issued);
+    LC_CHECK(city.ConservationHolds());
+}

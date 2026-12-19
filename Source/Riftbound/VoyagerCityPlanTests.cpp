@@ -10,7 +10,7 @@ namespace
 {
     uint32 TestSiteSeed(int32 System, int32 Planet, int32 Site)
     {
-        return Voyager::Hash(uint32(Voyager::PlanetSeed(System,Planet)) ^ uint32(Site + 1) * 73856093u);
+        return Voyager::CitySeed(System,Planet,Site);
     }
     struct FTestSite { int32 System, Planet, Site; uint32 Seed; };
     TArray<FTestSite> TestSites()
@@ -18,7 +18,7 @@ namespace
         TArray<FTestSite> Sites;
         for (int32 System : {1,42,9001})
             for (int32 Planet = 0; Planet < Voyager::PlanetCount; ++Planet)
-                for (int32 Site = 0; Site < AVoyagerSettlement::SitesPerPlanet; ++Site)
+                for (int32 Site = 0; Site < Voyager::CitySiteCount(System,Planet); ++Site)
                     Sites.Add({System,Planet,Site,TestSiteSeed(System,Planet,Site)});
         return Sites;
     }
@@ -216,7 +216,7 @@ bool FVoyagerCityEntranceGrade::RunTest(const FString& Parameters)
     const FCityForm& Form = DefaultForm();
     for (int32 System : {1,42,9001,Voyager::HomeSystem})
         for (int32 Planet = 0; Planet < Voyager::PlanetCount; ++Planet)
-            for (int32 Site = 0; Site < AVoyagerSettlement::SitesPerPlanet; ++Site)
+            for (int32 Site = 0; Site < Voyager::CitySiteCount(System,Planet); ++Site)
                 for (int32 Index = 0; Index < AVoyagerSettlement::BuildingCount(); ++Index)
                 {
                     FVoyagerBuildingInfo B;
@@ -245,6 +245,7 @@ bool FVoyagerCityEntranceGrade::RunTest(const FString& Parameters)
                             FVector::VectorPlaneProject(PlannedRamp,B.Up).Size())) > MaxDegrees;
                     }
                 }
+    TestEqual(TEXT("All ordinary and consolidated entrances checked"),Entrances,4*Voyager::SystemCityCount*AVoyagerSettlement::BuildingCount());
     AddInfo(FString::Printf(TEXT("%d entrances, %d steeper than 20 degrees, %d drawn as steps, %d would exceed %.1f degrees at the planned approach, worst %s"),
         Entrances,Steep,Stepped,PlannedTooSteep,MaxDegrees,*Worst));
     return true;

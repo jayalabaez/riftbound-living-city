@@ -363,7 +363,14 @@ void PlanetaryCity::Minute(u32 index) {
     const u32 minute = (config_.startMinute + static_cast<u32>(((tick_ - 1) / config_.ticksPerMinute) % 1440)) % 1440;
     if (!c.controlled) {
         c.activity = PlanetaryActivity::Home; c.goalBuilding = c.home;
-        if (minute >= c.shiftStartMinute && minute < c.shiftEndMinute && c.work != kPlanetaryInvalidBuilding) { c.activity = PlanetaryActivity::Working; c.goalBuilding = c.work; }
+        // One staggered public break per shift. Keep the existing shift and
+        // address in the save. Only minutes actually spent working earn wages.
+        const u32 breakStart = c.shiftStartMinute + 60 + static_cast<u32>(Mix(c.identity) % 360);
+        const bool onBreak = minute >= breakStart && minute < breakStart + 90;
+        if (minute >= c.shiftStartMinute && minute < c.shiftEndMinute && c.work != kPlanetaryInvalidBuilding) {
+            c.activity = onBreak ? PlanetaryActivity::Socializing : PlanetaryActivity::Working;
+            c.goalBuilding = onBreak ? kPlanetaryInvalidBuilding : c.work;
+        }
         else if (minute >= 22 * 60 || minute < 6 * 60) c.activity = PlanetaryActivity::Resting;
         else {
             c.activity = PlanetaryActivity::Socializing;
@@ -374,6 +381,10 @@ void PlanetaryCity::Minute(u32 index) {
                 if (c.presence == c.goalBuilding && c.inventory[G(PlanetaryGood::ConsumerGoods)] < 65535 && Purchase(index,*venue,G(PlanetaryGood::ConsumerGoods),1)) {
                     Consume(c,G(PlanetaryGood::ConsumerGoods));n[N(PlanetaryNeed::Social)] = Lower(n[N(PlanetaryNeed::Social)],650);
                 }
+            } else if ((minute + c.identity % 240) % 240 < 120) {
+                // A walk costs nothing. A paid venue or an urgent shopping trip
+                // takes precedence and still requires arrival to transact.
+                c.goalBuilding = kPlanetaryInvalidBuilding;
             } else if(c.presence==c.home) n[N(PlanetaryNeed::Social)] = Lower(n[N(PlanetaryNeed::Social)], 10);
         }
         if (!c.embodied) c.presence = c.goalBuilding;

@@ -1,5 +1,6 @@
 #include "VoyagerGameMode.h"
 #include "VoyagerCityfall.h"
+#include "VoyagerCityPlan.h"
 #include "VoyagerLaw.h"
 #include "VoyagerLanding.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -229,10 +230,21 @@ void AVoyagerGameMode::PostLogin(APlayerController* NewPlayer)
                 FVoyagerBuildingInfo Arrival;
                 if(AVoyagerSettlement::GetBuildingInfo(State->SystemSeed,State->PlanetIndex,0,8,Arrival))
                 {
-                    const FRotator Facing=Voyager::TangentRotation(Arrival.Up,Arrival.Right);
-                    PC->GetPawn()->SetActorLocationAndRotation(Arrival.DoorOutside-Arrival.Right*750+Arrival.Up*115,Facing);
-                    PC->SetControlRotation(Facing);PC->ClientSetRotation(Facing,true);
                     const FVector PlazaUp=AVoyagerSettlement::SiteDirection(State->SystemSeed,State->PlanetIndex);
+                    FRotator Facing=Voyager::TangentRotation(Arrival.Up,Arrival.Right);
+                    FVector At=Arrival.DoorOutside-Arrival.Right*750+Arrival.Up*115;
+                    // A street-level arrival beside the public square. Keep the ship
+                    // on the pad and leave the centre of the avenue free.
+                    if(!IsVoyagerTest()||FParse::Param(FCommandLine::Get(),TEXT("VoyagerHomeAudit")))
+                    {
+                        const FQuat Basis=Voyager::TangentRotation(PlazaUp).Quaternion();
+                        const auto Market=VoyagerCityPlan::StallPoint(1,-1120.,735.);
+                        const FVector Up=(PlazaUp+Basis.RotateVector(FVector(Market,0))/Voyager::PlanetRadius(State->SystemSeed,State->PlanetIndex)).GetSafeNormal();
+                        At=Voyager::SurfacePoint(State->SystemSeed,State->PlanetIndex,Up,130.);
+                        Facing=Voyager::TangentRotation(Up,Basis.RotateVector(FVector(1,.43,0)));
+                    }
+                    PC->GetPawn()->SetActorLocationAndRotation(At,Facing);
+                    PC->SetControlRotation(Facing);PC->ClientSetRotation(Facing,true);
                     Ship->ResetFlight(Voyager::SurfacePoint(State->SystemSeed,State->PlanetIndex,PlazaUp,160),Voyager::TangentRotation(PlazaUp),true);
                     Tell(PC,TEXT("Welcome to the city. Walk through a signed entrance. Look at a resident and press E to talk. Your ship is on the plaza."));
                     return;

@@ -27,3 +27,21 @@ LC_TEST(express_lift_kilometre_trip_is_monotonic_and_bounded) {
     const auto down=lc::StartLift(122400,0,10,100);
     LC_CHECK_EQ(lc::LiftPosition(down,down.arriveTick),0);
 }
+
+LC_TEST(street_traffic_varies_speed_preserves_headway_and_wraps) {
+    for (auto length : {815000u,1250000u}) for(auto seed : {0u,73u,1250009u}) {
+        constexpr unsigned n=475;
+        unsigned slow=10000,fast=0;
+        for(unsigned tick=0;tick<n*4;++tick) for(unsigned i=0;i<16;++i) {
+            const auto here=lc::StreetDistance(tick,seed,i,16,length,n);
+            const auto next=lc::StreetDistance(tick+1,seed,i,16,length,n);
+            const auto ahead=lc::StreetDistance(tick,seed,(i+1)%16,16,length,n);
+            LC_CHECK_EQ(here,lc::StreetDistance(tick+n*4,seed,i,16,length,n));
+            const auto step=(next+length-here)%length;
+            if(step<slow)slow=step;
+            if(step>fast)fast=step;
+            LC_CHECK((ahead+length-here)%length>7500u);
+        }
+        LC_CHECK(slow>0 && fast>slow*2);
+    }
+}

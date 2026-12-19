@@ -53,3 +53,8 @@ procedural prototype art, not scanned architecture or a claim of photorealism.
 
 2026-12-15 (D-070) retired the arcology material and its authoring script.
 The compact capital uses the existing concrete and furniture assets. No new art was imported.
+
+2026-12-19 (D-072) adds four plaza counters assembled in VoyagerSettlement.cpp
+from Engine cubes and spheres with existing city materials and lettering.
+Vehicle paint variants reuse the project's Vesper mesh. Air traffic reuses the
+Kestrel hull and canopy. All placement and motion code was written for Voyager.
