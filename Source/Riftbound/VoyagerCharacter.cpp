@@ -1,4 +1,7 @@
 #include "VoyagerCharacter.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Engine/SkeletalMesh.h"
+#include "Camera/CameraTypes.h"
 #include "Engine/DamageEvents.h"
 #include "VoyagerMetro.h"
 #include "VoyagerLifts.h"
@@ -95,9 +98,10 @@ void AVoyagerCharacter::BeginPlay()
     auto Body=RiftVisual::Mesh(this,GetRootComponent(),TEXT("ExplorerSuit"),TEXT("Cylinder"),FVector(0,0,-20),FVector(.55f,.55f,.95f),Ivory);Body->SetOwnerNoSee(true);
     auto Helmet=RiftVisual::Mesh(this,GetRootComponent(),TEXT("ExplorerHelmet"),TEXT("Sphere"),FVector(0,0,48),FVector(.45f),Ink);Helmet->SetOwnerNoSee(true);
     auto Visor=RiftVisual::Mesh(this,GetRootComponent(),TEXT("ExplorerVisor"),TEXT("Sphere"),FVector(14,0,50),FVector(.2f,.36f,.22f),Mint,true);Visor->SetOwnerNoSee(true);
-    for(int I=-1;I<=1;I+=2){auto Leg=RiftVisual::Mesh(this,GetRootComponent(),FName(*FString::Printf(TEXT("Boot%d"),I)),TEXT("Cube"),FVector(0,I*15,-66),FVector(.2f,.21f,.44f),Ink);Leg->SetOwnerNoSee(true);}
+    for(int I=-1;I<=1;I+=2){auto Leg=RiftVisual::Mesh(this,GetRootComponent(),FName(*FString::Printf(TEXT("Boot%d"),I)),TEXT("Cube"),FVector(0,I*15,-66),FVector(.2f,.21f,.44f),Ink);Leg->SetOwnerNoSee(true);Suit.Add(Leg);}
     // A twin-nozzle jetpack on the suit's back; its exhaust shows while it thrusts.
     auto Pack=RiftVisual::Mesh(this,GetRootComponent(),TEXT("JetpackBody"),TEXT("Cube"),FVector(-30,0,8),FVector(.16f,.42f,.5f),Ink);Pack->SetOwnerNoSee(true);
+    Suit.Append({Body,Helmet,Visor,Pack});
     for(int I=-1;I<=1;I+=2)
     {
         auto Flame=RiftVisual::Mesh(this,GetRootComponent(),FName(*FString::Printf(TEXT("JetpackFlame%d"),I)),TEXT("Cone"),FVector(-32,I*13,-48),FVector(.12f,.12f,.45f),FLinearColor(1.f,.45f,.08f),true);
@@ -106,10 +110,10 @@ void AVoyagerCharacter::BeginPlay()
 }
 UVoyagerMovementComponent* AVoyagerCharacter::GetVoyagerMovement() const{return Cast<UVoyagerMovementComponent>(GetCharacterMovement());}
 void AVoyagerCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const{Super::GetLifetimeReplicatedProps(OutLifetimeProps);    DOREPLIFETIME_CONDITION(AVoyagerCharacter,DigProgressPermille,COND_OwnerOnly);
-DOREPLIFETIME(AVoyagerCharacter,Health);DOREPLIFETIME(AVoyagerCharacter,bWeaponMode);DOREPLIFETIME(AVoyagerCharacter,HeldSupply);DOREPLIFETIME_CONDITION(AVoyagerCharacter,bJetpackFlame,COND_SkipOwner);}
+DOREPLIFETIME(AVoyagerCharacter,HomeMotion);DOREPLIFETIME(AVoyagerCharacter,Health);DOREPLIFETIME(AVoyagerCharacter,bWeaponMode);DOREPLIFETIME(AVoyagerCharacter,HeldSupply);DOREPLIFETIME_CONDITION(AVoyagerCharacter,bJetpackFlame,COND_SkipOwner);}
 bool AVoyagerCharacter::CanAct() const
 {
-    if(Health<=0)return false;
+    if(Health<=0||InHomeAction())return false;
     // D-051: the city core keeps writing this pawn its resident health, so a siege asks its own record.
     if(const auto* Siege=AVoyagerCityfall::Find(GetWorld()))if(Siege->IsDowned(GetPlayerState()))return false;
     if(auto Law=AVoyagerLaw::Find(GetWorld());Law&&Law->IsJailed(Controller))return false;
@@ -174,8 +178,8 @@ void AVoyagerCharacter::ServerBlast_Implementation(FVector_NetQuantizeNormal Dir
 }
 void AVoyagerCharacter::Forward(float V){if(CanAct())AddMovementInput(GetActorForwardVector(),V);}
 void AVoyagerCharacter::Right(float V){if(CanAct())AddMovementInput(GetActorRightVector(),V);}
-void AVoyagerCharacter::Turn(float V){if(auto PC=Cast<AVoyagerController>(Controller);PC&&!PC->bMenuVisible&&!PC->bCityPhoneVisible)AddControllerYawInput(V*.85f);}
-void AVoyagerCharacter::Look(float V){if(auto PC=Cast<AVoyagerController>(Controller);PC&&!PC->bMenuVisible&&!PC->bCityPhoneVisible)AddControllerPitchInput(V*.85f);}
+void AVoyagerCharacter::Turn(float V){if(InHomeAction())return;if(auto PC=Cast<AVoyagerController>(Controller);PC&&!PC->bMenuVisible&&!PC->bCityPhoneVisible)AddControllerYawInput(V*.85f);}
+void AVoyagerCharacter::Look(float V){if(InHomeAction())return;if(auto PC=Cast<AVoyagerController>(Controller);PC&&!PC->bMenuVisible&&!PC->bCityPhoneVisible)AddControllerPitchInput(V*.85f);}
 void AVoyagerCharacter::StartMine(){
     if(!CanAct())return;
     if(auto PC=Cast<AVoyagerController>(Controller);PC&&PC->bCityPhoneVisible)return;
@@ -257,7 +261,7 @@ void AVoyagerCharacter::OnRep_HeldSupply()
     SupplyVisual->SetOnlyOwnerSee(true);SupplyVisual->SetCastShadow(false);
 }
 void AVoyagerCharacter::StopMine(){bMining=false;}
-void AVoyagerCharacter::Interact(){if(CanAct())ServerInteract();}
+void AVoyagerCharacter::Interact(){if(InHomeAction()||CanAct())ServerInteract();}
 void AVoyagerCharacter::Scan(){if(CanAct()){ScanPulse=1.f;ServerScan();}}
 void AVoyagerCharacter::Sprint(){bSprinting=true;GetCharacterMovement()->MaxWalkSpeed=1000;ServerSprint(true);}
 void AVoyagerCharacter::StopSprint(){bSprinting=false;GetCharacterMovement()->MaxWalkSpeed=620;ServerSprint(false);}
@@ -273,6 +277,7 @@ void AVoyagerCharacter::Tick(float D)
         if(IsLocallyControlled()||HasAuthority())SetActorRotation(Voyager::TangentRotation(Up,GetActorForwardVector()));
         if(IsLocallyControlled())Tool->SetVisibility(HeldSupply<0&&(bMining||MiningFeedback>.05f),true);
     }
+    if(HomeMotion.Active()||HomeVisual.LastKind)UpdateHomeAction();
     Super::Tick(D);ScanPulse=FMath::Max(0.f,ScanPulse-D*.42f);MiningFeedback=FMath::Max(0.f,MiningFeedback-D);
     if(auto* Movement=GetVoyagerMovement())
     {
@@ -431,8 +436,98 @@ AVoyagerCitizen* AVoyagerCharacter::FocusedCitizen() const
     }
     return Best;
 }
+void AVoyagerCharacter::PlayHomeAction(uint8 Kind,uint8 Place,int32 Site,int32 Building,int32 Apartment)
+{
+    auto* State=GetWorld()->GetGameState<AVoyagerState>();
+    if(!HasAuthority()||!State||!CanAct()||!GetCharacterMovement()->IsMovingOnGround())return;
+    FVoyagerBuildingInfo Info;
+    if(!AVoyagerSettlement::GetBuildingInfo(State->SystemSeed,0,Site,Building,Info))return;
+    HomeOrigin=GetActorLocation();
+    FVoyagerHomeMotion Motion;
+    if(!Motion.Begin(Info,Apartment,Kind,Place,float(State->GetServerWorldTimeSeconds()),120.f)||
+       FVector::DistSquared(HomeOrigin,Motion.Anchor)>FMath::Square(375.))return;
+    HomeMotion=Motion;
+    GetCharacterMovement()->StopMovementImmediately();
+    ForceNetUpdate();
+}
+
+void AVoyagerCharacter::UpdateHomeAction()
+{
+    const auto* State=GetWorld()->GetGameState<AVoyagerState>();
+    if(!State)return;
+    const float Now=float(State->GetServerWorldTimeSeconds());
+    if(HasAuthority() && HomeMotion.Active() && (Now>=HomeMotion.End||State->bTransitioning||Health<=0||
+       !Controller||FVector::DistSquared(HomeOrigin,GetActorLocation())>FMath::Square(48.)))
+    {
+        if(lc::HomeFixture(HomeMotion.Kind)==lc::HomeFixture::Bed)
+            if(auto* Life=AVoyagerCityLife::Find(GetWorld()))Life->WakeAtHome(Controller);
+        HomeMotion={};
+        ForceNetUpdate();
+    }
+    if(GetNetMode()==NM_DedicatedServer)return;
+    auto* Body=GetMesh();
+    if(!Body)return;
+    const bool Playing=HomeMotion.Active()&&Now<HomeMotion.End;
+    if(Playing && !Body->GetSkeletalMeshAsset())
+    {
+        auto* Asset=LoadObject<USkeletalMesh>(nullptr,TEXT("/Game/Characters/Import/Male/CitizenMale/SkeletalMeshes/CitizenMale.CitizenMale"));
+        if(!Asset)return;
+        Body->SetSkeletalMeshAsset(Asset);
+        Body->SetAnimationMode(EAnimationMode::AnimationSingleNode);
+        Body->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Body->SetGenerateOverlapEvents(false);
+        Body->SetCanEverAffectNavigation(false);
+        Body->SetAbsolute(true,true,true);
+        Body->SetCastShadow(true);
+        Body->SetVisibility(false);
+    }
+    if(Playing)
+    {
+        if(!HomeVisual.LastKind)
+        {
+            Body->SetVisibility(true);
+            Body->SetComponentTickEnabled(true);
+            for(UStaticMeshComponent* Part:Suit)Part->SetVisibility(false);
+            if(SupplyVisual)SupplyVisual->SetVisibility(false);
+        }
+        Body->SetWorldLocationAndRotation(HomeMotion.Anchor,
+            HomeMotion.Facing.Quaternion()*FQuat(FVector::UpVector,-UE_PI*.5));
+        HomeVisual.Apply(Body,TEXT("Male"),HomeMotion,Now);
+    }
+    else if(HomeVisual.LastKind)
+    {
+        HomeVisual.Clear();
+        Body->SetVisibility(false);
+        Body->SetComponentTickEnabled(false);
+        for(UStaticMeshComponent* Part:Suit)Part->SetVisibility(true);
+        if(SupplyVisual)SupplyVisual->SetVisibility(true);
+    }
+}
+
+void AVoyagerCharacter::CalcCamera(float DeltaTime,FMinimalViewInfo& OutResult)
+{
+    Super::CalcCamera(DeltaTime,OutResult);
+    if(!HomeMotion.Active())return;
+    const auto* State=GetWorld()->GetGameState<AVoyagerState>();
+    if(!State)return;
+    const auto View=HomeMotion.View(float(State->GetServerWorldTimeSeconds()));
+    OutResult.Location=View.GetLocation();
+    OutResult.Rotation=View.Rotator();
+    OutResult.FOV=79.f;
+}
+
 FString AVoyagerCharacter::HomeUsePrompt(bool Execute) const
 {
+    if(InHomeAction())
+    {
+        switch(lc::HomeFixture(HomeMotion.Kind))
+        {
+        case lc::HomeFixture::Bed: return TEXT("SLEEPING      E   WAKE UP");
+        case lc::HomeFixture::Fridge: return TEXT("EATING      E   FINISH");
+        case lc::HomeFixture::Tap: return TEXT("DRINKING      E   FINISH");
+        default: return TEXT("SEATED      E   STAND UP");
+        }
+    }
     const auto* State=GetWorld()->GetGameState<AVoyagerState>();
     auto* PC=Cast<AVoyagerController>(Controller);
     if(!PC||!State||!Voyager::IsCityPlanet(State->SystemSeed,State->PlanetIndex))return {};
@@ -443,21 +538,23 @@ FString AVoyagerCharacter::HomeUsePrompt(bool Execute) const
     const auto* Settlement=Cast<AVoyagerSettlement>(Hit.GetActor());
     if(!Settlement)return {};
     int32 Site=0,Building=0,Apartment=0;
-    const uint8 Kind=Settlement->ResolveHomeUse(Hit,GetActorLocation(),Site,Building,Apartment);
+    uint8 Place=0;
+    const uint8 Kind=Settlement->ResolveHomeUse(Hit,GetActorLocation(),Site,Building,Apartment,Place);
     const TCHAR* Prompt=nullptr;
     switch(lc::HomeFixture(Kind))
     {
         case lc::HomeFixture::Fridge:Prompt=TEXT("E  EAT / 1 FOOD");break;
         case lc::HomeFixture::Tap:Prompt=TEXT("E  DRINK / 1 WATER");break;
         case lc::HomeFixture::Basin:Prompt=TEXT("E  WASH AT BASIN");break;
-        case lc::HomeFixture::Bed:Prompt=TEXT("E  REST AT HOME");break;
-        case lc::HomeFixture::Seat:Prompt=TEXT("E  TAKE A BREAK");break;
+        case lc::HomeFixture::Bed:Prompt=TEXT("E  SLEEP");break;
+        case lc::HomeFixture::Seat:Prompt=TEXT("E  SIT DOWN");break;
         case lc::HomeFixture::Terminal:Prompt=TEXT("E  BROWSE COMMUNITY / SOCIAL");break;
         default:return {};
     }
     if(Execute&&HasAuthority())
     {
-        if(auto* Life=AVoyagerCityLife::Find(GetWorld()))Life->UseHome(PC,Site,Building,Apartment,Kind);
+        if(!GetCharacterMovement()->IsMovingOnGround()){PC->Notify(TEXT("Stand on the floor to use furnishings."));return Prompt;}
+        if(auto* Life=AVoyagerCityLife::Find(GetWorld()))Life->UseHome(PC,Site,Building,Apartment,Kind,Place);
     }
     else
     {
@@ -469,6 +566,12 @@ FString AVoyagerCharacter::HomeUsePrompt(bool Execute) const
 
 void AVoyagerCharacter::ServerInteract_Implementation()
 {
+    if(HomeMotion.Active())
+    {
+        HomeMotion.Leave(float(GetWorld()->GetTimeSeconds()));
+        ForceNetUpdate();
+        return;
+    }
     if(!CanAct())return;
     if(auto* Siege=AVoyagerCityfall::Find(GetWorld()))if(Siege->TryRevive(this)||Siege->TryLoot(this))return;
     if(auto* Lift=AVoyagerLifts::ForPawn(this);Lift&&Lift->TryInteract(this))return;
@@ -1090,6 +1193,9 @@ float AVoyagerCharacter::TakeDamage(float Damage,const FDamageEvent& Event,ACont
     // D-051: in a siege the shield takes it first and a survivor at zero is down, not recovered.
     if(auto* Siege=AVoyagerCityfall::Find(GetWorld()))return Siege->DamageSurvivor(this,Damage,lc::SiegeDamage::Kinetic);
     auto State=GetWorld()->GetGameState<AVoyagerState>();if(State&&State->bTransitioning)return 0;
+    if(lc::HomeFixture(HomeMotion.Kind)==lc::HomeFixture::Bed)
+        if(auto* Life=AVoyagerCityLife::Find(GetWorld()))Life->WakeAtHome(Controller);
+    HomeMotion={};
     const float Applied=FMath::Min(Health,Damage);Health-=Applied;ForceNetUpdate();
     if(auto Life=AVoyagerCityLife::Find(GetWorld()))Life->ApplyPlayerDamage(Controller,Applied,Health);
     if(Health<=0)if(auto GM=GetWorld()->GetAuthGameMode<AVoyagerGameMode>())GM->RecoverExplorer(this);

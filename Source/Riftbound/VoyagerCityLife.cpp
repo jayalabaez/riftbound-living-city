@@ -220,14 +220,18 @@ public:
                 FScopeLock Lock(&Mutex);
                 for(const FInput& Input:Inputs)
                 {
-                    if(!Cities.IsValidIndex(Input.City)){if(Input.Type==EInput::Action)Results.Add({Input.Id,lc::PlanetaryResult::InvalidCitizen});continue;}
-                    auto& City=*Cities[Input.City];auto Row=City.Citizen(Input.Citizen);if(!Row){if(Input.Type==EInput::Action)Results.Add({Input.Id,lc::PlanetaryResult::InvalidCitizen});continue;}
+                    if(!Cities.IsValidIndex(Input.City)){if(Input.Type==EInput::Action||Input.Type==EInput::ResidentUse)Results.Add({Input.Id,lc::PlanetaryResult::InvalidCitizen});continue;}
+                    auto& City=*Cities[Input.City];auto Row=City.Citizen(Input.Citizen);if(!Row){if(Input.Type==EInput::Action||Input.Type==EInput::ResidentUse)Results.Add({Input.Id,lc::PlanetaryResult::InvalidCitizen});continue;}
                     switch(Input.Type)
                     {
                     case EInput::Action:{auto Cmd=Input.Command;Cmd.citizen=Input.Citizen;Cmd.sequence=Row->lastSequence+1;Results.Add({Input.Id,City.Apply(Cmd)});break;}
                     case EInput::ResidentUse:
                         if(City.ArriveAtFixture(Input.Citizen,Input.Command.fixture,Input.Command.building,Input.Command.apartment))
+                        {
                             ++CompletedUses;
+                            Results.Add({Input.Id,lc::PlanetaryResult::Accepted});
+                        }
+                        else Results.Add({Input.Id,lc::PlanetaryResult::WrongLocation});
                         break;
                     case EInput::Presence:City.SetPresence(Input.Citizen,uint32(Input.Value));break;
                     case EInput::Controlled:City.SetControlled(Input.Citizen,Input.Value!=0);break;
@@ -485,7 +489,7 @@ int32 AVoyagerCityLife::ResidentUses() const
     return Host->CompletedUses;
 }
 
-void AVoyagerCityLife::ResidentArrived(int32 Site,int32 Ordinal,int32 Building,int32 Apartment,uint8 Kind)
+void AVoyagerCityLife::ResidentArrived(AVoyagerCitizen* Resident,int32 Site,int32 Ordinal,int32 Building,int32 Apartment,uint8 Kind)
 {
     if(!Host||!HasAuthority()||ActiveSystem!=Voyager::HomeSystem)return;
     if(auto* Damage=AVoyagerDestruction::Find(GetWorld()))
@@ -493,13 +497,28 @@ void AVoyagerCityLife::ResidentArrived(int32 Site,int32 Ordinal,int32 Building,i
             if(Apartment/8>=AVoyagerDestruction::SurvivingFloors(Structure,VoyagerResidential::Floors))return;
     FVoyagerCityLifeHost::FInput Input{FVoyagerCityLifeHost::EInput::ResidentUse,Site,Ordinal};
     Input.Command.fixture=lc::HomeFixture(Kind);Input.Command.building=Building;Input.Command.apartment=Apartment;
-    Host->Submit(Input);
+    if(const uint64 Id=Host->Submit(Input))
+    {
+        auto& Reply=PendingActions.Add(Id);
+        Reply.Resident=Resident; Reply.Fixture=Kind;
+        Reply.HomeBuilding=Building; Reply.Apartment=Apartment;
+    }
+}
+
+void AVoyagerCityLife::WakeAtHome(AController* Controller)
+{
+    if(!Host||!HasAuthority()||ActiveSystem!=Voyager::HomeSystem||!PlayerSlots.Contains(Controller))return;
+    FVoyagerCityLifeHost::FInput Input{FVoyagerCityLifeHost::EInput::Action,PlayerCityKey(Controller),PlayerOrdinal(Controller)};
+    Input.Command.type=lc::PlanetaryCommandType::Wake;
+    if(const uint64 Id=Host->Submit(Input))PendingActions.Add(Id);
 }
 
 // Called only from a server-side first-hit trace. The phone RPC has no fixture command.
-void AVoyagerCityLife::UseHome(AVoyagerController* PC,int32 Site,int32 Building,int32 Apartment,uint8 Kind)
+void AVoyagerCityLife::UseHome(AVoyagerController* PC,int32 Site,int32 Building,int32 Apartment,uint8 Kind,uint8 Place)
 {
     if(!HasAuthority()||!PC||!Host||ActiveSystem!=Voyager::HomeSystem||!PlayerSlots.Contains(PC))return;
+    for(const auto& Pending:PendingActions)
+        if(Pending.Value.Controller.Get()==PC && Pending.Value.Fixture)return;
     const double Now=GetWorld()->GetTimeSeconds();
     if(Now-LastCommandTimes.FindRef(PC)<.4)return;
     const auto View=BuildView(PC);
@@ -513,7 +532,12 @@ void AVoyagerCityLife::UseHome(AVoyagerController* PC,int32 Site,int32 Building,
     Input.Command.type=lc::PlanetaryCommandType::UseHome;Input.Command.fixture=lc::HomeFixture(Kind);
     Input.Command.apartment=Apartment;Input.Command.building=Building;
     if(const uint64 Id=Host->Submit(Input))
-        PendingActions.Add(Id,{PC,EVoyagerCityAction::ConsumeGood,0,PC->GetPlayerState<AVoyagerPlayerState>(),Kind});
+    {
+        auto& Reply=PendingActions.Add(Id);
+        Reply.Controller=PC; Reply.Action=EVoyagerCityAction::ConsumeGood; Reply.Fixture=Kind;
+        Reply.Explorer=Cast<AVoyagerCharacter>(PC->GetPawn());
+        Reply.Place=Place; Reply.HomeSite=Site; Reply.HomeBuilding=Building; Reply.Apartment=Apartment;
+    }
     else PC->Notify(TEXT("Service busy. Try again."));
 }
 
@@ -592,6 +616,13 @@ bool AVoyagerCityLife::SettleAction(uint64 Id,uint8 RawResult)
 {
     const auto Result=lc::PlanetaryResult(RawResult);auto Pending=PendingActions.Find(Id);if(!Pending)return false;
     const bool bAccepted=Result==lc::PlanetaryResult::Accepted;
+    if(Pending->Fixture && !Pending->Controller.IsValid())
+    {
+        if(bAccepted && Pending->Resident.IsValid())
+            Pending->Resident->PlayHomeAction(Pending->Fixture,Pending->HomeBuilding,Pending->Apartment);
+        PendingActions.Remove(Id);
+        return false; // Routine NPC actions use the usual periodic save.
+    }
     if(!bAccepted&&Pending->Minerals)
         if(auto PS=Pending->PlayerState.Get()){PS->Minerals=FMath::Min(100000000,PS->Minerals+Pending->Minerals);PS->ForceNetUpdate();}
     if(auto C=Pending->Controller.Get())
@@ -599,13 +630,15 @@ bool AVoyagerCityLife::SettleAction(uint64 Id,uint8 RawResult)
         if(bAccepted&&Pending->Action==EVoyagerCityAction::PayFine)if(auto Law=AVoyagerLaw::Find(GetWorld()))Law->Resolve(C);
         if(auto PC=Cast<AVoyagerController>(C))
         {
+            if(bAccepted && Pending->Explorer.IsValid() && Pending->Explorer.Get()==PC->GetPawn())
+                Pending->Explorer->PlayHomeAction(Pending->Fixture,Pending->Place,Pending->HomeSite,Pending->HomeBuilding,Pending->Apartment);
             const TCHAR* Message=ResultText(Result);
             if(bAccepted)switch(lc::HomeFixture(Pending->Fixture))
             {
             case lc::HomeFixture::Fridge: Message=TEXT("Meal eaten / 1 food used");break;
             case lc::HomeFixture::Tap: Message=TEXT("Drink finished / 1 water used");break;
             case lc::HomeFixture::Basin: Message=TEXT("Washed / hygiene restored");break;
-            case lc::HomeFixture::Bed: Message=TEXT("Resting until you leave the building");break;
+            case lc::HomeFixture::Bed: Message=TEXT("Resting / E to wake");break;
             case lc::HomeFixture::Seat: Message=TEXT("Took a break / comfort and social needs");break;
             case lc::HomeFixture::Terminal: Message=TEXT("Connected to the local community / social needs");break;
             default:break;

@@ -17,7 +17,7 @@ enum class PlanetaryGood : u8 { Food, Water, Fuel, RawMaterials, BuildingMateria
 enum class PlanetaryNeed : u8 { Hunger, Thirst, Hygiene, Rest, Health, Energy, Social, Safety, Comfort };
 enum class PlanetaryActivity : u8 { Home, Working, Shopping, Resting, Socializing, SeekingCare, Dead };
 enum class HomeFixture : u8 { None, Fridge, Tap, Basin, Bed, Seat, Terminal };
-enum class PlanetaryCommandType : u8 { Purchase, Consume, ApplyJob, StartWork, StopWork, Rest, PayFine, RentHome, PayBills, Wash, Recycle, SellRawMaterials, Leisure, UseHome };
+enum class PlanetaryCommandType : u8 { Purchase, Consume, ApplyJob, StartWork, StopWork, Rest, PayFine, RentHome, PayBills, Wash, Recycle, SellRawMaterials, Leisure, UseHome, Wake };
 enum class PlanetaryResult : u8 { Accepted, InvalidCitizen, Dead, Duplicate, InvalidCommand, WrongLocation, InsufficientFunds, OutOfStock, NoInventory, NoJob, UtilitiesDisconnected, NoHousing };
 enum class PlanetaryOffense : u8 { Assault, Homicide, PropertyDamage, PatrolAttack };
 

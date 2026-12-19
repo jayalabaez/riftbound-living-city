@@ -68,3 +68,9 @@ No external art or plugins were added.
 2026-12-19 (D-075) adds the original curved street plan, elevation profile,
 kitchen fittings, pendant lights and trim. The new geometry uses Engine shapes
 and existing project materials. No external art was added.
+
+2026-12-19 (D-076) adds original procedural growth bands and woven fabric
+in Scripts/bootstrap_voyager_city_materials.py. Run with -RiftInteriorOnly
+to rebuild M_VoyagerInterior alone. The furniture, bedside lights, fruit,
+notebook, cup, snack and fabric sleep mask use Engine basic shapes and
+project materials. No new third-party assets are required.

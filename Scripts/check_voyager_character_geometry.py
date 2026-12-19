@@ -29,7 +29,7 @@ def inspect(path):
     points=np.concatenate(points).astype(float);indices=np.concatenate(indices).astype(int);weights=np.concatenate(weights).astype(float)
     eyes=data['meshes'][0]['primitives'][4];uv=read(eyes['attributes']['TEXCOORD_0'])
     assert not np.any((uv[:,0]>.87)&(uv[:,1]>.87)), 'Opaque corneal atlas patch retained'
-    assert len(data['animations'])==6, 'Expected idle/walk/run/talk/death/aim'
+    assert {a['name'].split('_')[-1] for a in data['animations']}=={'Idle','Walk','Run','Talk','Death','Aim','Sit','Sleep','Eat','Drink'}, 'Unexpected character clip set'
     dominant=indices[np.arange(len(indices)),np.argmax(weights,axis=1)]
     foot={side:dominant==joints.index(next(i for i,n in enumerate(nodes) if n['name']=='foot_'+side)) for side in ('L','R')}
     result={'variant':path.stem,'opaque_cornea_removed':True,'clips':{}}

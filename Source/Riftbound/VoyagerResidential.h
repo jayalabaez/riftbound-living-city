@@ -5,6 +5,7 @@
 namespace VoyagerResidential {
 constexpr int32 UnitsPerFloor=8, TenanciesPerUnit=4, Floors=18;
 struct FUnit { double MinX,MaxX,MinY,MaxY; int32 Index; double X() const{return (MinX+MaxX)*.5;} double Y() const{return (MinY+MaxY)*.5;} double DoorY() const{return Index<4?-150.:150.;} };
+inline double Table(double Depth){return FMath::Min(371.,Depth-607.);}
 inline double Spine(double Width){return (-Width*.5+50+Width*.5-720)*.5;}
 inline FUnit Unit(double Width,double Depth,int32 Index) {
     const double Lo=-Width*.5+50,Hi=Width*.5-720,Middle=(Lo+Hi)*.5;

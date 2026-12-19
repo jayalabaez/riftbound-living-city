@@ -179,14 +179,35 @@ def build_materials():
                          scale(interior, component(interior, local, "r"), .55),
                          scale(interior, grain, .11))
     wood_rings = unary(interior, unreal.MaterialExpressionSine, grain_phase, period=1.)
-    wood_value = add(interior, scale(interior, wood_rings, .075), .91)
+    # Long growth bands around an offset knot and shorter fibres. Attenuate
+    # sub-pixel fibres before they produce moire on grazing surfaces.
+    def finish_detail(source):
+        pin = unreal.CustomInput()
+        pin.set_editor_property("input_name", "P")
+        value = node(interior, unreal.MaterialExpressionCustom, code=source, inputs=[pin],
+                     output_type=unreal.CustomMaterialOutputType.CMOT_FLOAT1)
+        link(local, value, "P")
+        return value
+
+    wood_value = finish_detail("""
+        float2 uv = float2(P.x + .46*P.y, P.z + .34*P.y - .15*P.x);
+        float2 d = (uv-float2(14,-12))*float2(.31,1);
+        float k = exp(-dot(d,d)*.006);
+        float vein = uv.y + 4*k + 1.1*sin(.094*uv.x + .08*uv.y) + .32*sin(.31*uv.x);
+        float filterWidth = fwidth(vein);
+        float fibre = sin(vein*6.8 + .6*sin(uv.x*.56)) * saturate(1-filterWidth*2.6);
+        float growth = sin(vein*1.23) * saturate(1-filterWidth*.45);
+        return .97 + .13*growth + .065*fibre - .2*k + .04*sin(vein*.43);
+    """)
     brushed_value = add(interior, scale(interior, wood_rings, .025), .975)
-    cloth_x = unary(interior, unreal.MaterialExpressionSine,
-                    scale(interior, component(interior, local, "r"), 1.8), period=1.)
-    cloth_y = unary(interior, unreal.MaterialExpressionSine,
-                    scale(interior, component(interior, local, "b"), 1.8), period=1.)
-    weave = binary(interior, unreal.MaterialExpressionMultiply, cloth_x, cloth_y)
-    cloth_value = add(interior, scale(interior, weave, .025), .965)
+    cloth_value = finish_detail("""
+        float2 uv = float2(P.x+.54*P.y,P.z+.72*P.y);
+        float2 aa = saturate(1-fwidth(uv)*1.55);
+        float2 warp = cos(uv*6.283)*aa;
+        float twill = sin((uv.x-uv.y)*2.15) * min(aa.x,aa.y);
+        float seam = smoothstep(47.,49.,max(abs(P.x),abs(P.y)));
+        return .94 + .115*warp.x*warp.y + .045*twill - .16*seam;
+    """)
 
     # Cube UVs stay well-conditioned on horizontal floors and wall panels.
     # Grout is an artistic module grid; geometry sets the actual slab size.
@@ -221,6 +242,8 @@ def build_materials():
                     "DetailScale": 1., "BumpStrength": .10},
          "Restrained original procedural plaster, wood, brushed metal, fabric and ceramic finishes")
 
+    if "-riftinterioronly" in unreal.SystemLibrary.get_command_line().lower():
+        return
     citizen = material("M_VoyagerCitizen")
     local = local_coordinates(citizen)
     grain = noise(citizen, local, 2.4)

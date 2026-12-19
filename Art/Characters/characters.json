@@ -17,7 +17,11 @@
       "Run": 0.72,
       "Talk": 3.0,
       "Death": 1.4,
-      "Aim": 2.0
+      "Aim": 2.0,
+      "Sit": 5.0,
+      "Sleep": 6.0,
+      "Eat": 4.0,
+      "Drink": 3.6
     },
     "settings": {
       "morph": "caucasian-male-young",
@@ -44,7 +48,11 @@
       "Run": 0.72,
       "Talk": 3.0,
       "Death": 1.4,
-      "Aim": 2.0
+      "Aim": 2.0,
+      "Sit": 5.0,
+      "Sleep": 6.0,
+      "Eat": 4.0,
+      "Drink": 3.6
     },
     "settings": {
       "morph": "african-female-young",
@@ -71,7 +79,11 @@
       "Run": 0.72,
       "Talk": 3.0,
       "Death": 1.4,
-      "Aim": 2.0
+      "Aim": 2.0,
+      "Sit": 5.0,
+      "Sleep": 6.0,
+      "Eat": 4.0,
+      "Drink": 3.6
     },
     "settings": {
       "morph": "african-male-young",

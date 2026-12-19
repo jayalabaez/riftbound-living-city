@@ -667,7 +667,7 @@ bool AVoyagerSettlement::ResolveBuildingHit(const FHitResult& Hit,int32& System,
         {System=BuiltSystem;Planet=Voyager::CityPlanet(BuiltSystem,Pair.Key);Site=Voyager::CitySite(BuiltSystem,Pair.Key);Building=Piece.Building;return true;}
     return false;
 }
-uint8 AVoyagerSettlement::ResolveHomeUse(const FHitResult& Hit,const FVector& Feet,int32& Site,int32& Building,int32& Apartment) const
+uint8 AVoyagerSettlement::ResolveHomeUse(const FHitResult& Hit,const FVector& Feet,int32& Site,int32& Building,int32& Apartment,uint8& Place) const
 {
     if(BuiltSystem!=Voyager::HomeSystem || Hit.Item<0 || Hit.GetActor()!=this)return 0;
     for(const auto& Pair:Cities)
@@ -682,7 +682,7 @@ uint8 AVoyagerSettlement::ResolveHomeUse(const FHitResult& Hit,const FVector& Fe
         const FVector Local=B.Rotation.UnrotateVector(Feet-B.Floor);
         if(FMath::FloorToInt(Local.Z/B.FloorHeight)!=Use->Apartment/8||
             VoyagerResidential::UnitAt(B.Width,B.Depth,Local)!=Use->Apartment%8)return 0;
-        Site=Pair.Key;Building=Piece.Building;Apartment=Use->Apartment;
+        Site=Pair.Key;Building=Piece.Building;Apartment=Use->Apartment;Place=Use->Place;
         return Use->Kind;
     }
     return 0;
@@ -2825,11 +2825,11 @@ void AVoyagerSettlement::FurnishNearbyHomes(FVoyagerSettlementRecord& City, int3
                 auto* Cup=M.Porcelain.Get();
                 auto Item=[&](UInstancedStaticMeshComponent* Mesh,double Across,double Along,double H,FVector Size)
                 {P(Mesh,CX+Across,Door+Sign*Along,H,Size);};
-                auto Usable=[&](lc::HomeFixture Kind)
+                auto Usable=[&](lc::HomeFixture Kind,uint8 Place=0)
                 {
                     const auto& Piece=City.Pieces.Last();
                     City.HomeUses.FindOrAdd(Piece.Mesh.Get()).Add(Piece.Instance,
-                        FVoyagerSettlementRecord::FUse{City.Pieces.Num()-1,Level*8+Unit,uint8(Kind)});
+                        FVoyagerSettlementRecord::FUse{City.Pieces.Num()-1,Level*8+Unit,uint8(Kind),Place});
                 };
                 // The clear centre aisle continues between two pairs of berths.
                 // Small personal effects share non-colliding instance groups.
@@ -2846,12 +2846,21 @@ void AVoyagerSettlement::FurnishNearbyHomes(FVoyagerSettlementRecord& City, int3
                     for(int32 Bunk=0;Bunk<2;++Bunk)
                     {
                         const double H=34+Bunk*132;
+                        const uint8 Berth=uint8(2*Bunk+(Side>0?1:0));
                         Item(Wood,Centre,Bed,H,FVector(108,212,18));
-                        Usable(lc::HomeFixture::Bed);
+                        Usable(lc::HomeFixture::Bed,Berth);
                         Item(Fabric,Centre,Bed,H+18,FVector(104,206,18));
-                        Usable(lc::HomeFixture::Bed);
+                        Usable(lc::HomeFixture::Bed,Berth);
                         Item(Cloth,Centre,Bed-24,H+30,FVector(105,150,7));
-                        Item(M.Linen.Get(),Centre,Bed+72,H+35,FVector(76,39,16));
+                        Item(Cloth,Centre,Bed-63,H+35,FVector(104,72,6));
+                        Item(M.Linen.Get(),Centre,Bed+72,H+34,FVector(76,39,14));
+                        // Piped edge, turned-down cover and a personal bedside shelf.
+                        Item(M.Linen.Get(),Centre,Bed+42,H+35,FVector(105,17,4));
+                        Item(Cloth,Centre,Bed+38,H+38,FVector(104,4,2));
+                        Item(Wood,Side*(Wall-13),Bed+48,H+80,FVector(25,87,5));
+                        Item(Dark,Side*(Wall-12),Bed+38,H+86,FVector(18,26,7));
+                        Item(Brass,Side*(Wall-8),Bed+64,H+94,FVector(12,12,23));
+                        Item(LightPanels,Side*(Wall-12),Bed+64,H+107,FVector(21,23,8));
                     }
                     for(int32 End:{-1,1})
                         Item(Metal,Centre,Bed+End*106,113,FVector(108,8,226));
@@ -2896,7 +2905,7 @@ void AVoyagerSettlement::FurnishNearbyHomes(FVoyagerSettlementRecord& City, int3
                     else
                     {
                         Item(Fabric,-Wall+53,Bay,25,FVector(101,181,50));
-                        Usable(lc::HomeFixture::Seat);
+                        Usable(lc::HomeFixture::Seat,4);
                         Item(Cloth,-Wall+14,Bay,73,FVector(23,182,60));
                         for(int32 End:{-1,1})
                             Item(Cloth,-Wall+56,Bay+End*85,56,FVector(92,15,42));
@@ -2930,22 +2939,40 @@ void AVoyagerSettlement::FurnishNearbyHomes(FVoyagerSettlementRecord& City, int3
                     Item(Dark,-Wall+76,Along,69,FVector(4,40,5));
                     Item(Cup,-Wall+25,300+I*21,107,FVector(16,16,18));
                 }
+                for(int32 Joint=0;Joint<4;++Joint)
+                    Item(Dark,-Wall+74,164+Joint*104,47,FVector(2,2,84));
+                Item(Dark,-Wall+74,321,7,FVector(2,313,13));
+                Item(Dark,-Wall+74,321,59,FVector(2,314,2));
+                Item(Wood,-Wall+47,367,100,FVector(42,39,4));
+                for(int32 Fruit=0;Fruit<3;++Fruit)
+                    Item(M.Leaves.Get(),-Wall+40+Fruit*8,363+Fruit%2*10,107,FVector(12,11,11));
                 Item(LightPanels,-Wall+36,321,159,FVector(9,298,3));
                 Item(Dark,-Wall+42,421,100,FVector(56,77,4));
                 for(int32 Side:{-1,1})Item(Brass,-Wall+42,423+Side*18,118,FVector(13,7,4));
                 Item(Cup,-Wall+42,423,114,FVector(32,32,25));
                 Item(Brass,-Wall+42,423,128,FVector(34,34,4));
                 // A writing nook or breakfast bench, both facing the tabletop.
-                const double Table=FMath::Min(371.,BathStart-98.);
+                const double Table=VoyagerResidential::Table(D);
                 const double DeskX=Wall-69;
                 Item(Wood,DeskX,Table,76,FVector(135,91,10));
                 Usable(lc::HomeFixture::Seat);
-                Item(Metal,DeskX,Table,35,FVector(68,44,70));
+                for(int32 End:{-1,1})
+                {
+                    Item(Metal,DeskX+End*58,Table,35,FVector(6,76,70));
+                    Item(Brass,DeskX+End*58,Table,5,FVector(7,77,9));
+                }
+                Item(Wood,DeskX,Table+39,57,FVector(115,8,22));
                 Item(Fabric,DeskX,Table-86,43,FVector(104,52,17));
                 Usable(lc::HomeFixture::Seat);
                 Item(Wood,DeskX,Table-112,50,FVector(108,10,100));
                 Usable(lc::HomeFixture::Seat);
-                Item(Metal,DeskX,Table-86,18,FVector(75,35,36));
+                for(int32 End:{-1,1})
+                {
+                    Item(Metal,DeskX+End*44,Table-86,18,FVector(7,45,36));
+                    Item(Brass,DeskX+End*44,Table-86,4,FVector(8,46,7));
+                }
+                Item(Cloth,DeskX,Table-104,78,FVector(99,7,32));
+                Item(Brass,DeskX,Table-105,98,FVector(101,4,4));
                 if(Style&2)
                 {
                     Item(Dark,DeskX,Table+28,102,FVector(13,9,42));
@@ -2960,7 +2987,32 @@ void AVoyagerSettlement::FurnishNearbyHomes(FVoyagerSettlementRecord& City, int3
                     for(int32 Slice=0;Slice<3;++Slice)
                         Item(Slice==1?Dark:Cloth,DeskX,Table+29,84+Slice*5,FVector(45,21,5));
                 }
-                Item(Cup,DeskX+45,Table-16,88,FVector(12,12,14));
+                // A mug, coaster, reading material and framed prints vary with the household.
+                Item(Dark,DeskX+45,Table-16,82,FVector(17,17,2));
+                Item(Cup,DeskX+45,Table-16,90,FVector(12,12,14));
+                Item(Dark,DeskX+45,Table-16,97,FVector(10,10,1));
+                Item(Cup,DeskX+52,Table-16,91,FVector(5,4,7));
+                if(Style&16)
+                {
+                    Item(Cloth,DeskX-43,Table-12,83,FVector(25,34,4));
+                    Item(M.Linen.Get(),DeskX-43,Table-12,85,FVector(23,32,1));
+                    Item(Dark,DeskX-38,Table-12,86,FVector(2,21,2));
+                }
+                else
+                {
+                    Item(Cup,DeskX-42,Table-15,89,FVector(14,14,16));
+                    for(int32 J=-1;J<=1;++J)
+                        Item(J==1?Brass:Dark,DeskX-42+J*3,Table-15,100+J*2,FVector(2,2,17));
+                }
+                for(int32 Print=0;Print<2;++Print)
+                {
+                    const double Offset=Table+(Print?40:-37);
+                    Item(Wood,Wall-4,Offset,156,FVector(7,59,45));
+                    Item(M.Linen.Get(),Wall-8,Offset,156,FVector(2,53,39));
+                    Item(Print?Dark:Cloth,Wall-10,Offset,156,FVector(2,47,32));
+                    Item(Brass,Wall-12,Offset+((Style>>6)%17)-8,163,FVector(2,10,10));
+                    Item(Print?Cloth:Dark,Wall-12,Offset,146,FVector(2,47,11));
+                }
                 Item(Wood,Wall-18,Table,196,FVector(35,185,7));
                 for(int32 I=0;I<7;++I)
                 {
@@ -3030,7 +3082,10 @@ void AVoyagerSettlement::BuildDetails(int32 Key)
     {
         auto Decor=[&](const TCHAR* Suffix,FLinearColor Color,const TCHAR* Shape=TEXT("Cube"))
         {
-            auto* Mesh=Instances(this,City,true,Name+Suffix,Shape,Frame.Origin,Color);
+            const FString Finish(Suffix);
+            const int32 Surface=Finish==TEXT("HouseClay")||Finish==TEXT("HouseLinen")?3:
+                Finish==TEXT("HouseBrass")?2:INDEX_NONE;
+            auto* Mesh=Instances(this,City,true,Name+Suffix,Shape,Frame.Origin,Color,false,false,false,Surface);
             Mesh->ComponentTags.Add(BreakableTag);
             Mesh->SetCullDistances(3200,4400);
             return Mesh;

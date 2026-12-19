@@ -17,6 +17,8 @@ namespace VoyagerCitizenVisual
 
 void AVoyagerCitizen::ClearVisuals()
 {
+    if(HomeVisual.Prop)HomeVisual.Prop->DestroyComponent();
+    HomeVisual={};
     for(int32 I=Parts.Num()-1;I>=0;--I)
         if(IsValid(Parts[I]))Parts[I]->DestroyComponent();
     Parts.Empty();Materials.Empty();DetailParts.Empty();
@@ -109,6 +111,25 @@ void AVoyagerCitizen::Animate(float D)
 {
     if(!bVisualsBuilt||!CitizenMesh)return;
     const double Time=SynchronizedTime();
+    if(HomeMotion.Active() && IsAlive() && !Pose.bAlarmed && !Pose.bArmed && NearestViewerDistance<4400.f)
+    {
+        const TCHAR* Variant=Identity.Role==4?TEXT("Guard"):(Identity.Seed%3==0?TEXT("Female"):TEXT("Male"));
+        if(HomeVisual.Apply(CitizenMesh,Variant,HomeMotion,float(Time)))
+        {
+            const double Travel=FMath::Min(Time-HomeMotion.Start,HomeMotion.End-Time);
+            const double Ease=FMath::SmoothStep(0.,.52,Travel);
+            const double Scale=FMath::Lerp(double(Identity.Scale),1.,Ease);
+            VisualRoot->SetWorldScale3D(FVector(Scale));
+            VisualRoot->SetWorldLocationAndRotation(FMath::Lerp(Pose.Location,HomeMotion.Anchor,Ease),HomeMotion.Facing);
+            if(GuardWeapon)GuardWeapon->SetVisibility(false,true);
+            return;
+        }
+    }
+    if(HomeVisual.LastKind)
+    {
+        HomeVisual.Clear();
+        VisualRoot->SetWorldScale3D(FVector(Identity.Scale));
+    }
     const float Speed=IsAlive()?float(Pose.Velocity.Size()):0.f;
     const float Extrapolation=IsAlive()?FMath::Clamp(float(Time)-Pose.ServerTime,0.f,.12f):0.f;
     const FVector RenderAt=Pose.Location+Pose.Velocity*Extrapolation;

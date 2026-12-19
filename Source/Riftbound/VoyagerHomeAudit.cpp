@@ -3,6 +3,8 @@
 #include "VoyagerCityLife.h"
 #include "VoyagerCityPlan.h"
 #include "VoyagerCitizen.h"
+#include "livingcity/sim/PlanetaryCity.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "VoyagerMetropolis.h"
 #include "VoyagerVegetation.h"
 #include "VoyagerCharacter.h"
@@ -25,7 +27,8 @@
 
 namespace VoyagerHomeAudit
 {
-int32 Stage=0,Checks=0,BeforeWater=0;double Start=0,At=0;bool Done=false;
+int32 Stage=0,Checks=0,BeforeWater=0,BeforeFood=0,ObservedResidents=0;double Start=0,At=0;bool Done=false;
+TWeakObjectPtr<AVoyagerCitizen> ObservedNPC;
 void Fail(const TCHAR* Name){Done=true;UE_LOG(LogTemp,Error,TEXT("VOYAGER HOME FAIL %s"),Name);FPlatformMisc::RequestExit(false);}
 void Pass(const TCHAR* Name){++Checks;UE_LOG(LogTemp,Display,TEXT("VOYAGER HOME PASS %s"),Name);}
 void Capture(const TCHAR* Name){if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerCapture")))FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/TEXT("HomeAudit")/(FString(Name)+TEXT(".png")),false,false);}
@@ -65,6 +68,84 @@ void Tick(UWorld* W,ELevelTick,float)
         PC->ToggleNavigation();if(!PC->bNavigationOpen||!PC->IsMoveInputIgnored()){Fail(TEXT("MAP_INPUT_OWNERSHIP"));return;}Pass(TEXT("MAP_INPUT_OWNERSHIP"));
         Capture(TEXT("SurfaceMap"));Stage=1;At=Now;return;
     }
+    if(Stage<=38 && !ObservedResidents)
+        for(TActorIterator<AVoyagerCitizen> It(W);It;++It)
+            if(It->InHomeAction()){++ObservedResidents;break;}
+    if(Stage>=40 && Stage<=48)
+    {
+        using Fixture=lc::HomeFixture;
+        auto* Walker=Cast<AVoyagerCharacter>(PC->GetPawn());
+        if(!Walker){Fail(TEXT("NO_HOME_BODY"));return;}
+        const auto View=AVoyagerCityLife::Find(W)->BuildView(PC);
+        const double Age=Now-At;
+        auto CheckPose=[&](Fixture Expected,const TCHAR* Label)
+        {
+            if(Walker->ActiveHomeFixture()!=uint8(Expected) ||
+               (W->GetNetMode()!=NM_DedicatedServer && !Walker->HomeAnimationPlaying()))
+            {Fail(Label);return false;}
+            Capture(Label);Pass(Label);
+            return true;
+        };
+        if(Stage==40)
+        {
+            if(Age<1.79)return;
+            if(!CheckPose(Fixture::Tap,TEXT("Drinking")))return;
+            Stage=38;return;
+        }
+        if(Stage==41||Stage==44||Stage==47)
+        {
+            if(Walker->InHomeAction()||Age<.5)return;
+            FVoyagerBuildingInfo B;
+            if(!AVoyagerSettlement::GetBuildingInfo(State->SystemSeed,0,View.CityKey,View.HomeBuilding,B))
+            {Fail(TEXT("HOME_ANCHOR"));return;}
+            const auto U=VoyagerResidential::Unit(B.Width,B.Depth,(View.HomeSlot/4)%8);
+            const double D=U.MaxY-U.MinY,Sign=U.Index<4?-1.:1.,Wall=(U.MaxX-U.MinX)*.5-10.;
+            const double Y=Stage==41?112.:Stage==44?VoyagerResidential::Table(D)-86.:D-130.;
+            const FVector Base=B.Floor+B.Forward*U.X()+B.Right*(U.DoorY()+Sign*Y)+B.Up*(View.HomeSlot/32*B.FloorHeight);
+            const FVector Target=Base+B.Forward*(Stage==41?-Wall+74.:Stage==44?Wall-69.:-Wall+56.)+
+                B.Up*(Stage==41?119.:Stage==44?46.:51.);
+            Walker->SetActorLocation(Base+B.Up*96,false,nullptr,ETeleportType::TeleportPhysics);
+            PC->SetControlRotation((Target-Base-B.Up*155.).Rotation());
+            ++Stage;At=Now;return;
+        }
+        if(Stage==42||Stage==45||Stage==48)
+        {
+            if(Age<.7)return;
+            const TCHAR* Aim=Stage==42?TEXT("EAT"):Stage==45?TEXT("SIT"):TEXT("SLEEP");
+            if(!Walker->HomeUsePrompt().Contains(Aim))
+            {
+                UE_LOG(LogTemp,Error,TEXT("VOYAGER HOME AIM expected=%s got=%s"),Aim,*Walker->HomeUsePrompt());
+                Fail(TEXT("FURNITURE_TRACE"));return;
+            }
+            if(Stage==42)BeforeFood=View.Goods[0].Owned;
+            Walker->ServerInteract();++Stage;At=Now;return;
+        }
+        if(Stage==43||Stage==46)
+        {
+            if(Age<(Stage==43?1.54:2.25))return;
+            if(Stage==43 && View.Goods[0].Owned!=BeforeFood-1){Fail(TEXT("FOOD_STOCK"));return;}
+            if(!CheckPose(Stage==43?Fixture::Fridge:Fixture::Seat,Stage==43?TEXT("Eating"):TEXT("Sitting")))return;
+            if(Stage==46)Walker->ServerInteract();
+            ++Stage;At=Now;return;
+        }
+    }
+    if(Stage==49||Stage==50)
+    {
+        auto* Walker=Cast<AVoyagerCharacter>(PC->GetPawn());
+        if(!Walker){Fail(TEXT("NO_HOME_BODY"));return;}
+        if(Now-At<2.6)return;
+        if(Stage==49)
+        {
+            if(Walker->ActiveHomeFixture()!=uint8(lc::HomeFixture::Bed)||!Walker->HomeAnimationPlaying())
+            {Fail(TEXT("Sleeping"));return;}
+            Capture(TEXT("Sleeping"));Pass(TEXT("Sleeping"));Walker->ServerInteract();Stage=50;At=Now;return;
+        }
+        if(Walker->InHomeAction()||Walker->HomeAnimationPlaying()||Walker->GetMesh()->IsVisible())
+        {Fail(TEXT("WAKE_AND_RESTORE"));return;}
+        Pass(TEXT("WAKE_AND_RESTORE"));
+        if(PC->GetHUD())PC->GetHUD()->bShowHUD=false;
+        Stage=33;At=Now;return;
+    }
     if(Now-At<3)return;
     if(Stage==1)
     {
@@ -98,6 +179,43 @@ void Tick(UWorld* W,ELevelTick,float)
         if(Walking<5||Paces.Num()<3||Social<1||AtMarkets<1){Fail(TEXT("STREET_ACTIVITY"));return;}
         Pass(TEXT("STREET_ACTIVITY"));
         Capture(TEXT("MarketWalk"));Stage=31;At=Now;return;
+    }
+    if(Stage==31 && !ObservedNPC.IsValid())
+    {
+        // Follow an accepted action to the actual resident's flat. The camera never
+        // supplies an activity or an inventory change to the citizen.
+        for(TActorIterator<AVoyagerCitizen> It(W);It;++It)
+        {
+            const auto& Motion=It->CurrentHomeMotion();
+            if(!Motion.Active() || Motion.End-W->TimeSeconds<3.f)continue;
+            ObservedNPC=*It;
+            const FTransform View=Motion.View(W->TimeSeconds);
+            const FVector Eye=View.GetLocation();
+            const FVector Up=Motion.Facing.Quaternion().GetAxisZ();
+            const double EyeHeight=FVector::DotProduct(Eye-Motion.Anchor,Up);
+            PC->GetPawn()->SetActorLocation(Eye+Up*(96.-EyeHeight),false,nullptr,ETeleportType::TeleportPhysics);
+            PC->GetPawn()->SetActorHiddenInGame(true);
+            PC->SetViewTarget(W->SpawnActor<ACameraActor>(Eye,View.Rotator()));
+            if(PC->GetHUD())PC->GetHUD()->bShowHUD=false;
+            Stage=51;At=Now;return;
+        }
+    }
+    if(Stage==51)
+    {
+        if(ObservedNPC.IsValid() && ObservedNPC->HomeAnimationPlaying())
+        {
+            Capture(TEXT("Resident"));
+            UE_LOG(LogTemp,Display,TEXT("VOYAGER HOME resident rendered ordinal=%d"),ObservedNPC->OrdinalIndex());
+        }
+        Stage=52;At=Now;return;
+    }
+    if(Stage==52)
+    {
+        auto* Camera=Cast<ACameraActor>(PC->GetViewTarget());
+        PC->GetPawn()->SetActorHiddenInGame(false);
+        PC->SetViewTarget(PC->GetPawn());
+        if(Camera)Camera->Destroy();
+        Stage=31;
     }
     if(Stage==31)
     {
@@ -147,7 +265,7 @@ void Tick(UWorld* W,ELevelTick,float)
         auto* Walker=Cast<AVoyagerCharacter>(PC->GetPawn());
         if(!Walker||!Walker->HomeUsePrompt().Contains(TEXT("DRINK")))
         {Fail(TEXT("TAP_TARGET"));return;}
-        Capture(TEXT("KitchenTap"));Walker->ServerInteract();Stage=38;At=Now;return;
+        Capture(TEXT("KitchenTap"));Walker->ServerInteract();Stage=40;At=Now;return;
     }
     if(Stage==38)
     {
@@ -156,10 +274,9 @@ void Tick(UWorld* W,ELevelTick,float)
         Pass(TEXT("TAP_USE"));
         const int32 Uses=AVoyagerCityLife::Find(W)->ResidentUses();
         UE_LOG(LogTemp,Display,TEXT("VOYAGER HOME resident_fixture_uses=%d"),Uses);
-        if(Uses<1){Fail(TEXT("RESIDENT_FIXTURE"));return;}
+        if(Uses<1||!ObservedResidents){Fail(TEXT("RESIDENT_FIXTURE"));return;}
         Pass(TEXT("RESIDENT_FIXTURE"));
-        if(PC->GetHUD())PC->GetHUD()->bShowHUD=false;
-        Stage=33;At=Now;return;
+        Stage=41;At=Now;return;
     }
     if(Stage==33)
     {

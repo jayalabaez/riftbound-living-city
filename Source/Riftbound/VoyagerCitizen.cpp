@@ -160,7 +160,7 @@ void AVoyagerCitizen::EndPlay(const EEndPlayReason::Type EndPlayReason)
 
 void AVoyagerCitizen::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
-    Super::GetLifetimeReplicatedProps(OutLifetimeProps);DOREPLIFETIME(AVoyagerCitizen,Identity);DOREPLIFETIME(AVoyagerCitizen,Pose);DOREPLIFETIME(AVoyagerCitizen,Health);DOREPLIFETIME(AVoyagerCitizen,DeathTime);
+    Super::GetLifetimeReplicatedProps(OutLifetimeProps);DOREPLIFETIME(AVoyagerCitizen,Identity);DOREPLIFETIME(AVoyagerCitizen,Pose);DOREPLIFETIME(AVoyagerCitizen,Health);DOREPLIFETIME(AVoyagerCitizen,DeathTime);DOREPLIFETIME(AVoyagerCitizen,HomeMotion);
 }
 
 void AVoyagerCitizen::OnRep_Identity() { if(HasActorBegunPlay()&&Identity.bInitialized)BuildVisuals(); }
@@ -311,7 +311,7 @@ void AVoyagerCitizen::BuildNavigation()
                 };
                 Stop(lc::HomeFixture::Fridge,175.);
                 Stop(lc::HomeFixture::Tap,231.);
-                Stop(lc::HomeFixture::Seat,285.);
+                Stop(lc::HomeFixture::Seat,VoyagerResidential::Table(D)-86.);
                 Stop(lc::HomeFixture::Basin,D-452.);
                 Stop(lc::HomeFixture::Bed,D-130.);
             }
@@ -358,7 +358,13 @@ void AVoyagerCitizen::RouteTo(int32 DestinationNode,uint8 FinalActivity)
     for(int32 I=Reverse.Num()-1;I>=0;--I)Route.Add(Reverse[I]);
     ArrivalActivity=FinalActivity;Pose.Activity=Pose.bAlarmed?(Identity.Role==4?Investigate:Shelter):(Identity.Role==4?Patrol:Commute);
     IdleRemaining=0.f;
-    if(Route.IsEmpty()){Pose.Activity=ArrivalActivity;IdleRemaining=Random.FRandRange(12.f,28.f);}
+    if(Route.IsEmpty())
+    {
+        Pose.Activity=ArrivalActivity;IdleRemaining=Random.FRandRange(12.f,28.f);
+        if(!Pose.bAlarmed && HomeGoal>0 && HomeGoal<UE_ARRAY_COUNT(FixtureNodes) &&
+            CurrentNode==FixtureNodes[HomeGoal] && CityLife.IsValid() && !HomeMotion.Active())
+            CityLife->ResidentArrived(this,Identity.Site,Identity.Ordinal,Identity.Home,Identity.HomeSlot/4,HomeGoal);
+    }
 }
 
 void AVoyagerCitizen::ChooseActivity()
@@ -435,7 +441,7 @@ void AVoyagerCitizen::RefreshCityLife()
     const bool AddressChanged=Identity.Home!=Life.Home||Identity.HomeSlot!=Life.HomeSlot;
     bool Changed=AddressChanged||Identity.Workplace!=Life.Workplace;
     Identity.Home=Life.Home;Identity.HomeSlot=Life.HomeSlot;Identity.Workplace=Life.Workplace;
-    if(AddressChanged){BuildNavigation();CurrentNode=NearestStreetNode(PathPosition);Route.Reset();RouteCursor=0;}
+    if(AddressChanged){HomeMotion={}; BuildNavigation();CurrentNode=NearestStreetNode(PathPosition);Route.Reset();RouteCursor=0;}
     const int32 Occupation=RoleForWorkplace(Identity.System,Identity.Planet,Identity.Site,Life.Workplace,Identity.Ordinal);
     if(Identity.Role!=Occupation){Identity.Role=Occupation;Changed=true;if(HasActorBegunPlay())BuildVisuals();}
     int32 NextHealth=Life.bAlive?FMath::Clamp(Life.Health,0,100):0;
@@ -448,7 +454,7 @@ void AVoyagerCitizen::RefreshCityLife()
     }
     if(Health!=float(NextHealth)){Health=float(NextHealth);Changed=true;}
     if(!IsAlive())FinishDeath();
-    else if(!Pose.bAlarmed&&!ConversationPartner.IsValid()&&(CoreGoalBuilding!=Life.GoalBuilding||CoreActivity!=Life.Activity||(Voyager::IsCityPlanet(Identity.System,Identity.Planet)&&HomeGoal!=Life.HomeGoal)))
+    else if(!HomeMotion.Active()&&!Pose.bAlarmed&&!ConversationPartner.IsValid()&&(CoreGoalBuilding!=Life.GoalBuilding||CoreActivity!=Life.Activity||(Voyager::IsCityPlanet(Identity.System,Identity.Planet)&&HomeGoal!=Life.HomeGoal)))
         ChooseActivity();
     if(Changed)ForceNetUpdate();
 }
@@ -552,6 +558,22 @@ void AVoyagerCitizen::NotifyDisturbance(const FVector& Position)
     ForceNetUpdate();
 }
 
+void AVoyagerCitizen::PlayHomeAction(uint8 Kind,int32 Building,int32 Apartment)
+{
+    if(!HasAuthority()||!IsAlive()||HomeMotion.Active()||Pose.bAlarmed||ConversationPartner.IsValid()||
+       Pose.Building!=Building||Identity.Home!=Building||Identity.HomeSlot/4!=Apartment||
+       Kind!=HomeGoal||Kind>=UE_ARRAY_COUNT(FixtureNodes)||CurrentNode!=FixtureNodes[Kind])return;
+    FVoyagerBuildingInfo Info;
+    if(!AVoyagerSettlement::GetBuildingInfo(Identity.System,Identity.Planet,Identity.Site,Building,Info))return;
+    const uint8 Place=lc::HomeFixture(Kind)==lc::HomeFixture::Bed?uint8(Identity.HomeSlot%4):0;
+    if(!HomeMotion.Begin(Info,Apartment,Kind,Place,float(SynchronizedTime()),FMath::Max(9.f,IdleRemaining)))return;
+    Pose.Velocity=FVector::ZeroVector;
+    Pose.Rotation=HomeMotion.Facing;
+    if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerHomeAudit")))
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER HOME occupant=%d fixture=%d building=%d unit=%d"),Identity.Ordinal,Kind,Building,Apartment);
+    ForceNetUpdate();
+}
+
 void AVoyagerCitizen::Simulate(float D)
 {
     if(!Identity.bInitialized||!IsAlive())return;
@@ -565,6 +587,19 @@ void AVoyagerCitizen::Simulate(float D)
     }
     const float Time=float(SynchronizedTime());const FVector Position=PathPosition;
     const FVector Up=Voyager::SurfaceNormal(Identity.System,Identity.Planet,Position);
+    if(HomeMotion.Active())
+    {
+        if(Time>=HomeMotion.End||Pose.bAlarmed||ConversationPartner.IsValid()||Pose.Building!=Identity.Home||
+           Route.IsValidIndex(RouteCursor)||FVector::DistSquared(PathPosition,HomeMotion.Anchor)>FMath::Square(360.))
+        {
+            HomeMotion={}; IdleRemaining=0.f; CityLifeRefreshRemaining=0.f; ForceNetUpdate();
+        }
+        else
+        {
+            Pose.ServerTime=Time; Pose.Velocity=FVector::ZeroVector;
+            return;
+        }
+    }
     if(Identity.Role==4)
     {
         if(auto Law=AVoyagerLaw::Find(GetWorld()))
@@ -719,7 +754,7 @@ void AVoyagerCitizen::Simulate(float D)
         {
             Pose.Activity=ArrivalActivity;
             if(!Pose.bAlarmed&&HomeGoal>0&&HomeGoal<UE_ARRAY_COUNT(FixtureNodes)&&CurrentNode==FixtureNodes[HomeGoal]&&CityLife.IsValid())
-                CityLife->ResidentArrived(Identity.Site,Identity.Ordinal,Identity.Home,Identity.HomeSlot/4,HomeGoal);
+                CityLife->ResidentArrived(this,Identity.Site,Identity.Ordinal,Identity.Home,Identity.HomeSlot/4,HomeGoal);
             IdleRemaining=ArrivalActivity==Rest?Random.FRandRange(35.f,65.f):Random.FRandRange(12.f,28.f);
             if(Identity.Role==5||ArrivalActivity==Patrol)IdleRemaining=Random.FRandRange(2.f,5.f);
         }
@@ -985,6 +1020,7 @@ void AVoyagerCitizen::FinishDeath()
 {
     if(DeathTime>0.f)return;
     ConversationPartner.Reset();ConversationUntil=0.f;
+    HomeMotion={};
     DeathTime=FMath::Max(.001f,float(SynchronizedTime()));Pose.Velocity=FVector::ZeroVector;Pose.bAlarmed=false;Pose.bArmed=false;Route.Empty();Pose.ServerTime=DeathTime;
     OnRep_Health();SetLifeSpan(90.f);
     for(TActorIterator<AVoyagerCitizenManager> It(GetWorld());It;++It){It->RecordDeath(this);It->ReportDisturbance(GetActorLocation());}

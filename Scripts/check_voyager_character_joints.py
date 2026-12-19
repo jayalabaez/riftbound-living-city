@@ -182,6 +182,20 @@ def check(path):
             drift = max(float(np.abs(f - feet[0]).max()) for f in feet)
             lines.append(f'    standing: soles {100 * lows.min():.2f}..{100 * lows.max():.2f} cm, feet drift {1000 * drift:.1f} mm'
                          + gate(lows.max() <= CONTACT + .001 and drift <= .002, f'{name} feet not planted'))
+        if name == 'Sit':
+            heights = [s[np.abs(s[:, 2]) < .185, 1].min() for s in skins[48:]]
+            lines.append(f'    seat contact {min(heights):.3f}..{max(heights):.3f} m'
+                         + gate(.45 <= min(heights) <= max(heights) <= .53 and lows.max() <= .026, 'seat or feet off support'))
+        if name == 'Sleep':
+            reach = np.max(np.abs(skins[60:]), axis=(0,1))
+            lines.append(f'    mattress reach {reach[0]:.3f} by {reach[2]:.3f} m'
+                         + gate(reach[0] < .52 and reach[2] < 1.03 and reach[1] < .85, 'bunk clearance'))
+        if name in ('Eat','Drink'):
+            hand = np.array([citizen.position(g, 'finger3-1_R') for g in worlds])
+            face = np.array([citizen.position(g, 'head') for g in worlds])
+            closest = np.linalg.norm(hand - face, axis=1).min()
+            lines.append(f'    hand to head {closest:.3f} m'
+                         + gate(.10 < closest < .24 and hand[:, 1].max() - hand[0, 1] > .45, 'hand fails to reach mouth'))
         if name in STRIDE:
             lines.extend(gait(citizen, clip, skins, worlds, gate))
         if name == 'Death':

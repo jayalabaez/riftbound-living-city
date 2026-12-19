@@ -3,6 +3,7 @@
 #include "GameFramework/Character.h"
 #include "GameFramework/PlayerController.h"
 #include "VoyagerCityLife.h"
+#include "VoyagerHomeMotion.h"
 #include "VoyagerCharacter.generated.h"
 class UCameraComponent;
 class UAudioComponent;
@@ -62,6 +63,11 @@ public:
     UFUNCTION(Server,Reliable) void ServerTalk(int32 Topic);
     UFUNCTION(Server,Reliable) void ServerEndTalk();
     AVoyagerCitizen* FocusedCitizen() const;
+    void PlayHomeAction(uint8 Kind,uint8 Place,int32 Site,int32 Building,int32 Apartment);
+    virtual void CalcCamera(float DeltaTime,FMinimalViewInfo& OutResult) override;
+    bool InHomeAction() const { return HomeMotion.Active(); }
+    uint8 ActiveHomeFixture() const { return HomeMotion.Kind; }
+    bool HomeAnimationPlaying() const { return HomeVisual.Sequence!=nullptr; }
     FString HomeUsePrompt(bool Execute=false) const;
     AVoyagerAnimal* FocusedAnimal() const;
     UFUNCTION(Server,Reliable) void ServerScan();
@@ -79,6 +85,11 @@ public:
     UFUNCTION(Server,Reliable) void ServerSprint(bool bValue);
     UFUNCTION(NetMulticast,Unreliable) void MiningBeam(FVector End,bool Success);
 private:
+    UPROPERTY(Replicated) FVoyagerHomeMotion HomeMotion;
+    UPROPERTY() FVoyagerHomeVisual HomeVisual;
+    UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> Suit;
+    FVector HomeOrigin=FVector::ZeroVector;
+    void UpdateHomeAction();
     UPROPERTY() TObjectPtr<USceneComponent> Tool;
     UPROPERTY() TObjectPtr<UProceduralMeshComponent> SupplyVisual;
     UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> JetFlames;

@@ -284,6 +284,10 @@ PlanetaryResult PlanetaryCity::Apply(const PlanetaryCommand& command) {
     Firm* f = FindFirm(command.building);
     const bool located = f && c.presence == command.building;
     switch (command.type) {
+    case PlanetaryCommandType::Wake:
+        if (c.activity != PlanetaryActivity::Resting) return PlanetaryResult::InvalidCommand;
+        c.activity = PlanetaryActivity::Home;
+        break;
     case PlanetaryCommandType::UseHome:
         if (!located || c.home != command.building || c.homeSlot / 4 != command.apartment)
             return PlanetaryResult::WrongLocation;

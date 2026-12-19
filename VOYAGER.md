@@ -15,11 +15,15 @@ Look for the zigzag braces and staggered ledges on residential towers. The first
 | Refrigerator | Eat one food from your city inventory |
 | Kitchen counter | Drink one water from your city inventory |
 | Bathroom vanity | Wash if utilities are connected |
-| Berth | Rest while you remain in your home building |
+| Berth | Lie down, then wake with **E** |
 | Bench, table or sofa seat | Take a break to reduce comfort and social needs |
 | Computer monitor where fitted | Browse the community network to reduce social need with connected utilities |
 
-The phone still supports the existing building services. Residents can walk to their own furniture to meet needs. These interactions change simulation state without bespoke sitting, sleeping or eating animations. Books, cookware, plants and art remain decorative.
+The camera switches to a clothed third-person view during a meal, drink, seat or bunk action. Press **E** again to finish early, stand up or wake. A seat or bunk session ends automatically after two minutes. Meals and water come from the city inventory when the action is accepted. Interrupting the animation does not give the item back.
+
+Nearby residents can use their apartment fixtures on their own schedules. Books, cookware, plants and art remain decorative. The bathroom sink, phone services and field supplies retain their existing instant actions.
+
+On Windows, if packaging finishes while the previous copy is running, save and exit it. Your next launch through **Play Voyager Home.cmd** installs the queued build before opening the game. The installer skips the Saved directory.
 
 Walk the outer edge of the landing plaza to find four striped market stalls. During the day, residents leave work at different times, stop at counters and walk to another stall or back to work. Look at a nearby resident and press **E** to talk. The outdoor counters are meeting spots. Use the signed indoor shops to trade. The passing hovercars and ships are ambient traffic and cannot be boarded.
 

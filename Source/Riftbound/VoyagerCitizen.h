@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "VoyagerHomeMotion.h"
 #include "VoyagerCitizen.generated.h"
 
 class UMaterialInstanceDynamic;
@@ -84,9 +85,15 @@ public:
     int32 OrdinalIndex() const { return Identity.Ordinal; }
     int32 HomeBuildingIndex() const { return Identity.Home; }
     int32 WorkplaceBuildingIndex() const { return Identity.Workplace; }
+    void PlayHomeAction(uint8 Kind,int32 Building,int32 Apartment);
+    bool InHomeAction() const { return HomeMotion.Active(); }
+    const FVoyagerHomeMotion& CurrentHomeMotion() const { return HomeMotion; }
+    bool HomeAnimationPlaying() const { return HomeVisual.Sequence!=nullptr; }
     void SetCrowdTier(uint8 Tier);
 
 private:
+    UPROPERTY(Replicated) FVoyagerHomeMotion HomeMotion;
+    UPROPERTY() FVoyagerHomeVisual HomeVisual;
     UPROPERTY() TObjectPtr<USkeletalMeshComponent> CitizenMesh;
     UPROPERTY() TObjectPtr<USceneComponent> GuardWeapon;
     UPROPERTY() TArray<TObjectPtr<UAnimationAsset>> CharacterAnimations;

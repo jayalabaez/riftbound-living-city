@@ -20,12 +20,15 @@ try {
     while(!$process.HasExited -and $timer.Elapsed.TotalSeconds -lt 150){Start-Sleep -Milliseconds 500}
     if(!$process.HasExited){throw 'Home audit timed out.'}
     $text=Get-Content -LiteralPath $log -Raw
-    if($process.ExitCode -ne 0 -or $text -notmatch 'VOYAGER HOME COMPLETE checks=19' -or $text -match 'VOYAGER HOME FAIL|Fatal error|Assertion failed|Failed to compile Material|Ensure condition failed'){throw 'Home audit failed; inspect Home.log.'}
-    if($Render){foreach($name in @('SurfaceMap','MarketWalk','Apartment','KitchenTap','CitySkyline','ArchBridge','Wilderness','SystemMap','UrbanOrbit','BoulevardPark','CityDirectory')){
+    if($process.ExitCode -ne 0 -or $text -notmatch 'VOYAGER HOME COMPLETE checks=24' -or $text -match 'VOYAGER HOME FAIL|Fatal error|Assertion failed|Failed to compile Material|Ensure condition failed'){throw 'Home audit failed; inspect Home.log.'}
+    if($Render){foreach($name in @('SurfaceMap','MarketWalk','Apartment','KitchenTap','Drinking','Eating','Sitting','Sleeping','CitySkyline','ArchBridge','Wilderness','SystemMap','UrbanOrbit','BoulevardPark','CityDirectory')){
         $file=Get-Item -LiteralPath (Join-Path $captureRoot "$name.png")
         if($file.LastWriteTimeUtc -lt $started -or $file.Length -lt 10000){throw "Missing fresh capture: $name"}
         Copy-Item -LiteralPath $file.FullName -Destination $evidence
-    }}
+    }
+    $resident=Join-Path $captureRoot 'Resident.png'
+    if((Test-Path $resident) -and (Get-Item $resident).LastWriteTimeUtc -ge $started){Copy-Item -LiteralPath $resident -Destination $evidence}
+    }
 } catch {$failure=$_.Exception.Message}
 finally {
     if($process -and !$process.HasExited){Stop-Process -Id $process.Id -Force}

@@ -2400,3 +2400,29 @@ activity and sequence are saved through existing citizen deltas.
 Validate with the Home and CityPlan tests, the packaged home audit (including
 the kitchen tap and resident arrivals), lifts, metro, and the 1080p high-traffic
 flight profile. Run Scripts/Run-CI.ps1 -Quick for sim and replay checks.
+
+## D-076 - Household animation and furniture contact (2026-12-19)
+
+The former player suit has no articulating joints. A local camera cut shows a
+clothed explorer using the existing citizen skeleton while the original capsule
+stays in the clear aisle. The session temporarily suppresses first-person tools.
+This keeps the movement component and the return position stable on all floors.
+The pose can be offset from the gameplay capsule during the action. There is no
+ladder animation or mattress physics.
+
+The worker accepts or rejects the household transaction before the host starts
+an action. The host replicates the fixture, frame and server times on the existing
+pawn or citizen. Local sampling handles joint motion and breathing. The host ends
+a bed session through the Wake command. A save preserves needs and activity.
+Camera, prop and clip phase are transient. A resident resumes the normal schedule
+after the action or a disturbance.
+
+Nearby residents use one existing skeletal mesh. At most one additional cosmetic
+mesh per participant holds the drink, snack or eye mask. Beyond 44 metres NPCs
+retain their ordinary crowd animation. Apartment details share instanced batches
+and furniture surfaces fade their grain and weave with distance.
+
+Run the geometry and joint checks, the standalone simulation tests and
+Scripts/Test-VoyagerHome.ps1 -Packaged -Render. The latter traces furniture in
+the owned unit, spends supplies, observes a resident and restores the player view.
+Compare the high quality 1080p traffic benchmark on the same machine.

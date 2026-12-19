@@ -315,6 +315,26 @@ LC_TEST(planetary_home_fixture_location_stock_and_replay) {
     LC_CHECK(restored.ConservationHolds());
 }
 
+LC_TEST(planetary_wake_ends_rest_without_leaving_home) {
+    auto city = TestPlanetaryCity();
+    city.SetControlled(1,true);
+    const auto* c = city.Citizen(1);
+    city.SetPresence(1,c->home);
+    auto cmd = CityCommand(city,1,PlanetaryCommandType::UseHome,c->home);
+    cmd.fixture = HomeFixture::Bed;
+    cmd.apartment = c->homeSlot/4;
+    LC_CHECK(city.Apply(cmd) == PlanetaryResult::Accepted);
+    cmd.type = PlanetaryCommandType::Wake;
+    ++cmd.sequence;
+    LC_CHECK(city.Apply(cmd) == PlanetaryResult::Accepted);
+    LC_CHECK(c->activity == PlanetaryActivity::Home);
+    LC_CHECK_EQ(c->presence,c->home);
+    LC_CHECK(city.Apply(cmd) == PlanetaryResult::Duplicate);
+    auto restored = TestPlanetaryCity();
+    LC_CHECK(restored.LoadDelta(city.SaveDelta()));
+    LC_CHECK_EQ(restored.Hash(),city.Hash());
+}
+
 LC_TEST(planetary_resident_arrival_consumes_once) {
     PlanetaryCity city; PlanetaryCityConfig config;
     config.population = 120; config.startMinute = 0; config.furnishedHomes = true;

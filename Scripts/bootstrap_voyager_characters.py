@@ -491,7 +491,7 @@ def prepare_characters():
         animated=['root','spine01','head','upperarm01.L','upperarm01.R','lowerarm01.L','lowerarm01.R',
                   'upperleg01.L','upperleg01.R','lowerleg01.L','lowerleg01.R','foot.L','foot.R']+\
                  [n+'.'+side for side in ('L','R') for n in FINGERS]
-        durations={'Idle':3.,'Walk':1.,'Run':.72,'Talk':3.,'Death':1.4,'Aim':2.}
+        durations={'Idle':3.,'Walk':1.,'Run':.72,'Talk':3.,'Death':1.4,'Aim':2.,'Sit':5.,'Sleep':6.,'Eat':4.,'Drink':3.6}
         # Variants fall to different sides, so a street of dead is not one pose repeated.
         lean={'Male':1.,'Female':-1.,'Guard':.55}.get(variant,1.)
         near='L' if lean>=0 else 'R'
@@ -605,6 +605,63 @@ def prepare_characters():
                     if settled and attempt>=2:break
                 frames.append((rotations,root))
             return frames
+        def household(clip,t):
+            # Coordinates in metres. A 50 cm chair supports the pelvis. Sit and
+            # Sleep enter once, breathe in a loop, and run backwards to stand up.
+            pose=dict(rest)
+            if clip in ('Eat','Drink'):
+                sip=clip=='Drink'
+                lift=keyed(t,[(0,0.),(.52,.2),(1.32,1.),(2.13 if sip else 1.64,1.),
+                              (2.94 if sip else 2.16,.28),(3.42 if sip else 3.5,.1),(3.6 if sip else 4.,0.)])
+                reach_in=keyed(t,[(0,0.),(.44,1.),(2.92 if sip else 3.32,1.),(3.6 if sip else 4.,0.)])
+                tilt=keyed(t,[(0,0.),(1.16,0.),(1.77,1.),(2.08,.84),(2.44,0.)])
+                chew=math.sin(max(0.,t-1.7)*13.)*(1.-lift)*reach_in
+                pose['head']=Rotation.from_euler('xy',[reach_in*9-lift*7-tilt*(14 if sip else 0)+chew*1.2,-6*reach_in],degrees=True)
+                for side in ('R','L'):
+                    if side=='L':
+                        pose['upperarm01.L'],pose['lowerarm01.L']=arm_rotations(side,-3*reach_in,1*reach_in,10+10*reach_in)
+                        continue
+                    wrist=np.asarray([-.205+.114*lift,1.05+(.429 if sip else .438)*lift+(.033 if sip else .008)*tilt,
+                                      .385-(.181 if sip else .182)*lift+.055*math.sin(math.pi*lift)])
+                    up,fore=arm_reach(side,wrist,np.asarray([-.48,-1.,-.22]),stand_root[1]-heads['root'][1])
+                    for name,angle in [('upperarm01.R',up),('lowerarm01.R',fore)]:
+                        pose[name]=towards(rest[name],angle,reach_in)
+                    grip=hand_rotations('R',*(HANDS['grip'] if sip else HANDS['loose']))
+                    for n,r in grip.items():pose[n]=towards(rest[n],r,reach_in)
+                return pose,stand_root.copy()
+            sleep=clip=='Sleep'
+            # In bed the actor frame points to the footboard. The pelvis stays
+            # near the middle while the knees lift then extend over the mattress.
+            down=1. if sleep else keyed(t,[(0,0.),(.2,.03),(1.12,1.),(1.4,.985)])
+            recline=keyed(t,[(0,0.),(.4,.06),(1.94,1.)]) if sleep else 0.
+            breath=math.sin(math.tau*(t-2.)/4.) if sleep else math.sin(math.tau*(t-1.5)/3.5)
+            lean_in=0. if sleep else keyed(t,[(0,0.),(.58,1.),(1.22,0.)])
+            pelvis=Rotation.from_euler('x',lean_in*20.-recline*91.,degrees=True)
+            root=stand_root.copy()
+            root[1]+=down*((.14-.074*recline if sleep else .585)-stand_root[1])
+            root[2]=(.04 if sleep else .225*(1-down))-.035*down
+            pose['root']=pelvis
+            pose['spine01']=Rotation.from_euler('x',lean_in*9+down*(4.+breath*1.1),degrees=True)
+            pose['head']=Rotation.from_euler('xy',[-lean_in*15+down*3+recline*5+breath,down*breath*4+recline*26*lean],degrees=True)
+            for side in 'LR':
+                s=1. if side=='L' else -1.
+                ankle=stand_ankles[side].copy()
+                ankle[2]+=.28+.09*down
+                if sleep:
+                    curl=math.sin(math.pi*recline)
+                    ankle=np.asarray([.136*s,.105+.15*curl+.037*recline,.47+.386*recline])
+                hip=root+pelvis.apply(hip_offset[side])
+                pole=pelvis.apply(knee_pole(side,identity,5.))
+                pose_leg(pose,side,pelvis,hip,ankle,pole,
+                         foot_rotation(side,81.*recline,8.+5.*recline))
+                arm=down*(1.-recline)
+                pose['upperarm01.'+side],pose['lowerarm01.'+side]=arm_rotations(
+                    side,10*arm-lean_in*12+recline*(-14 if s>0 else -12),5*down,10+49*arm+recline*(2 if s>0 else -3))
+                if sleep:
+                    for n,r in hand_rotations(side,*HANDS['loose']).items():
+                        pose[n]=towards(rest[n],r,recline)
+            return pose,root
+
         for clip,duration in durations.items():
             times=np.linspace(0,duration,round(duration*30)+1);channels=[];samplers=[]
             poses=[]
@@ -613,6 +670,8 @@ def prepare_characters():
                     pose=dict(rest);pose.update(arm_frame(clip,float(t/duration)%1.));pose.update(rotations)
                     poses.append((pose,root))
             elif clip=='Death':poses=death_clip(times,duration)
+            elif clip in ('Sit','Sleep','Eat','Drink'):
+                poses=[household(clip,float(t)) for t in times]
             else:
                 for t in times:
                     u=float(t/duration);phase=u*math.tau
@@ -802,7 +861,7 @@ def import_characters():
         if not 160<entry['height_cm']<195:raise RuntimeError('Character axis/scale mismatch '+str(entry))
         results.append(entry);unreal.log('VOYAGER CHARACTER READY '+json.dumps(entry))
     REPORT.write_text(json.dumps({'status':'success','characters':results,'source_manifest':'Art/Characters/sources.json'},indent=2))
-    unreal.log('VOYAGER CHARACTERS SUCCESS:3 clothed humanoids,18 clips,3 LODs per mesh')
+    unreal.log('VOYAGER CHARACTERS SUCCESS:3 clothed humanoids,30 clips,3 LODs per mesh')
 
 def main():
     if '--fetch' in sys.argv or '--prepare' in sys.argv:

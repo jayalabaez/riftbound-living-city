@@ -125,9 +125,10 @@ public:
     void ApplyCitizenDamage(int32 System,int32 Planet,int32 Site,int32 Ordinal,int32 HealthRemaining);
     float CityHour() const { return ReplicatedHour; }
     void HandleAction(AController* Controller,uint8 Action,int32 Argument);
-    void UseHome(class AVoyagerController* PC,int32 Site,int32 Building,int32 Apartment,uint8 Kind);
+    void UseHome(class AVoyagerController* PC,int32 Site,int32 Building,int32 Apartment,uint8 Kind,uint8 Place);
+    void WakeAtHome(AController* Controller);
     int32 ResidentUses() const;
-    void ResidentArrived(int32 Site,int32 Ordinal,int32 Building,int32 Apartment,uint8 Kind);
+    void ResidentArrived(class AVoyagerCitizen* Resident,int32 Site,int32 Ordinal,int32 Building,int32 Apartment,uint8 Kind);
     FVoyagerCityLifeView BuildView(AController* Controller) const;
     void RecordCrime(AController* Offender,int32 Severity,int32 Confidence);
     void ApplyPlayerDamage(AController* Controller,float DamageApplied,float HealthRemaining);
@@ -166,6 +167,10 @@ private:
         int32 Minerals=0;
         TWeakObjectPtr<AVoyagerPlayerState> PlayerState;
         uint8 Fixture=0;
+        uint8 Place=0;
+        TWeakObjectPtr<class AVoyagerCitizen> Resident=nullptr;
+        TWeakObjectPtr<class AVoyagerCharacter> Explorer=nullptr;
+        int32 HomeSite=INDEX_NONE,HomeBuilding=INDEX_NONE,Apartment=INDEX_NONE;
     };
     TMap<uint64,FPendingCityAction> PendingActions;
     int32 ActiveSystem=INDEX_NONE;

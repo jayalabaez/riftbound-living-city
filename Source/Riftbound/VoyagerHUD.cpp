@@ -78,6 +78,12 @@ void AVoyagerHUD::DrawHUD()
     auto Bar = [&](float X, float Y, float Width, float Value, FLinearColor C)
     { Rect(X, Y, Width, 4, Track); Rect(X, Y, Width * FMath::Clamp(Value, 0.f, 1.f), 4, C); };
 
+    if(Explorer && Explorer->InHomeAction() && !PC->bMenuVisible && !PC->bCityPhoneVisible && !State->bTransitioning)
+    {
+        Panel(VW*.5f-170,VH-86,340,46);
+        Center(Explorer->HomeUsePrompt(),VW*.5f,VH-73,.67f,Mint);
+        return;
+    }
     if(SampleTime>=NextCitySample)
     {
         NextCitySample=SampleTime+.35;

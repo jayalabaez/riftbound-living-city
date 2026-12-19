@@ -86,3 +86,12 @@ report under `Saved/` and does not modify content packages.
 reusing existing textures and master materials, regenerates the same mesh LODs
 and rebinds the real materials. It also removes the known early unused character
 output only after AssetRegistry confirms that no assets reference it.
+
+## Household actions (2026-12-19)
+
+Sit, Sleep, Eat and Drink are original animations for the three existing CC0
+rigs. The local geometry pass authors 30 Hz joint tracks and the clips-only
+import produces the twelve new Unreal animation sequences. No downloaded
+animations, likenesses or motion capture were used. The explorer uses the
+existing clothed male civilian mesh during apartment actions. Run both
+check_voyager_character scripts to measure joint and support clearances.
