@@ -176,6 +176,7 @@ struct FVoyagerSettlementRecord
     struct FHomeMeshes
     {
         TWeakObjectPtr<UInstancedStaticMeshComponent> Wood, Metal, Fabric, Ceramic, Partitions, LightPanels;
+        TWeakObjectPtr<UInstancedStaticMeshComponent> Clay, Linen, Ink, Brass, Porcelain, Leaves, Screen;
     } HomeMeshes;
     TArray<uint32> FurnishedFloors;
     TArray<FVector> StreetLightPositions;

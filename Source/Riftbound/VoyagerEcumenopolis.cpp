@@ -95,18 +95,62 @@ void AVoyagerEcumenopolis::BuildBoulevard(FVoyagerUrbanCell& Cell)
         for(int32 Side:{-1,1})Strip(Side*(RoadHalfWidth+Pavement*.5),Pavement,20,Walk);
         Strip(0,12,17,Walk);
     }
+    // Four tied arches. Cross roads share the same deck elevation. All
+    // fixtures sit outside the travel lanes and clear the metro portals.
+    UInstancedStaticMeshComponent *Arch=nullptr,*Steel=nullptr,*Ice=nullptr,*Glow=nullptr;
+    Mesh(Arch,TEXT("/Engine/BasicShapes/Cube.Cube"),FLinearColor(.74f,.27f,.076f),true);
+    Mesh(Steel,TEXT("/Engine/BasicShapes/Cube.Cube"),FLinearColor(.09f,.15f,.19f),true);
+    Mesh(Ice,TEXT("/Engine/BasicShapes/Cube.Cube"),FLinearColor(.039f,.125f,.155f),true);
+    Mesh(Glow,TEXT("/Engine/BasicShapes/Cube.Cube"),FLinearColor(.85f,.48f,.17f),false);
+    Glow->SetMaterial(0,RiftVisual::Material(this,FLinearColor(1.f,.53f,.20f),true));
+    // Keep the ice bed out of the underground railway. Sink the ends into
+    // both banks. The small overlaps cover the chord joints on the bends.
+    for(int32 I=0;I<RingSegments;++I)
+    {
+        const double A=I*UE_TWO_PI/RingSegments;
+        const auto P=Ring(A,-12900.);
+        const auto Q=Voyager::TangentRotation(Direction(P),FVector(-FMath::Sin(A),FMath::Cos(A),0)).Quaternion();
+        Add(Ice,DeckPoint(P,-2460.),Q,FVector(1640,15900,90));
+    }
+    auto Beam=[&](UInstancedStaticMeshComponent* M,FVector A,FVector B,double W,double H)
+    {
+        const FVector Up=Voyager::SurfaceNormal(BuiltSystem,0,(A+B)*.5);
+        Add(M,(A+B)*.5,FRotationMatrix::MakeFromXZ(B-A,Up).ToQuat(),FVector((B-A).Size()+4,W,H));
+    };
     for(int32 Branch=0;Branch<4;++Branch)for(int32 Segment=0;Segment<40;++Segment)
     {
         const FVector2D A=Connector(Branch,Segment/40.),B=Connector(Branch,(Segment+1)/40.);
         const FVector Up=Direction((A+B)*.5);
         Mesh(Road,TEXT("/Engine/BasicShapes/Cube.Cube"),FLinearColor(.055f,.064f,.073f),true);
         Mesh(Walk,TEXT("/Engine/BasicShapes/Cube.Cube"),FLinearColor(.38f,.39f,.37f),true);
-        const FVector Start=Voyager::SurfacePoint(BuiltSystem,0,Direction(A),10),End=Voyager::SurfacePoint(BuiltSystem,0,Direction(B),10);
+        const FVector Start=DeckPoint(A,10),End=DeckPoint(B,10);
         const FQuat Q=FRotationMatrix::MakeFromXZ(End-Start,Up).ToQuat();const FVector Centre=(Start+End)*.5;
         const double Length=FVector::Dist(Start,End)+8;
         Add(Road,Centre,Q,FVector(Length,RoadHalfWidth*2,12));
         for(int32 Side:{-1,1})Add(Walk,Centre+Q.GetAxisY()*(Side*(RoadHalfWidth+Pavement*.5))+Up*10,Q,FVector(Length,Pavement,12));
         Add(Walk,Centre+Up*7,Q,FVector(Length,12,2));
+        if(Segment>=12 && Segment<37)
+        {
+            Add(Steel,Centre-Up*80,Q,FVector(Length,1940,145));
+            auto Edge=[Branch](int32 Step,int32 Side,double Rise)
+            {
+                const double T=Step/40.;
+                const FVector2D XY=Connector(Branch,T);
+                const auto Tangent=(Connector(Branch,T+.001)-Connector(Branch,T-.001)).GetSafeNormal();
+                return DeckPoint(XY+FVector2D(-Tangent.Y,Tangent.X)*(Side*930.),Rise);
+            };
+            auto ArchHeight=[](int32 Step){return 90.+3420.*(1.-FMath::Square((Step-24.5)/12.5));};
+            for(int32 Side:{-1,1})
+            {
+                const double H=ArchHeight(Segment);
+                const FVector Foot=Edge(Segment,Side,30.);
+                Beam(Arch,Edge(Segment,Side,H),Edge(Segment+1,Side,ArchHeight(Segment+1)),102,122);
+                Beam(Steel,Edge(Segment,Side,82),Edge(Segment+1,Side,82),40,132);
+                Beam(Glow,Edge(Segment,Side,153),Edge(Segment+1,Side,153),44,9);
+                if(Segment%2==0 && H>250.)
+                    Beam(Steel,Foot,Edge(Segment,Side,H),22,22);
+            }
+        }
     }
     for(int32 LinkIndex=0;LinkIndex<LinkCount;++LinkIndex)for(int32 Segment=0;Segment<LinkSegments;++Segment)
     {
@@ -114,12 +158,50 @@ void AVoyagerEcumenopolis::BuildBoulevard(FVoyagerUrbanCell& Cell)
         const FVector Up=Direction((A+B)*.5);
         Mesh(Road,TEXT("/Engine/BasicShapes/Cube.Cube"),FLinearColor(.055f,.064f,.073f),true);
         Mesh(Walk,TEXT("/Engine/BasicShapes/Cube.Cube"),FLinearColor(.38f,.39f,.37f),true);
-        const FVector Start=Voyager::SurfacePoint(BuiltSystem,0,Direction(A),10),End=Voyager::SurfacePoint(BuiltSystem,0,Direction(B),10);
+        const FVector Start=DeckPoint(A,10),End=DeckPoint(B,10);
         const FQuat Q=FRotationMatrix::MakeFromXZ(End-Start,Up).ToQuat();const FVector Centre=(Start+End)*.5;
         const double Length=FVector::Dist(Start,End)+12;
         Add(Road,Centre,Q,FVector(Length,RoadHalfWidth*2,12));
         for(int32 Side:{-1,1})Add(Walk,Centre+Q.GetAxisY()*(Side*(RoadHalfWidth+Pavement*.5))+Up*8,Q,FVector(Length,Pavement,12));
         Add(Walk,Centre+Up*7,Q,FVector(Length*.6,12,2));
+    }
+    // Groups of evergreens follow the banks. Exclude the road network,
+    // existing gardens, station entrances and every occupied city block.
+    UInstancedStaticMeshComponent* Pines=nullptr;
+    Mesh(Pines,TEXT("/Game/Nature/Meshes/SM_Conifer.SM_Conifer"),FLinearColor(0,0,0,0),false);
+    UInstancedStaticMeshComponent* Rocks=nullptr;
+    Mesh(Rocks,TEXT("/Game/Nature/Meshes/SM_Boulder.SM_Boulder"),FLinearColor(0,0,0,0),false);
+    FRandomStream Bank(518901);
+    for(int32 Group=0;Group<108;++Group)
+    {
+        const auto Root=Ring(Bank.FRand()*UE_TWO_PI,Group%2?-16600.:-8150.);
+        for(int32 Piece=0;Piece<7;++Piece)
+        {
+            const auto P=Root+FVector2D(Bank.FRandRange(-1700,1700),Bank.FRandRange(-1700,1700));
+            const auto Up=Direction(P);
+            if(Reserved(Up,550.))continue;
+            const double Scale=Bank.FRandRange(1.1f,4.1f);
+            const auto Q=Voyager::TangentRotation(Up).Quaternion()*FQuat(FVector::UpVector,Bank.FRand()*UE_TWO_PI);
+            Add(Rocks,Voyager::SurfacePoint(BuiltSystem,0,Up,-Scale*35.),Q,FVector(120,100,77)*Scale);
+        }
+    }
+    FRandomStream Grove(311229);
+    for(int32 Cluster=0;Cluster<170;++Cluster)
+    {
+        const double Angle=Grove.FRand()*UE_TWO_PI;
+        const auto Root=Ring(Angle,Grove.FRandRange(-29800.f,24000.f));
+        for(int32 J=0;J<11;++J)
+        {
+            const auto P=Root+FVector2D(Grove.FRandRange(-3050.f,3050.f),Grove.FRandRange(-3050.f,3050.f));
+            const double R=P.Size();
+            if((R>35900 && R<50600) || FMath::Max(FMath::Abs(P.X),FMath::Abs(P.Y))<23200 ||
+               (FMath::Abs(P.Y)<28500 && FMath::Abs(P.X)<8200))continue;
+            const FVector Up=Direction(P);
+            if(Reserved(Up,500.))continue;
+            const double Scale=Grove.FRandRange(.89f,2.1f);
+            Add(Pines,Voyager::SurfacePoint(BuiltSystem,0,Up,-35.),
+                Voyager::TangentRotation(Up).Quaternion()*FQuat(FVector::UpVector,Grove.FRand()*UE_TWO_PI),FVector(Scale*100.));
+        }
     }
     for(int32 I=0;I<ParkCount;++I)
     {

@@ -58,3 +58,9 @@ The compact capital uses the existing concrete and furniture assets. No new art 
 from Engine cubes and spheres with existing city materials and lettering.
 Vehicle paint variants reuse the project's Vesper mesh. Air traffic reuses the
 Kestrel hull and canopy. All placement and motion code was written for Voyager.
+
+2026-12-19 (D-074) adds six original building profiles, roof trusses,
+arches, railings, ice and apartment furnishings. All are generated in C++ from
+Engine basic shapes using the project's material library. Streets and embankments
+reuse the project's SM_Broadleaf, SM_Conifer and SM_Boulder.
+No external art or plugins were added.

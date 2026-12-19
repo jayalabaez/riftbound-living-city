@@ -9,6 +9,10 @@
 #include "VoyagerGameMode.h"
 #include "VoyagerShip.h"
 #include "VoyagerSettlement.h"
+#include "VoyagerResidential.h"
+#include "GameFramework/HUD.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "Camera/CameraActor.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/World.h"
 #include "Engine/GameViewportClient.h"
@@ -97,12 +101,66 @@ void Tick(UWorld* W,ELevelTick,float)
     }
     if(Stage==31)
     {
+        FVoyagerBuildingInfo B;
+        for(int32 I=0;I<VoyagerCityPlan::PlotCount;++I)
+            if(AVoyagerSettlement::GetBuildingInfo(State->SystemSeed,0,0,I,B)&&B.Role==4)break;
+        if(B.Role!=4){Fail(TEXT("NO_APARTMENT"));return;}
+        const auto U=VoyagerResidential::Unit(B.Width,B.Depth,4);
+        const FRotator Look=Voyager::TangentRotation(B.Up,B.Right);
+        PC->GetPawn()->SetActorLocationAndRotation(B.Floor+B.Forward*U.X()+B.Right*(U.DoorY()+47)+B.Up*96,Look,false,nullptr,ETeleportType::TeleportPhysics);
+        PC->SetControlRotation(Look);
+        if(PC->GetHUD())PC->GetHUD()->bShowHUD=false;
+        Stage=32;At=Now;return;
+    }
+    if(Stage==32)
+    {
+        int32 Plants=0;
+        for(TActorIterator<AVoyagerSettlement> It(W);It;++It)
+        {
+            TArray<UInstancedStaticMeshComponent*> Groups;
+            It->GetComponents(Groups);
+            for(auto* G:Groups)if(G->GetName().EndsWith(TEXT("HousePlants")))Plants+=G->GetInstanceCount();
+        }
+        auto* Explorer=Cast<ACharacter>(PC->GetPawn());
+        if(!Explorer||!Explorer->GetCharacterMovement()->IsMovingOnGround()||Plants<8){Fail(TEXT("APARTMENT_FLOOR"));return;}
+        Pass(TEXT("APARTMENT_FLOOR"));Capture(TEXT("Apartment"));Stage=33;At=Now;return;
+    }
+    if(Stage==33)
+    {
         auto* Ship=GM->ShipFor(PC);APawn* Old=PC->GetPawn();PC->Possess(Ship);if(Old!=Ship)Old->Destroy();
         const FVector Up=AVoyagerSettlement::SiteDirection(State->SystemSeed,0);Ship->ResetFlight(Voyager::SurfacePoint(State->SystemSeed,0,Up,28500),FRotator(-50,28,0),false);
+        const FVector Eye=VoyagerMetropolis::DeckPoint(FVector2D(-36000,-23500),13500);
+        const FVector Target=VoyagerMetropolis::DeckPoint(FVector2D(0,0),2600);
+        auto* Camera=W->SpawnActor<ACameraActor>(Eye,(Target-Eye).Rotation());
+        PC->SetViewTarget(Camera);
         Stage=2;At=Now;return;
     }
-    if(Stage==2){Capture(TEXT("CitySkyline"));Stage=9;At=Now;return;}
+    if(Stage==2){Capture(TEXT("CitySkyline"));Stage=34;At=Now;return;}
+    if(Stage==34)
+    {
+        using namespace VoyagerMetropolis;
+        for(int32 Branch=0;Branch<4;++Branch)
+        {
+            const auto P=Connector(Branch,.61);
+            const FVector Road=DeckPoint(P,0),Up=Direction(P);
+            FHitResult Hit;
+            if(!W->LineTraceSingleByChannel(Hit,Road+Up*300,Road-Up*500,ECC_Visibility)||
+                Hit.GetActor()!=AVoyagerEcumenopolis::Find(W)){Fail(TEXT("BRIDGE_COLLISION"));return;}
+        }
+        Pass(TEXT("BRIDGE_COLLISION"));
+        const FVector Eye=DeckPoint(FVector2D(-43700,7000),4800);
+        const FVector Target=DeckPoint(FVector2D(-28900,-6000),1400);
+        if(auto* Camera=Cast<ACameraActor>(PC->GetViewTarget()))
+            Camera->SetActorLocationAndRotation(Eye,(Target-Eye).Rotation());
+        else {Fail(TEXT("BRIDGE_CAMERA"));return;}
+        Stage=35;At=Now;return;
+    }
+    if(Stage==35){Capture(TEXT("ArchBridge"));Stage=9;At=Now;return;}
     if(Stage==9){
+        auto* Camera=Cast<ACameraActor>(PC->GetViewTarget());
+        PC->SetViewTarget(PC->GetPawn());
+        if(Camera)Camera->Destroy();
+        if(PC->GetHUD())PC->GetHUD()->bShowHUD=true;
         const FVector Up=VoyagerMetropolis::Direction(FVector2D(1800000.,-750000.));
         auto* Ship=Cast<AVoyagerShip>(PC->GetPawn());
         Ship->ResetFlight(Voyager::SurfacePoint(State->SystemSeed,0,Up,5500),FRotator(-20,18,0),false);

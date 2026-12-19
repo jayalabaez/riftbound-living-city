@@ -56,14 +56,35 @@ namespace Voyager
     }
     inline FVector SurfaceNormal(int32 System,int32 Index,const FVector& Position)
     {return (Position-PlanetCenter(System,Index)).GetSafeNormal(UE_SMALL_NUMBER,FVector::UpVector);}
+    // The civic plateau and metro portals stop at 305 m. Two sloping
+    // embankments meet an ice channel inside the circular boulevard.
+    inline double CapitalRelief(double R)
+    {
+        const double Bank=FMath::SmoothStep(30800.,41300.,R);
+        const double Shelf=FMath::SmoothStep(32800.,36500.,R);
+        const double Rise=FMath::SmoothStep(44800.,53600.,R);
+        return -(2120.*Bank+650.*Shelf)*(1.-Rise);
+    }
     inline double TerrainHeight(int32 System,int32 Index,FVector Direction)
     {
-        // Keep the capital, its rail line and every road on the existing datum.
-        // Beyond the settlement plain, use the same terrain for flight and collision.
+        // The same radial field drives rendering, excavation and flight.
         const bool Home=IsCityPlanet(System,Index);
         Direction=Direction.GetSafeNormal(UE_SMALL_NUMBER,FVector::UpVector);
         const double ArcDistance=(Direction-FVector::UpVector).Size()*PlanetRadius(System,Index);
         const double Clearing=Home?500000.:80000.;
+        if(Home && ArcDistance<90000.)
+        {
+            const double Scale=PlanetRadius(System,Index)/Direction.Z;
+            const double R2=FMath::Square(Direction.X*Scale-30000.)+FMath::Square(Direction.Y*Scale-12000.);
+            if(R2>FMath::Square(30800.) && R2<FMath::Square(53600.))
+            {
+                const double R=FMath::Sqrt(R2);
+                const FVector2D Local(Direction.X*Scale-30000.,Direction.Y*Scale-12000.);
+                const double Weight=FMath::SmoothStep(30800.,36300.,R)*(1.-FMath::SmoothStep(47500.,53600.,R));
+                const double Meander=FMath::PerlinNoise2D(Local/8600.)*3120.+FMath::PerlinNoise2D(Local/2850.)*790.;
+                return CapitalRelief(R+Meander*Weight);
+            }
+        }
         if(ArcDistance<=Clearing)return 0.;
         const uint32 Seed=uint32(PlanetSeed(System,Index));
         const FVector Offset(double(Seed%997)*.117,double(Hash(Seed)%991)*.131,double(Hash(Seed+37)%983)*.109);

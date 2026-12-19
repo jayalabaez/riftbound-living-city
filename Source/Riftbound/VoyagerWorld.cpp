@@ -350,6 +350,12 @@ void AVoyagerWorld::RebuildNow()
             FLinearColor(.38f,.45f,.5f),FLinearColor(.07f,.045f,.035f),FLinearColor(.10f,.13f,.09f)};
         Material->SetVectorParameterValue(TEXT("FarLandTint"),FarLand[Voyager::Biome(BuiltSystem,P)]);
         Material->SetVectorParameterValue(TEXT("SeedOffset"), FLinearColor(float(Seed % 997) * .117f, float(Voyager::Hash(Seed) % 991) * .131f, float(Voyager::Hash(Seed + 37) % 983) * .109f));
+        if(Voyager::IsCityPlanet(BuiltSystem,P))
+        {
+            Material->SetScalarParameterValue(TEXT("SnowCoverage"),.16f);
+            Material->SetVectorParameterValue(TEXT("FarLandTint"),FLinearColor(.09f,.16f,.13f));
+            Material->SetVectorParameterValue(TEXT("SnowTint"),FLinearColor(.47f,.56f,.60f));
+        }
         GroundMaterials.Add(Material);
     }
     BuildLighting();

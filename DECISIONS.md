@@ -2349,3 +2349,26 @@ The original scene teleport test remains separate. The simulation, city
 geometry, breach keys and save format are unchanged. For comparison use
 af7370a with the flight recorder alone. Measurements and commands are in
 [the flight report](docs/benchmarks/orbit-20261219/README.md).
+
+## D-074 - Rebuild the capital on the existing addresses (2026-12-19)
+
+Asterion repeated the same roof and floor perimeter across a flat plain.
+Replacing the grid would invalidate addresses and archived damage. A separate
+skyline mesh would diverge from the colliding and destructible buildings.
+
+Use the district seed, plot index and role to choose one of six profiles.
+Setbacks remove depth from the rear of each successive slab, wall and upper
+workspace. Residences retain both rows of rooms, stairs and lift aisle.
+Keep the floor count, structural model and building keys. Old breaches retain
+their coordinates and may miss a receding wall. Other planets retain the old shell.
+
+A local terrain cut runs from 308 to 536 metres from the capital centre.
+The mesh, excavation and flight share the same height function. Four connectors
+hold the original radial elevation over solid ice. Outbound routes leave the
+boulevard so they never intersect a bridge rail. Existing district limits and
+streaming distances still apply. Household effects use non-colliding instances
+on the existing near-floor furnishing path with no new per-item actors or ticks.
+
+Run Home and CityPlan automation and Scripts/Test-VoyagerHome.ps1 with
+-Packaged -Render for terrain, addresses, apartment, bridge collision,
+screenshots, district unloading and the isolated save round trip.

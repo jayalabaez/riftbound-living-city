@@ -24,14 +24,21 @@ namespace VoyagerMetropolis
             {7,9},{8,10},{1,11},{2,12},{5,13},{6,14},{3,4},{3,5},{7,8},{4,6}};
         return Edges[FMath::Clamp(I,0,LinkCount-1)];
     }
-    // Join cardinal road ends, not plot centres. Rounded growth corridors bend only
-    // outside the 416 m service grids, preserving doors, routes and the metro stations.
+    // The four bridges feed a distributor ring. Outbound roads start at
+    // ring joints, so a second road never crosses an arch or its handrail.
     inline FVector2D LinkPoint(int32 I,double T)
     {
         const auto E=Link(I);const auto A=District(E.X),B=District(E.Y),D=B-A;
         const bool X=FMath::Abs(D.X)>FMath::Abs(D.Y);
         const FVector2D Exit=X?FVector2D(D.X>0?20800.:-20800.,0):FVector2D(0,D.Y>0?20800.:-20800.);
-        const FVector2D Start=A+Exit,End=B-Exit,N=FVector2D(-D.Y,D.X).GetSafeNormal();
+        const FVector2D End=B-Exit,N=FVector2D(-D.Y,D.X).GetSafeNormal();
+        FVector2D Start=A+Exit;
+        if(E.X==0)
+        {
+            const double Step=UE_TWO_PI/RingSegments;
+            const double Angle=Step*FMath::RoundToInt(FMath::Atan2(End.Y,End.X)/Step);
+            Start=FVector2D(FMath::Cos(Angle),FMath::Sin(Angle))*RingRadius;
+        }
         const double Bend=(I%2?1.:-1.)*FMath::Min(12500.,D.Size()*.08);
         return FMath::Lerp(Start,End,T)+N*(FMath::Square(FMath::Sin(T*UE_PI))*Bend);
     }
@@ -51,6 +58,13 @@ namespace VoyagerMetropolis
     {
         const double Angle=Index*UE_PI*.5+.13*FMath::Sin(T*UE_PI);
         return FVector2D(FMath::Cos(Angle),FMath::Sin(Angle))*(20800.+(RingRadius-20800.)*T);
+    }
+    // The arterial deck uses the original datum across the cut, while the
+    // ground beneath it retains its true radial elevation.
+    inline FVector DeckPoint(FVector2D P,double Height)
+    {
+        const FVector Up=Direction(P);
+        return Voyager::PlanetCenter(Voyager::HomeSystem,0)+Up*(Voyager::PlanetRadius(Voyager::HomeSystem,0)+Height);
     }
     inline bool Reserved(FVector Up,double Padding)
     {

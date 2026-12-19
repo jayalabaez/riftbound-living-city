@@ -2,6 +2,7 @@
 #include "VoyagerSettlement.h"
 #include "VoyagerTransitLayout.h"
 #include "VoyagerMetropolis.h"
+#include "VoyagerArchitecture.h"
 #include "VoyagerResidential.h"
 #include "livingcity/destruct/BuildingStructure.h"
 #include "Serialization/MemoryWriter.h"
@@ -97,14 +98,40 @@ bool FVoyagerMetropolisRegression::RunTest(const FString&)
     for(int32 I=0;I<DistrictCount;++I)for(int32 J=I+1;J<DistrictCount;++J)
         TestTrue(TEXT("District footprints do not overlap"),(District(I)-District(J)).Size()>60000.);
     for(int32 I=0;I<LinkCount;++I)for(int32 J=0;J<=LinkSegments;++J){const auto P=LinkPoint(I,double(J)/LinkSegments);
+        TestTrue(TEXT("District links remain outside the bridge cut"),P.Size()>=RingRadius-1.);
         TestTrue(TEXT("Shared road exclusion covers rendered route"),Reserved(Direction(P),1.));
         for(int32 D=0;D<DistrictCount;++D){const auto Local=P-District(D);TestFalse(TEXT("Connector avoids occupied plots"),FMath::Abs(Local.X)<20000.&&FMath::Abs(Local.Y)<20000.);}}
     for(int32 Site=0;Site<DistrictCount;++Site){
         for(int32 X:{-1,1})for(int32 Y:{-1,1}){
-            const FVector Up=Direction(District(Site)+FVector2D(X*24000.,Y*24000.));
+            const FVector Up=Direction(District(Site)+FVector2D(X*21600.,Y*21600.));
             TestEqual(TEXT("District and street edges stay level"),Voyager::TerrainHeight(Voyager::HomeSystem,0,Up),0.);
         }
     }
+    for(int32 Branch=0;Branch<4;++Branch)
+    {
+        for(double T:{0.,.61,1.})
+        {
+            const auto P=Connector(Branch,T);
+            const double Ground=Voyager::TerrainHeight(Voyager::HomeSystem,0,Direction(P));
+            TestTrue(TEXT("Bridge has level approaches and spans the cut"),T==.61?Ground<-2400.:Ground==0.);
+            TestTrue(TEXT("Bridge deck stays at street elevation"),FMath::Abs((DeckPoint(P,0)-Voyager::PlanetCenter(Voyager::HomeSystem,0)).Size()-Voyager::PlanetRadius(Voyager::HomeSystem,0))<.1);
+        }
+    }
+    TSet<uint8> Forms;
+    for(int32 I=0;I<120;++I)
+    {
+        const auto Profile=VoyagerArchitecture::Design(700001,I,0);
+        Forms.Add(uint8(Profile.Form));
+        double Last=0;
+        for(int32 Level=0;Level<18;++Level)
+        {
+            const double Cut=Profile.Retreat(Level,18,3000.);
+            TestTrue(TEXT("Upper floor retains stair landing and is supported"),Cut>=Last&&3000.-Cut>=1490.);
+            TestEqual(TEXT("Apartments retain full room depth"),VoyagerArchitecture::Design(700001,I,4).Retreat(Level,18,3400.),0.);
+            Last=Cut;
+        }
+    }
+    TestEqual(TEXT("Distinct capital profiles"),Forms.Num(),6);
     const FVector Remote=Direction(FVector2D(1800000.,-750000.));
     TestTrue(TEXT("Terrain varies beyond the plain"),FMath::Abs(Voyager::TerrainHeight(Voyager::HomeSystem,0,Remote))>100.);
     TestFalse(TEXT("Remote wilderness is clear of all settlements"),AVoyagerSettlement::IsWithinSite(Voyager::HomeSystem,0,Remote,1200.));
