@@ -2426,3 +2426,33 @@ Run the geometry and joint checks, the standalone simulation tests and
 Scripts/Test-VoyagerHome.ps1 -Packaged -Render. The latter traces furniture in
 the owned unit, spends supplies, observes a resident and restores the player view.
 Compare the high quality 1080p traffic benchmark on the same machine.
+
+## D-077 - Frame pacing in the Windows game (2026-12-19)
+
+A packaged 1080p run with a 60 Hz cap produced recurring 29 to 31 ms frames
+even in orbit with short game, render and GPU busy times. Both the previous
+and current apartments exhibited the same pattern. Raising the frame cap
+would change the test and waste power. Spinning through the wait would keep
+a CPU busy. Changing global Windows timer settings could affect other apps.
+
+The packaged Windows game uses Unreal's IMaxTickRateHandlerModule to wait on
+a private high-resolution one-shot timer until the requested frame deadline.
+The engine retains control of elapsed time, the frame cap and simulation steps.
+The wait is marked idle for CPU accounting. The handler returns control to
+Unreal if another handler is present at startup, the timer is unavailable,
+the requested rate lies outside 30 to 240 Hz, or the frame is already late.
+Editor, commandlet, dedicated server and NullRHI runs keep their existing path.
+Use -RiftDefaultWait to compare with the default engine wait on Windows.
+
+Verify with the packaged production benchmark and flight profile, both
+using -HomeBase -TrafficStress -Quality 2. Compare elapsed frame percentiles,
+including the park transition, and time each scene for ten seconds.
+
+On the RX 7900 XT at 1080p with 88 ambient vehicles, the installed build
+before this change recorded 475 street and 473 interior frames in ten seconds.
+The park transition peaked at 51.29 ms. With the timer, both ten-second
+samples produced 590 frames, p95 was 17.73 ms and 17.89 ms respectively,
+and the park transition peaked at 37.04 ms. Boosted ascent, descent and
+near-ground flight peaked at 24.43 ms over 2,096 frames. These timings
+measure reference scenes on one PC. They exclude the separate animation
+walkthrough and give no performance guarantee on other systems.
