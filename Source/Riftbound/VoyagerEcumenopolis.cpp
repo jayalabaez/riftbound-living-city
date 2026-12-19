@@ -123,9 +123,10 @@ void AVoyagerEcumenopolis::BuildBoulevard(FVoyagerUrbanCell& Cell)
         const FVector Up=Direction((A+B)*.5);
         Mesh(Road,TEXT("/Engine/BasicShapes/Cube.Cube"),FLinearColor(.055f,.064f,.073f),true);
         Mesh(Walk,TEXT("/Engine/BasicShapes/Cube.Cube"),FLinearColor(.38f,.39f,.37f),true);
-        const FVector Start=DeckPoint(A,10),End=DeckPoint(B,10);
+        auto Approach=[](FVector2D P){return DeckPoint(P,10+VoyagerTerraces::Height(P.X,P.Y,P.Size()));};
+        const FVector Start=Approach(A),End=Approach(B);
         const FQuat Q=FRotationMatrix::MakeFromXZ(End-Start,Up).ToQuat();const FVector Centre=(Start+End)*.5;
-        const double Length=FVector::Dist(Start,End)+8;
+        const double Length=FVector::Dist(Start,End)+24;
         Add(Road,Centre,Q,FVector(Length,RoadHalfWidth*2,12));
         for(int32 Side:{-1,1})Add(Walk,Centre+Q.GetAxisY()*(Side*(RoadHalfWidth+Pavement*.5))+Up*10,Q,FVector(Length,Pavement,12));
         Add(Walk,Centre+Up*7,Q,FVector(Length,12,2));
@@ -194,7 +195,7 @@ void AVoyagerEcumenopolis::BuildBoulevard(FVoyagerUrbanCell& Cell)
         {
             const auto P=Root+FVector2D(Grove.FRandRange(-3050.f,3050.f),Grove.FRandRange(-3050.f,3050.f));
             const double R=P.Size();
-            if((R>35900 && R<50600) || FMath::Max(FMath::Abs(P.X),FMath::Abs(P.Y))<23200 ||
+            if((R>35900 && R<50600) || R<26100 ||
                (FMath::Abs(P.Y)<28500 && FMath::Abs(P.X)<8200))continue;
             const FVector Up=Direction(P);
             if(Reserved(Up,500.))continue;

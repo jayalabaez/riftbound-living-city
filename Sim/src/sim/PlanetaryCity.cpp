@@ -252,6 +252,28 @@ void PlanetaryCity::Consume(PlanetaryCitizen& c, u32 good) {
     else if (good == G(PlanetaryGood::ConsumerGoods)) { c.needs[N(PlanetaryNeed::Hygiene)] = Lower(c.needs[N(PlanetaryNeed::Hygiene)], 500); c.needs[N(PlanetaryNeed::Comfort)] = Lower(c.needs[N(PlanetaryNeed::Comfort)], 500); }
     else if (good == G(PlanetaryGood::Electronics)) c.needs[N(PlanetaryNeed::Social)] = Lower(c.needs[N(PlanetaryNeed::Social)], 700);
 }
+HomeFixture PlanetaryCity::HomeGoal(u32 citizen) const {
+    if (citizen >= citizens_.size()) return HomeFixture::None;
+    const auto& c = citizens_[citizen];
+    if (!config_.furnishedHomes || !c.alive || c.controlled || !c.embodied || c.goalBuilding != c.home) return HomeFixture::None;
+    if (c.needs[1] >= 320 && c.inventory[1]) return HomeFixture::Tap;
+    if (c.needs[0] >= 300 && c.inventory[0]) return HomeFixture::Fridge;
+    if (c.needs[2] >= 85 && c.utilitiesConnected) return HomeFixture::Basin;
+    if (c.activity == PlanetaryActivity::Resting) return HomeFixture::Bed;
+    if (c.needs[8] > 35 || c.needs[6] > 65) return HomeFixture::Seat;
+    return HomeFixture::None;
+}
+
+bool PlanetaryCity::ArriveAtFixture(u32 citizen, HomeFixture fixture, u32 building, u32 apartment) {
+    if (fixture == HomeFixture::None || HomeGoal(citizen) != fixture) return false;
+    const auto& c = citizens_[citizen];
+    if (c.presence != building || c.home != building || c.homeSlot / 4 != apartment) return false;
+    PlanetaryCommand cmd;
+    cmd.type = PlanetaryCommandType::UseHome; cmd.citizen = citizen; cmd.sequence = c.lastSequence + 1;
+    cmd.fixture = fixture; cmd.apartment = apartment; cmd.building = building;
+    return Apply(cmd) == PlanetaryResult::Accepted;
+}
+
 PlanetaryResult PlanetaryCity::Apply(const PlanetaryCommand& command) {
     using namespace planetary_detail;
     if (command.citizen >= citizens_.size()) return PlanetaryResult::InvalidCitizen;
@@ -262,6 +284,35 @@ PlanetaryResult PlanetaryCity::Apply(const PlanetaryCommand& command) {
     Firm* f = FindFirm(command.building);
     const bool located = f && c.presence == command.building;
     switch (command.type) {
+    case PlanetaryCommandType::UseHome:
+        if (!located || c.home != command.building || c.homeSlot / 4 != command.apartment)
+            return PlanetaryResult::WrongLocation;
+        switch (command.fixture) {
+        case HomeFixture::Fridge:
+        case HomeFixture::Tap: {
+            const u32 item = command.fixture == HomeFixture::Fridge ? G(PlanetaryGood::Food) : G(PlanetaryGood::Water);
+            if (!c.inventory[item]) return PlanetaryResult::NoInventory;
+            Consume(c, item);
+            break;
+        }
+        case HomeFixture::Basin:
+            if (!c.utilitiesConnected) return PlanetaryResult::UtilitiesDisconnected;
+            c.needs[N(PlanetaryNeed::Hygiene)] = 0;
+            break;
+        case HomeFixture::Bed:
+            c.activity = PlanetaryActivity::Resting;
+            break;
+        case HomeFixture::Terminal:
+            if (!c.utilitiesConnected) return PlanetaryResult::UtilitiesDisconnected;
+            c.needs[N(PlanetaryNeed::Social)] = Lower(c.needs[N(PlanetaryNeed::Social)], 240);
+            break;
+        case HomeFixture::Seat:
+            c.needs[N(PlanetaryNeed::Comfort)] = Lower(c.needs[N(PlanetaryNeed::Comfort)], 150);
+            c.needs[N(PlanetaryNeed::Social)] = Lower(c.needs[N(PlanetaryNeed::Social)], 80);
+            break;
+        default: return PlanetaryResult::InvalidCommand;
+        }
+        break;
     case PlanetaryCommandType::Purchase:
         if (!f || f->building.kind != PlanetaryBuildingKind::Shop || g >= kPlanetaryGoodCount || command.quantity == 0 || command.quantity > 20 || c.inventory[g] > 65535u - command.quantity) return PlanetaryResult::InvalidCommand;
         if (!located) return PlanetaryResult::WrongLocation;
@@ -401,10 +452,12 @@ void PlanetaryCity::Minute(u32 index) {
                         break;
                     }
                 }
-                if (c.inventory[g] != 0) Consume(c, g);
+                // Residents with a stocked apartment use the appliance on arrival.
+                // Keep the ordinary emergency ration path if a route is obstructed.
+                if (c.inventory[g] != 0 && (!config_.furnishedHomes || !c.embodied || c.goalBuilding != c.home || n[need] >= 650)) Consume(c, g);
             }
         }
-        if (c.presence == c.home && c.utilitiesConnected) n[N(PlanetaryNeed::Hygiene)] = Lower(n[N(PlanetaryNeed::Hygiene)], 15);
+        if ((!config_.furnishedHomes || !c.embodied) && c.presence == c.home && c.utilitiesConnected) n[N(PlanetaryNeed::Hygiene)] = Lower(n[N(PlanetaryNeed::Hygiene)], 15);
     }
     if (c.activity == PlanetaryActivity::Resting && c.presence == c.home) {
         n[N(PlanetaryNeed::Rest)] = Lower(n[N(PlanetaryNeed::Rest)], 14);

@@ -1,4 +1,5 @@
 #include "VoyagerPolice.h"
+#include "Algo/Reverse.h"
 #include "VoyagerWorld.h"
 #include "VoyagerCharacter.h"
 #include "VoyagerShip.h"
@@ -38,7 +39,7 @@ void AVoyagerPoliceUnit::Assign(AController* Target,bool Vehicle,int32 Slot)
     if(auto State=GetWorld()->GetGameState<AVoyagerState>())
     {
         Planet=Voyager::NearestPlanet(State->SystemSeed,GetActorLocation());double Best=TNumericLimits<double>::Max();
-        for(int32 S=0;S<3;++S){const double Distance=FVector::DistSquared(GetActorLocation(),Voyager::SurfacePoint(State->SystemSeed,Planet,AVoyagerSettlement::SiteDirection(State->SystemSeed,Planet,S)));if(Distance<Best){Best=Distance;Site=S;}}
+        for(int32 S=0;S<Voyager::CitySiteCount(State->SystemSeed,Planet);++S){const double Distance=FVector::DistSquared(GetActorLocation(),Voyager::SurfacePoint(State->SystemSeed,Planet,AVoyagerSettlement::SiteDirection(State->SystemSeed,Planet,S)));if(Distance<Best){Best=Distance;Site=S;}}
     }
     if(auto Law=AVoyagerLaw::Find(GetWorld()))NextShot=Law->WarningTime()+Slot*.35f;
     BuildVisuals();ForceNetUpdate();
@@ -150,9 +151,46 @@ void AVoyagerPoliceUnit::MoveToward(const FVector& Target,float D)
         const FVector SitePoint=Voyager::SurfacePoint(State->SystemSeed,Planet,AVoyagerSettlement::SiteDirection(State->SystemSeed,Planet,Site));
         if(FVector::DistSquared(SitePoint,Target)<FMath::Square(125000.))
         {
-            // Route over the settlement's street graph rather than modular arithmetic on
-            // an assumed lattice width. Behaviour is unchanged while the graph is a grid.
             const double Clearance=bVehicle?110.:10.;
+            if(Voyager::IsCityPlanet(State->SystemSeed,Planet))
+            {
+                using namespace VoyagerTerraces;
+                const auto Pole=AVoyagerSettlement::SiteDirection(State->SystemSeed,Planet,Site);
+                const auto Basis=Voyager::TangentRotation(Pole).Quaternion();
+                const auto ToNode=[&](FVector P)
+                {
+                    const FVector2D Local(Basis.UnrotateVector(P-SitePoint));
+                    const double A=FMath::Atan2(Local.Y,Local.X);
+                    int32 Best=0;
+                    for(int32 I=1;I<Rings;++I)
+                        if(FMath::Abs(Local.Size()-Radius(I,A,Site))<FMath::Abs(Local.Size()-Radius(Best,A,Site)))Best=I;
+                    return Node(Best,FMath::RoundToInt(A/Step));
+                };
+                const int32 Begin=ToNode(GetActorLocation()),End=ToNode(Target);
+                int32 Parent[Rings*Samples];
+                for(auto& Value:Parent)Value=INDEX_NONE;
+                TArray<int32,TInlineAllocator<Rings*Samples>> Queue;
+                Parent[Begin]=Begin;Queue.Add(Begin);
+                for(int32 I=0;I<Queue.Num()&&Parent[End]==INDEX_NONE;++I)
+                {
+                    TArray<int32,TInlineAllocator<4>> Adjacent;
+                    Links(Queue[I],Adjacent);
+                    for(int32 J:Adjacent)if(Parent[J]==INDEX_NONE){Parent[J]=Queue[I];Queue.Add(J);}
+                }
+                if(Parent[End]!=INDEX_NONE)
+                {
+                    for(int32 J=End;;J=Parent[J])
+                    {
+                        const auto P=Point(J/Samples,J%Samples*Step,0.,Site);
+                        const auto Dir=Pole+Basis.RotateVector(FVector(P,0))/Voyager::PlanetRadius(State->SystemSeed,Planet);
+                        StreetPath.Add(Voyager::SurfacePoint(State->SystemSeed,Planet,Dir,Clearance+20.));
+                        if(J==Begin)break;
+                    }
+                    Algo::Reverse(StreetPath);
+                }
+            }
+            else
+            {
             auto NodePoint=[&](int32 Node,FVector& Out){return AVoyagerSettlement::GetStreetNode(State->SystemSeed,Planet,Site,Node,Out,Clearance);};
             auto Nearest=[&](FVector At)
             {
@@ -173,6 +211,7 @@ void AVoyagerPoliceUnit::MoveToward(const FVector& Target,float D)
             Push();
             while(CurrentX!=EndX){CurrentX+=CurrentX<EndX?1:-1;Push();}
             while(CurrentY!=EndY){CurrentY+=CurrentY<EndY?1:-1;Push();}
+            }
             const int32 Building=AVoyagerSettlement::FindBuildingAt(State->SystemSeed,Planet,Site,Target);FVoyagerBuildingInfo Info;
             if(Building>=0&&AVoyagerSettlement::GetBuildingInfo(State->SystemSeed,Planet,Site,Building,Info))
             {

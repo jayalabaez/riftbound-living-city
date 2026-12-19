@@ -133,6 +133,9 @@ private:
     int32 PendingCoreHealth=INDEX_NONE;
     int32 CoreGoalBuilding=INDEX_NONE;
     int32 CoreActivity=INDEX_NONE;
+    uint8 HomeGoal=0;
+    int32 FixtureNodes[7]={};
+    FVector HomeSide=FVector::ZeroVector;
     bool bCityLifeBound=false;
     bool bVisualsBuilt=false;
     bool bDetailsVisible=true;

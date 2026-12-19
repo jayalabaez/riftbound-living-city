@@ -217,7 +217,7 @@ namespace
 {
     constexpr double HashCellCm = 200.0;
     uint64 HashKey(int32 X, int32 Y) { return (uint64(uint32(X)) << 32) | uint64(uint32(Y)); }
-    constexpr double ArenaHalfLimitCm = 4.0 * 5200.0 + 1400.0;      // the settlement's streets plus a verge
+    constexpr double ArenaHalfLimitCm = 28900.; // Outer ridge and a verge, short of the channel.
 }
 
 // ---------------------------------------------------------------- the director
@@ -285,7 +285,7 @@ void AVoyagerCityfall::BakeArena()
             for (const auto& P : Probe)
             {
                 const FVector World = FrameOrigin + FrameForward * (LX + P[0] * S.CellCm) + FrameRight * (LY + P[1] * S.CellCm);
-                if (AVoyagerSettlement::FindBuildingAt(System, Planet, 0, World) != INDEX_NONE) { bBlocked = true; break; }
+                if (AVoyagerSettlement::FindBuildingAt(System, Planet, 0, Voyager::IsCityPlanet(System,Planet)?GroundAt(World,520.):World) != INDEX_NONE) { bBlocked = true; break; }
             }
         }
         Blocked[Y * Side + X] = bBlocked ? 1 : 0; if (!bBlocked) ++OpenCells;

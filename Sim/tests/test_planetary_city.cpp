@@ -282,3 +282,51 @@ LC_TEST(planetary_public_breaks_stagger_and_survive_reload) {
     LC_CHECK_EQ(city.Stats().issuedMoneyMinor,issued);
     LC_CHECK(city.ConservationHolds());
 }
+
+LC_TEST(planetary_home_fixture_location_stock_and_replay) {
+    auto city = TestPlanetaryCity();
+    city.SetControlled(1,true);
+    const auto* c = city.Citizen(1);
+    auto cmd = CityCommand(city,1,PlanetaryCommandType::UseHome,c->home);
+    cmd.fixture = HomeFixture::Fridge;
+    cmd.apartment = c->homeSlot / 4 + 1;
+    LC_CHECK(city.Apply(cmd) == PlanetaryResult::WrongLocation);
+    --cmd.apartment;
+    city.SetPresence(1,kPlanetaryInvalidBuilding);
+    LC_CHECK(city.Apply(cmd) == PlanetaryResult::WrongLocation);
+    city.SetPresence(1,c->home);
+    LC_CHECK(city.Apply(cmd) == PlanetaryResult::Accepted);
+    LC_CHECK_EQ(c->inventory[0],0u);
+    LC_CHECK(city.Apply(cmd) == PlanetaryResult::Duplicate);
+    ++cmd.sequence;
+    LC_CHECK(city.Apply(cmd) == PlanetaryResult::NoInventory);
+    cmd.fixture = HomeFixture::Tap;
+    LC_CHECK(city.Apply(cmd) == PlanetaryResult::Accepted);
+    LC_CHECK_EQ(c->inventory[1],1u);
+    LC_CHECK_EQ(c->waste,2u);
+    for(auto fixture : {HomeFixture::Basin,HomeFixture::Terminal,HomeFixture::Seat,HomeFixture::Bed}) {
+        ++cmd.sequence; cmd.fixture = fixture;
+        LC_CHECK(city.Apply(cmd) == PlanetaryResult::Accepted);
+    }
+    LC_CHECK(c->activity == PlanetaryActivity::Resting);
+    auto restored = TestPlanetaryCity();
+    LC_CHECK(restored.LoadDelta(city.SaveDelta()));
+    LC_CHECK_EQ(restored.Hash(),city.Hash());
+    LC_CHECK(restored.ConservationHolds());
+}
+
+LC_TEST(planetary_resident_arrival_consumes_once) {
+    PlanetaryCity city; PlanetaryCityConfig config;
+    config.population = 120; config.startMinute = 0; config.furnishedHomes = true;
+    LC_CHECK(city.Generate(43,PlanetaryLayout(),config));
+    city.SetEmbodied(1,true);
+    const auto* c = city.Citizen(1);
+    CityMinutes(city,60);
+    LC_CHECK(city.HomeGoal(1) == HomeFixture::Tap);
+    LC_CHECK_FALSE(city.ArriveAtFixture(1,HomeFixture::Fridge,c->home,c->homeSlot/4));
+    LC_CHECK(city.ArriveAtFixture(1,HomeFixture::Tap,c->home,c->homeSlot/4));
+    LC_CHECK_FALSE(city.ArriveAtFixture(1,HomeFixture::Tap,c->home,c->homeSlot/4));
+    LC_CHECK_EQ(c->inventory[1],1u);
+    LC_CHECK_EQ(c->needs[1],0u);
+    LC_CHECK(city.ConservationHolds());
+}

@@ -16,7 +16,8 @@ enum class PlanetaryGood : u8 { Food, Water, Fuel, RawMaterials, BuildingMateria
 // All nine values are pressures: zero satisfied/healthy, 1000 critical/dead.
 enum class PlanetaryNeed : u8 { Hunger, Thirst, Hygiene, Rest, Health, Energy, Social, Safety, Comfort };
 enum class PlanetaryActivity : u8 { Home, Working, Shopping, Resting, Socializing, SeekingCare, Dead };
-enum class PlanetaryCommandType : u8 { Purchase, Consume, ApplyJob, StartWork, StopWork, Rest, PayFine, RentHome, PayBills, Wash, Recycle, SellRawMaterials, Leisure };
+enum class HomeFixture : u8 { None, Fridge, Tap, Basin, Bed, Seat, Terminal };
+enum class PlanetaryCommandType : u8 { Purchase, Consume, ApplyJob, StartWork, StopWork, Rest, PayFine, RentHome, PayBills, Wash, Recycle, SellRawMaterials, Leisure, UseHome };
 enum class PlanetaryResult : u8 { Accepted, InvalidCitizen, Dead, Duplicate, InvalidCommand, WrongLocation, InsufficientFunds, OutOfStock, NoInventory, NoJob, UtilitiesDisconnected, NoHousing };
 enum class PlanetaryOffense : u8 { Assault, Homicide, PropertyDamage, PatrolAttack };
 
@@ -25,6 +26,7 @@ struct PlanetaryBuilding {
     PlanetaryBuildingKind kind = PlanetaryBuildingKind::Home;
 };
 struct PlanetaryCityConfig {
+    bool furnishedHomes = false; // Runtime travel policy, no change to archived identities.
     u32 population = 3600;
     u32 ticksPerMinute = 20; // One game minute per real second at fixed 20 Hz.
     u32 startMinute = 8 * 60;
@@ -70,6 +72,8 @@ struct PlanetaryCommand {
     u32 building = kPlanetaryInvalidBuilding;
     PlanetaryGood good = PlanetaryGood::Food;
     u32 quantity = 1;
+    HomeFixture fixture = HomeFixture::None;
+    u32 apartment = kPlanetaryInvalidBuilding;
 };
 struct PlanetaryCityStats {
     u32 population = 0;
@@ -96,6 +100,8 @@ public:
     bool Generate(u64 seed, std::span<const PlanetaryBuilding> buildings, const PlanetaryCityConfig& config = {});
     void Step(); // Exactly one 20 Hz step; no IO, allocations or floating-point state.
     PlanetaryResult Apply(const PlanetaryCommand& command);
+    HomeFixture HomeGoal(u32 citizen) const;
+    bool ArriveAtFixture(u32 citizen, HomeFixture fixture, u32 building, u32 apartment);
     bool SetControlled(u32 citizen, bool controlled);
     bool SetEmbodied(u32 citizen, bool embodied);
     bool SetPresence(u32 citizen, u32 building);

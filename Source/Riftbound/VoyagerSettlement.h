@@ -179,6 +179,8 @@ struct FVoyagerSettlementRecord
         TWeakObjectPtr<UInstancedStaticMeshComponent> Clay, Linen, Ink, Brass, Porcelain, Leaves, Screen;
     } HomeMeshes;
     TArray<uint32> FurnishedFloors;
+    struct FUse { int32 Piece,Apartment; uint8 Kind; };
+    TMap<TWeakObjectPtr<UPrimitiveComponent>,TMap<int32,FUse>> HomeUses;
     TArray<FVector> StreetLightPositions;
     TArray<FVoyagerBuildingPiece> Pieces;
     TArray<FVoyagerDoor> Doors;
@@ -267,6 +269,7 @@ public:
      * sidewalk or bare ground. */
     static double WalkingClearance(int32 System, int32 Planet, int32 Site, const FVector& Position);
     static int32 FindBuildingAt(int32 System, int32 Planet, int32 Site, FVector Position);
+    uint8 ResolveHomeUse(const FHitResult& Hit,const FVector& Feet,int32& Site,int32& Building,int32& Apartment) const;
     int32 ActiveCityCount() const { return Cities.Num(); }
     int32 ActiveBuildingCount() const;
     int32 ActiveDetailCount() const;

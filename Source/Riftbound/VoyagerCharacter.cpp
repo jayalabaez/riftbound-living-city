@@ -14,6 +14,7 @@
 #include "VoyagerWorld.h"
 #include "VoyagerExcavation.h"
 #include "VoyagerSettlement.h"
+#include "livingcity/sim/PlanetaryCity.h"
 #include "VoyagerWildlife.h"
 #include "VoyagerCitizen.h"
 #include "VoyagerLocalAI.h"
@@ -430,6 +431,42 @@ AVoyagerCitizen* AVoyagerCharacter::FocusedCitizen() const
     }
     return Best;
 }
+FString AVoyagerCharacter::HomeUsePrompt(bool Execute) const
+{
+    const auto* State=GetWorld()->GetGameState<AVoyagerState>();
+    auto* PC=Cast<AVoyagerController>(Controller);
+    if(!PC||!State||!Voyager::IsCityPlanet(State->SystemSeed,State->PlanetIndex))return {};
+    FHitResult Hit;
+    const FVector Eye=GetActorLocation()+GetActorUpVector()*64.;
+    FCollisionQueryParams Query(SCENE_QUERY_STAT(VoyagerHomeUse),false,this);
+    if(!GetWorld()->LineTraceSingleByChannel(Hit,Eye,Eye+GetBaseAimRotation().Vector()*295.,ECC_Visibility,Query))return {};
+    const auto* Settlement=Cast<AVoyagerSettlement>(Hit.GetActor());
+    if(!Settlement)return {};
+    int32 Site=0,Building=0,Apartment=0;
+    const uint8 Kind=Settlement->ResolveHomeUse(Hit,GetActorLocation(),Site,Building,Apartment);
+    const TCHAR* Prompt=nullptr;
+    switch(lc::HomeFixture(Kind))
+    {
+        case lc::HomeFixture::Fridge:Prompt=TEXT("E  EAT / 1 FOOD");break;
+        case lc::HomeFixture::Tap:Prompt=TEXT("E  DRINK / 1 WATER");break;
+        case lc::HomeFixture::Basin:Prompt=TEXT("E  WASH AT BASIN");break;
+        case lc::HomeFixture::Bed:Prompt=TEXT("E  REST AT HOME");break;
+        case lc::HomeFixture::Seat:Prompt=TEXT("E  TAKE A BREAK");break;
+        case lc::HomeFixture::Terminal:Prompt=TEXT("E  BROWSE COMMUNITY / SOCIAL");break;
+        default:return {};
+    }
+    if(Execute&&HasAuthority())
+    {
+        if(auto* Life=AVoyagerCityLife::Find(GetWorld()))Life->UseHome(PC,Site,Building,Apartment,Kind);
+    }
+    else
+    {
+        const auto& V=PC->CityLifeView;
+        if(Site!=V.CityKey||Building!=V.HomeBuilding||Apartment!=V.HomeSlot/4)return TEXT("PRIVATE APARTMENT");
+    }
+    return Prompt;
+}
+
 void AVoyagerCharacter::ServerInteract_Implementation()
 {
     if(!CanAct())return;
@@ -442,6 +479,7 @@ void AVoyagerCharacter::ServerInteract_Implementation()
         if(auto* Resource=Cast<AVoyagerResource>(ResourceHit.GetActor());Resource&&Resource->CanCollect()){
             const int32 Amount=Resource->Value;const FString Name=Resource->ResourceName();
             if(Resource->TakeDamage(Resource->Health,FDamageEvent(),Controller,this)>0)if(auto* PC=Cast<AVoyagerController>(Controller))PC->Notify(FString::Printf(TEXT("%s collected / +%d minerals"),*Name,Amount));return;}
+    if(!HomeUsePrompt(true).IsEmpty())return;
     if(auto* Animal=FocusedAnimal()){Animal->Harvest(Controller);return;}
     if(auto* Citizen=FocusedCitizen()){TalkPartner=Citizen;ServerTalk_Implementation(0);return;}
     if(auto* GM=GetWorld()->GetAuthGameMode<AVoyagerGameMode>())GM->BoardShip(this);

@@ -25,7 +25,7 @@
 
 namespace VoyagerHomeAudit
 {
-int32 Stage=0,Checks=0;double Start=0,At=0;bool Done=false;
+int32 Stage=0,Checks=0,BeforeWater=0;double Start=0,At=0;bool Done=false;
 void Fail(const TCHAR* Name){Done=true;UE_LOG(LogTemp,Error,TEXT("VOYAGER HOME FAIL %s"),Name);FPlatformMisc::RequestExit(false);}
 void Pass(const TCHAR* Name){++Checks;UE_LOG(LogTemp,Display,TEXT("VOYAGER HOME PASS %s"),Name);}
 void Capture(const TCHAR* Name){if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerCapture")))FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/TEXT("HomeAudit")/(FString(Name)+TEXT(".png")),false,false);}
@@ -33,7 +33,7 @@ void Tick(UWorld* W,ELevelTick,float)
 {
     if(Done||!FParse::Param(FCommandLine::Get(),TEXT("VoyagerHomeAudit"))||!W||!W->IsGameWorld()||W->GetNetMode()!=NM_Standalone)return;
     if(W->TimeSeconds<12)return;
-    const double Now=FPlatformTime::Seconds();if(Start==0)Start=At=Now;if(Now-Start>100){Fail(TEXT("TIMEOUT"));return;}
+    const double Now=FPlatformTime::Seconds();if(Start==0)Start=At=Now;if(Now-Start>120){Fail(TEXT("TIMEOUT"));return;}
     auto* PC=Cast<AVoyagerController>(W->GetFirstPlayerController());auto* GM=W->GetAuthGameMode<AVoyagerGameMode>();auto* State=W->GetGameState<AVoyagerState>();if(!PC||!GM||!State||!PC->GetPawn())return;
     if(Stage==0)
     {
@@ -123,7 +123,43 @@ void Tick(UWorld* W,ELevelTick,float)
         }
         auto* Explorer=Cast<ACharacter>(PC->GetPawn());
         if(!Explorer||!Explorer->GetCharacterMovement()->IsMovingOnGround()||Plants<8){Fail(TEXT("APARTMENT_FLOOR"));return;}
-        Pass(TEXT("APARTMENT_FLOOR"));Capture(TEXT("Apartment"));Stage=33;At=Now;return;
+        Pass(TEXT("APARTMENT_FLOOR"));Capture(TEXT("Apartment"));Stage=36;At=Now;return;
+    }
+    if(Stage==36)
+    {
+        const auto V=AVoyagerCityLife::Find(W)->BuildView(PC);
+        FVoyagerBuildingInfo B;
+        if(!V.Goods.IsValidIndex(1)||!AVoyagerSettlement::GetBuildingInfo(State->SystemSeed,0,V.CityKey,V.HomeBuilding,B))
+        {Fail(TEXT("NO_HOUSEHOLD"));return;}
+        BeforeWater=V.Goods[1].Owned;
+        const auto U=VoyagerResidential::Unit(B.Width,B.Depth,(V.HomeSlot/4)%8);
+        const double Y=U.DoorY()+(U.Index<4?-231:231);
+        const auto Base=B.Floor+B.Right*Y+B.Up*(V.HomeSlot/32*B.FloorHeight);
+        const auto AtEye=Base+B.Forward*U.X()+B.Up*160;
+        const auto Target=Base+B.Forward*(U.MinX+67)+B.Up*92;
+        PC->GetPawn()->SetActorLocation(AtEye-B.Up*64,false,nullptr,ETeleportType::TeleportPhysics);
+        PC->SetControlRotation((Target-AtEye).Rotation());
+        if(PC->GetHUD())PC->GetHUD()->bShowHUD=true;
+        Stage=37;At=Now;return;
+    }
+    if(Stage==37)
+    {
+        auto* Walker=Cast<AVoyagerCharacter>(PC->GetPawn());
+        if(!Walker||!Walker->HomeUsePrompt().Contains(TEXT("DRINK")))
+        {Fail(TEXT("TAP_TARGET"));return;}
+        Capture(TEXT("KitchenTap"));Walker->ServerInteract();Stage=38;At=Now;return;
+    }
+    if(Stage==38)
+    {
+        auto V=AVoyagerCityLife::Find(W)->BuildView(PC);
+        if(!V.Goods.IsValidIndex(1)||V.Goods[1].Owned!=BeforeWater-1||V.Needs[1]>50){Fail(TEXT("TAP_USE"));return;}
+        Pass(TEXT("TAP_USE"));
+        const int32 Uses=AVoyagerCityLife::Find(W)->ResidentUses();
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER HOME resident_fixture_uses=%d"),Uses);
+        if(Uses<1){Fail(TEXT("RESIDENT_FIXTURE"));return;}
+        Pass(TEXT("RESIDENT_FIXTURE"));
+        if(PC->GetHUD())PC->GetHUD()->bShowHUD=false;
+        Stage=33;At=Now;return;
     }
     if(Stage==33)
     {

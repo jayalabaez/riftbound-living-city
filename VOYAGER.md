@@ -6,9 +6,20 @@ An original procedural space-adventure prototype made in Unreal Engine 5.8.2. Be
 
 **[Play Voyager Home.cmd](Play%20Voyager%20Home.cmd)** takes you to Asterion Prime. **[Play Voyager City.cmd](Play%20Voyager%20City.cmd)** visits a settlement on your saved planet when one is available. Your ship waits on the central plaza.
 
-**Explore the capital.** Follow any main avenue out of downtown to cross a copper arch bridge over the ice channel. The boulevard connects the parks and outbound roads. The new architecture appears on your next launch without a reset.
+**Explore the capital.** Press **M** to see the three curved streets around the market. The east ridge rises above the west gardens. Four avenues lead to the arch bridges and the outer boulevard. The streets appear on your next launch without a reset.
 
-Look for the zigzag braces and staggered ledges on residential towers. The first two digits of an apartment address give the floor and the last two give the door. Each floor has eight homes. A galley, private washroom and four berths fit around a clear central aisle. Some residents have a computer desk, others a breakfast bench. Books, tableware, screens and plants are set dressing. Use the existing phone services for household actions.
+Look for the zigzag braces and staggered ledges on residential towers. The first two digits of an apartment address give the floor and the last two give the door. Each floor has eight homes. A galley, private washroom and four berths fit around a clear central aisle. Some residents have a computer desk, others a breakfast bench. Use **P** to find your building and apartment. Inside your own unit, aim at a fixture from within 2.95 metres and press **E** when the prompt appears.
+
+| Fixture | Effect |
+| --- | --- |
+| Refrigerator | Eat one food from your city inventory |
+| Kitchen counter | Drink one water from your city inventory |
+| Bathroom vanity | Wash if utilities are connected |
+| Berth | Rest while you remain in your home building |
+| Bench, table or sofa seat | Take a break to reduce comfort and social needs |
+| Computer monitor where fitted | Browse the community network to reduce social need with connected utilities |
+
+The phone still supports the existing building services. Residents can walk to their own furniture to meet needs. These interactions change simulation state without bespoke sitting, sleeping or eating animations. Books, cookware, plants and art remain decorative.
 
 Walk the outer edge of the landing plaza to find four striped market stalls. During the day, residents leave work at different times, stop at counters and walk to another stall or back to work. Look at a nearby resident and press **E** to talk. The outdoor counters are meeting spots. Use the signed indoor shops to trade. The passing hovercars and ships are ambient traffic and cannot be boarded.
 

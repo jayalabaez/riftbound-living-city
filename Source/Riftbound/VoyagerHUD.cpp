@@ -522,7 +522,13 @@ void AVoyagerHUD::DrawHUD()
 
     if(Explorer)
     {
-        if(auto* Animal=Explorer->FocusedAnimal())
+        const FString Use=InsideBuilding==INDEX_NONE?FString():Explorer->HomeUsePrompt();
+        if(!Use.IsEmpty())
+        {
+            Action=Use;
+            SubAction=TEXT("P  CITY PHONE / NEEDS AND HOUSEHOLD");
+        }
+        else if(auto* Animal=Explorer->FocusedAnimal())
         {
             Action=TEXT("E  HARVEST MEAT, HIDE AND BONE");
             SubAction=TEXT("I backpack / cook at your ship or a cafe / craft supplies");

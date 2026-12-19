@@ -36,6 +36,8 @@ struct FVoyagerCitizenLifeView
     UPROPERTY() int32 Workplace=0;
     UPROPERTY() int32 GoalBuilding=INDEX_NONE;
     UPROPERTY() int32 Activity=0;
+    uint8 HomeGoal=0;
+    bool bAtHome=false;
     UPROPERTY() int32 Health=100;
     UPROPERTY() int32 ShiftStart=8;
     UPROPERTY() int32 ShiftEnd=16;
@@ -123,6 +125,9 @@ public:
     void ApplyCitizenDamage(int32 System,int32 Planet,int32 Site,int32 Ordinal,int32 HealthRemaining);
     float CityHour() const { return ReplicatedHour; }
     void HandleAction(AController* Controller,uint8 Action,int32 Argument);
+    void UseHome(class AVoyagerController* PC,int32 Site,int32 Building,int32 Apartment,uint8 Kind);
+    int32 ResidentUses() const;
+    void ResidentArrived(int32 Site,int32 Ordinal,int32 Building,int32 Apartment,uint8 Kind);
     FVoyagerCityLifeView BuildView(AController* Controller) const;
     void RecordCrime(AController* Offender,int32 Severity,int32 Confidence);
     void ApplyPlayerDamage(AController* Controller,float DamageApplied,float HealthRemaining);
@@ -160,6 +165,7 @@ private:
         EVoyagerCityAction Action=EVoyagerCityAction::BuyGood;
         int32 Minerals=0;
         TWeakObjectPtr<AVoyagerPlayerState> PlayerState;
+        uint8 Fixture=0;
     };
     TMap<uint64,FPendingCityAction> PendingActions;
     int32 ActiveSystem=INDEX_NONE;

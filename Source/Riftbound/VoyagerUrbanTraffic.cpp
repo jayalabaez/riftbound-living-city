@@ -134,8 +134,16 @@ void AVoyagerUrbanTraffic::Tick(float DeltaSeconds)
         const auto Look=VoyagerTransit::RoundedTransit(D+Sign*370.,Half,Corner);
         const double Turn=P.dx*Look.dy-P.dy*Look.dx;
         const double Phase=Frame*.092+double(Voyager::Hash(Seed+I)%100);
-        FTransform T=Transform(P.x,P.y,P.dx*Sign,P.dy*Sign,265.+5.*FMath::Sin(Phase),.90+.03*(I%4));
-        T.SetRotation(T.GetRotation()*FQuat(FVector::ForwardVector,Turn*.105));
+        FVector2D XY(P.x,P.y),Heading(P.dx*Sign,P.dy*Sign);
+        if(Voyager::IsCityPlanet(System,Planet))
+        {
+            const double Angle=Sign*Arc*UE_TWO_PI/Length;
+            const int32 Contour=Lane<2?0:1;
+            XY=VoyagerTerraces::Point(Contour,Angle,Offset,CurrentSite);
+            Heading=(VoyagerTerraces::Point(Contour,Angle+.01*Sign,Offset,CurrentSite)-XY).GetSafeNormal();
+        }
+        FTransform T=Transform(XY.X,XY.Y,Heading.X,Heading.Y,265.+5.*FMath::Sin(Phase),.90+.03*(I%4));
+        T.SetRotation(T.GetRotation()*FQuat(FVector::ForwardVector,Voyager::IsCityPlanet(System,Planet)?Sign*.024:Turn*.105));
         const int32 Group=(I+I/4)%Fleet.Num();
         Fleet[Group]->UpdateInstanceTransform(Slots[Group]++,T,true,false,true);
     }

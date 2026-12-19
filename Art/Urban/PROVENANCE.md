@@ -64,3 +64,7 @@ arches, railings, ice and apartment furnishings. All are generated in C++ from
 Engine basic shapes using the project's material library. Streets and embankments
 reuse the project's SM_Broadleaf, SM_Conifer and SM_Boulder.
 No external art or plugins were added.
+
+2026-12-19 (D-075) adds the original curved street plan, elevation profile,
+kitchen fittings, pendant lights and trim. The new geometry uses Engine shapes
+and existing project materials. No external art was added.

@@ -31,16 +31,24 @@ namespace VoyagerMetropolis
         const auto E=Link(I);const auto A=District(E.X),B=District(E.Y),D=B-A;
         const bool X=FMath::Abs(D.X)>FMath::Abs(D.Y);
         const FVector2D Exit=X?FVector2D(D.X>0?20800.:-20800.,0):FVector2D(0,D.Y>0?20800.:-20800.);
-        const FVector2D End=B-Exit,N=FVector2D(-D.Y,D.X).GetSafeNormal();
-        FVector2D Start=A+Exit;
+        const FVector2D End=B+VoyagerTerraces::Point(2,FMath::Atan2(-Exit.Y,-Exit.X),0.,E.Y),N=FVector2D(-D.Y,D.X).GetSafeNormal();
+        FVector2D Start=A+VoyagerTerraces::Point(2,FMath::Atan2(Exit.Y,Exit.X),0.,E.X);
         if(E.X==0)
         {
             const double Step=UE_TWO_PI/RingSegments;
             const double Angle=Step*FMath::RoundToInt(FMath::Atan2(End.Y,End.X)/Step);
             Start=FVector2D(FMath::Cos(Angle),FMath::Sin(Angle))*RingRadius;
         }
+        // Leave each outer neighbourhood on its avenue before turning.
+        const auto Tangent=Exit.GetSafeNormal()*6650.;
+        const auto Departure=E.X==0?Start:Start+Tangent;
+        const auto Arrival=End-Tangent;
+        const double Lead=2./LinkSegments;
+        if(E.X!=0 && T<Lead)return FMath::Lerp(Start,Departure,T/Lead);
+        if(T>1.-Lead)return FMath::Lerp(Arrival,End,(T-1.+Lead)/Lead);
+        const double U=E.X==0?T/(1.-Lead):(T-Lead)/(1.-2.*Lead);
         const double Bend=(I%2?1.:-1.)*FMath::Min(12500.,D.Size()*.08);
-        return FMath::Lerp(Start,End,T)+N*(FMath::Square(FMath::Sin(T*UE_PI))*Bend);
+        return FMath::Lerp(Departure,Arrival,U)+N*(FMath::Square(FMath::Sin(U*UE_PI))*Bend);
     }
     inline FVector2D Local(FVector Up)
     {
@@ -57,7 +65,8 @@ namespace VoyagerMetropolis
     inline FVector2D Connector(int32 Index,double T)
     {
         const double Angle=Index*UE_PI*.5+.13*FMath::Sin(T*UE_PI);
-        return FVector2D(FMath::Cos(Angle),FMath::Sin(Angle))*(20800.+(RingRadius-20800.)*T);
+        const double Inner=VoyagerTerraces::Radius(2,Index*UE_PI*.5);
+        return VoyagerTerraces::Radial(Angle)*FMath::Lerp(Inner,RingRadius,T);
     }
     // The arterial deck uses the original datum across the cut, while the
     // ground beneath it retains its true radial elevation.
@@ -77,8 +86,12 @@ namespace VoyagerMetropolis
         if(FMath::Abs(P.Size()-RingRadius)<RoadHalfWidth+Pavement+Padding)return true;
         if(P.Size()<RingRadius+Padding)
         {
-            const double T=FMath::Clamp((P.Size()-20800.)/(RingRadius-20800.),0.,1.);
-            for(int32 I=0;I<4;++I)if((P-Connector(I,T)).Size()<RoadHalfWidth+Pavement+Padding)return true;
+            for(int32 I=0;I<4;++I)
+            {
+                const double Inner=VoyagerTerraces::Radius(2,I*UE_PI*.5);
+                const double T=FMath::Clamp((P.Size()-Inner)/(RingRadius-Inner),0.,1.);
+                if((P-Connector(I,T)).Size()<RoadHalfWidth+Pavement+Padding)return true;
+            }
         }
         for(int32 I=0;I<ParkCount;++I)if((P-Park(I)).SizeSquared()<FMath::Square(ParkRadius+Padding))return true;
         for(int32 I=0;I<LinkCount;++I)

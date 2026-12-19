@@ -108,7 +108,24 @@ void AVoyagerHUD::DrawNavigation(AVoyagerController* PC)
         }
         if(Best<FMath::Square(300000.))
         {
-            for(int32 I=0;I<AVoyagerSettlement::StreetSpan;++I)
+            if(Voyager::IsCityPlanet(State->SystemSeed,Planet))
+            {
+                const auto Centre=VoyagerMetropolis::District(Site);
+                for(int32 B=0;B<3;++B)
+                {
+                    const int32 Steps=Full?108:36;
+                    auto At=[&](double A){return Point(VoyagerMetropolis::DeckPoint(Centre+VoyagerTerraces::Point(B,A,0.,Site),0.));};
+                    FVector2D Prev=At(0.);
+                    for(int32 I=1;I<=Steps;++I)
+                    {
+                        const auto Here=At(I*UE_TWO_PI/Steps);
+                        Line(Prev,Here,FLinearColor(.30f,.34f,.36f),Full?5:2);Prev=Here;
+                    }
+                    if(B==2)for(int32 I=0;I<4;++I)
+                        Line(Point(VoyagerMetropolis::DeckPoint(Centre,0.)),At(I*UE_PI*.5),FLinearColor(.30f,.34f,.36f),Full?5:2);
+                }
+            }
+            else for(int32 I=0;I<AVoyagerSettlement::StreetSpan;++I)
             {Line(Point(AVoyagerSettlement::StreetPoint(State->SystemSeed,Planet,Site,I,0)),Point(AVoyagerSettlement::StreetPoint(State->SystemSeed,Planet,Site,I,8)),FLinearColor(.30f,.34f,.36f),Full?5:2);
                 Line(Point(AVoyagerSettlement::StreetPoint(State->SystemSeed,Planet,Site,0,I)),Point(AVoyagerSettlement::StreetPoint(State->SystemSeed,Planet,Site,8,I)),FLinearColor(.30f,.34f,.36f),Full?5:2);}
             static const FLinearColor Colors[]={FLinearColor(.30f,.60f,.61f),FLinearColor(.83f,.65f,.36f),FLinearColor(.58f,.50f,.70f),FLinearColor(.80f,.42f,.37f),FLinearColor(.38f,.67f,.48f),FLinearColor(.40f,.54f,.76f)};

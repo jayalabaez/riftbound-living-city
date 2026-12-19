@@ -2372,3 +2372,31 @@ on the existing near-floor furnishing path with no new per-item actors or ticks.
 Run Home and CityPlan automation and Scripts/Test-VoyagerHome.ps1 with
 -Packaged -Render for terrain, addresses, apartment, bridge collision,
 screenshots, district unloading and the isolated save round trip.
+
+## D-075 - Curved districts and household interactions (2026-12-19)
+
+The old grid coupled plot identity to physical location. Preserving that coupling
+would keep the square skyline. Reassigning IDs would invalidate leases and jobs.
+Asterion now maps the existing 60 addresses to 12, 20 and 28 plots on three
+curved streets. Other planets keep the old layout. The seed, household slots,
+building roles and structural records survive. Localized hits can appear in a
+different place because the building dimensions and surroundings have changed.
+
+The road builder, map, patrol paths, walking graph and cars sample the same
+contours. There are still 324 pedestrian nodes per district. The radial terrain
+height changes around the capital only. The ship pad and metro mouths stay
+level. The Cityfall arena retains its cell count and uses five-metre cells to
+cover the new footprint. This trades some routing precision for a fixed cost.
+
+Furniture is indexed by mesh and instance when a nearby floor is furnished.
+The host traces the first visible object and checks the apartment and floor.
+LivingCitySim checks tenancy, supplies and utilities. It chooses household
+goals for embodied residents, checks their arrival and applies the same
+transaction as the player. Distant citizens retain coarse routines. Existing
+phone commands remain available. No new per-prop actor, replicated inventory,
+or persistent fixture field is needed. Only the resulting needs, stock, waste,
+activity and sequence are saved through existing citizen deltas.
+
+Validate with the Home and CityPlan tests, the packaged home audit (including
+the kitchen tap and resident arrivals), lifts, metro, and the 1080p high-traffic
+flight profile. Run Scripts/Run-CI.ps1 -Quick for sim and replay checks.

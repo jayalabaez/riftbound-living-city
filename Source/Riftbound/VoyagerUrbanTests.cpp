@@ -100,21 +100,75 @@ bool FVoyagerMetropolisRegression::RunTest(const FString&)
     for(int32 I=0;I<LinkCount;++I)for(int32 J=0;J<=LinkSegments;++J){const auto P=LinkPoint(I,double(J)/LinkSegments);
         TestTrue(TEXT("District links remain outside the bridge cut"),P.Size()>=RingRadius-1.);
         TestTrue(TEXT("Shared road exclusion covers rendered route"),Reserved(Direction(P),1.));
-        for(int32 D=0;D<DistrictCount;++D){const auto Local=P-District(D);TestFalse(TEXT("Connector avoids occupied plots"),FMath::Abs(Local.X)<20000.&&FMath::Abs(Local.Y)<20000.);}}
+        for(int32 D=0;D<DistrictCount;++D){const auto Local=P-District(D);TestFalse(TEXT("Connector avoids occupied plots"),Local.Size()<16500.);}}
     for(int32 Site=0;Site<DistrictCount;++Site){
+        if(Site==0)continue;
         for(int32 X:{-1,1})for(int32 Y:{-1,1}){
             const FVector Up=Direction(District(Site)+FVector2D(X*21600.,Y*21600.));
             TestEqual(TEXT("District and street edges stay level"),Voyager::TerrainHeight(Voyager::HomeSystem,0,Up),0.);
         }
     }
+    for(int32 Y:{-1,1})
+        TestEqual(TEXT("Metro entrance stays level"),Voyager::TerrainHeight(Voyager::HomeSystem,0,Direction(FVector2D(6000,Y*26000.))),0.);
     for(int32 Branch=0;Branch<4;++Branch)
     {
         for(double T:{0.,.61,1.})
         {
             const auto P=Connector(Branch,T);
             const double Ground=Voyager::TerrainHeight(Voyager::HomeSystem,0,Direction(P));
-            TestTrue(TEXT("Bridge has level approaches and spans the cut"),T==.61?Ground<-2400.:Ground==0.);
+            TestTrue(TEXT("Bridge has level approaches and spans the cut"),T==.61?Ground<-2400.:T==0?FMath::Abs(Ground)<1150.:Ground==0.);
             TestTrue(TEXT("Bridge deck stays at street elevation"),FMath::Abs((DeckPoint(P,0)-Voyager::PlanetCenter(Voyager::HomeSystem,0)).Size()-Voyager::PlanetRadius(Voyager::HomeSystem,0))<.1);
+        }
+    }
+    TSet<int32> Seen;
+    TArray<int32> Queue={0};Seen.Add(0);
+    for(int32 I=0;I<Queue.Num();++I)
+    {
+        TArray<int32,TInlineAllocator<4>> Links;
+        VoyagerTerraces::Links(Queue[I],Links);
+        for(int32 Link:Links)if(!Seen.Contains(Link)){Seen.Add(Link);Queue.Add(Link);}
+    }
+    TestEqual(TEXT("All three promenades are connected"),Queue.Num(),AVoyagerSettlement::SidewalkNodes);
+    for(int32 Site=0;Site<DistrictCount;++Site)
+    {
+        TArray<FVoyagerBuildingInfo> Lots;
+        double Low=1.e9,High=-1.e9;
+        for(int32 I=0;I<60;++I)
+        {
+            FVoyagerBuildingInfo A;
+            if(!AVoyagerSettlement::GetBuildingInfo(Voyager::HomeSystem,0,Site,I,A))return false;
+            Low=FMath::Min(Low,A.Floor.Z);High=FMath::Max(High,A.Floor.Z);
+            const auto Basis=Voyager::TangentRotation(Direction(District(Site))).Quaternion();
+            const auto Origin=DeckPoint(District(Site),0.);
+            for(int32 X:{-1,0,1})for(int32 Y:{-1,0,1})
+            {
+                const auto Corner=A.Floor+A.Forward*X*(A.Width*.5+225.)+A.Right*Y*(A.Depth*.5+225.);
+                const FVector2D P(Basis.UnrotateVector(Corner-Origin));
+                const double Angle=FMath::Atan2(P.Y,P.X);
+                const int32 B=VoyagerTerraces::Band(I);
+                if(P.Size()<VoyagerTerraces::Radius(B,Angle,Site)+655 ||
+                    (B<2&&P.Size()>VoyagerTerraces::Radius(B+1,Angle,Site)-655)||
+                    FMath::Min(FMath::Abs(P.X),FMath::Abs(P.Y))<655)
+                    AddError(FString::Printf(TEXT("Apron intersects street site=%d plot=%d"),Site,I));
+            }
+            const auto Extent=[](const FVoyagerBuildingInfo& B,const FVector& Axis)
+            {
+                return FMath::Abs(B.Forward.Dot(Axis))*(B.Width*.5+225.)+
+                    FMath::Abs(B.Right.Dot(Axis))*(B.Depth*.5+225.);
+            };
+            for(const auto& B:Lots)
+            {
+                bool Clear=false;
+                for(const auto& Axis:{A.Forward,A.Right,B.Forward,B.Right})
+                    if(FMath::Abs((A.Floor-B.Floor).Dot(Axis))>Extent(A,Axis)+Extent(B,Axis)){Clear=true;break;}
+                if(!Clear)AddError(FString::Printf(TEXT("Overlapping aprons site=%d plots=%d,%d"),Site,I,B.Index));
+            }
+            Lots.Add(A);
+        }
+        if(Site==0)
+        {
+            AddInfo(FString::Printf(TEXT("Capital floor range %.1f m"),(High-Low)/100.));
+            TestTrue(TEXT("Distinct hillside elevations"),High-Low>1450.);
         }
     }
     TSet<uint8> Forms;

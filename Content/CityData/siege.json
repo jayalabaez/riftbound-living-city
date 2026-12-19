@@ -1,6 +1,6 @@
 {
   "_comment": "Cityfall (D-051). Every key is optional and overrides the pure core's row. Points, metres, seconds; the loader converts to centi-points, cells and ticks and rejects an invalid row in favour of the default.",
-  "arena": { "cell_m": 4, "cells": 120, "max_close_monsters": 40, "max_corpses": 24, "corpse_seconds": 12, "field_seconds": 0.25, "fire_tolerance_ms": 80 },
+  "arena": { "cell_m": 5, "cells": 120, "max_close_monsters": 40, "max_corpses": 24, "corpse_seconds": 12, "field_seconds": 0.25, "fire_tolerance_ms": 80 },
   "gore": { "max_splats": 150, "max_droplets": 220, "max_fragments": 48 },
   "vitals": { "max_shield": 100, "max_health": 100, "regen_delay_seconds": 6, "regen_per_second": 20, "bleed_out_seconds": 20, "revive_seconds": 3.5, "revive_health": 30, "acid_seconds": 3, "acid_per_second": 3, "stagger_damage": 15, "medkit_heal": 50 },
   "loot": {

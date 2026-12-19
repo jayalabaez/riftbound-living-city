@@ -1,5 +1,6 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "VoyagerTerraces.h"
 
 namespace Voyager
 {
@@ -76,6 +77,8 @@ namespace Voyager
         {
             const double Scale=PlanetRadius(System,Index)/Direction.Z;
             const double R2=FMath::Square(Direction.X*Scale-30000.)+FMath::Square(Direction.Y*Scale-12000.);
+            if(R2<FMath::Square(30000.))
+                return VoyagerTerraces::Height(Direction.X*Scale-30000.,Direction.Y*Scale-12000.,FMath::Sqrt(R2));
             if(R2>FMath::Square(30800.) && R2<FMath::Square(53600.))
             {
                 const double R=FMath::Sqrt(R2);

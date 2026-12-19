@@ -62,6 +62,7 @@ public:
     UFUNCTION(Server,Reliable) void ServerTalk(int32 Topic);
     UFUNCTION(Server,Reliable) void ServerEndTalk();
     AVoyagerCitizen* FocusedCitizen() const;
+    FString HomeUsePrompt(bool Execute=false) const;
     AVoyagerAnimal* FocusedAnimal() const;
     UFUNCTION(Server,Reliable) void ServerScan();
     UFUNCTION(Server,Reliable) void ServerMine(FVector_NetQuantizeNormal Direction);

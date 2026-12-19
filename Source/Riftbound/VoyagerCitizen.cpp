@@ -1,6 +1,7 @@
 #include "VoyagerCitizen.h"
 #include "VoyagerCityPlan.h"
 #include "VoyagerResidential.h"
+#include "livingcity/sim/PlanetaryCity.h"
 #include "VoyagerCityfall.h"
 #include "VoyagerExcavation.h"
 #include "VoyagerCityLife.h"
@@ -105,6 +106,11 @@ void AVoyagerCitizen::InitializeCitizen(int32 System,int32 Planet,int32 Site,int
         CoreActivity=Life.Activity;
         CoreGoalBuilding=Life.GoalBuilding;
     }
+    // A resident already at home when promoted starts inside the correct
+    // apartment. This also avoids a commute across town to use their own sink.
+    if(bCityLifeBound && Voyager::IsCityPlanet(System,Planet) && Life.GoalBuilding==Life.Home &&
+        Life.bAtHome && Life.Home>=0 && Life.Home<AVoyagerSettlement::BuildingCount())
+        CurrentNode=BuildingNode(Life.Home);
     PathPosition=Navigation[CurrentNode].Position;SetActorLocation(PathPosition);
     if(AtStall(CurrentNode))
     {
@@ -209,6 +215,9 @@ int32 AVoyagerCitizen::BuildingForRole(int32 DesiredRole,int32 Variation) const
 void AVoyagerCitizen::BuildNavigation()
 {
     Navigation.Reset();Navigation.SetNum(BaseNodes());
+    for(auto& Id:FixtureNodes)Id=INDEX_NONE;
+    HomeGoal=0;
+    const bool Curved=Voyager::IsCityPlanet(Identity.System,Identity.Planet);
     auto Connect=[this](int32 A,int32 B){Navigation[A].Links.AddUnique(B);Navigation[B].Links.AddUnique(A);};
     // Each waiting spot is a leaf linked to the sidewalk on its own side
     // of the avenue. Nobody takes a shortcut across the landing pad.
@@ -226,7 +235,12 @@ void AVoyagerCitizen::BuildNavigation()
         const int32 Axis=(I&1)?4:3;
         const bool East=Slot%9>=4;
         const int32 Corner=AVoyagerSettlement::StreetNodeAt(Axis+int32(East),(I&2)?5:3);
-        Connect(StallNode(I),AVoyagerSettlement::SidewalkNodeAt(Corner,(East?0:1)|((I&2)?0:2)));
+        if(Curved)
+        {
+            const int32 Nearest=FMath::RoundToInt(FMath::Atan2(P.Y,P.X)/VoyagerTerraces::Step);
+            Connect(StallNode(I),VoyagerTerraces::Node(0,Nearest));
+        }
+        else Connect(StallNode(I),AVoyagerSettlement::SidewalkNodeAt(Corner,(East?0:1)|((I&2)?0:2)));
     }
     // The walking topology comes from the settlement. Each undirected edge is added once,
     // from the higher node.
@@ -234,7 +248,8 @@ void AVoyagerCitizen::BuildNavigation()
     {
         AVoyagerSettlement::GetSidewalkNode(Identity.System,Identity.Planet,Identity.Site,Node,Navigation[Node].Position);
         TArray<int32,TInlineAllocator<4>> Links;
-        AVoyagerSettlement::GetSidewalkLinks(Node,Links);
+        if(Curved)VoyagerTerraces::Links(Node,Links);
+        else AVoyagerSettlement::GetSidewalkLinks(Node,Links);
         for(int32 Link:Links)if(Link<Node)Connect(Node,Link);
     }
     for(int32 Building=0;Building<AVoyagerSettlement::BuildingCount();++Building)
@@ -243,7 +258,13 @@ void AVoyagerCitizen::BuildNavigation()
         int32 CornerA=INDEX_NONE,CornerB=INDEX_NONE;
         const int32 N=BuildingNode(Building,FrontSidewalk);
         if(!AVoyagerSettlement::GetBuildingInfo(Identity.System,Identity.Planet,Identity.Site,Building,Info))continue;
-        if(!AVoyagerSettlement::BuildingSidewalkNodes(Building,CornerA,CornerB))continue;
+        if(Curved)
+        {
+            const int32 B=VoyagerTerraces::Band(Building);
+            const int32 J=FMath::FloorToInt(VoyagerTerraces::PlotAngle(Building,Identity.Site)/VoyagerTerraces::Step);
+            CornerA=VoyagerTerraces::Node(B,J);CornerB=VoyagerTerraces::Node(B,J+1);
+        }
+        else if(!AVoyagerSettlement::BuildingSidewalkNodes(Building,CornerA,CornerB))continue;
         if(!AVoyagerSettlement::GetBuildingSidewalkPoint(Identity.System,Identity.Planet,Identity.Site,Building,Navigation[N].Position))continue;
         // Along the sidewalk to the point opposite the door, then straight in.
         Navigation[N+Approach].Position=Info.DoorOutside;Navigation[N+RampLip].Position=Info.DoorThreshold;
@@ -276,7 +297,23 @@ void AVoyagerCitizen::BuildNavigation()
             {
                 const auto Unit=VoyagerResidential::Unit(Info.Width,Info.Depth,(Identity.HomeSlot/4)%8);
                 Node(Local(Unit.X(),0,Floor));Node(Local(Unit.X(),Unit.DoorY(),Floor));
-                Navigation[N+Room].Position=Local(Unit.X()+((Identity.HomeSlot%4)-1.5)*24,Unit.DoorY()+(Unit.Index<4?-170:170),Floor);
+                const double D=Unit.MaxY-Unit.MinY,Sign=Unit.Index<4?-1.:1.;
+                HomeSide=Info.Forward;
+                auto At=[&](double Along){return Local(Unit.X(),Unit.DoorY()+Sign*Along,Floor);};
+                Navigation[N+Room].Position=At(165.);
+                // Chain the aisle so that a change of need never cuts through the bathroom.
+                int32 Last=N+Room;
+                auto Stop=[&](lc::HomeFixture Kind,double Along)
+                {
+                    const int32 Id=Navigation.AddDefaulted();Navigation[Id].Building=Building;
+                    Navigation[Id].Position=At(Along);Connect(Last,Id);Last=Id;
+                    FixtureNodes[uint8(Kind)]=Id;
+                };
+                Stop(lc::HomeFixture::Fridge,175.);
+                Stop(lc::HomeFixture::Tap,231.);
+                Stop(lc::HomeFixture::Seat,285.);
+                Stop(lc::HomeFixture::Basin,D-452.);
+                Stop(lc::HomeFixture::Bed,D-130.);
             }
             else Navigation[N+Room].Position=Local(Spine,0,0);
             Connect(Previous,N+Room);
@@ -332,6 +369,14 @@ void AVoyagerCitizen::ChooseActivity()
         if(!CityLife->GetCitizen(Identity.System,Identity.Planet,Identity.Site,Identity.Ordinal,Life)||!Life.bReady)return;
         if(!Life.bAlive)return;
         CoreGoalBuilding=Life.GoalBuilding;CoreActivity=Life.Activity;
+        HomeGoal=Voyager::IsCityPlanet(Identity.System,Identity.Planet)?Life.HomeGoal:0;
+        if(HomeGoal>0&&HomeGoal<UE_ARRAY_COUNT(FixtureNodes)&&FixtureNodes[HomeGoal]!=INDEX_NONE)
+        {
+            const auto Goal=lc::HomeFixture(HomeGoal);
+            RouteTo(FixtureNodes[HomeGoal],Goal==lc::HomeFixture::Fridge||Goal==lc::HomeFixture::Tap?Eat:
+                Goal==lc::HomeFixture::Seat?Social:Rest);
+            return;
+        }
         uint8 NextActivity=Rest;
         switch(Life.Activity)
         {
@@ -403,7 +448,7 @@ void AVoyagerCitizen::RefreshCityLife()
     }
     if(Health!=float(NextHealth)){Health=float(NextHealth);Changed=true;}
     if(!IsAlive())FinishDeath();
-    else if(!Pose.bAlarmed&&!ConversationPartner.IsValid()&&(CoreGoalBuilding!=Life.GoalBuilding||CoreActivity!=Life.Activity))
+    else if(!Pose.bAlarmed&&!ConversationPartner.IsValid()&&(CoreGoalBuilding!=Life.GoalBuilding||CoreActivity!=Life.Activity||(Voyager::IsCityPlanet(Identity.System,Identity.Planet)&&HomeGoal!=Life.HomeGoal)))
         ChooseActivity();
     if(Changed)ForceNetUpdate();
 }
@@ -585,6 +630,14 @@ void AVoyagerCitizen::Simulate(float D)
     if(!Route.IsValidIndex(RouteCursor))
     {
         IdleRemaining-=D;Pose.Velocity=FVector::ZeroVector;Pose.ServerTime=Time;
+        if(!Pose.bAlarmed && HomeGoal>0 && HomeGoal<UE_ARRAY_COUNT(FixtureNodes) && CurrentNode==FixtureNodes[HomeGoal])
+        {
+            const auto Goal=lc::HomeFixture(HomeGoal);
+            const bool Left=Goal==lc::HomeFixture::Fridge||Goal==lc::HomeFixture::Tap||
+                (Goal==lc::HomeFixture::Bed&&Identity.HomeSlot%2==0);
+            const FVector Facing=Left?-HomeSide:HomeSide;
+            Pose.Rotation=FQuat::Slerp(GetActorQuat(),Voyager::TangentRotation(Up,Facing).Quaternion(),1.-FMath::Exp(-D*6.)).Rotator();
+        }
         if(!Pose.bAlarmed && AtStall(CurrentNode))
         {
             const auto Pole=AVoyagerSettlement::SiteDirection(Identity.System,Identity.Planet,Identity.Site);
@@ -665,6 +718,8 @@ void AVoyagerCitizen::Simulate(float D)
         if(!Route.IsValidIndex(RouteCursor))
         {
             Pose.Activity=ArrivalActivity;
+            if(!Pose.bAlarmed&&HomeGoal>0&&HomeGoal<UE_ARRAY_COUNT(FixtureNodes)&&CurrentNode==FixtureNodes[HomeGoal]&&CityLife.IsValid())
+                CityLife->ResidentArrived(Identity.Site,Identity.Ordinal,Identity.Home,Identity.HomeSlot/4,HomeGoal);
             IdleRemaining=ArrivalActivity==Rest?Random.FRandRange(35.f,65.f):Random.FRandRange(12.f,28.f);
             if(Identity.Role==5||ArrivalActivity==Patrol)IdleRemaining=Random.FRandRange(2.f,5.f);
         }
@@ -813,8 +868,9 @@ bool AVoyagerCitizenManager::SpawnCitizen(int32 Planet,int32 Site)
         // other residents commute from the outer blocks.
         const int32 Corner=(Ordinal/8)%4;
         const int32 X=(Corner&1)?5:3,Y=(Corner&2)?5:3;
-        StartNode=AVoyagerSettlement::SidewalkNodeAt(
-            AVoyagerSettlement::StreetNodeAt(X,Y),Corner^3^((Ordinal/32)%4));
+        StartNode=Voyager::IsCityPlanet(ActiveSystem,Planet)?
+            VoyagerTerraces::Node(0,FMath::RoundToInt(FMath::Atan2(double(Y-4),double(X-4))/VoyagerTerraces::Step)):
+            AVoyagerSettlement::SidewalkNodeAt(AVoyagerSettlement::StreetNodeAt(X,Y),Corner^3^((Ordinal/32)%4));
         if(!AVoyagerSettlement::GetSidewalkNode(ActiveSystem,Planet,Site,StartNode,Position))return false;
     }
     else if(Ordinal%6==0)

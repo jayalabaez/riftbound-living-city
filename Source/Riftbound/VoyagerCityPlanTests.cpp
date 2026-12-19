@@ -320,6 +320,24 @@ bool FVoyagerCitySidewalkGraph::RunTest(const FString& Parameters)
         {
             FVector At;
             if (!TestTrue(TEXT("Every pad resolves"),AVoyagerSettlement::GetSidewalkNode(Site.System,Site.Planet,Site.Site,Node,At))) return false;
+            if(Voyager::IsCityPlanet(Site.System,Site.Planet))
+            {
+                // Pads at the cardinal axes are flush crossings of the four avenues.
+                TestTrue(TEXT("Promenade or crossing height"),Clearance(At)==(Node%VoyagerTerraces::Quarter==0?20.:42.));
+                TArray<int32,TInlineAllocator<4>> Adjacent;
+                VoyagerTerraces::Links(Node,Adjacent);
+                for(int32 Next:Adjacent)
+                {
+                    TArray<int32,TInlineAllocator<4>> Back;
+                    VoyagerTerraces::Links(Next,Back);
+                    TestTrue(TEXT("Promenade links are symmetric"),Back.Contains(Node));
+                    FVector End;
+                    AVoyagerSettlement::GetSidewalkNode(Site.System,Site.Planet,Site.Site,Next,End);
+                    if(Node%VoyagerTerraces::Quarter&&Next%VoyagerTerraces::Quarter && Node/VoyagerTerraces::Samples==Next/VoyagerTerraces::Samples)
+                        for(double T:{.2,.4,.5,.6,.8})TestTrue(TEXT("Raised promenade stays walkable"),Clearance(FMath::Lerp(At,End,T))>25.);
+                }
+                continue;
+            }
             TestTrue(*FString::Printf(TEXT("A pad stands on a raised sidewalk: %s node=%d"),*Where,Node),Clearance(At) > 25.0);
             TArray<int32,TInlineAllocator<4>> Links;
             AVoyagerSettlement::GetSidewalkLinks(Node,Links);
