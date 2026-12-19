@@ -74,3 +74,8 @@ in Scripts/bootstrap_voyager_city_materials.py. Run with -RiftInteriorOnly
 to rebuild M_VoyagerInterior alone. The furniture, bedside lights, fruit,
 notebook, cup, snack and fabric sleep mask use Engine basic shapes and
 project materials. No new third-party assets are required.
+
+2026-12-19 (D-078) uses original procedural cabin, lobby and partition
+geometry built from Unreal basic shapes, project interior finishes,
+existing lighting materials and Unreal text components. No additional
+external assets or plugins are required.

@@ -45,3 +45,31 @@ LC_TEST(street_traffic_varies_speed_preserves_headway_and_wraps) {
         LC_CHECK(slow>0 && fast>slow*2);
     }
 }
+
+LC_TEST(lift_landing_damage_is_local_and_replays_from_structure_save) {
+    constexpr lc::i32 front=-1610, height=18*480;
+    lc::StructureBreach b{-600,front+209,140,96};
+    auto broken=[&](lc::i32 axis){return lc::LiftGuidesBroken(b,axis,front,height,96);};
+    LC_CHECK(broken(-600)&&!broken(600));
+    lc::u16 words[lc::StructureBreachFields]{};
+    lc::PackBreach(b,words);
+    b=lc::UnpackBreach(words);
+    LC_CHECK(broken(-600)&&!broken(600));
+    b.radius=95; LC_CHECK(!broken(-600));
+    b.radius=96; b.kind=lc::BreachKind::Glass; LC_CHECK(!broken(-600));
+    b.kind=lc::BreachKind::Structure; b.z=height; LC_CHECK(!broken(-600));
+    b.z=140; b.y=front+300; LC_CHECK(!broken(-600));
+    b.y=front+150; b.x=0; LC_CHECK(!broken(-600)&&!broken(600));
+}
+
+LC_TEST(lift_interlock_precedes_express_ride_in_both_directions) {
+    const auto up=lc::StartLift(0,17*480,100,42,16);
+    const auto down=lc::StartLift(17*480,0,100,42,16);
+    LC_CHECK_EQ(up.departTick,116u);
+    LC_CHECK(up.arriveTick<360u);
+    for(lc::u64 t=100;t<=up.arriveTick;++t){
+        if(t<=up.departTick)LC_CHECK_EQ(lc::LiftPosition(up,t),0);
+        LC_CHECK_EQ(lc::LiftPosition(up,t)+lc::LiftPosition(down,t),17*480);
+        LC_CHECK(lc::LiftPosition(up,t+1)>=lc::LiftPosition(up,t));
+    }
+}

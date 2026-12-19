@@ -11,95 +11,286 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Net/UnrealNetwork.h"
-namespace {double CarX(int32 Car){return Car?600:-600;}}
-AVoyagerLifts::AVoyagerLifts(){
-    bReplicates=true;SetReplicateMovement(false);SetNetCullDistanceSquared(900000000.);SetNetUpdateFrequency(10);PrimaryActorTick.bCanEverTick=true;
+#include "Components/TextRenderComponent.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "GameFramework/GameStateBase.h"
+
+AVoyagerLifts::AVoyagerLifts()
+{
+    bReplicates=true;
+    SetReplicateMovement(false);
+    SetNetCullDistanceSquared(900000000.);
+    SetNetUpdateFrequency(10);
+    PrimaryActorTick.bCanEverTick=true;
+    PrimaryActorTick.TickGroup=TG_PostPhysics;
     SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("LiftRoot")));
-    Shaft=CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("Shaft"));Doors=CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("LandingDoors"));Cabin=CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("Cabins"));
-    for(auto* M:{Shaft.Get(),Doors.Get(),Cabin.Get()}){M->SetupAttachment(GetRootComponent());M->SetMobility(EComponentMobility::Movable);M->SetGenerateOverlapEvents(false);M->SetCanEverAffectNavigation(false);M->SetCollisionProfileName(TEXT("BlockAll"));}
-    Cabin->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);Cars.SetNum(2);
+    Cars.SetNum(2);
 }
 void AVoyagerLifts::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const {Super::GetLifetimeReplicatedProps(OutLifetimeProps);DOREPLIFETIME(AVoyagerLifts,City);DOREPLIFETIME(AVoyagerLifts,Building);DOREPLIFETIME(AVoyagerLifts,Cars);}
 uint64 AVoyagerLifts::Clock()const{const auto* S=GetWorld()->GetGameState<AVoyagerState>();return uint64(FMath::Max(0.,double(S?S->GetServerWorldTimeSeconds():0))*20);}
 int32 AVoyagerLifts::Floors()const{auto* D=AVoyagerDestruction::Find(GetWorld());return AVoyagerDestruction::SurvivingFloors(D?D->FindDamage(Voyager::HomeSystem,0,City,Building):nullptr,Info.FloorCount);}
 int32 AVoyagerLifts::Rider(const AVoyagerCharacter* Pawn)const{for(int32 I=0;I<Cars.Num();++I)if(Cars[I].Riders.Contains(Pawn))return I;return INDEX_NONE;}
 bool AVoyagerLifts::Occupied()const{for(const auto& C:Cars)if(!C.Riders.IsEmpty())return true;return false;}
-FVector AVoyagerLifts::Landing(int32 Car,int32 Floor)const{return Info.Floor+Info.Forward*CarX(Car)+Info.Right*(-Info.Depth*.5+160)+Info.Up*(Floor*Info.FloorHeight+96);}
+FVector AVoyagerLifts::Landing(int32 Car,int32 Floor)const{return Info.Floor+Info.Forward*CarX(Car)+Info.Right*(-Info.Depth*.5+Exit)+Info.Up*(Floor*Info.FloorHeight+96);}
 int32 AVoyagerLifts::ArrivedFloor(int32 Car)const{return Cars.IsValidIndex(Car)&&Clock()>=uint64(Cars[Car].Arrive)?Cars[Car].To:INDEX_NONE;}
 int32 AVoyagerLifts::Near(const AVoyagerCharacter* Pawn,int32& Floor)const{
-    if(!bBuilt||!Pawn)return INDEX_NONE;const FVector L=Info.Rotation.UnrotateVector(Pawn->GetActorLocation()-Info.Floor);
+    if(!bBuilt||!Pawn||Cars.Num()!=2)return INDEX_NONE;const FVector L=Info.Rotation.UnrotateVector(Pawn->GetActorLocation()-Info.Floor);
     Floor=FMath::RoundToInt((L.Z-96)/Info.FloorHeight);if(Floor<0||Floor>=Floors()||FMath::Abs(L.Z-(Floor*Info.FloorHeight+96))>120)return INDEX_NONE;
-    for(int32 C=0;C<2;++C)if(FMath::Abs(L.X-CarX(C))<190&&FMath::Abs(L.Y+Info.Depth*.5-130)<260)return C;return INDEX_NONE;
+    for(int32 C=0;C<2;++C)if(FMath::Abs(L.X-CarX(C))<150&&FMath::Abs(L.Y+Info.Depth*.5-302)<90)return C;return INDEX_NONE;
 }
 AVoyagerLifts* AVoyagerLifts::ForPawn(const AVoyagerCharacter* Pawn){if(!Pawn)return nullptr;for(TActorIterator<AVoyagerLifts> It(Pawn->GetWorld());It;++It){int32 F=0;if(It->Rider(Pawn)!=INDEX_NONE||It->Near(Pawn,F)!=INDEX_NONE)return *It;}return nullptr;}
 FString AVoyagerLifts::Prompt(const AVoyagerCharacter* Pawn)const{
     const int32 R=Rider(Pawn);if(R!=INDEX_NONE){const auto& C=Cars[R];if(Clock()<uint64(C.Arrive))return FString::Printf(TEXT("LIFT %s / TRAVELLING TO FLOOR %02d"),R?TEXT("B"):TEXT("A"),C.To+1);
         if(C.Riders[0]!=Pawn)return TEXT("E  LEAVE ELEVATOR / LEAD PASSENGER SELECTS DESTINATION");
         return C.Selected==C.To?TEXT("E  LEAVE ELEVATOR / WHEEL SELECT ANOTHER FLOOR"):FString::Printf(TEXT("E  GO TO FLOOR %02d / WHEEL SELECT FLOOR / SHIFT: 10 FLOORS"),C.Selected+1);}
-    int32 F=0;const int32 N=Near(Pawn,F);if(N==INDEX_NONE)return {};return ArrivedFloor(N)==F?FString::Printf(TEXT("E  BOARD LIFT %s / FLOOR %02d"),N?TEXT("B"):TEXT("A"),F+1):TEXT("E  CALL ELEVATOR / WAIT BEHIND THE DOORS");
+    int32 F=0;const int32 N=Near(Pawn,F);if(N==INDEX_NONE)return {};
+    if(Cars[N].bDisabled)return TEXT("LIFT OUT OF SERVICE / USE THE OTHER LIFT OR STAIRS");
+    if(ArrivedFloor(N)==INDEX_NONE)return FString::Printf(TEXT("LIFT %s / EN ROUTE TO FLOOR %02d"),N?TEXT("B"):TEXT("A"),Cars[N].To+1);
+    if(!Cars[N].Riders.IsEmpty()&&ArrivedFloor(N)!=F)return TEXT("LIFT OCCUPIED / TRY THE OTHER CAR");
+    return ArrivedFloor(N)==F?FString::Printf(TEXT("E  BOARD LIFT %s / FLOOR %02d"),N?TEXT("B"):TEXT("A"),F+1):TEXT("E  CALL ELEVATOR / WAIT BEHIND THE DOORS");
 }
-void AVoyagerLifts::Release(AVoyagerCharacter* Pawn,int32 Car,int32 Floor){if(!IsValid(Pawn))return;const int32 Seat=(ExitSlots[Car]++)%4;
-    Pawn->SetActorLocation(Landing(Car,FMath::Clamp(Floor,0,FMath::Max(0,Floors()-1)))+Info.Forward*(Seat%2?65:-65)+Info.Right*((Seat/2)*100),false);Pawn->GetCharacterMovement()->SetMovementMode(MOVE_Walking);Pawn->ForceNetUpdate();}
+void AVoyagerLifts::Release(AVoyagerCharacter* Pawn,int32 Car,int32 Floor)
+{
+    if(!IsValid(Pawn))return;
+    const int32 Seat=(ExitSlots[Car]++)%4;
+    const FVector ExitPoint=Landing(Car,FMath::Clamp(Floor,0,FMath::Max(0,Floors()-1)))
+        +Info.Forward*(Seat%2?65:-65)+Info.Right*((Seat/2)*82);
+    Pawn->SetActorLocation(ExitPoint,false);
+    // Look along the lobby towards the main passage on disembarkation.
+    if(auto* PC=Cast<APlayerController>(Pawn->GetController()))
+    {
+        const FRotator Facing=Voyager::TangentRotation(Info.Up,Info.Forward*(Car?-1.:1.)+Info.Right*.14);
+        PC->SetControlRotation(Facing);
+        PC->ClientSetRotation(Facing,true);
+    }
+    Pawn->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+    Pawn->ForceNetUpdate();
+}
 bool AVoyagerLifts::Select(AVoyagerCharacter* Pawn,int32 Step){if(!HasAuthority()||!Pawn||Pawn->Health<=0||(Step!=-1&&Step!=1&&Step!=-10&&Step!=10))return false;const int32 R=Rider(Pawn);if(R==INDEX_NONE)return false;auto& C=Cars[R];if(C.Riders[0]!=Pawn||Clock()<uint64(C.Arrive))return true;C.Selected=FMath::Clamp(C.Selected+Step,0,FMath::Max(0,Floors()-1));ForceNetUpdate();return true;}
 bool AVoyagerLifts::TryInteract(AVoyagerCharacter* Pawn){
-    if(!HasAuthority()||!Pawn||Pawn->Health<=0||!Pawn->GetController()||!bBuilt)return false;const int32 R=Rider(Pawn);int32 F=0;const int32 N=R!=INDEX_NONE?R:Near(Pawn,F);if(N==INDEX_NONE)return false;auto& C=Cars[N];const uint64 Now=Clock();
-    auto Travel=[&](int32 To){const auto J=lc::StartLift(int32(C.To*Info.FloorHeight),int32(To*Info.FloorHeight),Now,Info.FloorCount>40?100:20);C.From=C.To;C.To=To;C.Depart=int64(J.departTick);C.Arrive=int64(J.arriveTick);C.Selected=To;ForceNetUpdate();};
-    if(Now<uint64(C.Arrive))return true;
+    if(!HasAuthority()||!Pawn||Pawn->Health<=0||!Pawn->GetController()||!bBuilt)return false;
+    UpdateDamage();
+    const int32 R=Rider(Pawn);int32 F=0;const int32 N=R!=INDEX_NONE?R:Near(Pawn,F);if(N==INDEX_NONE)return false;auto& C=Cars[N];const uint64 Now=Clock();
+    auto Travel=[&](int32 To){const auto J=lc::StartLift(int32(C.To*Info.FloorHeight),int32(To*Info.FloorHeight),Now,42,16);C.From=C.To;C.To=To;C.Depart=int64(J.departTick);C.Arrive=int64(J.arriveTick);C.Selected=To;ForceNetUpdate();};
+    if(C.bDisabled||Now<uint64(C.Arrive))return true;
     if(R!=INDEX_NONE){if(C.Selected==C.To||C.Riders[0]!=Pawn){Release(Pawn,R,C.To);C.Riders.Remove(Pawn);ForceNetUpdate();}else if(C.Riders[0]==Pawn)Travel(C.Selected);return true;}
     if(C.To!=F){if(C.Riders.IsEmpty())Travel(F);return true;}
     if(C.Riders.Num()>=4)return true;
     if(C.Riders.IsEmpty()){C.Selected=F==0?FMath::Min(1,Floors()-1):0;ExitSlots[N]=0;}
-    C.Riders.Add(Pawn);Pawn->GetCharacterMovement()->DisableMovement();
-    const FRotator Facing=Voyager::TangentRotation(Info.Up,Info.Right);
+    C.Riders.Add(Pawn);Pawn->GetCharacterMovement()->StopMovementImmediately();Pawn->GetCharacterMovement()->DisableMovement();
+    const FRotator Facing=Voyager::TangentRotation(Info.Up,Info.Right+Info.Forward*(C.Riders.Num()%2?.24:-.24));
     if(auto* PC=Cast<APlayerController>(Pawn->GetController())){PC->SetControlRotation(Facing);PC->ClientSetRotation(Facing,true);}
     ForceNetUpdate();return true;
 }
-void AVoyagerLifts::Build(){
+void AVoyagerLifts::Build()
+{
     if(!AVoyagerSettlement::GetBuildingInfo(Voyager::HomeSystem,0,City,Building,Info)||!Supports(Info))return;
-    SetActorLocationAndRotation(Info.Floor,Info.Rotation);auto* Cube=LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Cube.Cube"));
-    for(auto* M:{Shaft.Get(),Doors.Get(),Cabin.Get()})M->SetStaticMesh(Cube);
-    Shaft->SetMaterial(0,RiftVisual::Material(this,FLinearColor(.16f,.19f,.21f)));Doors->SetMaterial(0,RiftVisual::Material(this,FLinearColor(.35f,.40f,.43f)));Cabin->SetMaterial(0,RiftVisual::Material(this,FLinearColor(.52f,.57f,.56f)));
-    const double Y=-Info.Depth*.5,H=Info.FloorCount*Info.FloorHeight;
-    auto Add=[](UInstancedStaticMeshComponent* M,FVector P,FVector S){M->AddInstance(FTransform(FQuat::Identity,P,S/100.));};
-    for(int32 C=0;C<2;++C){const double X=CarX(C);
-        for(int32 Side:{-1,1})Add(Shaft,FVector(X+Side*150,Y-180,H*.5),FVector(24,350,H));
-        Add(Shaft,FVector(X,Y-360,H*.5),FVector(324,24,H));Add(Shaft,FVector(X,Y-180,H+20),FVector(324,380,40));
-        for(int32 F=0;F<Info.FloorCount;++F){const double Z=F*Info.FloorHeight;
-            Add(Shaft,FVector(X,Y-20,Z-10),FVector(290,90,20));
-            for(int32 Side:{-1,1}){Add(Shaft,FVector(X+Side*110,Y-25,Z+150),FVector(24,45,300));Add(Doors,FVector(X+Side*49,Y-30,Z+143),FVector(98,16,286));}
-            Add(Shaft,FVector(X,Y-25,Z+295),FVector(244,45,24));}}
-    // One shared cabin mesh, transformed for each car. Open toward the landing doors.
-    auto Part=[&](FVector P,FVector S){CarParts.Add(FTransform(FQuat::Identity,P,S/100.));};
-    Part(FVector(0,0,-10),FVector(276,320,20));Part(FVector(0,0,315),FVector(276,320,20));Part(FVector(0,-150,150),FVector(276,12,300));
-    for(int32 Side:{-1,1}){Part(FVector(Side*132,0,150),FVector(12,300,300));Part(FVector(Side*110,0,95),FVector(12,270,10));}
-    for(int32 C=0;C<2;++C)for(const auto& T:CarParts)Cabin->AddInstance(T);
-    for(int32 I=0;I<Shaft->GetInstanceCount();++I){FTransform T;Shaft->GetInstanceTransform(I,T,false);ShaftParts.Add(T);}
+    SetActorLocationAndRotation(Info.Floor,Info.Rotation);
+    Shell=Cast<AVoyagerSettlement>(GetOwner());
+    auto* Cube=LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Cube.Cube"));
+    auto* Base=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Materials/M_VoyagerInterior.M_VoyagerInterior"));
+    auto Finish=[&](FLinearColor Tint,int32 Type)->UMaterialInterface*
+    {
+        if(!Base)return RiftVisual::Material(this,Tint);
+        auto* M=UMaterialInstanceDynamic::Create(Base,this);
+        M->SetVectorParameterValue(TEXT("Tint"),Tint);
+        M->SetScalarParameterValue(TEXT("SurfaceType"),Type);
+        M->SetScalarParameterValue(TEXT("BumpStrength"),.05f);
+        return M;
+    };
+    auto* Stone=Finish({.046f,.071f,.087f},4);
+    auto* Brass=Finish({.62f,.43f,.21f},2);
+    auto* Walnut=Finish({.34f,.153f,.066f},1);
+    auto* Glow=RiftVisual::Material(this,{.97f,.85f,.62f},true);
+    for(int32 C=0;C<2;++C)
+    {
+        auto* Cab=NewObject<USceneComponent>(this);
+        Cab->SetupAttachment(GetRootComponent());
+        Cab->SetRelativeLocation(FVector(CarX(C),-Info.Depth*.5+Centre,0));
+        Cab->RegisterComponent();
+        Cabs[C]=Cab;
+        auto Mount=[&](UStaticMeshComponent* M,UMaterialInterface* Material,bool Solid)
+        {
+            M->SetupAttachment(Cab);
+            M->SetMobility(EComponentMobility::Movable);
+            M->SetStaticMesh(Cube);
+            M->SetMaterial(0,Material);
+            M->SetGenerateOverlapEvents(false);
+            M->SetCanEverAffectNavigation(false);
+            M->SetCollisionProfileName(TEXT("BlockAllDynamic"));
+            M->SetCollisionEnabled(Solid?ECollisionEnabled::QueryOnly:ECollisionEnabled::NoCollision);
+            M->SetCastShadow(false);
+        };
+        auto Batch=[&](UMaterialInterface* Material)
+        {
+            auto* Mesh=NewObject<UInstancedStaticMeshComponent>(this);
+            Mount(Mesh,Material,false);
+            return Mesh;
+        };
+        auto* Frame=Batch(Stone);
+        auto* Trim=Batch(Brass);
+        auto* Wood=Batch(Walnut);
+        auto* Light=Batch(Glow);
+        auto Part=[](UInstancedStaticMeshComponent* M,double X,double Y,double Z,FVector Size)
+        {
+            M->AddInstance(FTransform(FQuat::Identity,FVector(X,Y,Z),Size/100.));
+        };
+        // All coordinates in cabin space. The solid landing lives on the building.
+        Part(Frame,0,0,-5,{216,174,10});
+        Part(Frame,0,0,280,{216,174,10});
+        Part(Frame,0,-83,138,{216,8,276});
+        Part(Frame,0,82,263,{208,8,32});
+        Part(Light,0,0,273,{149,123,3});
+        Part(Trim,0,-71,99,{190,5,5});
+        for(int32 Side:{-1,1})
+        {
+            Part(Frame,Side*104,0,138,{8,174,276});
+            Part(Frame,Side*88,82,124,{32,8,248});
+            Part(Wood,Side*49,-77,137,{96,4,249});
+            Part(Wood,Side*98,0,137,{4,148,249});
+            Part(Trim,Side*91,0,99,{5,143,5});
+            Part(Trim,Side*74,76,123,{4,4,246});
+            Part(Light,Side*78,75,134,{2,3,194});
+            Part(Trim,Side*91,76,126,{15,4,53});
+            for(int32 Button=0;Button<5;++Button)
+                Part(Light,Side*91,73,111+Button*7,{5,2,2});
+            Part(Trim,Side*76,0,273,{3,127,3});
+            auto* Door=NewObject<UStaticMeshComponent>(this);
+            Mount(Door,Brass,true);
+            Door->SetRelativeLocation(FVector(Side*37,87,125));
+            Door->SetRelativeScale3D({.738,.05,2.5});
+            Door->RegisterComponent();
+            Panels[C][Side>0]=Door;
+        }
+        Part(Trim,-88,75,177,{28,3,22});
+        Part(Frame,-88,73,177,{26,2,20});
+        for(auto* M:{Frame,Trim,Wood,Light})M->RegisterComponent();
+        auto* Sign=NewObject<UTextRenderComponent>(this);
+        Sign->SetupAttachment(Cab);
+        Sign->SetRelativeLocationAndRotation(FVector(-88,71,177),FRotator(0,-90,0));
+        Sign->SetHorizontalAlignment(EHTA_Center);
+        Sign->SetVerticalAlignment(EVRTA_TextCenter);
+        Sign->SetWorldSize(9);
+        Sign->SetTextRenderColor(FColor(255,224,158));
+        Sign->SetCastShadow(false);
+        Sign->RegisterComponent();
+        Signs[C]=Sign;
+    }
     bBuilt=true;
 }
-void AVoyagerLifts::Tick(float D){
-    Super::Tick(D);if(!bBuilt)Build();if(!bBuilt||Cars.Num()!=2)return;const uint64 Now=Clock();const int32 LiveFloors=Floors();
-    const auto* S=GetWorld()->GetGameState<AVoyagerState>();if(!S||S->SystemSeed!=Voyager::HomeSystem||LiveFloors<1){if(HasAuthority()){for(int32 C=0;C<2;++C){for(auto P:Cars[C].Riders)Release(P,C,0);Cars[C].Riders.Reset();}Destroy();}return;}
-    if(PresentedFloors!=LiveFloors){PresentedFloors=LiveFloors;OpenFloors[0]=OpenFloors[1]=-2;
-        const double Ceiling=LiveFloors*Info.FloorHeight;
-        for(int32 I=0;I<ShaftParts.Num();++I){FTransform T=ShaftParts[I];FVector Size=T.GetScale3D(),P=T.GetLocation();const double Low=P.Z-Size.Z*50,High=P.Z+Size.Z*50;
-            if(Low>=Ceiling)Size=FVector::ZeroVector;else if(High>Ceiling){P.Z=(Low+Ceiling)*.5;Size.Z=(Ceiling-Low)/100.;}T.SetLocation(P);T.SetScale3D(Size);Shaft->UpdateInstanceTransform(I,T,false,false,true);}Shaft->MarkRenderStateDirty();}
-    TArray<TWeakObjectPtr<AVoyagerCharacter>> Current;
-    for(int32 C=0;C<2;++C){auto& Car=Cars[C];if(HasAuthority()){
-        Car.Riders.RemoveAll([](const auto& P){if(!IsValid(P))return true;if(P->Health<=0||!P->GetController()){P->GetCharacterMovement()->SetMovementMode(MOVE_Falling);return true;}return false;});
-        if(Car.To>=LiveFloors||Car.From>=LiveFloors){for(auto P:Car.Riders)Release(P,C,LiveFloors-1);Car=FVoyagerLiftCar();Car.From=Car.To=Car.Selected=LiveFloors-1;ForceNetUpdate();}}
-        const lc::LiftJourney J{int32(Car.From*Info.FloorHeight),int32(Car.To*Info.FloorHeight),uint64(Car.Depart),uint64(Car.Arrive)};const double Fraction=FMath::Clamp(double(S->GetServerWorldTimeSeconds())*20.-double(Now),0.,1.);
-        const double Z=FMath::Lerp(double(lc::LiftPosition(J,Now)),double(lc::LiftPosition(J,Now+1)),Fraction);
-        if(PresentedHeight[C]!=Z){PresentedHeight[C]=Z;
-            for(int32 I=0;I<CarParts.Num();++I){FTransform T=CarParts[I];T.AddToTranslation(FVector(CarX(C),-Info.Depth*.5-185,Z));Cabin->UpdateInstanceTransform(C*CarParts.Num()+I,T,false,false,true);}
-            Cabin->MarkRenderStateDirty();}
-        const int32 OpenFloor=Now>=uint64(Car.Arrive)?Car.To:INDEX_NONE;
-        if(OpenFloors[C]!=OpenFloor){OpenFloors[C]=OpenFloor;
-        for(int32 F=0;F<Info.FloorCount;++F){const bool Open=OpenFloor==F;
-            for(int32 Side=0;Side<2;++Side){const int32 Index=(C*Info.FloorCount+F)*2+Side;const double X=CarX(C)+(Side?1:-1)*(49+(Open?101:0));
-                Doors->UpdateInstanceTransform(Index,FTransform(FQuat::Identity,FVector(X,-Info.Depth*.5-30,F*Info.FloorHeight+143),F<LiveFloors?FVector(.98,.16,2.86):FVector::ZeroVector),false,false,true);}}
-        Doors->MarkRenderStateDirty();}
-        for(int32 I=0;I<Car.Riders.Num();++I)if(auto* P=Car.Riders[I].Get();IsValid(P)){Current.Add(P);P->GetCharacterMovement()->DisableMovement();
-            if(HasAuthority()||P->IsLocallyControlled())P->SetActorLocation(Info.Floor+Info.Rotation.RotateVector(FVector(CarX(C)+(I%2?60:-60),-Info.Depth*.5-130-(I/2)*100,Z+96)),false);}}
-    for(auto P:PreviousRiders)if(P.IsValid()&&!Current.Contains(P))P->GetCharacterMovement()->SetMovementMode(MOVE_Walking);PreviousRiders=MoveTemp(Current);
+
+void AVoyagerLifts::SetLandingOpen(int32 Car,int32 Floor)
+{
+    if(OpenFloors[Car]==Floor)return;
+    if(!Shell.IsValid())
+        for(TActorIterator<AVoyagerSettlement> It(GetWorld());It;++It){Shell=*It;break;}
+    if(!Shell.IsValid())return;
+    if(OpenFloors[Car]>=0)Shell->SetLiftLanding(City,Building,Car,OpenFloors[Car],false);
+    OpenFloors[Car]=INDEX_NONE;
+    if(Floor>=0&&Shell->SetLiftLanding(City,Building,Car,Floor,true))OpenFloors[Car]=Floor;
 }
-void AVoyagerLifts::EndPlay(const EEndPlayReason::Type Reason){for(auto& C:Cars)for(auto P:C.Riders)if(IsValid(P))P->GetCharacterMovement()->SetMovementMode(MOVE_Walking);Super::EndPlay(Reason);}
+
+void AVoyagerLifts::UpdateDamage()
+{
+    const auto* D=AVoyagerDestruction::Find(GetWorld());
+    if(!D||SeenDamage==D->Revision())return;
+    SeenDamage=D->Revision();
+    const auto* Damage=D->FindDamage(Voyager::HomeSystem,0,City,Building);
+    const int32 Standing=AVoyagerDestruction::SurvivingFloors(Damage,Info.FloorCount);
+    for(int32 C=0;C<2;++C)
+    {
+        auto& Car=Cars[C];
+        const bool Broken=Standing<1||D->LiftDisabled(Damage,int32(CarX(C)),FMath::RoundToInt(-Info.Depth*.5),int32(Standing*Info.FloorHeight));
+        if(Car.bDisabled==Broken && Car.To<Standing && (Car.From<Standing||Clock()>=uint64(Car.Arrive)))
+        {
+            Car.Selected=FMath::Min(Car.Selected,Standing-1);
+            continue;
+        }
+        const lc::LiftJourney Journey{int32(Car.From*Info.FloorHeight),int32(Car.To*Info.FloorHeight),uint64(Car.Depart),uint64(Car.Arrive)};
+        const int32 Stop=FMath::Clamp(FMath::RoundToInt(lc::LiftPosition(Journey,Clock())/Info.FloorHeight),0,FMath::Max(0,Standing-1));
+        for(auto P:Car.Riders)Release(P,C,Stop);
+        Car=FVoyagerLiftCar();
+        Car.From=Car.To=Car.Selected=Stop;
+        Car.bDisabled=Broken;
+        ForceNetUpdate();
+    }
+}
+
+void AVoyagerLifts::Tick(float Delta)
+{
+    Super::Tick(Delta);
+    if(!bBuilt)Build();
+    if(!bBuilt||Cars.Num()!=2)return;
+    const auto* State=GetWorld()->GetGameState<AVoyagerState>();
+    if(!State)return;
+    if(State->SystemSeed!=Voyager::HomeSystem){if(HasAuthority())Destroy();return;}
+    if(HasAuthority())UpdateDamage();
+    const double Time=FMath::Max(0.,double(State->GetServerWorldTimeSeconds())*20.);
+    const uint64 Now=uint64(Time);
+    decltype(PreviousRiders) Current;
+    for(int32 C=0;C<2;++C)
+    {
+        auto& Car=Cars[C];
+        if(HasAuthority()&&Car.Riders.RemoveAll([](const auto& P)
+        {
+            if(!IsValid(P))return true;
+            if(P->Health>0&&P->GetController())return false;
+            P->GetCharacterMovement()->SetMovementMode(MOVE_Falling);
+            return true;
+        }))ForceNetUpdate();
+
+        auto* Cab=Cabs[C];
+        if(Cab->IsVisible()==Car.bDisabled)
+        {
+            Cab->SetVisibility(!Car.bDisabled,true);
+            for(auto* Panel:Panels[C])Panel->SetCollisionEnabled(Car.bDisabled?ECollisionEnabled::NoCollision:ECollisionEnabled::QueryOnly);
+        }
+        if(Car.bDisabled){SetLandingOpen(C,INDEX_NONE);continue;}
+        const lc::LiftJourney Journey{int32(Car.From*Info.FloorHeight),int32(Car.To*Info.FloorHeight),uint64(Car.Depart),uint64(Car.Arrive)};
+        const double Z=FMath::Lerp(double(lc::LiftPosition(Journey,Now)),double(lc::LiftPosition(Journey,Now+1)),Time-double(Now));
+        if(PresentedHeight[C]!=Z)
+        {
+            PresentedHeight[C]=Z;
+            Cab->SetRelativeLocation({CarX(C),-Info.Depth*.5+Centre,Z});
+            const int32 Level=FMath::RoundToInt(Z/Info.FloorHeight)+1;
+            if(Indicated[C]!=Level)
+            {
+                Indicated[C]=Level;
+                Signs[C]->SetText(FText::FromString(FString::Printf(TEXT("%s %02d"),C?TEXT("B"):TEXT("A"),Level)));
+            }
+        }
+        // Only replace the stationary leaves while a passenger is at this stop.
+        // Close during the interlock, before the car moves off the sill.
+        const bool Open=!Car.Riders.IsEmpty() && Now>=Journey.arriveTick;
+        const double Slide=Car.Riders.IsEmpty()||(!Open&&Now>=Journey.departTick)?0.:
+            FMath::FInterpConstantTo(Aperture[C],Open?1.:0.,double(Delta),1.85);
+        SetLandingOpen(C,Open||Slide>0?FMath::RoundToInt(Z/Info.FloorHeight):INDEX_NONE);
+        if(Aperture[C]!=Slide)
+        {
+            Aperture[C]=Slide;
+            const double Offset=37.+74.*FMath::SmoothStep(0.,1.,Slide);
+            for(int32 I=0;I<2;++I)Panels[C][I]->SetRelativeLocation({I?Offset:-Offset,87,125});
+        }
+        for(int32 I=0;I<Car.Riders.Num();++I)
+        {
+            auto* P=Car.Riders[I].Get();
+            if(!IsValid(P))continue;
+            Current.Add(P);
+            if(P->GetCharacterMovement()->MovementMode!=MOVE_None)P->GetCharacterMovement()->DisableMovement();
+            const FVector Seat=Cab->GetComponentTransform().TransformPosition(FVector(I%2?49:-49,I/2?36:-36,96));
+            if((HasAuthority()||P->IsLocallyControlled())&&!P->GetActorLocation().Equals(Seat,.01))
+                P->SetActorLocation(Seat,false);
+        }
+    }
+    for(auto P:PreviousRiders)
+        if(P.IsValid()&&!Current.Contains(P)&&P->GetCharacterMovement()->MovementMode==MOVE_None)
+            P->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+    PreviousRiders=MoveTemp(Current);
+}
+
+void AVoyagerLifts::EndPlay(const EEndPlayReason::Type Reason)
+{
+    for(int32 C=0;C<2;++C)if(OpenFloors[C]>=0)SetLandingOpen(C,INDEX_NONE);
+    for(auto P:PreviousRiders)if(P.IsValid())P->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
+    Super::EndPlay(Reason);
+}

@@ -260,9 +260,12 @@ phase notes for current validation and limitations.
   demolition charge, ammunition or hide. **LMB** uses the selection; **I** opens recipes.
 - **F:** briefly mark nearby buried crystals. Dig down with the extraction tool; **E** collects
   an exposed crystal within reach. Surface deposits remain alongside deeper deposits.
-- On Asterion's detailed high-rises, approach **Lift A or B** inside the front aisle. **E** calls
-  or boards it, **wheel** chooses the destination, **E** starts travel, and **E** exits after arrival.
-  The first passenger controls the destination in co-op. Existing stairs remain usable.
+- In Asterion high-rises with twin lifts, go through the main entrance and turn left or right.
+  Both brass doors face into the lobby. Press **E** to call an absent car and **E** to board
+  when it arrives. The first passenger selects a floor with the **wheel** (**Shift** for ten
+  floors at a time). Press **E** to travel and **E** on arrival to leave. Each car holds four.
+  Severe damage to one shaft can take that lift out of service. Try the second lift or the
+  stairs. Lift damage follows the building's saved structural openings.
 - The fifteen city districts are now grouped around the capital. The phone directory follows their
   new positions; residents, household numbers, accounts and existing progress are retained.
 

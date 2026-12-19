@@ -21,7 +21,7 @@ try {
     if(!$process.HasExited){throw 'Lift audit timed out.'}
     $text=Get-Content -LiteralPath $log -Raw
     if($process.ExitCode -ne 0 -or $text -notmatch 'VOYAGER LIFT COMPLETE' -or $text -match 'VOYAGER LIFT FAIL|Fatal error|Assertion failed|Failed to compile Material|Ensure condition failed|missing usage flag InstancedStaticMeshes'){throw 'Lift audit failed; inspect Lift.log.'}
-    if($Render){foreach($name in @('CabinDeparture','TopFloorArrival','TwinLiftLobby')){
+    if($Render){foreach($name in @('CabinDeparture','TopFloorArrival','TwinLiftLobby','LandingDoors','LiftDamage')){
         $file=Get-Item -LiteralPath (Join-Path $captureRoot "$name.png")
         if($file.LastWriteTimeUtc -lt $started -or $file.Length -lt 10000){throw "Missing fresh capture: $name"}
         Copy-Item -LiteralPath $file.FullName -Destination $evidence

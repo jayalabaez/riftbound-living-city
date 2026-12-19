@@ -2456,3 +2456,32 @@ and the park transition peaked at 37.04 ms. Boosted ascent, descent and
 near-ground flight peaked at 24.43 ms over 2,096 frames. These timings
 measure reference scenes on one PC. They exclude the separate animation
 walkthrough and give no performance guarantee on other systems.
+
+## D-078 - Interior lift wells and damage (2026-12-19)
+
+The nearest-tower presenter owned the old external shafts, so switching
+towers removed the shaft walls and doors. Its height clip also stripped
+intact roof caps. Increasing the number of active lift actors would cost
+more and leave the facade dependent on network relevance.
+
+Asterion's settlement shell now owns the two internal wells, slab cutouts,
+continuous roof, stair partitions and closed landing doors. Captured parts
+use the building's existing breakage and collision batches. Only the active
+landing swaps its two leaves for cabin doors while occupied. A single
+scene transform per moving car carries the finish batches, controls and
+riders. The four-pair cap remains. Residential detail follows a rider's
+destination so express trips skip furnishing intermediate storeys.
+
+The host checks saved breach spheres against each guide envelope when
+damage changes. The configured failure radius is in CityData/destruction.json.
+Glass damage is excluded. A failed car releases passengers at the nearest
+remaining level and goes out of service. The other car and stairs remain
+independent. This uses existing structural deltas without a save migration.
+Cars have no independent free-fall simulation. Physical debris comes from
+the existing bounded structural damage system. Additional shell instances
+trade some initial district build and collision cost for stable geometry
+and no per-frame shaft reconstruction.
+
+Use Test-VoyagerLifts.ps1 -Packaged -Render for the two-car ride, frame
+samples, roof, cross aisle, damage and presenter reload. Use
+Test-VoyagerLiftsNetwork.ps1 -Packaged for the shared four-player trip.

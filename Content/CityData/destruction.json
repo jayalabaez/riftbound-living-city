@@ -5,6 +5,7 @@
   "blast_structural_reach_fraction": 0.5,
   "breach_max_radius_cm": 260,
   "breach_growth_cm": 14,
+  "lift_guide_failure_radius_cm": 96,
   "impact_breach_radius_cm": 30,
   "impact_breach_radius_per_damage_cm": 0.2,
   "glass_breach_radius_cm": 120,

@@ -1561,10 +1561,11 @@ bool AVoyagerSettlement::GetStairRoute(int32 System,int32 Planet,int32 Site,int3
     if(!GetBuildingInfo(System,Planet,Site,Index,B)||LowerFloor<0||LowerFloor>=B.FloorCount)return false;
     const double A=B.Width*.5-480,C=B.Width*.5-200,Y=-B.Depth*.5+360,Z=LowerFloor*RoomHeight;
     auto Point=[&](double X,double LY,double LZ){return B.Floor+B.Forward*X+B.Right*LY+B.Up*(LZ+2);};
-    Out.Add(Point(A,Y-120,Z));
+    const double LandingY=Voyager::IsCityPlanet(System,Planet)&&AVoyagerLifts::Supports(B)?Y-80:Y-120;
+    Out.Add(Point(A,LandingY,Z));
     Out.Add(Point(A,Y+StairRun+100,Z+RoomHeight*.5));
     Out.Add(Point(C,Y+StairRun+100,Z+RoomHeight*.5));
-    Out.Add(Point(C,Y-120,Z+RoomHeight));
+    Out.Add(Point(C,LandingY,Z+RoomHeight));
     return true;
 }
 FVector AVoyagerSettlement::StreetPoint(int32 System, int32 Planet, int32 Site, int32 GridX, int32 GridY, double Clearance)
@@ -2033,11 +2034,37 @@ void AVoyagerSettlement::Refresh()
                 const APlayerController* PC = It->Get();
                 if (PC && (HasAuthority() || PC->IsLocalController()))
                     if (const auto* Walker = Cast<AVoyagerCharacter>(PC->GetPawn()))
-                        FurnishNearbyHomes(City,Candidate.Key,Walker->GetActorLocation());
+                    {
+                        FVector Focus=Walker->GetActorLocation();
+                        // Furnish the destination instead of constructing eight homes
+                        // on every floor as an express car passes through it.
+                        if(const auto* Lift=AVoyagerLifts::ForPawn(Walker))
+                            for(int32 Car=0;Car<Lift->Cars.Num();++Car)
+                                if(Lift->Cars[Car].Riders.Contains(Walker))
+                                    Focus=Lift->Landing(Car,Lift->Cars[Car].To);
+                        FurnishNearbyHomes(City,Candidate.Key,Focus);
+                    }
             }
         }
     }
     RefreshLifts(Views);
+}
+
+bool AVoyagerSettlement::SetLiftLanding(int32 Key,int32 Building,int32 Car,int32 Floor,bool Open)
+{
+    auto* Record=Cities.Find(Key);
+    if(!Record)return false;
+    const int32* First=Record->LiftDoors.Find(FIntVector(Building,Car,Floor));
+    if(!First||!Record->Pieces.IsValidIndex(*First+1))return false;
+    for(int32 I=0;I<2;++I)
+    {
+        const auto& Leaf=Record->Pieces[*First+I];
+        if(Leaf.bHidden||!Leaf.Mesh.IsValid())continue;
+        auto T=Leaf.Original;
+        if(Open)T.SetScale3D(FVector::ZeroVector);
+        Leaf.Mesh->UpdateInstanceTransform(Leaf.Instance,T,false,true,true);
+    }
+    return true;
 }
 
 void AVoyagerSettlement::RefreshLifts(const TArray<FVector>& Views)
@@ -2133,6 +2160,9 @@ void AVoyagerSettlement::BuildCity(int32 Key)
     // Door leaves animate, so they live in small movable components of their own. None
     // collides: the doorway stays clear for movement sweeps, routes and sight tests.
     auto* DoorWood = Instances(this,City,false,Name + TEXT("DoorWood"),TEXT("Cube"),Frame.Origin,FLinearColor(.26f,.15f,.08f),false,false,false,1,true);
+    auto* LiftPanels=Capital?Instances(this,City,false,Name+TEXT("LiftPanels"),TEXT("Cube"),Frame.Origin,
+        FLinearColor(.40f,.31f,.19f),false,false,true,2,true):nullptr;
+    if(LiftPanels)LiftPanels->ComponentTags.Add(BreakableTag);
     auto* DoorMetal = Instances(this,City,false,Name + TEXT("DoorMetal"),TEXT("Cube"),Frame.Origin,FLinearColor(.10f,.12f,.13f),false,false,false,2,true);
     auto* DoorGlass = Instances(this,City,false,Name + TEXT("DoorGlass"),TEXT("Cube"),Frame.Origin,FLinearColor(.13f,.22f,.24f),false,false,false,INDEX_NONE,true);
     if(auto* GlassMaterial=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Materials/M_VoyagerGlass.M_VoyagerGlass")))DoorGlass->SetMaterial(0,GlassMaterial);
@@ -2166,11 +2196,14 @@ void AVoyagerSettlement::BuildCity(int32 Key)
         {
             NextBatch(this,City,Finishes[Design.Finish],Index,false);
             NextBatch(this,City,Porcelain,Index,false);
+            NextBatch(this,City,LiftPanels,Index,false);
             NextBatch(this,City,Spandrel,Index,false);
         }
         auto* Enamel=Finishes[Design.Finish];
         const int32 FloorCount=Storeys(B);
         const double BuildingHeight=FloorCount*RoomHeight;
+        const bool WithLifts=Capital&&AVoyagerLifts::Supports(Info);
+        const double FrontY=-B.Depth*.5;
         const double SX0=StairMinX(B),SX1=StairMaxX(B),SY0=StairStartY(B),SY1=StairEndY(B);
         // Facade module and per-building trim. The module follows the building's use; the
         // trim keeps two neighbours of the same use from being the same building twice.
@@ -2196,9 +2229,20 @@ void AVoyagerSettlement::BuildCity(int32 Key)
             auto* Slab=Level+1==FloorCount?Roofs:Floors;
             const double Cut=Capital?Design.Retreat(Level,FloorCount,B.Depth):0.;
             const double Rear=B.Depth*.5-Cut,Mid=-Cut*.5,Depth=B.Depth-Cut;
-            Place(Slab,(-B.Width*.5+SX0)*.5,Mid,Ceiling-10,FVector(SX0+B.Width*.5,Depth,20));
-            Place(Slab,(SX1+B.Width*.5)*.5,Mid,Ceiling-10,FVector(B.Width*.5-SX1,Depth,20));
-            Place(Slab,(SX0+SX1)*.5,(-B.Depth*.5+SY0)*.5,Ceiling-10,FVector(SX1-SX0,SY0+B.Depth*.5,20));
+            // Slabs bridge the three solid spans between the two wells.
+            // The final slab is continuous above both cars, even without a presenter.
+            const double Inset=WithLifts && Level+1<FloorCount?AVoyagerLifts::Sill:0.;
+            if(Inset>0)
+            {
+                const double Edge=AVoyagerLifts::Axis+AVoyagerLifts::HalfWell;
+                const double Inner=AVoyagerLifts::Axis-AVoyagerLifts::HalfWell;
+                for(int32 Side:{-1,1})
+                    Place(Slab,Side*(B.Width*.5+Edge)*.5,FrontY+Inset*.5,Ceiling-10,FVector(B.Width*.5-Edge,Inset,20));
+                Place(Slab,0,FrontY+Inset*.5,Ceiling-10,FVector(Inner*2,Inset,20));
+            }
+            Place(Slab,(-B.Width*.5+SX0)*.5,Mid+Inset*.5,Ceiling-10,FVector(SX0+B.Width*.5,Depth-Inset,20));
+            Place(Slab,(SX1+B.Width*.5)*.5,Mid+Inset*.5,Ceiling-10,FVector(B.Width*.5-SX1,Depth-Inset,20));
+            Place(Slab,(SX0+SX1)*.5,(FrontY+Inset+SY0)*.5,Ceiling-10,FVector(SX1-SX0,SY0-FrontY-Inset,20));
             Place(Slab,(SX0+SX1)*.5,(SY1+Rear)*.5,Ceiling-10,FVector(SX1-SX0,Rear-SY1,20));
             // Punched openings: a solid pier on every bay boundary, half piers at the ends, so
             // each wall reads as masonry with windows rather than a continuous glass ribbon.
@@ -2235,17 +2279,41 @@ void AVoyagerSettlement::BuildCity(int32 Key)
             const bool bShopFloor=Level==0&&Facade==VoyagerCityPlan::EFacade::Shopfront;
             for(int32 Side:{-1,1})WindowWall(false,Mid,Depth,Side*B.Width*.5,bShopFloor);
             WindowWall(true,0,B.Width,Rear,false);
-            if(Voyager::IsCityPlanet(BuiltSystem,Planet)&&AVoyagerLifts::Supports(Info))
+            if(WithLifts)
             {
-                // Twin external shafts open onto the clear front aisle on every apartment
-                // floor. The lift presenter supplies interlocked, colliding landing doors.
-                TArray<FVector2D> Openings;Openings.Add(FVector2D(-698,-502));
-                if(Level==0)Openings.Add(FVector2D(-DoorWidth*.5,DoorWidth*.5));
-                Openings.Add(FVector2D(502,698));double From=-B.Width*.5;
-                for(const auto& Opening:Openings){const double Span=Opening.X-From;if(Span>1)WindowWall(true,(From+Opening.X)*.5,Span,-B.Depth*.5,bShopFloor);
-                    const double Height=Level==0&&FMath::Abs(Opening.X)<300?DoorHeight:290;
-                    Place(InteriorWalls,(Opening.X+Opening.Y)*.5,-B.Depth*.5,Z+(RoomHeight+Height)*.5,FVector(Opening.Y-Opening.X,36,RoomHeight-Height));From=Opening.Y;}
-                WindowWall(true,(From+B.Width*.5)*.5,B.Width*.5-From,-B.Depth*.5,bShopFloor);
+                // Solid shaft backs replace the two old holes in the facade.
+                // Both portals face inward across the common cross corridor.
+                const double Inside=AVoyagerLifts::Axis-130.,Outside=AVoyagerLifts::Axis+130.;
+                if(Level==0)
+                {
+                    for(int32 Side:{-1,1})
+                        WindowWall(true,Side*(Inside+DoorWidth*.5)*.5,Inside-DoorWidth*.5,FrontY,bShopFloor);
+                    Place(InteriorWalls,0,FrontY,Z+(RoomHeight+DoorHeight)*.5,FVector(DoorWidth,36,RoomHeight-DoorHeight));
+                }
+                else WindowWall(true,0,Inside*2,FrontY,false);
+                for(int32 Car=0;Car<2;++Car)
+                {
+                    const double Axis=AVoyagerLifts::CarX(Car);
+                    WindowWall(true,(Car?1:-1)*(B.Width*.5+Outside)*.5,B.Width*.5-Outside,FrontY,bShopFloor);
+                    Place(Spandrel,Axis,FrontY,Z+240,FVector(260,44,480));
+                    for(int32 Side:{-1,1})
+                    {
+                        Place(InteriorWalls,Axis+Side*120,FrontY+117,Z+230,FVector(20,190,460));
+                        Place(Spandrel,Axis+Side*102,FrontY+204,Z+128,FVector(56,16,256));
+                        Place(WindowFrames,Axis+Side*78,FrontY+214,Z+128,FVector(8,6,256));
+                    }
+                    Place(InteriorWalls,Axis,FrontY+204,Z+358,FVector(260,16,204));
+                    Place(Spandrel,Axis,FrontY+215,Z+273,FVector(260,10,34));
+                    Place(Porcelain,Axis,FrontY+223,Z+259,FVector(154,8,6));
+                    Place(Enamel,Axis+(Car?-100:100),FrontY+217,Z+133,FVector(19,10,55));
+                    City.LiftDoors.Add(FIntVector(Index,Car,Level),City.Pieces.Num());
+                    for(int32 Side:{-1,1})
+                        Place(LiftPanels,Axis+Side*37,FrontY+204,Z+128,FVector(73.8,10,256));
+                }
+                // Enclose the stair flights. Their two mouths open onto the
+                // same cross aisle and do not intersect apartment entrances.
+                Place(InteriorWalls,SX0-16,(SY0+SY1)*.5,Z+230,FVector(20,SY1-SY0,460));
+                Place(InteriorWalls,(SX0+SX1)*.5,SY1+16,Z+230,FVector(SX1-SX0+48,20,460));
             }
             else if(Level==0)
             {
@@ -2265,9 +2333,7 @@ void AVoyagerSettlement::BuildCity(int32 Key)
                 const bool Light=Design.Form==EForm::Lantern || Design.Form==EForm::Sail;
                 auto* TrimMesh=Light?Porcelain:Enamel;
                 Place(TrimMesh,0,Rear+36,Ceiling-24,FVector(B.Width+120,92,54));
-                // Keep the paths of both lift cars free.
-                if(!AVoyagerLifts::Supports(Info))
-                    Place(TrimMesh,0,Face-38,Ceiling-24,FVector(B.Width+120,96,54));
+                Place(TrimMesh,0,Face-38,Ceiling-24,FVector(B.Width+120,96,54));
                 for(int32 Side:{-1,1})
                 {
                     const double Edge=Side*(Half+54);
@@ -2812,7 +2878,27 @@ void AVoyagerSettlement::FurnishNearbyHomes(FVoyagerSettlementRecord& City, int3
                 P(Partitions,U.MaxX,CY+Extension*.5,RoomHeight*.5,FVector(16,D+Extension,RoomHeight));
                 // Rear units borrow daylight through the shell's existing glazing.
                 // Front units back onto the lift corridor and need a full wall.
-                if(Unit<4)P(Partitions,CX,U.MinY,RoomHeight*.5,FVector(W,16,RoomHeight));
+                if(Unit<4)
+                {
+                    P(Partitions,CX,U.MinY,RoomHeight*.5,FVector(W,16,RoomHeight));
+                    // Lobby side of the four front apartments. Warm dados and
+                    // recessed wayfinding panels use the floor's existing batches.
+                    P(M.Ink.Get(),CX,U.MinY-10,55,FVector(W-3,4,110));
+                    P(M.Brass.Get(),CX,U.MinY-13,111,FVector(W-3,2,3));
+                    P(LightPanels,CX,U.MinY-39,332,FVector(W-28,18,5));
+                    P(M.Ink.Get(),CX,U.MinY-28,339,FVector(W-4,56,10));
+                    P(M.Wood.Get(),CX+W*.5-12,U.MinY-11,221,FVector(13,6,217));
+                    if(Unit==1||Unit==3)
+                    {
+                        const double PanelX=Unit==1?-709.:534.;
+                        P(M.Ink.Get(),PanelX,U.MinY-16,174,FVector(249,6,65));
+                        P(M.Brass.Get(),PanelX,U.MinY-20,145,FVector(246,2,3));
+                        if(GetNetMode()!=NM_DedicatedServer)
+                            Label(this,City,Name+FString::Printf(TEXT("Landing%d_%d_%d"),BuildingIndex,Level,Unit),
+                                FString::Printf(TEXT("%02d   /   HOMES  01 - 08"),Level+1),
+                                Floor+X*PanelX+Y*(U.MinY-21)+F.Up*(Z+176),Voyager::TangentRotation(F.Up,-Y).Quaternion(),17,FColor(255,228,178));
+                    }
+                }
                 for(int32 Side:{-1,1})P(Partitions,CX+Side*(W+130)*.25,Door,RoomHeight*.5,FVector((W-130)*.5,18,RoomHeight));
                 P(Partitions,CX,Door,370,FVector(130,18,220));
                 // Open, recessed door leaf leaves the full portal traversable.
@@ -2877,7 +2963,12 @@ void AVoyagerSettlement::FurnishNearbyHomes(FVoyagerSettlementRecord& City, int3
                 Item(Wood,Wall-BathWidth*.5,BathStart-22,102,FVector(BathWidth-20,30,6));
                 Item(Cup,Wall-BathWidth*.5+29,BathStart-22,118,FVector(23,23,26));
                 Item(M.Leaves.Get(),Wall-BathWidth*.5+29,BathStart-22,150,FVector(36,32,44));
-                Item(Partitions,Wall-BathWidth*.5,BathEnd,142,FVector(BathWidth,12,284));
+                // A full-height sleeping alcove with a wide opening directly
+                // on the centre aisle. The right return also closes the bathroom.
+                const double Return=Wall-72.;
+                for(int32 Side:{-1,1})
+                    Item(Partitions,Side*(72.+Return*.5),BathEnd,230,FVector(Return,12,460));
+                Item(Wood,0,BathEnd,362,FVector(144,14,196));
                 Item(Partitions,Wall-BathWidth+6,BathEnd-46,142,FVector(12,92,284));
                 Item(Ceramic,Wall-52,BathEnd-55,19,FVector(100,92,38));
                 Item(Cup,Wall-52,BathEnd-55,41,FVector(53,62,9));
@@ -3157,6 +3248,8 @@ void AVoyagerSettlement::BuildDetails(int32 Key)
         }
         auto IntersectsStairClearance=[&](double LX,double LY,FVector Size)
         {
+            if(Capital && AVoyagerLifts::Supports(City.BuildingInfo[BuildingIndex]) &&
+                LY-Size.Y*.5<-B.Depth*.5+390 && FMath::Abs(FMath::Abs(LX)-AVoyagerLifts::Axis)<Size.X*.5+160)return true;
             return LX+Size.X*.5>StairMinX(B)-70 && LX-Size.X*.5<StairMaxX(B)+40 &&
                 LY+Size.Y*.5>StairStartY(B)-200 && LY-Size.Y*.5<StairEndY(B)+70;
         };
@@ -3357,7 +3450,10 @@ void AVoyagerSettlement::BuildDetails(int32 Key)
             const double Z=Level*RoomHeight;
             const double Cut=Capital?Design.Retreat(Level,Floors,B.Depth):0.;
             auto UpperPlace=[&](UInstancedStaticMeshComponent* Mesh,double LX,double LY,double LZ,FVector Size)
-            {Add(Mesh,Floor+X*LX+Y*LY+F.Up*(Z+LZ),Size,F.Rotation);};
+            {
+                if(Capital && AVoyagerLifts::Supports(City.BuildingInfo[BuildingIndex]) && IntersectsStairClearance(LX,LY,Size))return;
+                Add(Mesh,Floor+X*LX+Y*LY+F.Up*(Z+LZ),Size,F.Rotation);
+            };
             const int32 RoomRole=B.Role;
             for(int32 Side:{-1,1})
             {

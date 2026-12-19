@@ -1,4 +1,6 @@
 #include "VoyagerDestruction.h"
+#include "VoyagerLifts.h"
+#include "livingcity/world/LiftTransit.h"
 #include "VoyagerExcavationField.h"
 #include "VoyagerExcavation.h"
 #include "VoyagerWorld.h"
@@ -67,6 +69,7 @@ namespace
         float ImpactBreachBase=30.f,ImpactBreachPerDamage=.2f;
         // Supports feel a charge over this share of its damage radius.
         float BlastStructuralReach=.5f;
+        int32 LiftGuideRadius=96;
         int32 GlassBreachRadius=120,BlastBreachRadius=240;
         int32 ImpactChunks=8,GlassChunks=6,BlastChunks=18,CollapseBodies=96;
         // The cheap cosmetic tier. Fragments are instances, not bodies: they carry no collision
@@ -97,6 +100,7 @@ namespace
                 ReadInt(TEXT("breach_growth_cm"),S.Structure.breachGrowthCm,0,200);
                 Read(TEXT("impact_breach_radius_cm"),S.ImpactBreachBase,10.f,200.f);
                 Read(TEXT("impact_breach_radius_per_damage_cm"),S.ImpactBreachPerDamage,0.f,2.f);
+                ReadInt(TEXT("lift_guide_failure_radius_cm"),S.LiftGuideRadius,40,260);
                 ReadInt(TEXT("glass_breach_radius_cm"),S.GlassBreachRadius,30,400);
                 ReadInt(TEXT("blast_breach_radius_cm"),S.BlastBreachRadius,50,1000);
                 Read(TEXT("blast_structural_reach_fraction"),S.BlastStructuralReach,.1f,1.f);
@@ -867,6 +871,13 @@ const FVoyagerBuildingDamage* AVoyagerDestruction::FindDamage(int32 S,int32 P,in
         for(const auto& Entry:Shard->Records)if(Entry.Matches(S,P,C,B))return &Entry;
     return nullptr;
 }
+bool AVoyagerDestruction::LiftDisabled(const FVoyagerBuildingDamage* Damage,int32 X,int32 Front,int32 Height)
+{
+    if(!Damage)return false;
+    for(int32 I=0;I+lc::StructureBreachFields<=Damage->Breaches.Num();I+=lc::StructureBreachFields)
+        if(lc::LiftGuidesBroken(lc::UnpackBreach(Damage->Breaches.GetData()+I),X,Front,Height,Settings().LiftGuideRadius))return true;
+    return false;
+}
 int32 AVoyagerDestruction::SurvivingFloors(const FVoyagerBuildingDamage* Damage,int32 Floors)
 {return Damage?lc::StandingFloors(Damage->CollapsedFromFloor,Floors):Floors;}
 int32 AVoyagerDestruction::DebrisCount() const {int32 Count=0;for(const auto& Piece:Debris)if(IsValid(Piece))++Count;return Count;}
@@ -881,6 +892,8 @@ double AVoyagerDestruction::NearestPlayerDistance(const UWorld* World,const FVec
 }
 bool AVoyagerDestruction::DamageHit(const FHitResult& Hit,float Amount,AController* DamageInstigator)
 {
+    if(const auto* Lift=Cast<AVoyagerLifts>(Hit.GetActor()))
+        return DamageBuilding(Voyager::HomeSystem,0,Lift->City,Lift->Building,Amount,Hit.ImpactPoint,DamageInstigator);
     auto City=Cast<AVoyagerSettlement>(Hit.GetActor());if(!City)return false;
     int32 System=0,Planet=0,Site=0,Building=0;
     if(!City->ResolveBuildingHit(Hit,System,Planet,Site,Building))return false;

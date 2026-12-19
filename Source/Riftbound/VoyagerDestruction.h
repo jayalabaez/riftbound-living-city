@@ -325,6 +325,7 @@ public:
     /** Game-thread cost of the last change: presenting openings, then emitting its bodies. */
     double LastPresentMilliseconds() const{return LastPresentMs;}
     double LastEmitMilliseconds() const{return LastEmitMs;}
+    static bool LiftDisabled(const FVoyagerBuildingDamage* Damage,int32 X,int32 Front,int32 Height);
     static int32 SurvivingFloors(const FVoyagerBuildingDamage* Damage,int32 Floors);
     UFUNCTION(NetMulticast,Unreliable) void BlastEffect(FVector Center,float Radius);
     /** The cosmetic fragment shower. Seeded, so no fragment is ever replicated. */

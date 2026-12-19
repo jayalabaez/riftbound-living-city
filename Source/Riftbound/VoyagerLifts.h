@@ -8,6 +8,7 @@ class UInstancedStaticMeshComponent;
 USTRUCT()
 struct FVoyagerLiftCar {
     GENERATED_BODY()
+    UPROPERTY() bool bDisabled=false;
     UPROPERTY() int32 From=0;
     UPROPERTY() int32 To=0;
     UPROPERTY() int32 Selected=1;
@@ -28,6 +29,14 @@ public:
     UPROPERTY(Replicated) int32 City=0;
     UPROPERTY(Replicated) int32 Building=0;
     UPROPERTY(Replicated) TArray<FVoyagerLiftCar> Cars;
+    // Front corridor, measured inward from the facade. Keep the passage
+    // between the sill at 212 and the apartment backs at 392 clear.
+    static constexpr double Axis=600.;
+    static constexpr double HalfWell=110.;
+    static constexpr double Sill=212.;
+    static constexpr double Centre=110.;
+    static constexpr double Exit=261.;
+    static double CarX(int32 Car){return Car?Axis:-Axis;}
     static bool Supports(const FVoyagerBuildingInfo& B){return B.FloorCount>=8&&B.Width>=1800;}
     static AVoyagerLifts* ForPawn(const AVoyagerCharacter* Pawn);
     bool TryInteract(AVoyagerCharacter* Pawn);
@@ -48,12 +57,15 @@ private:
     bool bBuilt=false;
     int32 OpenFloors[2]={-2,-2};
     int32 ExitSlots[2]={0,0};
-    int32 PresentedFloors=INDEX_NONE;
+    void UpdateDamage();
+    void SetLandingOpen(int32 Car,int32 Floor);
+    int32 SeenDamage=INDEX_NONE;
+    int32 Indicated[2]={-1,-1};
+    double Aperture[2]={0,0};
     double PresentedHeight[2]={-1.e20,-1.e20};
-    TArray<FTransform> ShaftParts;
-    UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> Shaft;
-    UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> Doors;
-    UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> Cabin;
-    TArray<FTransform> CarParts;
-    TArray<TWeakObjectPtr<AVoyagerCharacter>> PreviousRiders;
+    TWeakObjectPtr<AVoyagerSettlement> Shell;
+    USceneComponent* Cabs[2]={};
+    class UTextRenderComponent* Signs[2]={};
+    class UStaticMeshComponent* Panels[2][2]={};
+    TArray<TWeakObjectPtr<AVoyagerCharacter>, TInlineAllocator<8>> PreviousRiders;
 };

@@ -183,6 +183,8 @@ struct FVoyagerSettlementRecord
     TMap<TWeakObjectPtr<UPrimitiveComponent>,TMap<int32,FUse>> HomeUses;
     TArray<FVector> StreetLightPositions;
     TArray<FVoyagerBuildingPiece> Pieces;
+    // Index of the first of two consecutive leaves, stored with permanent shell pieces.
+    TMap<FIntVector,int32> LiftDoors;
     TArray<FVoyagerDoor> Doors;
     TArray<int32> ActiveDoors;
     int32 DamageRevision=0;
@@ -287,6 +289,7 @@ public:
     /** Wall finish and slab colours of a planned building, for collapse presentation. */
     static bool GetBuildingSurfaces(int32 System, int32 Planet, int32 Site, int32 Index, FLinearColor& Wall, FLinearColor& Slab);
     /** 0 closed to 1 fully open; negative when the settlement or its door is not built here. */
+    bool SetLiftLanding(int32 Key,int32 Building,int32 Car,int32 Floor,bool Open);
     float DoorOpenness(int32 Planet,int32 Site,int32 Building) const;
     static constexpr int32 SitesPerPlanet = 3;
     // IVoyagerBreakableSource: street fixtures.
