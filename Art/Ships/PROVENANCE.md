@@ -3,3 +3,12 @@
 Original geometry and panel textures authored in `Scripts/bootstrap_voyager_ships.py` for this game. No source meshes, models, scanned surfaces, brand designs, or external textures were downloaded. Source OBJ/MTL files and TGA maps are reproducible with Python's standard library. Units are centimetres, +X forward, +Z up. Three LODs preserve the hull silhouette.
 
 The explorer, patrol, and raider liveries share the original airframe and use runtime material tint parameters. The geometry is decorative and does not replace gameplay collision.
+
+## Survey ship (D-079)
+
+The player's survey ship supersedes the explorer variant above. Its hull,
+inclined glass, drive nacelles, folding gear, gallery, bridge, pilot seat,
+instruments and switches are original procedural geometry authored in
+Source/Riftbound/VoyagerFlightDeck.cpp. It uses the project's original
+Kestrel materials and textures and Unreal's text components. The Kestrel
+import pipeline remains in use for autonomous spacecraft.

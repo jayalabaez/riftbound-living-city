@@ -41,10 +41,10 @@ void Tick(UWorld* W,ELevelTick,float) {
         if(PC->GetPawn()!=Ship||Ship->bLanded||FVector::Dist(Ship->GetActorLocation(),Run->At)>1){Fail(TEXT("BLOCKED_HULL_TELEPORTED"));return;}
         Wall->Destroy();Pass(TEXT("BLOCKED_HULL_REFUSES_WITHOUT_MOVEMENT"));
         Ship->ResetFlight(Landing,Facing,true);
-        const FVector Left=Landing-Facing.RotateVector(FVector(0,520,0));
-        Wall=Block(W,Left, Facing,FVector(90,90,220));FVector Exit;
-        if(!VoyagerLanding::FindExit(Ship,Landing,Facing,Exit)||FVector::Dist(Exit,Left)<200){Fail(TEXT("BLOCKED_SIDE_NOT_AVOIDED"));return;}
-        Wall->Destroy();Pass(TEXT("BLOCKED_LEFT_EXIT_USES_CLEAR_ALTERNATIVE"));
+        const FVector Aft=Landing-Facing.RotateVector(FVector(965,0,0));
+        Wall=Block(W,Aft, Facing,FVector(90,90,220));FVector Exit;
+        if(!VoyagerLanding::FindExit(Ship,Landing,Facing,Exit)||FVector::Dist(Exit,Aft)<200){Fail(TEXT("BLOCKED_SIDE_NOT_AVOIDED"));return;}
+        Wall->Destroy();Pass(TEXT("BLOCKED_AFT_EXIT_USES_CLEAR_ALTERNATIVE"));
         TArray<AActor*> Walls;
         for(int32 Side:{-1,1}) {
             Walls.Add(Block(W,Landing+Facing.RotateVector(FVector(Side*450,0,60)),Facing,FVector(40,650,300)));

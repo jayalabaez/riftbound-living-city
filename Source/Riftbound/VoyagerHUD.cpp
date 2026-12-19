@@ -78,6 +78,34 @@ void AVoyagerHUD::DrawHUD()
     auto Bar = [&](float X, float Y, float Width, float Value, FLinearColor C)
     { Rect(X, Y, Width, 4, Track); Rect(X, Y, Width * FMath::Clamp(Value, 0.f, 1.f), 4, C); };
 
+    if(Ship&&Ship->Inside()&&!PC->bMenuVisible&&!PC->bCityPhoneVisible&&!State->bTransitioning)
+    {
+        const bool Walk=Ship->WalkingDeck();
+        const float Mid=VW*.5f;
+        const FString Nav=Voyager::PlanetName(State->SystemSeed,Ship->TargetPlanet).ToUpper();
+        Panel(24,22,338,58);
+        Text(Ship->bCruising?TEXT("AUTOPILOT   /   ")+Nav:Voyager::PlanetName(State->SystemSeed,NearestPlanet).ToUpper(),39,31,.62f,Mint);
+        Text(FString::Printf(TEXT("%.2f KM     /     %.0f M/S"),AltitudeKm,DisplayedSpeedCm*.01),39,54,.52f,White);
+        Panel(VW-300,22,276,58);
+        Text(FString::Printf(TEXT("HULL  %.0f    /    SHIELD  %.0f"),Ship->Hull,Ship->Shield),VW-285,31,.55f,Ship->Hull<35?Red:White);
+        Text(Walk?TEXT("02    OBSERVATION DECK"):TEXT("01    FLIGHT DECK"),VW-285,54,.48f,Muted);
+        if(!Walk)
+        {
+            Stroke(Mid-11,VH*.5f,Mid-4,VH*.5f,Mint,1.5f);
+            Stroke(Mid+4,VH*.5f,Mid+11,VH*.5f,Mint,1.5f);
+            Rect(Mid-1,VH*.5f-1,2,2,White);
+            FVector2D Screen;
+            if(PC->ProjectWorldLocationToScreen(Voyager::PlanetCenter(State->SystemSeed,Ship->TargetPlanet),Screen,true))
+                if(Screen.Y/S>106&&Screen.Y/S<VH-135&&Screen.X/S>130&&Screen.X/S<VW-130)
+                    Center(Nav,Screen.X/S,Screen.Y/S-39,.52f,Mint);
+        }
+        Panel(Mid-350,VH-62,700,42);
+        Center(Ship->InteriorPrompt(),Mid,VH-50,.55f,Mint,675);
+        if(PC->NoticeTime>0&&!PC->Notice.IsEmpty())Center(PC->Notice,Mid,91,.57f,White,800);
+        if(Ship->DamageFeedback>0||Ship->Hull<35)Center(TEXT("HULL ALERT"),Mid,124,.65f,Red);
+        if(Expedition&&Expedition->WantedStars>0)Text(FString::Printf(TEXT("WANTED   %d"),Expedition->WantedStars),VW-270,90,.54f,Amber);
+        return;
+    }
     if(Explorer && Explorer->InHomeAction() && !PC->bMenuVisible && !PC->bCityPhoneVisible && !State->bTransitioning)
     {
         Panel(VW*.5f-170,VH-86,340,46);
@@ -352,10 +380,10 @@ void AVoyagerHUD::DrawHUD()
                 ParkedShip = *It;
             }
         }
-        if (ParkedShip && NearestShip < 1100.f * 1100.f)
+        if (ParkedShip && NearestShip < FMath::Square(VoyagerDeck::BoardRange))
         {
-            Action = TEXT("E  BOARD YOUR STARSHIP");
-            SubAction = TEXT("Take the controls. A whole system is waiting.");
+            Action = TEXT("E  PILOT SHIP     /     G  ENTER CABIN");
+            SubAction = TEXT("Walk to the helm or board directly.");
         }
         else if (ParkedShip)
         {
@@ -607,7 +635,7 @@ void AVoyagerHUD::DrawHUD()
             if(Item>=0)Text(FString::FromInt(Count),X+SlotW-24,Top+2,.46f,Count>0?Mint:Muted);
         }
     }
-    const FString Footer = Ship ? TEXT("WASD THRUST   SHIFT BOOST   SPACE / CTRL VERTICAL   LMB FIRE   RMB BLASTER   TAB TARGET   J CRUISE   B ANOMALY   H NEXT STAR") : TEXT("WASD MOVE   SHIFT SPRINT   SPACE JUMP / HOLD JETPACK   E INTERACT   1-8 / WHEEL EQUIP   LMB USE   R RELOAD   I PACK   P PHONE");
+    const FString Footer = Ship ? TEXT("V COCKPIT   G WALK INSIDE   WASD THRUST   SHIFT BOOST   SPACE / CTRL VERTICAL   LMB / RMB FIRE   TAB TARGET   J CRUISE   B ANOMALY   H NEXT STAR") : TEXT("WASD MOVE   SHIFT SPRINT   SPACE JUMP / HOLD JETPACK   E INTERACT   1-8 / WHEEL EQUIP   LMB USE   R RELOAD   I PACK   P PHONE");
     Center(Footer, CX, VH - 27, .48f, Muted);
 
     if (Ship && Ship->DamageFeedback > 0)

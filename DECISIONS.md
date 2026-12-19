@@ -2485,3 +2485,29 @@ and no per-frame shaft reconstruction.
 Use Test-VoyagerLifts.ps1 -Packaged -Render for the two-car ride, frame
 samples, roof, cross aisle, damage and presenter reload. Use
 Test-VoyagerLiftsNetwork.ps1 -Packaged for the shared four-player trip.
+
+## D-079 - Moving ship interior (2026-12-19)
+
+The original 7.4 m scout used a solid loft with no continuous aisle. The
+player now uses a 16.8 m survey hull. Patrols and corsairs retain their
+existing Kestrel meshes and LODs. The survey ship uses three procedural
+batches for the hull, gear and cabin with the existing ship materials.
+Cabin details and two short-range unshadowed lights are visible to the
+pilot in interior modes. Flight instruments update at about 7 Hz.
+
+Walking uses a bounded ship-local first-person position and an oriented
+body clearance check against the lockers, partition, seat and consoles.
+The pilot keeps possession of the flight pawn. Ship-local movement avoids
+moving-base corrections and planet-scale velocity drift. This is a solo
+interior per pilot. It does not model networked passengers or loose cargo.
+Local movement contributes zero steering and thrust to the ordinary flight
+input stream. Cruise continues, and manual flight keeps its ordinary
+coasting and braking rules. The server validates boarding and uses one
+of two fixed sight origins for weapons. No client world-space aim origin
+is accepted. Switching view leaves the trip, flight epoch and save format
+unchanged. The deck viewpoint is transient.
+
+Use Scripts/Test-VoyagerDeck.ps1 -Packaged -Render for a boarding,
+launch and transfer walkthrough. The same test accepts -Seed 700001
+for the Asterion plaza. Test-VoyagerProduction.ps1 -Packaged verifies
+landing and disembarkation independently.

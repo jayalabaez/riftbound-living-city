@@ -127,6 +127,7 @@ void AVoyagerCharacter::SetupPlayerInputComponent(UInputComponent* I)
     I->BindAction("Fire",IE_Pressed,this,&AVoyagerCharacter::StartMine);I->BindAction("Fire",IE_Released,this,&AVoyagerCharacter::StopMine);
     I->BindAction("Interact",IE_Pressed,this,&AVoyagerCharacter::Interact);I->BindAction("Scan",IE_Pressed,this,&AVoyagerCharacter::Scan);
     I->BindAction("Sprint",IE_Pressed,this,&AVoyagerCharacter::Sprint);I->BindAction("Sprint",IE_Released,this,&AVoyagerCharacter::StopSprint);
+    I->BindKey(EKeys::G,IE_Pressed,this,&AVoyagerCharacter::ServerEnterDeck);
     I->BindKey(EKeys::V,IE_Pressed,this,&AVoyagerCharacter::ToggleWeapon);
     I->BindKey(EKeys::X,IE_Pressed,this,&AVoyagerCharacter::NextSiegeWeapon);
     I->BindKey(EKeys::Z,IE_Pressed,this,&AVoyagerCharacter::PreviousSiegeWeapon);
@@ -562,6 +563,13 @@ FString AVoyagerCharacter::HomeUsePrompt(bool Execute) const
         if(Site!=V.CityKey||Building!=V.HomeBuilding||Apartment!=V.HomeSlot/4)return TEXT("PRIVATE APARTMENT");
     }
     return Prompt;
+}
+
+void AVoyagerCharacter::ServerEnterDeck_Implementation()
+{
+    if(!CanAct())return;
+    if(auto* Lift=AVoyagerLifts::ForPawn(this);Lift&&Lift->HasPassenger(this))return;
+    if(auto* GM=GetWorld()->GetAuthGameMode<AVoyagerGameMode>())GM->BoardShip(this,true);
 }
 
 void AVoyagerCharacter::ServerInteract_Implementation()

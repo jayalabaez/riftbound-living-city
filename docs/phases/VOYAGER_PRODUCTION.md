@@ -10,7 +10,7 @@ phases B–K remain open; existing procedural art is not being relabelled photor
   normal alignment, altitude, speed and a host-supplied obstruction result. Heights use
   an int64 range calculation; invalid inputs fail closed. Limits live in
   `Content/CityData/flight_safety.json`.
-- Authority checks the full 7.4 × 7.9 m scout footprint and descent sweep. Unsafe landings
+- Authority checks the full 16.8 × 15.6 m survey ship footprint and descent sweep. Unsafe landings
   retain the original position and possession. Successful landing resets flight prediction
   through the existing epoch mechanism. A landed ship is not snapped again when exiting.
 - Eight bounded exit candidates require a real collision floor, acceptable slope/drop,

@@ -59,6 +59,7 @@ public:
     float MiningFeedback=0;
     bool IsBodycamEnabled() const { return bBodycam; }
     void ToggleBodycam();
+    UFUNCTION(Server,Reliable) void ServerEnterDeck();
     UFUNCTION(Server,Reliable) void ServerInteract();
     UFUNCTION(Server,Reliable) void ServerTalk(int32 Topic);
     UFUNCTION(Server,Reliable) void ServerEndTalk();

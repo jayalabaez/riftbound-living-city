@@ -44,10 +44,10 @@ bool FindLanding(const AVoyagerShip* Ship,FVector& Location,FRotator& Rotation,F
     Observation.altitudeCm=Quantize(Ship->SurfaceAltitude());Observation.speedCmPerSecond=Quantize(Ship->GetVelocity().Size());
     Rotation=Voyager::TangentRotation(Up,Ship->GetActorForwardVector());
     const FVector Base=Ground(System,Planet,At);Location=Base+Up*160;
-    // Cover the full 7.4 m x 7.9 m airframe, including its wings, not just its center.
+    // Cover the full 16.8 m x 15.6 m airframe, including its wings, not just its center.
     int32 Index=0;
     for(int32 X=-1;X<=1;++X)for(int32 Y=-1;Y<=1;++Y) {
-        const FVector Sample=Base+Rotation.RotateVector(FVector(X*375,Y*400,0));
+        const FVector Sample=Base+Rotation.RotateVector(FVector(X*VoyagerDeck::Length*.5,Y*VoyagerDeck::Width*.5,0));
         const FVector G=Ground(System,Planet,Sample);
         Observation.supportHeightsCm[Index++]=Quantize(FVector::DotProduct(G-Base,Up));
         const FVector GX=Ground(System,Planet,Sample+Rotation.Vector()*50);
@@ -55,21 +55,21 @@ bool FindLanding(const AVoyagerShip* Ship,FVector& Location,FRotator& Rotation,F
         const FVector Normal=FVector::CrossProduct(GX-G,GY-G).GetSafeNormal();
         Observation.minimumUpDotMilli=FMath::Min(Observation.minimumUpDotMilli,Quantize(FVector::DotProduct(Normal,Up)*1000));
     }
-    // D-048 A1 S6: excavated ground under the footprint (plus 2 m) refuses the landing.
+    // D-048 A1 S6: excavated ground under the footprint (plus 1 m) refuses the landing.
     if(const AVoyagerWorld* Terrain=AVoyagerWorld::Find(W))
     {
         const FVector Centre=Voyager::PlanetCenter(System,Planet);
         for(int32 X=-1;X<=1&&Observation.groundIntact;++X)for(int32 Y=-1;Y<=1;++Y)
         {
-            const FVector Sample=Base+Rotation.RotateVector(FVector(X*575,Y*600,0));
+            const FVector Sample=Base+Rotation.RotateVector(FVector(X*(VoyagerDeck::Length*.5+100),Y*(VoyagerDeck::Width*.5+100),0));
             if(Terrain->IsColumnCovered(VoyagerExcavation::ColumnOf(Planet,(Sample-Centre).GetSafeNormal()))){Observation.groundIntact=false;break;}
         }
     }
     FCollisionQueryParams Query(SCENE_QUERY_STAT(VoyagerLandingFootprint),false,Ship);
     // The analytical support samples above include terrain even while its collision LOD streams.
     for(TActorIterator<AVoyagerWorld> It(W);It;++It)Query.AddIgnoredActor(*It);
-    const FCollisionShape Hull=FCollisionShape::MakeBox(FVector(375,400,160));
-    const FVector Offset=Up*85;
+    const FCollisionShape Hull=FCollisionShape::MakeBox(FVector(VoyagerDeck::Length*.5,VoyagerDeck::Width*.5,192));
+    const FVector Offset=Up*75;
     FHitResult Hit;
     Observation.footprintClear=!W->OverlapBlockingTestByChannel(Location+Offset,Rotation.Quaternion(),ECC_Pawn,Hull,Query)&&
         !W->SweepSingleByChannel(Hit,At+Offset,Location+Offset,Rotation.Quaternion(),ECC_Pawn,Hull,Query);
@@ -89,8 +89,8 @@ bool FindExit(const AVoyagerShip* Ship,const FVector& Location,const FRotator& R
     auto W=Ship->GetWorld();auto State=W?W->GetGameState<AVoyagerState>():nullptr;if(!State)return false;
     const int32 System=State->SystemSeed,Planet=Voyager::NearestPlanet(System,Location);
     const FVector Up=Voyager::SurfaceNormal(System,Planet,Location);
-    const FVector Offsets[]={FVector(0,-520,0),FVector(0,520,0),FVector(540,0,0),FVector(-540,0,0),
-        FVector(450,-520,0),FVector(450,520,0),FVector(-450,-520,0),FVector(-450,520,0)};
+    const FVector Offsets[]={FVector(-965,0,0),FVector(-945,-210,0),FVector(-945,210,0),FVector(955,0,0),
+        FVector(0,-910,0),FVector(0,910,0),FVector(510,-640,0),FVector(510,640,0)};
     FCollisionQueryParams Query(SCENE_QUERY_STAT(VoyagerExitClearance),false,Ship);
     const FCollisionShape Capsule=FCollisionShape::MakeCapsule(36,90);
     for(const FVector& Offset:Offsets) {

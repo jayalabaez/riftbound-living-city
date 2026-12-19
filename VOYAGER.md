@@ -42,7 +42,7 @@ These settings change rendering quality, not simulation populations or collision
 - **WASD** walk; **mouse** look; **Shift** sprint; **Space** jump. Hold **Space** after jumping to fly with the jetpack: it climbs at up to 9.5 m/s for four seconds of thrust, steers well in the air, and refills in five seconds on the ground. The HUD shows the remaining fuel.
 - **F** scan and record this planet. A first discovery earns 30 minerals.
 - **Left mouse** mines a targeted crystal within 18 metres. **V** switches to the pulse sidearm; left mouse then fires out to 1,200 metres. Both tools can hurt residents, so aim carefully.
-- **E** talks to the resident you are looking toward within 4 metres, or boards your own ship within 11 metres.
+- **E** talks to the resident you are looking toward within 4 metres, or boards your own ship within 11.9 metres. **G** enters the cabin by the aft hatch.
 - During a conversation, **1** greets, **2** asks about daily life, **3** asks for local advice, and **Backspace** ends the conversation. Walking away also ends it.
 - On foot, **C** switches between the bodycam-style walking view and a steady camera. The bodycam view uses a wider field of view, restrained movement and subtle grain; the mining tool appears while used.
 - **U** upgrades your ship's lasers for 75 minerals when aboard or within 13 metres. Five upgrades are available; each also restores hull and shields.
@@ -53,6 +53,22 @@ These settings change rendering quality, not simulation populations or collision
 - **Q** cycles owned supplies and returns to the extraction tool at the end. **Left mouse** uses held food, medicine or a charge through the same backpack actions. Hide, bone and energy cells are crafting/ammunition supplies. **V** puts the supply away and equips the sidearm.
 - **R** reloads the sidearm's 24-shot magazine in 1.4 seconds. Each shot consumes one energy cell; the backpack can craft more.
 - With the sidearm armed, **right mouse** fires an explosive blaster bolt for four energy cells, every 0.7 seconds. It detonates on the first thing it hits with a 7 m blast that opens buildings, loads their supports and throws nearby rubble.
+
+## Walking aboard the survey ship
+
+The new 16.8 m ship has an aft airlock, a windowed gallery and a pilot station.
+At your parked ship, press **G** for the deck or **E** for direct piloting.
+
+- Walk with **WASD**, look around with the mouse, and hold **Shift** to move faster.
+  Walk through the lit arch to the seat and press **E** to fly in first person.
+- **V** switches between the cockpit and chase camera. In the cockpit hold **Left Alt**
+  to look freely. Aim at **TARGET**, **CRUISE** or **CHASE** and click with the left
+  mouse button. Release **Left Alt** to center the view and steer again.
+- To watch a transfer, climb above 60 km, select another planet with **Tab** and engage
+  cruise with **J**. Press **G** to stand up. Walk to either window while autopilot flies.
+  Press **G** again to return to the helm. Walking does not steer or shoot.
+- Return to the aft hatch and press **E** while parked to step outside.
+  Each pilot explores their own ship. The cabin is a local first-person experience.
 
 ## Flying
 
@@ -71,7 +87,7 @@ The HUD identifies the physically nearest planet and measures altitude above its
 
 Every system contains five planets. Above **60 km** altitude, **Tab** selects a planet and **J** starts continuous autopilot cruise to it. The ship travels through the system and finishes above that planet's north pole at **90 km** altitude. Press **J** again, steer with the mouse, or use the movement controls to cancel cruise and take over.
 
-Hold **Left Ctrl** to descend, with **Shift** for faster descent. Atmospheric entry happens as you fly downward; **E** is only for boarding, landing near the ground, and disembarking. You can also fly around a planet and choose another landing location manually.
+Hold **Left Ctrl** to descend, with **Shift** for faster descent. Atmospheric entry happens as you fly downward; **E** from the pilot seat requests landing near the ground. You can also fly around a planet and choose another landing location manually.
 
 **H**, available above **60 km**, jumps to the next procedurally generated star system through a short transition. There is no fuel cost. System and planet seeds generate their appearance consistently. Five biome families produce gardens, crystal deserts, frozen frontiers, ember wastes, and violet fungal landscapes.
 
@@ -127,7 +143,7 @@ Ground response includes one Vesper hover cruiser, up to four armed officers and
 
 Observed attacks and property damage trigger emergency reports and **one to five wanted stars**. Repeated assault, homicide and attacks on law enforcement escalate the response. Cases are independent for co-op players. Sensors follow the last observed position when a suspect is hidden, and stand down after 35–75 seconds without contact. Opaque walls and roofs break sight; window glass stops shots but allows vision. Patrol shots have a short targeting warning so movement can evade them. Units can be damaged and destroyed; doing so escalates the case. Escape in your ship, hide inside a building, or leave the star system. Emergency recovery preserves cargo and returns you to the landing area without a jail sentence.
 
-The scout, corsairs and patrols use a shared original Kestrel airframe with separate liveries, a framed canopy, recessed engines, retracting landing gear, streamed PBR materials and three mesh detail levels. Patrols have flashing beacons and a search light.
+The player flies a larger survey ship with an enclosed flight deck. Corsairs and patrols use the original Kestrel airframe with separate liveries, a framed canopy, recessed engines, retracting landing gear, streamed PBR materials and three mesh detail levels. Patrols have flashing beacons and a search light.
 
 Red corsair ships appear in orbit. Their shots are telegraphed, so move or boost to evade. Your scout has shields and hull integrity; shields start recharging after six seconds without damage. Defeating a corsair awards 25 minerals. Each laser upgrade adds five damage. Emergency recovery repairs your ship if it is destroyed and preserves cargo.
 
@@ -169,6 +185,7 @@ These new audits use distinct `Voyager-Automation-Police`, `-Hunt`, `-Survival`,
 - `Scripts/Test-VoyagerCityLife.ps1`: city phone input, real purchases/consumption, a full paid shift, mining-cargo trades, observed citations and city saves. Add `-Network` for distinct co-op accounts, `-Render` for the five phone pages, or `-Packaged` for the standalone build. A shift takes 60 real seconds at the shipped clock rate; the script uses its own `Voyager-Automation-CityLife` save slot.
 - `Scripts/Package.ps1`: build/cook the standalone Windows game.
 - `Scripts/Test-Voyager.ps1`: automated solo exploration test.
+- `Scripts/Test-VoyagerDeck.ps1 -Packaged -Render -Seed 700001`: cabin, cockpit, console targeting, flight, external view and walking during cruise.
 - `Scripts/Test-Voyager.ps1 -Network`: separate listen host and client, including client-driven boarding, flight, travel, mining, and discovery.
 - `Scripts/Test-VoyagerSurface.ps1`: walk and verify collision at three distant locations on a spherical planet.
 - `Scripts/Test-VoyagerLife.ps1`: audit settlements, animals, and all five biomes. Add `-Packaged` to run this audit against the standalone build.

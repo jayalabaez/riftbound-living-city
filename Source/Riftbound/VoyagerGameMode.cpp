@@ -26,7 +26,7 @@ namespace
 {
     bool IsVoyagerTest()
     {
-        static const TCHAR* Flags[]={TEXT("VoyagerLiftAudit"),TEXT("VoyagerUXAudit"),TEXT("VoyagerMetroNetAudit"),TEXT("VoyagerMetroAudit"),TEXT("VoyagerCityfallAudit"),TEXT("VoyagerHomeAudit"),TEXT("VoyagerSafetyAudit"),TEXT("VoyagerBenchmark"),TEXT("VoyagerPoliceAudit"),TEXT("VoyagerHuntAudit"),TEXT("VoyagerCosmosAudit"),TEXT("VoyagerDestructionAudit"),TEXT("VoyagerSurvivalAudit"),
+        static const TCHAR* Flags[]={TEXT("VoyagerDeckAudit"),TEXT("VoyagerLiftAudit"),TEXT("VoyagerUXAudit"),TEXT("VoyagerMetroNetAudit"),TEXT("VoyagerMetroAudit"),TEXT("VoyagerCityfallAudit"),TEXT("VoyagerHomeAudit"),TEXT("VoyagerSafetyAudit"),TEXT("VoyagerBenchmark"),TEXT("VoyagerPoliceAudit"),TEXT("VoyagerHuntAudit"),TEXT("VoyagerCosmosAudit"),TEXT("VoyagerDestructionAudit"),TEXT("VoyagerSurvivalAudit"),
             TEXT("VoyagerCityLifeAudit"),TEXT("VoyagerCrimeAudit"),TEXT("VoyagerBuildingAudit"),TEXT("VoyagerRealismAudit"),TEXT("VoyagerAITest"),TEXT("LivingCityIsolationAudit"),
             TEXT("VoyagerCityNetAudit"),TEXT("VoyagerCityAudit"),TEXT("VoyagerLifeAudit"),TEXT("VoyagerTest"),TEXT("VoyagerNetTest"),TEXT("VoyagerSurfaceAudit"),TEXT("VoyagerGearAudit"),TEXT("VoyagerReplicationAudit"),TEXT("VoyagerExcavationAudit"),TEXT("VoyagerBreakageAudit")};
         for(const TCHAR* Flag:Flags)if(FParse::Param(FCommandLine::Get(),Flag))return true;
@@ -48,7 +48,7 @@ namespace
         if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerHomeAudit")))return TEXT("Voyager-Automation-Home");
         if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerSafetyAudit")))return TEXT("Voyager-Automation-Safety");
         if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerBenchmark")))return TEXT("Voyager-Automation-Benchmark");
-        static const TCHAR* NewAudits[]={TEXT("Lift"),TEXT("UX"),TEXT("Police"),TEXT("Hunt"),TEXT("Cosmos"),TEXT("Destruction"),TEXT("Survival"),TEXT("CityLife"),TEXT("Surface"),TEXT("Gear"),TEXT("Replication"),TEXT("Excavation"),TEXT("Breakage"),TEXT("Cityfall")};
+        static const TCHAR* NewAudits[]={TEXT("Deck"),TEXT("Lift"),TEXT("UX"),TEXT("Police"),TEXT("Hunt"),TEXT("Cosmos"),TEXT("Destruction"),TEXT("Survival"),TEXT("CityLife"),TEXT("Surface"),TEXT("Gear"),TEXT("Replication"),TEXT("Excavation"),TEXT("Breakage"),TEXT("Cityfall")};
         for(const TCHAR* Audit:NewAudits)if(FParse::Param(FCommandLine::Get(),*FString::Printf(TEXT("Voyager%sAudit"),Audit)))return FString::Printf(TEXT("Voyager-Automation-%s"),Audit);
         if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerNetTest")))return TEXT("Voyager-Automation-Network");
         // D-051: a siege run keeps its own slot; the expedition's is never touched by it.
@@ -220,7 +220,7 @@ void AVoyagerGameMode::PostLogin(APlayerController* NewPlayer)
         if(State&&State->Mode==1)
         {
             if(APawn* Old=PC->GetPawn())if(Old!=Ship){PC->UnPossess();Old->Destroy();}
-            PC->Possess(Ship);const FVector Position=NorthSite(State->SystemSeed,State->PlanetIndex,0,Ships.Num()*650,Voyager::AtmosphereHeight*1.5);
+            PC->Possess(Ship);const FVector Position=NorthSite(State->SystemSeed,State->PlanetIndex,0,Ships.Num()*1850,Voyager::AtmosphereHeight*1.5);
             Ship->ResetFlight(Position,FRotator::ZeroRotator,false);
         }
         else if(State&&PC->GetPawn())
@@ -245,12 +245,17 @@ void AVoyagerGameMode::PostLogin(APlayerController* NewPlayer)
                     }
                     PC->GetPawn()->SetActorLocationAndRotation(At,Facing);
                     PC->SetControlRotation(Facing);PC->ClientSetRotation(Facing,true);
-                    Ship->ResetFlight(Voyager::SurfacePoint(State->SystemSeed,State->PlanetIndex,PlazaUp,160),Voyager::TangentRotation(PlazaUp),true);
+                    const FQuat PadFrame=Voyager::TangentRotation(PlazaUp).Quaternion();
+                    const int32 Slot=Ships.Num()-1;
+                    const double PadY=Slot==1?-1850.:Slot==2?1850.:0.;
+                    const double PadX=Slot==3?-1920.:0.;
+                    const FVector PadUp=(PlazaUp+(PadFrame.GetRightVector()*PadY+PadFrame.GetForwardVector()*PadX)/Voyager::PlanetRadius(State->SystemSeed,State->PlanetIndex)).GetSafeNormal();
+                    Ship->ResetFlight(Voyager::SurfacePoint(State->SystemSeed,State->PlanetIndex,PadUp,160),Voyager::TangentRotation(PadUp),true);
                     Tell(PC,TEXT("Welcome to the city. Walk through a signed entrance. Look at a resident and press E to talk. Your ship is on the plaza."));
                     return;
                 }
             }
-            const FVector NearShip=Ship->GetActorLocation()+FVector(-820,-450,0);
+            const FVector NearShip=Ship->GetActorLocation()+FVector(-972,-340,0);
             const FVector Up=Voyager::SurfaceNormal(State->SystemSeed,State->PlanetIndex,NearShip);
             const FRotator Facing=Voyager::TangentRotation(Up,FRotator(0,30,0).Vector());
             PC->GetPawn()->SetActorLocationAndRotation(Voyager::SurfacePoint(State->SystemSeed,State->PlanetIndex,Up,115),Facing);
@@ -265,19 +270,21 @@ AVoyagerShip* AVoyagerGameMode::ShipFor(AController* Pilot)
     if(!Pilot)return nullptr;if(auto Found=Ships.Find(Pilot))if(IsValid(*Found))return *Found;
     FActorSpawnParameters Params;Params.Owner=Pilot;Params.SpawnCollisionHandlingOverride=ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
     auto State=GetGameState<AVoyagerState>();const int32 System=State?State->SystemSeed:1;const int32 Planet=State?State->PlanetIndex:0;
-    AVoyagerShip* Ship=GetWorld()->SpawnActor<AVoyagerShip>(NorthSite(System,Planet,400,Ships.Num()*750,160),FRotator(0,0,0),Params);
+    AVoyagerShip* Ship=GetWorld()->SpawnActor<AVoyagerShip>(NorthSite(System,Planet,400,Ships.Num()*1850,160),FRotator(0,0,0),Params);
     if(Ship){Ships.Add(Pilot,Ship);Ship->SetParked(true);}return Ship;
 }
 void AVoyagerGameMode::Logout(AController* Exiting)
 {
     SaveExpedition(true);if(auto Found=Ships.Find(Exiting))if(IsValid(*Found))(*Found)->Destroy();Ships.Remove(Exiting);Super::Logout(Exiting);
 }
-void AVoyagerGameMode::BoardShip(AVoyagerCharacter* Explorer)
+void AVoyagerGameMode::BoardShip(AVoyagerCharacter* Explorer,bool Cabin)
 {
     if(!IsValid(Explorer)||!Explorer->GetController())return;auto State=GetGameState<AVoyagerState>();if(!State||State->bTransitioning)return;
     auto Pilot=Explorer->GetController();if(InCustody(Pilot)||(bPendingCustodyRestore&&CustodyRestoreController.Get()==Pilot)){Tell(Pilot,TEXT("Ship access is locked until Civic Security releases you."));return;}auto Ship=ShipFor(Pilot);if(!Ship)return;
-    if(FVector::Dist(Explorer->GetActorLocation(),Ship->GetActorLocation())>1100){Tell(Pilot,TEXT("Move closer to your ship to board. F highlights the landing area."));return;}
-    Pilot->Possess(Ship);Explorer->Destroy();Tell(Pilot,TEXT("SPACE lift off  /  W thrust  /  mouse steer  /  SHIFT boost. Climb to orbit."));
+    if(!Ship->bLanded||FVector::Dist(Explorer->GetActorLocation(),Ship->GetActorLocation())>VoyagerDeck::BoardRange){Tell(Pilot,TEXT("Move closer to your ship to board. F highlights the landing area."));return;}
+    Pilot->Possess(Ship);Explorer->Destroy();
+    if(Cabin)Ship->ClientEnterDeck();
+    Tell(Pilot,Cabin?TEXT("Walk forward to the pilot seat. E takes the helm."):TEXT("SPACE launch   /   V cockpit view   /   G walk inside"));
     UE_LOG(LogTemp,Display,TEXT("VOYAGER BOARDED ship=%s"),*Ship->GetName());
 }
 void AVoyagerGameMode::LeaveShip(AVoyagerShip* Ship)
@@ -290,7 +297,7 @@ void AVoyagerGameMode::LeaveShip(AVoyagerShip* Ship)
     const FVector Up=Voyager::SurfaceNormal(State->SystemSeed,Planet,Position);
     FActorSpawnParameters Params;Params.SpawnCollisionHandlingOverride=ESpawnActorCollisionHandlingMethod::DontSpawnIfColliding;
     auto Explorer=GetWorld()->SpawnActor<AVoyagerCharacter>(Position,Voyager::TangentRotation(Up,Ship->GetActorForwardVector()),Params);
-    if(Explorer){Pilot->Possess(Explorer);Tell(Pilot,TEXT("F scan the planet  /  left click mine crystals  /  E return to your ship."));UE_LOG(LogTemp,Display,TEXT("VOYAGER DISEMBARKED"));}
+    if(Explorer){Pilot->Possess(Explorer);Ship->SetOwner(Pilot);Tell(Pilot,TEXT("F scan the planet  /  left click mine crystals  /  E return to your ship."));UE_LOG(LogTemp,Display,TEXT("VOYAGER DISEMBARKED"));}
     else Tell(Pilot,TEXT("Exit clearance changed. Wait or choose another landing area."));
 }
 void AVoyagerGameMode::BeginTravel(int32 Mode,int32 System,int32 Planet,const FString& Label,float Duration,bool WarpOnly)
@@ -351,10 +358,10 @@ void AVoyagerGameMode::FinishTravel()
         FVector Position;FRotator Facing;
         if(PendingMode==1)
         {
-            Position=NorthSite(PendingSystem,PendingPlanet,0,I*800,Voyager::AtmosphereHeight*1.5);
+            Position=NorthSite(PendingSystem,PendingPlanet,0,I*1850,Voyager::AtmosphereHeight*1.5);
             Facing=FRotator::ZeroRotator;
         }
-        else {Position=NorthSite(PendingSystem,PendingPlanet,400,I*750,160);Facing=FRotator::ZeroRotator;}
+        else {Position=NorthSite(PendingSystem,PendingPlanet,400,I*1850,160);Facing=FRotator::ZeroRotator;}
         Ship->ResetFlight(Position,Facing,PendingMode==0);Ship->Hull=100;Ship->Shield=100;
         Tell(Pilot,PendingMode==0?TEXT("Touchdown. Press E to step outside and F to record your discovery."):TEXT("System reached. CTRL + SHIFT descends / TAB target / J cruise / H next star."));++I;
     }

@@ -1,5 +1,6 @@
 #pragma once
 #include "CoreMinimal.h"
+#include "VoyagerFlightDeck.h"
 #include "VoyagerShipVisuals.h"
 #include "GameFramework/Pawn.h"
 #include "VoyagerShip.generated.h"
@@ -60,6 +61,17 @@ public:
     AVoyagerShip();
     virtual void BeginPlay() override;
     virtual void Tick(float DeltaSeconds) override;
+    virtual void CalcCamera(float DeltaSeconds,FMinimalViewInfo& Out) override;
+    virtual void UnPossessed() override;
+    void ToggleView();
+    void ToggleDeck();
+    void FreeLook();
+    void CentreView();
+    bool Inside()const{return Deck.Mode!=VoyagerDeck::EMode::Chase;}
+    bool WalkingDeck()const{return Deck.Mode==VoyagerDeck::EMode::Walk;}
+    FString InteriorPrompt()const;
+    UFUNCTION(Client,Reliable) void ClientEnterDeck();
+    UFUNCTION(Server,Reliable) void ServerPilotView(bool FirstPerson);
     virtual void SetupPlayerInputComponent(UInputComponent* Input) override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     virtual float TakeDamage(float Damage,const FDamageEvent& Event,AController* DamageInstigator,AActor* Causer) override;
@@ -100,7 +112,12 @@ public:
     UFUNCTION(Client,Unreliable) void ConfirmHit();
 private:
     UPROPERTY(VisibleAnywhere) TObjectPtr<USphereComponent> Collision;
-    VoyagerShipVisuals::FAssembly ShipVisuals;
+    friend struct FVoyagerDeckAudit;
+    VoyagerDeck::FDeck Deck;
+    bool bPilotSight=false;
+    FVector WeaponSight()const;
+    void SetView(VoyagerDeck::EMode Mode,bool Entry=false);
+    bool UseConsole();
     UPROPERTY() TObjectPtr<USceneComponent> VisualRoot;
     UPROPERTY() TObjectPtr<USpringArmComponent> SpringArm;
     UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> Engines;

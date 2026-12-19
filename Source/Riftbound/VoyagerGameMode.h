@@ -118,7 +118,7 @@ public:
     virtual void Logout(AController* Exiting) override;
     virtual AActor* ChoosePlayerStart_Implementation(AController* Player) override;
     virtual void PreLogin(const FString& Options,const FString& Address,const FUniqueNetIdRepl& UniqueId,FString& ErrorMessage) override;
-    void BoardShip(AVoyagerCharacter* Explorer);
+    void BoardShip(AVoyagerCharacter* Explorer,bool Cabin=false);
     void LeaveShip(AVoyagerShip* Ship);
     void EnterSpace(AController* Pilot);
     void LandOnPlanet(AController* Pilot,int32 Planet);
