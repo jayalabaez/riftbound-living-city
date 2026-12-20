@@ -1,11 +1,16 @@
-<# Isolated atmosphere, orbital, anomaly and authority hazard integration audit. #>
+<# Isolated atmosphere, orbital and two-hop wormhole integration audit. #>
 [CmdletBinding()]
-param([switch]$Render,[switch]$Packaged,[switch]$Diagnostic,[ValidateRange(60,300)][int]$TimeoutSeconds=200)
+param([switch]$Render,[switch]$Packaged,[switch]$Diagnostic,[ValidateRange(60,300)][int]$TimeoutSeconds=240,
+    [switch]$WormholeOnly,[switch]$FromOrbit,[switch]$Network,[ValidateRange(1024,65535)][int]$Port=7797,[ValidateRange(1,2147483647)][int]$Seed=1)
 $ErrorActionPreference='Stop'
+if($Network -and ($Diagnostic -or $Render)){throw 'The co-op test runs headless. Run visual tests separately.'}
+if($WormholeOnly -and $Diagnostic){throw 'Choose a wormhole run or a cloud diagnostic.'}
 $projectRoot=[IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
 $variant=$(if($Packaged){'Packaged'}else{'Editor'})+$(if($Render){'Rendered'}else{'Headless'})
+if($Network){$variant+='Network'}
 if($Diagnostic){$variant+='Diagnostic'}
-$runDirectory=Join-Path $projectRoot ('Saved\VoyagerCosmosAudit\'+$variant+'-'+[DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss'))
+if($WormholeOnly){$variant+='WormholeOnly'}
+$runDirectory=Join-Path $projectRoot ('Saved\VoyagerCosmosAudit\'+$variant+'-'+$Seed+'-'+[DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss-fff'))
 [IO.Directory]::CreateDirectory($runDirectory)|Out-Null
 $logPath=Join-Path $runDirectory 'Host.log'
 $executable='C:\Program Files\Epic Games\UE_5.8\Engine\Binaries\Win64\UnrealEditor-Cmd.exe'
@@ -24,20 +29,56 @@ function Save-Hashes {
     }
 }
 $arguments=@(('"'+(Join-Path $projectRoot 'Riftbound.uproject')+'"'),'/Game/Maps/Forest?game=/Script/Riftbound.VoyagerGameMode',
-    '-game','-nosound','-unattended','-NoSplash','-NoScreenMessages','-NoVoyagerLocalAI','-VoyagerCosmosAudit',
+    '-game','-nosound','-unattended','-NoSplash','-NoScreenMessages','-NoVoyagerLocalAI','-VoyagerCosmosAudit','-VoyagerProbe',
     '-ExecCmds="t.MaxFPS 60"',('-abslog="'+$logPath+'"'),('-VoyagerCosmosOutput="'+$runDirectory+'"'))
+$peer=$null
+$peerPath=Join-Path $runDirectory 'Peer.log'
+if($Network){
+    $arguments[1]+='?listen'
+    $arguments+="-port=$Port"
+    $peerArgs=@($arguments[0],"127.0.0.1:$Port",'-game','-unattended','-nosound','-NoSplash','-NullRHI','-NoVoyagerLocalAI',
+        '-VoyagerCosmosAudit','-VoyagerProbe','-ExecCmds="t.MaxFPS 60"',('-abslog="'+$peerPath+'"'))
+    if($Packaged){$peerArgs=$peerArgs[1..($peerArgs.Length-1)]}
+}
 if($Packaged){$arguments=$arguments[1..($arguments.Length-1)]}
+$arguments+="-VoyagerAuditSeed=$Seed"
 if($Diagnostic){$arguments+='-VoyagerCloudDiagnostic'}
-if($Render){$arguments+=@('-windowed','-ResX=1280','-ResY=720','-VoyagerCosmosCapture')}else{$arguments+='-NullRHI'}
+if($WormholeOnly){$arguments+='-VoyagerWormholeOnly'}
+if($FromOrbit){$arguments+='-VoyagerWormholeOrbit'}
+if($Render){$arguments+=@('-windowed','-ResX=1920','-ResY=1080','-VoyagerCosmosCapture')}else{$arguments+='-NullRHI'}
+function Test-ArrivalHorizon([string]$Path) {
+    # From the ship's default arrival pitch the sunlit limb fills two
+    # clear strips between the wings and side panels at 1920x1080.
+    Add-Type -AssemblyName System.Drawing
+    $frame=[System.Drawing.Bitmap]::new($Path)
+    try {
+        $lit=0
+        foreach($side in -1,1) {
+            for($x=13;$x -le 21;$x++){
+                for($y=64;$y -le 71;$y++){
+                    $p=$frame.GetPixel([int]($frame.Width*(50+$x*$side)/100),[int]($frame.Height*$y/100))
+                    if([Math]::Max([int]$p.R,[Math]::Max([int]$p.G,[int]$p.B)) -gt 35){$lit++}
+                }
+            }
+        }
+        return $lit
+    } finally {$frame.Dispose()}
+}
 $before=@(Save-Hashes);$owned=$null;$failure=$null;$checks=[ordered]@{};$log=''
 $clock=[Diagnostics.Stopwatch]::StartNew()
-$pattern='VOYAGER COSMOS AUDIT FAIL\b|VOYAGER COSMOS MISSING|Fatal error\b|LowLevelFatalError|Assertion failed\b|Ensure condition failed|Failed to compile Material|missing usage flag'
+$pattern='VOYAGER COSMOS AUDIT FAIL\b|VOYAGER COSMOS MISSING|Fatal error\b|LowLevelFatalError|Assertion failed\b|Ensure condition failed|Failed to compile Material|missing usage flag|GPU Crashed or D3D Device Removed'
 try{
     $owned=Start-Process -FilePath $executable -ArgumentList $arguments -WorkingDirectory $projectRoot -WindowStyle Hidden -PassThru
     Write-Host "Cosmos audit PID $($owned.Id), $variant; evidence $runDirectory"
     while($clock.Elapsed.TotalSeconds -lt $TimeoutSeconds){
         $log=Read-Shared $logPath
         if($log -match $pattern){throw 'Cosmos audit or engine reported an error.'}
+        if($Network){
+            if(!$peer -and $log -match "IpNetDriver listening on port $Port\b"){
+                $peer=Start-Process -FilePath $executable -ArgumentList $peerArgs -WorkingDirectory $projectRoot -WindowStyle Hidden -PassThru
+            }
+            if($peer -and $peer.HasExited){throw 'Peer exited before the host completed the route.'}
+        }
         if($owned.HasExited){break}
         Start-Sleep -Milliseconds 450
     }
@@ -45,24 +86,50 @@ try{
     if($owned.ExitCode -ne 0){throw "Game exited with code $($owned.ExitCode)."}
 }catch{$failure=$_.Exception.Message}finally{
     if($owned -and -not $owned.HasExited){Stop-Process -InputObject $owned -Force;$owned.WaitForExit(10000)|Out-Null}
+    if($peer -and !$peer.HasExited){Stop-Process -InputObject $peer -Force;$peer.WaitForExit(10000)|Out-Null}
     $clock.Stop();$log=Read-Shared $logPath
-    if(-not $Diagnostic){foreach($name in @('NATIVE_ATMOSPHERE_AND_VOLUMETRIC_CLOUDS','SEEDED_BLACK_HOLE_VISUALS','MATCHED_PLANET_SKY_CENTER_AND_RADIUS',
-        'ORBIT_USES_SAME_PLANET_TERRAIN','ATMOSPHERE_DESCENT_RETAINS_COORDINATES','SAFE_SURVEY_AND_BOUNDED_INCREASING_TIDES',
-        'BLACK_HOLE_OBSERVATION_ORBIT','SURVEY_CRUISE_STARTS_WITHOUT_TELEPORT','SURVEY_CONTINUOUS_CRUISE_ARRIVAL','AUTHORITY_TIDAL_DAMAGE','OTHER_STAR_SYSTEM_REBUILDS_SEEDED_COSMOS')){
-        $checks[$name]=$log -match ("VOYAGER COSMOS AUDIT PASS $name\b")
+    if($Network) {
+        $peerLog=Read-Shared $peerPath
+        $checks['PEER_JOINED']=$peerLog -match "VOYAGER PROBE net=3 players=2 system=$Seed\b"
+        $checks['PEER_NO_ERRORS']=$peerLog -notmatch $pattern
+        $matchesArrival=[regex]::Matches($log,'VOYAGER COSMOS ARRIVAL system=(\d+)')
+        $checks['PEER_ARRIVALS']=$matchesArrival.Count -eq 2
+        foreach($visit in $matchesArrival){
+            $target=$visit.Groups[1].Value
+            $checks["PEER_SYSTEM_$target"]=$peerLog -match "VOYAGER COSMOS READY system=$target\b"
+        }
     }
-    $checks['COMPLETE']=$log -match 'VOYAGER COSMOS AUDIT COMPLETE PASS'
+    if(-not $Diagnostic){
+        $required=@('SEEDED_WORMHOLE_VISUALS','DISTANT_SEEDED_DESTINATION','SURVEY_CRUISE_STARTS_WITHOUT_TELEPORT',
+            'CANCEL_AND_REENGAGE','SURVEY_CONTINUOUS_CRUISE_ARRIVAL','WORMHOLE_OBSERVATION','AUTOPILOT_MOUTH_CROSSING',
+            'OTHER_STAR_SYSTEM_REBUILDS_SEEDED_COSMOS','AUTOPILOT_ARRIVAL_SAVED','MANUAL_MOUTH_CROSSING',
+            'MANUAL_ARRIVAL_SAVED','SHIP_AND_CARGO_PRESERVED','DEPARTURE_CITIES_RESTORED')
+        if(-not $WormholeOnly){$required+=@('NATIVE_ATMOSPHERE_AND_VOLUMETRIC_CLOUDS','MATCHED_PLANET_SKY_CENTER_AND_RADIUS',
+            'ORBIT_USES_SAME_PLANET_TERRAIN','ATMOSPHERE_DESCENT_RETAINS_COORDINATES')}
+        foreach($name in $required){$checks[$name]=$log -match ("VOYAGER COSMOS AUDIT PASS $name\b")}
+        $checks['REQUESTED_SEED']=$log -match ("VOYAGER COSMOS ROUTE source=$Seed\b")
+        $checks['TWO_ARRIVALS']=[regex]::Matches($log,'VOYAGER COSMOS ARRIVAL system=').Count -eq 2
+        $checks['COMPLETE']=$log -match 'VOYAGER COSMOS AUDIT COMPLETE PASS'
+        # After CityLife's final save an actor can still be found by Logout.
+        # Restarting the service here would replace the saved city with a fresh one.
+        $shutdown=($log -split 'VOYAGER COSMOS AUDIT COMPLETE PASS')[-1]
+        $checks['FINAL_SAVE']=$shutdown -match 'VOYAGER SAVE PASS system='
+        $checks['NO_CITY_RESTART_ON_EXIT']=$shutdown -notmatch 'VOYAGER CITY LIFE READY'
     }else{$checks['COMPLETE']=$log -match 'VOYAGER CLOUD DIAGNOSTIC COMPLETE'}
     $checks['NO_ENGINE_ERRORS']=$log -notmatch $pattern
     $after=@(Save-Hashes);$preserved=$true
     for($i=0;$i -lt $before.Count;$i++){if($before[$i].hash -ne $after[$i].hash){$preserved=$false}}
     $checks['NORMAL_SAVES_UNCHANGED']=$preserved
-    $captureNames=if($Diagnostic){@('DenseWeather','DirectVolume','EngineCloud')}else{@('NaturalSky','PlanetOrbit','CloudFlight','BlackHole')}
+    $captureNames=if($Diagnostic){@('DenseWeather','DirectVolume','EngineCloud')}else{@('Route','Wormhole','Approach','Transit','Arrival')}
+    if(-not $Diagnostic -and -not $WormholeOnly){$captureNames+=@('NaturalSky','PlanetOrbit','CloudFlight')}
     if($Render){foreach($name in $captureNames){
         $path=Join-Path $runDirectory ($name+'.png');$checks["CAPTURE_$name"]=(Test-Path -LiteralPath $path) -and (Get-Item -LiteralPath $path).Length -gt 10000
     }}
+    if($Render -and !$Diagnostic -and $Seed -eq 700001 -and $checks['CAPTURE_Arrival']){
+        $checks['ASTERION_ARRIVAL_HORIZON']=(Test-ArrivalHorizon (Join-Path $runDirectory 'Arrival.png')) -ge 72
+    }
     if(-not $failure -and @($checks.Values|Where-Object{-not $_}).Count){$failure='Required checks failed: '+(($checks.Keys|Where-Object{-not $checks[$_]}) -join ', ')}
-    $report=[ordered]@{status=$(if($failure){'failed'}else{'passed'});variant=$variant;elapsed_seconds=[Math]::Round($clock.Elapsed.TotalSeconds,2);checks=$checks;failure=$failure;log=$logPath;normal_saves_before=$before;normal_saves_after=$after;evidence=@([regex]::Matches($log,'VOYAGER COSMOS AUDIT PASS[^\r\n]*')|ForEach-Object{$_.Value})}
+    $report=[ordered]@{status=$(if($failure){'failed'}else{'passed'});variant=$variant;seed=$Seed;elapsed_seconds=[Math]::Round($clock.Elapsed.TotalSeconds,2);checks=$checks;failure=$failure;log=$logPath;normal_saves_before=$before;normal_saves_after=$after;evidence=@([regex]::Matches($log,'VOYAGER COSMOS (?:AUDIT PASS|ROUTE|ARRIVAL|APPROACH|CRUISE)[^\r\n]*')|ForEach-Object{$_.Value})}
     $json=$report|ConvertTo-Json -Depth 7
     [IO.File]::WriteAllText((Join-Path $runDirectory 'Report.json'),$json)
     [IO.File]::WriteAllText((Join-Path $projectRoot ('Saved\VoyagerCosmos'+$variant+'Report.json')),$json)

@@ -9,6 +9,7 @@
 #include "VoyagerGameMode.h"
 #include "VoyagerShip.h"
 #include "VoyagerHangar.h"
+#include "VoyagerCosmos.h"
 #include "VoyagerWorld.h"
 #include "VoyagerData.h"
 #include "VoyagerSettlement.h"
@@ -79,6 +80,44 @@ void AVoyagerHUD::DrawHUD()
     auto Bar = [&](float X, float Y, float Width, float Value, FLinearColor C)
     { Rect(X, Y, Width, 4, Track); Rect(X, Y, Width * FMath::Clamp(Value, 0.f, 1.f), 4, C); };
 
+    // Leave the lens and the flight path clear on both sides of the cockpit glass.
+    const int32 System=State->SystemSeed;
+    const double Mouth=VoyagerCosmos::MouthRadius(System);
+    const FVector DeltaToGate=VoyagerCosmos::AnomalyCenter(System)-Position;
+    const double Range=DeltaToGate.Size()/Mouth;
+    if(State->bTransitioning&&State->bWormholeTransit)
+    {
+        const float Phase=FMath::Clamp(1.f-State->TransitionTime/VoyagerCosmos::TransitSeconds,0.f,1.f);
+        // A crew member far from the lens sees the shared jump message too.
+        const float Fade=Range>1.6?.89f:FMath::SmoothStep(.74f,1.f,Phase);
+        Rect(0,0,VW,VH,FLinearColor(.007f,.014f,.029f,Fade));
+        Center(TEXT("T R A N S I T     /     ")+State->TransitionLabel,VW*.5f,VH-85,.74f,White);
+        Bar(VW*.5f-137,VH-46,274,Phase,Mint);
+        return;
+    }
+    if(Ship&&bSpace&&!PC->bMenuVisible&&!PC->bCityPhoneVisible&&!State->bTransitioning&&
+       (Ship->WormholeCourse(System)||(Range<5&&!Ship->bCruising)))
+    {
+        const bool Enter=Ship->EnteringMouth(System);
+        const bool Near=Range<=VoyagerCosmos::EntryRange;
+        Panel(29,26,338,70);
+        Text(TEXT("WORMHOLE    /    ")+Voyager::SystemName(VoyagerCosmos::Destination(System)),46,36,.60f,Mint);
+        Text(FString::Printf(TEXT("%.1f KM TO RIM    /    %.1f KM/S"),FMath::Max(0.,Range-1.)*Mouth/100000.,DisplayedSpeedCm*.00001),46,64,.51f,White);
+        Panel(VW-251,26,222,70);
+        Text(Enter?TEXT("AUTO ENTRY"):Ship->bCruising?TEXT("APPROACH"):TEXT("MANUAL FLIGHT"),VW-234,36,.59f,Enter?Amber:Mint);
+        Text(FString::Printf(TEXT("SHIELD %03d    HULL %03d"),FMath::CeilToInt(Ship->Shield),FMath::CeilToInt(Ship->Hull)),VW-234,64,.49f,White);
+        const FString Hint=Ship->WalkingDeck()?Ship->InteriorPrompt():
+            Enter?TEXT("B   CANCEL ENTRY      /      CROSSING TAKES THE WHOLE CREW"):
+            Ship->bCruising?TEXT("STOPPING OUTSIDE THE RIM     /     B CANCEL     V CAMERA"):
+            Near?TEXT("B   ENTER WORMHOLE     /     W + SHIFT   FLY IN     /     J   LEAVE"):
+            TEXT("B   APPROACH WORMHOLE     /     J   RETURN TO PLANET");
+        Panel(VW*.5f-318,VH-72,636,45);
+        Center(Hint,VW*.5f,VH-59,.54f,White,606);
+        if(!Ship->Inside()&&!Ship->bCruising&&Ship->GetActorForwardVector().Dot(DeltaToGate.GetSafeNormal())<.78)
+            Center(Ship->GetActorRightVector().Dot(DeltaToGate)>0?TEXT("WORMHOLE   >"):TEXT("<   WORMHOLE"),VW*.5f,44,.59f,Amber);
+        if(!Enter&&PC->NoticeTime>0&&!PC->Notice.IsEmpty())Center(PC->Notice,VW*.5f,VH-110,.53f,White,766);
+        return;
+    }
     if(Ship&&Ship->Inside()&&!PC->bMenuVisible&&!PC->bCityPhoneVisible&&!State->bTransitioning)
     {
         const bool Walk=Ship->WalkingDeck();
@@ -546,7 +585,7 @@ void AVoyagerHUD::DrawHUD()
         else
         {
             Action = TEXT("J  CRUISE TO SELECTED PLANET");
-            SubAction = TEXT("TAB select world   -   CTRL descend   -   H jump to next star");
+            SubAction = TEXT("TAB select world   -   CTRL descend   -   B wormhole   -   H next star");
         }
 
         // A destination marker is useful in transit. Hide a selected local
@@ -666,7 +705,7 @@ void AVoyagerHUD::DrawHUD()
             if(Item>=0)Text(FString::FromInt(Count),X+SlotW-24,Top+2,.46f,Count>0?Mint:Muted);
         }
     }
-    const FString Footer = Ship ? TEXT("V COCKPIT   G WALK INSIDE   WASD THRUST   SHIFT BOOST   SPACE / CTRL VERTICAL   LMB / RMB FIRE   TAB TARGET   J CRUISE   B ANOMALY   H NEXT STAR") : TEXT("WASD MOVE   SHIFT SPRINT   SPACE JUMP / HOLD JETPACK   E INTERACT   1-8 / WHEEL EQUIP   LMB USE   R RELOAD   I PACK   P PHONE");
+    const FString Footer = Ship ? TEXT("V COCKPIT   G WALK INSIDE   WASD THRUST   SHIFT BOOST   SPACE / CTRL VERTICAL   LMB / RMB FIRE   TAB TARGET   J CRUISE   B WORMHOLE   H NEXT STAR") : TEXT("WASD MOVE   SHIFT SPRINT   SPACE JUMP / HOLD JETPACK   E INTERACT   1-8 / WHEEL EQUIP   LMB USE   R RELOAD   I PACK   P PHONE");
     Center((Explorer?TEXT("L RECALL     "):FString())+(AtHome?FString(TEXT("K HANGAR     ")):FString())+Footer, CX, VH - 27, .48f, Muted);
 
     if (Ship && Ship->DamageFeedback > 0)

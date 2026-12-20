@@ -9,9 +9,16 @@ report under `Saved/VoyagerCosmosMaterialsReport.json`. It performs no external 
 
 `M_CosmosHorizon`, `M_CosmosDisk`, `M_CosmosLimb`, `M_CosmosCloudDistant`,
 `M_CosmosOcean` and `M_CosmosDust` are project-authored material graphs and shader code.
-`VoyagerCosmos.cpp` creates the seeded anomaly geometry, disk and apparent halo.
-These implement a visual approximation and bounded gameplay hazard, not a
-general-relativistic ray tracer or an astrophysical gravity simulation.
+The original disk and horizon are retained for older content. The current
+`M_CosmosWormhole` is generated from the original shader in `Art/Cosmos/Wormhole.ush`
+and the graph code in `Scripts/bootstrap_voyager_cosmos.py`. The shell uses the
+installed Unreal sphere primitive. All stars, clouds, lens bands, planet shading
+and crossing effects in the lens are procedural. No external imagery was used.
+
+The two celestial fields and repeated images near a critical curve draw on
+[James et al., Visualizing Interstellar's Wormhole (2015)](https://arxiv.org/abs/1502.03809).
+The game uses its own bounded angular approximation for visual design.
+It performs no numerical geodesic integration.
 
 ## Installed Unreal Engine weather
 

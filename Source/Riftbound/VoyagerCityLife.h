@@ -145,6 +145,9 @@ public:
     bool IsReady() const;
 private:
     TUniquePtr<FVoyagerCityLifeHost,FVoyagerCityLifeHostDeleter> Host;
+    // Inactive destination data. No thread, clock or commands until arrival.
+    TUniquePtr<FVoyagerCityLifeHost,FVoyagerCityLifeHostDeleter> PreparedHost;
+    int32 ArrivalSeed=INDEX_NONE;
     // Published snapshots contain only value data. Travel replaces them while
     // an in-flight save can finish reading the old generation on a worker.
     TSharedRef<const TArray<FVoyagerCityArchive>,ESPMode::ThreadSafe> Archives =

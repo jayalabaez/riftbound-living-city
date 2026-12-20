@@ -11,6 +11,7 @@
 #include "VoyagerSettlement.h"
 #include "VoyagerHUD.h"
 #include "VoyagerData.h"
+#include "VoyagerCosmos.h"
 #include "GameFramework/PlayerStart.h"
 #include "GameFramework/WorldSettings.h"
 #include "Kismet/GameplayStatics.h"
@@ -76,6 +77,7 @@ void AVoyagerState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLif
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME(AVoyagerState,SystemSeed);DOREPLIFETIME(AVoyagerState,PlanetIndex);DOREPLIFETIME(AVoyagerState,Mode);DOREPLIFETIME(AVoyagerState,Revision);
+    DOREPLIFETIME(AVoyagerState,bWormholeTransit);
     DOREPLIFETIME(AVoyagerState,bTransitioning);DOREPLIFETIME(AVoyagerState,TransitionTime);DOREPLIFETIME(AVoyagerState,TransitionLabel);
 }
 void AVoyagerPlayerState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -357,17 +359,38 @@ void AVoyagerGameMode::WarpToPlanet(AController* Pilot,int32 Planet)
     if(Ship->SurfaceAltitude()<Voyager::AtmosphereHeight){Tell(Pilot,TEXT("Climb above 60 km to engage interplanetary cruise. Hold SPACE + SHIFT to ascend."));return;}
     Ship->StartCruise(Planet);
 }
+bool AVoyagerGameMode::CanJump(AController* Pilot)
+{
+    auto* State=GetGameState<AVoyagerState>();
+    auto* Ship=Cast<AVoyagerShip>(Pilot?Pilot->GetPawn():nullptr);
+    if(!State||State->bTransitioning||!Ship||Ship->Hull<=0)return false;
+    if(bPendingCustodyRestore){Tell(Pilot,TEXT("Shared hyperspace is unavailable while a crew member is in custody."));return false;}
+    for(FConstPlayerControllerIterator It=GetWorld()->GetPlayerControllerIterator();It;++It)
+        if(InCustody(It->Get())){Tell(Pilot,TEXT("Shared hyperspace is unavailable while a crew member is in custody."));return false;}
+    if(Ship->bLanded||Ship->SurfaceAltitude()<Voyager::AtmosphereHeight)
+    {Tell(Pilot,TEXT("Reach space above 60 km before jumping to another star."));return false;}
+    return true;
+}
+
 void AVoyagerGameMode::NextSystem(AController* Pilot)
 {
-    if(bPendingCustodyRestore){Tell(Pilot,TEXT("Shared hyperspace is unavailable while a crew member is in custody."));return;}
-    for(FConstPlayerControllerIterator It=GetWorld()->GetPlayerControllerIterator();It;++It)
-        if(InCustody(It->Get())){Tell(Pilot,TEXT("Shared hyperspace is unavailable while a crew member is in custody."));return;}
-    auto State=GetGameState<AVoyagerState>();auto Ship=Cast<AVoyagerShip>(Pilot?Pilot->GetPawn():nullptr);
-    if(!State||!Ship)return;
-    if(Ship->SurfaceAltitude()<Voyager::AtmosphereHeight){Tell(Pilot,TEXT("Reach space above 60 km before jumping to another star."));return;}
-    const int32 Next=State->SystemSeed==MAX_int32?1:State->SystemSeed+1;
+    if(!CanJump(Pilot))return;
+    const int32 Seed=GetGameState<AVoyagerState>()->SystemSeed;
+    const int32 Next=Seed==MAX_int32?1:Seed+1;
     BeginTravel(1,Next,0,FString::Printf(TEXT("HYPERSPACE / %s"),*Voyager::SystemName(Next)),3.f);
 }
+
+void AVoyagerGameMode::CrossWormhole(AVoyagerShip* Ship,const FVector& Previous)
+{
+    auto* State=GetGameState<AVoyagerState>();
+    if(!State||State->bTransitioning||!Ship||!Ship->IsPlayerControlled()||Ship->bLanded)return;
+    if(!VoyagerCosmos::Crosses(State->SystemSeed,Previous,Ship->GetActorLocation()))return;
+    if(!CanJump(Ship->GetController()))return;
+    const int32 Next=VoyagerCosmos::Destination(State->SystemSeed);
+    State->bWormholeTransit=true;
+    BeginTravel(1,Next,0,Voyager::SystemName(Next),VoyagerCosmos::TransitSeconds,true);
+}
+
 void AVoyagerGameMode::ReturnHome(AController* Pilot)
 {
     auto* State=GetGameState<AVoyagerState>();auto* Ship=Cast<AVoyagerShip>(Pilot?Pilot->GetPawn():nullptr);
@@ -395,12 +418,17 @@ void AVoyagerGameMode::FinishTravel()
             Facing=FRotator::ZeroRotator;
         }
         else {Position=NorthSite(PendingSystem,PendingPlanet,400,I*1850,160);Facing=FRotator::ZeroRotator;}
-        Ship->ResetFlight(Position,Facing,PendingMode==0);Ship->Hull=100;Ship->Shield=100;
+        if(State->bWormholeTransit)Facing=FRotator(-22,28,0);
+        Ship->ResetFlight(Position,Facing,PendingMode==0);
+        if(!State->bWormholeTransit){Ship->Hull=100;Ship->Shield=100;}
         Tell(Pilot,PendingMode==0?TEXT("Touchdown. Press E to step outside and F to record your discovery."):TEXT("System reached. CTRL + SHIFT descends / TAB target / J cruise / H next star."));++I;
     }
+    const bool Wormhole=State->bWormholeTransit;
+    State->bWormholeTransit=false;
     State->bTransitioning=false;State->TransitionTime=0;State->ForceNetUpdate();
     if(PendingMode==1&&!bPendingWarp)SpawnPirates();PirateTimer=90;
-    SaveExpedition(true);UE_LOG(LogTemp,Display,TEXT("VOYAGER ARRIVED system=%d planet=%d mode=%d"),State->SystemSeed,State->PlanetIndex,State->Mode);
+    // Let the new city worker refresh first. Normal shutdown still flushes the save.
+    SaveExpedition(!Wormhole);UE_LOG(LogTemp,Display,TEXT("VOYAGER ARRIVED system=%d planet=%d mode=%d"),State->SystemSeed,State->PlanetIndex,State->Mode);
 }
 void AVoyagerGameMode::Tick(float D)
 {

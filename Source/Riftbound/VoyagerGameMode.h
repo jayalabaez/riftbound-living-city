@@ -28,6 +28,7 @@ public:
     UPROPERTY(Replicated) int32 Mode=0;
     UPROPERTY(Replicated) int32 Revision=0;
     UPROPERTY(Replicated) bool bTransitioning=false;
+    UPROPERTY(Replicated) bool bWormholeTransit=false;
     UPROPERTY(Replicated) float TransitionTime=0;
     UPROPERTY(Replicated) FString TransitionLabel;
 };
@@ -127,6 +128,7 @@ public:
     void LandOnPlanet(AController* Pilot,int32 Planet);
     void WarpToPlanet(AController* Pilot,int32 Planet);
     void NextSystem(AController* Pilot);
+    void CrossWormhole(AVoyagerShip* Ship,const FVector& Previous);
     void ReturnHome(AController* Pilot);
     void RecoverShip(AVoyagerShip* Ship);
     void RecoverExplorer(AVoyagerCharacter* Explorer);
@@ -169,6 +171,7 @@ private:
     bool StartSave(bool bWaitForCommands,AVoyagerCityLife* SaveSource=nullptr);
     bool PumpSave(bool bWait);
     void BeginTravel(int32 Mode,int32 System,int32 Planet,const FString& Label,float Duration,bool WarpOnly=false);
+    bool CanJump(AController* Pilot);
     void FinishTravel();
     void SpawnPirates();
     void ClearPirates();

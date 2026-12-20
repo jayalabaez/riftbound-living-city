@@ -3,19 +3,22 @@
 #include "GameFramework/Actor.h"
 #include "VoyagerCosmos.generated.h"
 
-class UProceduralMeshComponent;
 class UStaticMeshComponent;
+class UMaterialInstanceDynamic;
 
-/** Original visual approximation, not a general-relativistic simulation. All
- * positions use the same centimeter universe as the flight and planet terrain. */
 namespace VoyagerCosmos
 {
     RIFTBOUND_API FVector AnomalyCenter(int32 System);
-    RIFTBOUND_API double HorizonRadius(int32 System);
+    RIFTBOUND_API double MouthRadius(int32 System);
     RIFTBOUND_API FVector SurveyPoint(int32 System);
-    RIFTBOUND_API float TidalDamagePerSecond(int32 System, const FVector& Position);
+    RIFTBOUND_API int32 Destination(int32 System);
+    bool Crosses(int32 System,const FVector& Start,const FVector& End);
+    constexpr float TransitSeconds=2.8f;
+    constexpr double EntryRange=3.3;
 }
 
+// The world owns one local optical shell. Travel only follows accepted flight
+// steps on the host, independently of tick rate, visibility or graphics mode.
 UCLASS()
 class RIFTBOUND_API AVoyagerCosmos : public AActor
 {
@@ -25,14 +28,11 @@ public:
     virtual void Tick(float DeltaSeconds) override;
     static AVoyagerCosmos* Find(UWorld* World);
     int32 ActiveSystem() const { return BuiltSystem; }
-    bool HasVisuals() const { return Horizon && Disk && PhotonRing; }
+    bool HasVisuals() const { return Shell && Lens; }
 private:
     void Build(int32 System);
-    UPROPERTY() TObjectPtr<UStaticMeshComponent> Horizon;
-    UPROPERTY() TObjectPtr<UProceduralMeshComponent> Disk;
-    UPROPERTY() TObjectPtr<UProceduralMeshComponent> PhotonRing;
-    UPROPERTY() TObjectPtr<UProceduralMeshComponent> LensedDisk;
-    TMap<TWeakObjectPtr<class AVoyagerShip>, double> WarningTimes;
-    int32 BuiltSystem = INDEX_NONE;
-    float HazardCountdown = 0.f;
+    UPROPERTY() TObjectPtr<UStaticMeshComponent> Shell;
+    UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> Lens;
+    int32 BuiltSystem=INDEX_NONE;
+    float Phase=0;
 };

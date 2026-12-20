@@ -208,6 +208,9 @@ private:
     UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> AtmosphereShells;
     UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> CloudShells;
     UPROPERTY() TArray<TObjectPtr<UInstancedStaticMeshComponent>> StarFields;
+    // Only the six lowest-detail faces of each body, scoped to the pending link.
+    TFuture<TArray<FVoyagerPatchMesh>> ArrivalFaces;
+    int32 ArrivalSystem=INDEX_NONE;
     TArray<TUniquePtr<FVoyagerPatchJob>> PendingMeshes;
     TSet<uint64> DesiredNodes;
     TArray<uint64> DesiredOrder;

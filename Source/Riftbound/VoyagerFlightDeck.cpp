@@ -704,7 +704,8 @@ void FDeck::Update(AVoyagerShip* Owner,float Delta,float Age)
     const double Metres=Owner->GetVelocity().Size()/100.;
     Set(Speed.Get(),Metres>=1000.?FString::Printf(TEXT("%.1f KM/S"),Metres/1000.):FString::Printf(TEXT("%.0f M/S"),Metres));
     Set(Health.Get(),FString::Printf(TEXT("SHD  %.0f"),Owner->Shield));
-    const FString DestinationName=Voyager::PlanetName(State->SystemSeed,Owner->TargetPlanet).ToUpper();
+    const FString DestinationName=Owner->WormholeCourse(State->SystemSeed)?TEXT("WORMHOLE"):
+        Voyager::PlanetName(State->SystemSeed,Owner->TargetPlanet).ToUpper();
     Set(Destination.Get(),(Owner->bCruising?TEXT("AUTO   "):TEXT("NAV   "))+DestinationName);
 }
 }

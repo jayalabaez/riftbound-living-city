@@ -90,6 +90,30 @@ def main():
             raise RuntimeError('Save failed: ' + mat.get_path_name())
         results.append({'asset': mat.get_path_name(), 'expressions': edit.get_num_material_expressions(mat), 'compiler_errors': []})
 
+    # One back-facing translucent shell. Subtract positions before the custom node
+    # so Unreal evaluates the relative centre in large-world precision.
+    mat = material('M_CosmosWormhole', unreal.BlendMode.BLEND_TRANSLUCENT)
+    mat.set_editor_property('two_sided', False)
+    delta = node(mat, unreal.MaterialExpressionSubtract)
+    link(node(mat, unreal.MaterialExpressionObjectPositionWS), delta, 'A')
+    link(node(mat, unreal.MaterialExpressionCameraPositionWS), delta, 'B')
+    lens = custom(mat, NOISE + (ROOT / 'Art/Cosmos/Wormhole.ush').read_text(encoding='utf-8'), {
+        'Centre': delta, 'View': node(mat, unreal.MaterialExpressionCameraVectorWS),
+        'Clock': node(mat, unreal.MaterialExpressionTime),
+        'RadiusCm': scalar(mat, 'RadiusCm', 8000000),
+        'Transit': scalar(mat, 'Transit', 0), 'Seed': scalar(mat, 'Seed', 1),
+        'Reference': vector(mat, 'Reference', (.7, .6, .3)),
+        'Tint': vector(mat, 'Tint', (.24, .32, .51))}, 4)
+    for colour, prop in [(True, unreal.MaterialProperty.MP_EMISSIVE_COLOR), (False, unreal.MaterialProperty.MP_OPACITY)]:
+        mask = node(mat, unreal.MaterialExpressionComponentMask, r=colour, g=colour, b=colour, a=not colour)
+        link(lens, mask, '')
+        output(mask, prop)
+    save(mat)
+    if '-WormholeOnly' in unreal.SystemLibrary.get_command_line():
+        (ROOT / 'Saved/WormholeMaterialReport.json').write_text(json.dumps({'status': 'success', 'materials': results}, indent=2))
+        unreal.log('VOYAGER WORMHOLE MATERIAL SUCCESS')
+        return
+
     mat = material('M_CosmosHorizon')
     output(node(mat, unreal.MaterialExpressionConstant3Vector, constant=unreal.LinearColor(0, 0, 0, 1)), unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     save(mat)

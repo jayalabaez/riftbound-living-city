@@ -102,6 +102,8 @@ public:
     float AtmosphericDensity() const;
     void StartCruise(int32 Planet);
     void CancelCruise();
+    bool WormholeCourse(int32 System)const;
+    bool EnteringMouth(int32 System)const;
     int32 GetFlightEpoch() const { return FlightEpoch; }
     // Cumulative accepted simulation time; authority does not replay moves.
     double GetSimulatedFlightSeconds() const { return SimulatedFlightSeconds; }

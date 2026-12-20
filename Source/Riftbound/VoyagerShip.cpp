@@ -286,7 +286,6 @@ void AVoyagerShip::SetupPlayerInputComponent(UInputComponent* Input)
     Input->BindKey(EKeys::G,IE_Pressed,this,&AVoyagerShip::ToggleDeck);
     Input->BindKey(EKeys::LeftAlt,IE_Pressed,this,&AVoyagerShip::FreeLook);
     Input->BindKey(EKeys::LeftAlt,IE_Released,this,&AVoyagerShip::CentreView);
-    Input->BindKey(EKeys::B,IE_Pressed,this,&AVoyagerShip::ServerSurveyAnomaly);
     Input->BindAxis(TEXT("MoveForward"),this,&AVoyagerShip::Forward);
     Input->BindAxis(TEXT("MoveRight"),this,&AVoyagerShip::Right);
     Input->BindAxis(TEXT("FlightUp"),this,&AVoyagerShip::Lift);
@@ -405,8 +404,14 @@ void AVoyagerShip::SimulateMove(const FVoyagerFlightMove& Move,bool bPermitTrave
     // Old lift/throttle packets can arrive just after the reliable cruise request.
     // Only inputs sampled after observing cruise may cancel it.
     if(bCruising&&bManual&&Move.bCruiseObserved){bCruising=false;CruiseWaypoints.Empty();CruiseLeg=0;}
-    if(bCruising){SimulateCruise(D,bPermitTravel);return;}
     const FVector Start=GetActorLocation();
+    if(bCruising)
+    {
+        SimulateCruise(D,bPermitTravel);
+        if(bPermitTravel&&HasAuthority())if(auto* GM=GetWorld()->GetAuthGameMode<AVoyagerGameMode>())
+            GM->CrossWormhole(this,Start);
+        return;
+    }
     const int32 Planet=Voyager::NearestPlanet(State->SystemSeed,Start);
     const FVector Up=Voyager::SurfaceNormal(State->SystemSeed,Planet,Start);
     const double Altitude=FMath::Max(0.0,Voyager::SurfaceAltitude(State->SystemSeed,Planet,Start));
@@ -467,6 +472,8 @@ void AVoyagerShip::SimulateMove(const FVoyagerFlightMove& Move,bool bPermitTrave
         Position=ConstrainSettlementSegment(GetWorld(),this,Start,Position,bCityContact,CityNormal);
     FlightVelocity=(Position-Start)/D;
     SetActorLocation(Position,false);
+    if(bPermitTravel&&HasAuthority()&&Altitude>Voyager::AtmosphereHeight)
+        if(auto* GM=GetWorld()->GetAuthGameMode<AVoyagerGameMode>())GM->CrossWormhole(this,Start);
     if(bCityContact)
     {
         Speed=0;
@@ -515,9 +522,21 @@ void AVoyagerShip::SimulateCruise(float D,bool bAuthorityEffects)
     const FVector Delta=CruiseWaypoints[CruiseLeg]-Start;
     const double Distance=Delta.Size();
     const FVector Direction=Delta.GetSafeNormal();
-    constexpr double Acceleration=2500000.0; //25km/s per second, up to250km/s.
-    const double ArrivalSpeed=CruiseLeg==CruiseWaypoints.Num()-1?0.0:3000000.0;
-    const double DesiredSpeed=FMath::Min(25000000.0,FMath::Sqrt(ArrivalSpeed*ArrivalSpeed+2.0*Acceleration*Distance));
+    const bool Inbound=EnteringMouth(State->SystemSeed);
+    const bool Approach=!Inbound&&WormholeCourse(State->SystemSeed);
+    // Accelerate on long legs, but reserve the final 1,400 km for a
+    // conventional 250 km/s approach. Brake *before* changing envelopes.
+    const double Km=Voyager::CentimetersPerKm;
+    const double ArrivalSpeed=CruiseLeg==CruiseWaypoints.Num()-1?0.:30.*Km;
+    const double Radius=Inbound?VoyagerCosmos::MouthRadius(State->SystemSeed):0.;
+    double Acceleration=Inbound?Radius*.15:25.*Km;
+    double DesiredSpeed=FMath::Min(Inbound?Radius*.36:250.*Km,
+        FMath::Sqrt(ArrivalSpeed*ArrivalSpeed+2.*Acceleration*Distance));
+    if(Approach&&Distance>1400.*Km)
+    {
+        Acceleration=80.*Km;
+        DesiredSpeed=FMath::Min(700.*Km,FMath::Sqrt(FMath::Square(250.*Km)+2.*Acceleration*(Distance-1400.*Km)));
+    }
     Speed=float(FMath::FInterpConstantTo(double(Speed),DesiredSpeed,double(D),Acceleration));
     const double Travel=FMath::Min(Distance,double(Speed)*D);
     bool bContact=false;
@@ -547,7 +566,7 @@ void AVoyagerShip::SimulateCruise(float D,bool bAuthorityEffects)
             if(Survey)SetActorRotation(FRotationMatrix::MakeFromXZ((VoyagerCosmos::AnomalyCenter(State->SystemSeed)-GetActorLocation()).GetSafeNormal(),Up).Rotator());
             if(bAuthorityEffects)
             {
-                if(auto PC=Cast<AVoyagerController>(GetController()))PC->Notify(Survey?TEXT("Anomaly survey reached. Extreme tidal forces closer to the horizon. TAB + J returns to a planet."):TEXT("Cruise complete: 90 km orbit. Hold CTRL to descend toward the surface."));
+                if(auto PC=Cast<AVoyagerController>(GetController()))PC->Notify(Survey?TEXT("Wormhole in sight. Press B to cross or fly into the sphere. J returns to planetary cruise."):TEXT("Cruise complete: 90 km orbit. Hold CTRL to descend toward the surface."));
                 UE_LOG(LogTemp,Display,TEXT("VOYAGER CRUISE COMPLETE planet=%d altitude=%.2f epoch=%d"),Planet,SurfaceAltitude(),FlightEpoch);
             }
         }
@@ -732,17 +751,56 @@ void AVoyagerShip::ServerSelectTarget_Implementation()
 }
 void AVoyagerShip::ServerWarp_Implementation(){if(CanAct())if(auto GM=GetWorld()->GetAuthGameMode<AVoyagerGameMode>())GM->WarpToPlanet(GetController(),TargetPlanet);}
 void AVoyagerShip::ServerNextSystem_Implementation(){if(CanAct())if(auto GM=GetWorld()->GetAuthGameMode<AVoyagerGameMode>())GM->NextSystem(GetController());}
+bool AVoyagerShip::EnteringMouth(int32 System)const
+{
+    return bCruising&&!CruiseWaypoints.IsEmpty()&&
+        CruiseWaypoints.Last().Equals(VoyagerCosmos::AnomalyCenter(System),1.);
+}
+bool AVoyagerShip::WormholeCourse(int32 System)const
+{
+    return bCruising&&!CruiseWaypoints.IsEmpty()&&
+        (EnteringMouth(System)||CruiseWaypoints.Last().Equals(VoyagerCosmos::SurveyPoint(System),1.));
+}
 void AVoyagerShip::ServerSurveyAnomaly_Implementation()
 {
     if(!CanAct())return;
     if(auto Law=AVoyagerLaw::Find(GetWorld());Law&&Law->IsJailed(GetController()))return;
-    if(bCruising){CancelCruise();return;}
-    auto PC=Cast<AVoyagerController>(GetController());auto State=GetWorld()->GetGameState<AVoyagerState>();if(!State)return;
-    if(bLanded||SurfaceAltitude()<Voyager::AtmosphereHeight){if(PC)PC->Notify(TEXT("Climb above 60 km to plot an anomaly survey. SPACE + SHIFT ascends."));return;}
-    const FVector Survey=VoyagerCosmos::SurveyPoint(State->SystemSeed);
-    if(!BuildCruiseRoute(State->SystemSeed,GetActorLocation(),0,CruiseWaypoints,&Survey)){if(PC)PC->Notify(TEXT("Survey route obstructed. Fly farther from this world."));return;}
+    auto* PC=Cast<AVoyagerController>(GetController());
+    const auto* State=GetWorld()->GetGameState<AVoyagerState>();
+    if(!State||!PC)return;
+    if(bCruising)
+    {
+        const bool Entry=EnteringMouth(State->SystemSeed);
+        CancelCruise();
+        if(Entry){Speed=0;FlightVelocity=FVector::ZeroVector;PublishFlightState();ForceNetUpdate();}
+        PC->Notify(TEXT("Cruise canceled. Manual control."));
+        return;
+    }
+    if(bLanded||SurfaceAltitude()<Voyager::AtmosphereHeight)
+    {PC->Notify(TEXT("Climb above 60 km to approach the wormhole. Hold SPACE + SHIFT."));return;}
+    const int32 Seed=State->SystemSeed;
+    const FVector Center=VoyagerCosmos::AnomalyCenter(Seed);
+    const double Range=FVector::Dist(GetActorLocation(),Center)/VoyagerCosmos::MouthRadius(Seed);
+    const bool Enter=Range>1.&&Range<=VoyagerCosmos::EntryRange;
+    const FVector Goal=Enter?Center:VoyagerCosmos::SurveyPoint(Seed);
+    if(!BuildCruiseRoute(Seed,GetActorLocation(),0,CruiseWaypoints,&Goal))
+    {PC->Notify(TEXT("Wormhole route obstructed. Fly farther from this world."));return;}
+    if(!Enter)
+    {
+        // An explorer can arrive behind the mouth. Detour around it rather
+        // than allowing the first B command to jump through the near side.
+        const FVector From=GetActorLocation()-Center;
+        const FVector To=Goal-Center;
+        if(From.Dot(To)<0)
+        {
+            const FVector A=From.GetSafeNormal(),B=To.GetSafeNormal();
+            FVector Side=FVector::VectorPlaneProject(A,B).GetSafeNormal();
+            if(Side.IsNearlyZero())Side=FVector::CrossProduct(B,FVector::UpVector).GetSafeNormal();
+            CruiseWaypoints.Insert(Center+Side*To.Size(),CruiseWaypoints.Num()-1);
+        }
+    }
     bCruising=true;CruiseLeg=0;PublishFlightState();ForceNetUpdate();
-    if(PC)PC->Notify(TEXT("Cruise to black hole survey engaged. Steer to cancel; keep clear of the event horizon."));
+    if(!Enter)PC->Notify(TEXT("Approaching wormhole. Autopilot will stop outside the mouth."));
 }
 
 void AVoyagerShip::ServerShoot_Implementation()

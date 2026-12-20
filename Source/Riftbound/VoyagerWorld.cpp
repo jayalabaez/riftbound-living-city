@@ -290,6 +290,18 @@ void AVoyagerWorld::Tick(float DeltaSeconds)
     const AVoyagerState* State = GetWorld()->GetGameState<AVoyagerState>();
     if (!State) return;
     if (BuiltSystem != State->SystemSeed || BuiltRevision != State->Revision) RebuildNow();
+    if(State->bTransitioning&&State->bWormholeTransit&&ArrivalSystem==INDEX_NONE)
+    {
+        ArrivalSystem=VoyagerCosmos::Destination(State->SystemSeed);
+        ArrivalFaces=Async(EAsyncExecution::ThreadPool,[System=ArrivalSystem]()
+        {
+            TArray<FVoyagerPatchMesh> Faces;
+            Faces.Reserve(Voyager::PlanetCount*6);
+            for(int32 P=0;P<Voyager::PlanetCount;++P)
+                for(int32 F=0;F<6;++F)Faces.Add(GeneratePatch(System,PatchKey(P,F,0,0,0)));
+            return Faces;
+        });
+    }
     GatherViews();
     UpdateAtmosphere();
     LODCountdown -= DeltaSeconds;
@@ -328,10 +340,19 @@ void AVoyagerWorld::RebuildNow()
 {
     const AVoyagerState* State = GetWorld()->GetGameState<AVoyagerState>();
     if (!State || (BuiltSystem == State->SystemSeed && BuiltRevision == State->Revision)) return;
+    const double Started=FPlatformTime::Seconds();
+    const bool OrbitalArrival=BuiltSystem!=INDEX_NONE&&BuiltSystem!=State->SystemSeed&&State->Mode==1;
     ClearScene();
     BuiltSystem = State->SystemSeed;
     BuiltRevision = State->Revision;
-    GatherViews();
+    if(OrbitalArrival)
+    {
+        // Clients may still have their old surface pawn for one replication
+        // frame. Do not build collision for its position in another system.
+        Views.Reset();
+        Views.Add(Voyager::SurfacePoint(BuiltSystem,State->PlanetIndex,FVector::UpVector,Voyager::AtmosphereHeight*1.5));
+    }
+    else GatherViews();
     UMaterialInterface* Surface = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Nature/Materials/M_NatureTerrain.M_NatureTerrain"));
     if(!Surface)Surface=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Materials/M_VoyagerTerrain.M_VoyagerTerrain"));
     for (int32 P = 0; P < Voyager::PlanetCount; ++P)
@@ -361,12 +382,28 @@ void AVoyagerWorld::RebuildNow()
     BuildLighting();
     BuildBackdrop();
     EvaluateLOD();
-    // Startup/system arrival builds collision before possession. Atmospheric flight never rebuilds.
-    for (uint64 K : DesiredOrder) InstallPatch(GeneratePatch(BuiltSystem, K));
+    // Startup still needs all nearby collision. A space arrival only needs
+    // complete planetary silhouettes, then normal bounded LOD streaming.
+    const bool Prepared=OrbitalArrival&&ArrivalSystem==BuiltSystem&&ArrivalFaces.IsValid()&&ArrivalFaces.IsReady();
+    if(Prepared)
+    {
+        auto Faces=ArrivalFaces.Consume();
+        for(auto& Face:Faces)InstallPatch(MoveTemp(Face));
+    }
+    else for(uint64 K:DesiredOrder)
+    {
+        if(OrbitalArrival&&PatchLevel(K)!=0)break;
+        InstallPatch(GeneratePatch(BuiltSystem,K));
+    }
+    ArrivalFaces=TFuture<TArray<FVoyagerPatchMesh>>();
+    ArrivalSystem=INDEX_NONE;
     UpdatePatchVisibility();
     BuildLandmarks();
-    StreamDetails(true);
+    StreamDetails(!OrbitalArrival);
     UpdateAtmosphere();
+    if(OrbitalArrival)
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER ORBIT BUILD system=%d roots=%d prepared=%d elapsed_ms=%.2f"),
+            BuiltSystem,Chunks.Num(),int(Prepared),(FPlatformTime::Seconds()-Started)*1000.);
     LODCountdown = .24f;
     DetailCountdown = .16f;
 }

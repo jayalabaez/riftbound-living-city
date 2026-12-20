@@ -2,6 +2,7 @@
 #include "VoyagerCharacter.h"
 #include "VoyagerShip.h"
 #include "VoyagerHangar.h"
+#include "VoyagerCosmos.h"
 #include "VoyagerGameMode.h"
 #include "VoyagerSettlement.h"
 #include "VoyagerUrbanLayout.h"
@@ -40,6 +41,13 @@ void AVoyagerController::MapZoomOut(){if(bNavigationOpen)MapZoom=FMath::Clamp(Ma
 void AVoyagerController::MapNextTarget(){if(bNavigationOpen)MapTarget=(MapTarget+1)%Voyager::PlanetCount;}
 void AVoyagerController::MapPreviousTarget(){if(bNavigationOpen)MapTarget=(MapTarget+Voyager::PlanetCount-1)%Voyager::PlanetCount;}
 void AVoyagerController::MapTravel(){if(bNavigationOpen){const int32 Target=MapTarget;CloseNavigation();ServerMapTravel(Target,false);}}
+void AVoyagerController::WormholeNavigation()
+{
+    auto* Ship=Cast<AVoyagerShip>(GetPawn());
+    if(!Ship||bCityPhoneVisible)return;
+    if(bNavigationOpen)CloseNavigation();
+    if(!bMenuVisible)Ship->ServerSurveyAnomaly();
+}
 void AVoyagerController::MapHome(){if(bNavigationOpen)CloseNavigation();if(!bMenuVisible)ServerMapTravel(Voyager::HomePlanet,true);}
 void AVoyagerController::ServerMapTravel_Implementation(int32 Planet,bool Home)
 {
@@ -167,7 +175,21 @@ void AVoyagerHUD::DrawNavigation(AVoyagerController* PC)
                 Line(P+(Ring==2?FVector2D(A2.Y,A2.X):A2),P+(Ring==2?FVector2D(B2.Y,B2.X):B2),I==PC->MapTarget?Cyan:Color*.8f);}
             if(Full&&Inside(P))Label(FString::Printf(TEXT("[%d] %s"),I+1,*Voyager::PlanetName(State->SystemSeed,I)),P.X+R+6*Scale,P.Y,1.2f,I==PC->MapTarget?Cyan:White);
         }
-        const FVector2D Player=Project(Position);Line(Player,Project(Voyager::PlanetCenter(State->SystemSeed,PC->MapTarget)),FLinearColor(.2f,.7f,.85f,.45f),1);Disc(Player,4*Scale,White);
+        const FVector2D Player=Project(Position);
+        const FVector2D Gate=Project(VoyagerCosmos::AnomalyCenter(State->SystemSeed));
+        const auto* Ship=Cast<AVoyagerShip>(Pawn);
+        const bool ToGate=Ship&&Ship->WormholeCourse(State->SystemSeed);
+        Line(Player,ToGate?Gate:Project(Voyager::PlanetCenter(State->SystemSeed,PC->MapTarget)),FLinearColor(.2f,.7f,.85f,.45f),1);
+        // Keep the remote mouth findable at high zoom.
+        const FVector2D D=Gate-C;
+        const double Limit=FMath::Max(1.,FMath::Max(FMath::Abs(D.X)/(W*.5-30*Scale),FMath::Abs(D.Y)/(H*.5-51*Scale)));
+        const FVector2D Pin=C+D/Limit;
+        Disc(Pin,(Full?10:4)*Scale,Gold);
+        Disc(Pin,(Full?7:2)*Scale,Ink);
+        Disc(Pin,2*Scale,Cyan);
+        if(Full)Label(TEXT("B   WORMHOLE   /   ")+Voyager::SystemName(VoyagerCosmos::Destination(State->SystemSeed)),
+            Pin.X+(Pin.X>C.X?-230.:16.)*Scale,Pin.Y-9*Scale,1.1f,Gold);
+        Disc(Player,4*Scale,White);
         if(Full&&Inside(Player))Label(TEXT("YOU"),Player.X+6*Scale,Player.Y-16*Scale,1.f,White);
         if(Full)
         {
@@ -175,7 +197,7 @@ void AVoyagerHUD::DrawNavigation(AVoyagerController* PC)
             const double Km=FMath::Max(0.,Voyager::SurfaceAltitude(State->SystemSeed,Target,Position))*.00001;
             Label(FString::Printf(TEXT("[%d] %s    /    %.0f km"),Target+1,*Voyager::PlanetName(State->SystemSeed,Target),Km),X+14*Scale,Y+H-52*Scale,1.35f,Gold);
         }
-        Label(Full?TEXT("ARROWS rotate   +/- zoom   1-5 or [ ] select   ENTER cruise   HOME return to Asterion"):TEXT("M EXPAND / HOME RETURN"),X+14*Scale,Y+H-24*Scale,1.f,Muted);
+        Label(Full?TEXT("ARROWS rotate   +/- zoom   1-5 or [ ] select   ENTER cruise   B wormhole   HOME Asterion"):TEXT("M EXPAND / HOME RETURN"),X+14*Scale,Y+H-24*Scale,1.f,Muted);
     }
     if(Full)Label(TEXT("M CLOSE     L RECALL SHIP     K HANGAR     HOME ASTERION"),X+W-440*Scale,Y+12*Scale,1.f,Muted);
     else Label(TEXT("M"),X+W-24*Scale,Y+10*Scale,1.f,White);

@@ -1,12 +1,14 @@
 #include "VoyagerCityLife.h"
 #include "VoyagerResidential.h"
 #include "VoyagerGameMode.h"
+#include "VoyagerCosmos.h"
 #include "VoyagerCharacter.h"
 #include "VoyagerCitizen.h"
 #include "VoyagerSettlement.h"
 #include "VoyagerData.h"
 #include "VoyagerLaw.h"
 #include "livingcity/sim/PlanetaryCity.h"
+#include "Async/Async.h"
 #include "HAL/Runnable.h"
 #include "HAL/RunnableThread.h"
 #include "HAL/PlatformProcess.h"
@@ -166,10 +168,15 @@ public:
     uint64 NextId=1;
     uint64 ProcessedInput=0;
     int32 CompletedUses=0;
-    explicit FVoyagerCityLifeHost(int32 System,const TArray<FVoyagerCityArchive>& Saved)
+    const lc::PlanetaryCityConfig Config=ReadConfig();
+    FVoyagerCityLifeHost()
     {
-        const auto Config=ReadConfig();Cities.Reserve(CityCount);Inputs.Reserve(512);Results.Reserve(32);
-        for(int32 Key=0;Key<CityCount;++Key)
+        Cities.Reserve(CityCount);Inputs.Reserve(512);Results.Reserve(32);
+    }
+    void Prepare(int32 System,const TArray<FVoyagerCityArchive>& Saved,int32 Count)
+    {
+        const int32 StopAt=FMath::Min(CityCount,Cities.Num()+Count);
+        for(int32 Key=Cities.Num();Key<StopAt;++Key)
         {
             auto City=GenerateArchiveCity(System,Voyager::CityPlanet(System,Key),Voyager::CitySite(System,Key),Config);
             if(!City)UE_LOG(LogTemp,Fatal,TEXT("Planetary settlement has no valid housing, jobs or shops."));
@@ -185,7 +192,12 @@ public:
             Cities.Add(MoveTemp(City));
         }
     }
-    ~FVoyagerCityLifeHost(){Stop();if(Thread){Thread->WaitForCompletion();delete Thread;}}
+    ~FVoyagerCityLifeHost()
+    {
+        Stop();
+        if(Thread){Thread->WaitForCompletion();delete Thread;}
+        if(PendingArchive.IsValid())PendingArchive.Wait();
+    }
     void Start(){Thread=FRunnableThread::Create(this,TEXT("VoyagerCitySimulation"),0,TPri_BelowNormal);checkf(Thread,TEXT("Unable to start the city simulation worker."));}
     virtual void Stop() override{bStopping.store(true);}
     uint64 Submit(FInput Input)
@@ -257,15 +269,15 @@ public:
         }
         return 0;
     }
-    void Capture(int32 System,TArray<FVoyagerCityArchive>& Out) const
+    // Game-thread handoff. A stopped system's data is owned exclusively by
+    // the archive task. The new simulation thread never touches this future.
+    TFuture<TArray<FVoyagerCityArchive>> PendingArchive;
+    bool PublishArchive(TSharedRef<const TArray<FVoyagerCityArchive>,ESPMode::ThreadSafe>& Target,bool bWait)
     {
-        FScopeLock Lock(&Mutex);
-        Out.RemoveAll([&](const auto& Item){return Item.System==System;});
-        for(int32 Key=0;Key<Cities.Num();++Key)
-        {
-            const auto Bytes=Cities[Key]->SaveDelta();FVoyagerCityArchive Item;Item.System=System;Item.Planet=Key/3;Item.Site=Key%3;
-            EncodeCityArchive(Item,std::span<const uint8>(Bytes.data(),Bytes.size()));Out.Add(MoveTemp(Item));
-        }
+        if(!PendingArchive.IsValid())return true;
+        if(!bWait&&!PendingArchive.IsReady())return false;
+        Target=MakeShared<TArray<FVoyagerCityArchive>,ESPMode::ThreadSafe>(PendingArchive.Consume());
+        return true;
     }
 };
 
@@ -283,7 +295,7 @@ void AVoyagerCityLife::EndPlay(const EEndPlayReason::Type Reason)
     // Capture before the worker/identities disappear, including window-close paths.
     // GameMode joins the one writer, so no detached job can overwrite a newer world.
     if(HasAuthority()&&Host)if(auto GM=GetWorld()->GetAuthGameMode<AVoyagerGameMode>())GM->SaveExpedition(true,this);
-    Host.Reset();Super::EndPlay(Reason);
+    PreparedHost.Reset();Host.Reset();Super::EndPlay(Reason);
 }
 bool AVoyagerCityLife::IsReady() const{return Host.IsValid();}
 void AVoyagerCityLife::RestoreFrom(const UVoyagerSave* Save)
@@ -296,13 +308,17 @@ void AVoyagerCityLife::SaveTo(UVoyagerSave* Save)
 bool AVoyagerCityLife::TryPrepareSave(UVoyagerSave* Save,TUniqueFunction<TArray<FVoyagerCityArchive>()>& Encode,bool bWaitForCommands)
 {
     if(!HasAuthority()||!Save)return false;
+    // During shutdown Find() may still return this actor after EndPlay's
+    // final save. Only allow first-time initialization, never a second,
+    // empty simulation that could overwrite the final district snapshot.
+    if(!Host&&ActiveSystem!=INDEX_NONE)return false;
     if(auto State=GetWorld()->GetGameState<AVoyagerState>())
         if(!Host||ActiveSystem!=State->SystemSeed)
         {
             if(!bWaitForCommands)return false;
             RefreshSystem(State->SystemSeed);
         }
-    if(!Host)return false;
+    if(!Host||!Host->PublishArchive(Archives,bWaitForCommands))return false;
     if(bWaitForCommands)Host->Flush();
     std::vector<lc::PlanetaryCity> Copies;Copies.reserve(Host->Cities.Num());
     TArray<FVoyagerCityLifeHost::FResult> Completed;
@@ -348,8 +364,17 @@ bool AVoyagerCityLife::TryPrepareSave(UVoyagerSave* Save,TUniqueFunction<TArray<
 }
 void AVoyagerCityLife::RefreshSystem(int32 System)
 {
-    if(Host){Host->Flush();SettleActions();Host->Stop();Host->Thread->WaitForCompletion();}
-    TUniquePtr<FVoyagerCityLifeHost,FVoyagerCityLifeHostDeleter> NextHost(new FVoyagerCityLifeHost(System,*Archives));
+    if(Host)
+    {
+        Host->PublishArchive(Archives,true);
+        Host->Flush();SettleActions();Host->Stop();Host->Thread->WaitForCompletion();
+    }
+    const double Started=FPlatformTime::Seconds();
+    if(!PreparedHost||ArrivalSeed!=System)PreparedHost.Reset(new FVoyagerCityLifeHost());
+    ArrivalSeed=INDEX_NONE;
+    auto NextHost=MoveTemp(PreparedHost);
+    const int32 Prepared=NextHost->Cities.Num();
+    NextHost->Prepare(System,*Archives,CityCount);
     if(Host)
     {
         const auto State=GetWorld()->GetGameState<AVoyagerState>();const int32 Arrival=State?State->PlanetIndex*3:0;
@@ -360,16 +385,37 @@ void AVoyagerCityLife::RefreshSystem(int32 System)
                 Host->Cities[Source]->EmergencyRecovery(FirstVisitor+Slot);
             if(Host->Cities[Source]->SwapResident(*NextHost->Cities[Arrival],FirstVisitor+Slot,FirstVisitor+Slot))ResidentLocations[Slot]=Arrival;
         }
-        auto Updated=MakeShared<TArray<FVoyagerCityArchive>,ESPMode::ThreadSafe>(*Archives);
-        Host->Capture(ActiveSystem,*Updated);Host.Reset();
-        Archives=Updated;
+        // Transfer visitors before freezing the departure record. No worker
+        // can mutate these cities now and no UObject is captured by the job.
+        auto Retired=MoveTemp(Host->Cities);
+        Host.Reset();
+        NextHost->PendingArchive=Async(EAsyncExecution::ThreadPool,
+            [Cities=MoveTemp(Retired),Departed=ActiveSystem,Snapshot=Archives]()
+        {
+            const double EncodeStarted=FPlatformTime::Seconds();
+            TArray<FVoyagerCityArchive> Out;
+            Out.Reserve(Snapshot->Num()+Cities.Num());
+            for(const auto& Record:*Snapshot)if(Record.System!=Departed)Out.Add(Record);
+            for(int32 Key=0;Key<Cities.Num();++Key)
+            {
+                const auto Bytes=Cities[Key]->SaveDelta();
+                FVoyagerCityArchive Item;
+                Item.System=Departed;Item.Planet=Key/3;Item.Site=Key%3;
+                EncodeCityArchive(Item,std::span<const uint8>(Bytes.data(),Bytes.size()));
+                Out.Add(MoveTemp(Item));
+            }
+            UE_LOG(LogTemp,Display,TEXT("VOYAGER DEPARTURE ARCHIVE system=%d cities=%d background=%d encode_ms=%.2f"),
+                Departed,Cities.Num(),!IsInGameThread(),(FPlatformTime::Seconds()-EncodeStarted)*1000.);
+            return Out;
+        });
     }
     PendingPlayerHealth.Reset();PendingRecovery.Reset();LastCoreHealth.Reset();LastCorePawn.Reset();
     ActiveSystem=System;Host=MoveTemp(NextHost);Host->Start();
     if(ResidentLocations.Num()!=4)ResidentLocations.SetNumZeroed(4);
     for(int32& Key:ResidentLocations)Key=FMath::Clamp(Key,0,CityCount-1);
     ReplicatedPopulation=CityCount*3600;
-    UE_LOG(LogTemp,Display,TEXT("VOYAGER CITY LIFE READY system=%d cities=%d residents=%d thread=worker fixed_hz=20"),System,CityCount,ReplicatedPopulation);
+    UE_LOG(LogTemp,Display,TEXT("VOYAGER CITY LIFE READY system=%d cities=%d residents=%d thread=worker fixed_hz=20 prepared=%d install_ms=%.2f"),
+        System,CityCount,ReplicatedPopulation,Prepared,(FPlatformTime::Seconds()-Started)*1000.);
 }
 int32 AVoyagerCityLife::PlayerOrdinal(AController* Controller) const
 {const int32* Slot=PlayerSlots.Find(Controller);return Slot?FirstVisitor+*Slot:FirstVisitor;}
@@ -657,7 +703,20 @@ bool AVoyagerCityLife::SettleAction(uint64 Id,uint8 RawResult)
 }
 void AVoyagerCityLife::Tick(float D)
 {
-    Super::Tick(D);if(!HasAuthority())return;auto State=GetWorld()->GetGameState<AVoyagerState>();if(!State||State->bTransitioning)return;
+    Super::Tick(D);if(!HasAuthority())return;auto State=GetWorld()->GetGameState<AVoyagerState>();if(!State)return;
+    if(State->bTransitioning)
+    {
+        if(State->bWormholeTransit)
+        {
+            if(Host&&!Host->PublishArchive(Archives,false))return;
+            const int32 Next=VoyagerCosmos::Destination(State->SystemSeed);
+            if(ArrivalSeed!=Next||!PreparedHost){ArrivalSeed=Next;PreparedHost.Reset(new FVoyagerCityLifeHost());}
+            // One district per city-service update. No active residents are
+            // moved until the authoritative system change, even on early quit.
+            if(PreparedHost->Cities.Num()<CityCount)PreparedHost->Prepare(Next,*Archives,1);
+        }
+        return;
+    }
     if(!Host||ActiveSystem!=State->SystemSeed)RefreshSystem(State->SystemSeed);
     bool bSave=SettleActions();
     SnapshotRemaining-=D;if(SnapshotRemaining>0){if(bSave)if(auto GM=GetWorld()->GetAuthGameMode<AVoyagerGameMode>())GM->SaveExpedition();return;}SnapshotRemaining=.5f;

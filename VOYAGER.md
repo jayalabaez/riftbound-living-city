@@ -123,11 +123,27 @@ Planets are original compact worlds with **600–900 km radii** and **1,200–1,
 
 The system index supports over two billion system seeds, with five destinations per system, and wraps back to the first system at its limit. Detailed terrain is generated near players while the spherical planets remain visible at a distance. Ascent, descent, and travel between planets share one continuous scene; only travel to another star system uses a transition.
 
+### Flying the wormhole
+
+1. Climb above **60 km**. Press **B** while piloting or from the **M** system map.
+   The ship follows a continuous course and stops facing the spherical mouth.
+   The HUD names the linked system and gives the remaining distance to the rim.
+2. Press **B** again for a guided crossing, or aim into the sphere and use
+   **W + Shift**. **B** cancels an active cruise before the crossing.
+   **Tab** and **J** still plot a planetary cruise from the observation point.
+3. Entering the mouth takes the whole co-op expedition through a short transition.
+   You emerge 90 km above the first world in the linked system with your existing
+   ship, hull condition and inventory. A new wormhole is available in that system.
+   **H** still jumps to the next numbered star. **Home** returns to Asterion from space.
+
+The lens shows an artistic preview. The clouds, stars and light paths are generated
+in a shader, and the small world takes its palette from the destination biome.
+The game generates the actual system at arrival and autosaves the new system and cargo.
+Use **Play Voyager.cmd** to resume. **Play Voyager Home.cmd** explicitly starts at home.
+
 ## Cities, wildlife, and landscapes
 
-**B** while flying above 60 km cruises to the system's black-hole survey point. The safe viewpoint faces an original dark horizon, accretion disk and halo. Moving much closer triggers a warning and damaging tidal forces; **Tab + J** cruises back to a selected planet. These are procedural visual and gameplay approximations, not a general-relativistic ray tracer. Existing atmosphere and cloud presentation has been retuned for surface-to-orbit views.
-
-The volume weather material is `MI_CosmosWeather`, a project instance of Unreal's installed `m_SimpleVolumetricCloud_Inst`. Native atmosphere and cloud components render it. Disk, halo and distant orbital cloud materials are original project work; the engine parent is credited separately in [Art/Cosmos/PROVENANCE.md](Art/Cosmos/PROVENANCE.md).
+The volume weather material is `MI_CosmosWeather`, a project instance of Unreal's installed `m_SimpleVolumetricCloud_Inst`. Native atmosphere and cloud components render it. The wormhole and distant orbital cloud materials are original project work; the engine parent is credited separately in [Art/Cosmos/PROVENANCE.md](Art/Cosmos/PROVENANCE.md).
 
 Each planet has three deterministic settlement sites: one near the north landing area and two remote sites. Each city is roughly 400 metres across, with **60 fully enterable buildings**, terrain foundations, roads, roof equipment, antennae, and a central landing plaza. The city palette follows the planet's biome. Street ramps, open doorways, rooms and the surrounding planet share the same coordinates and collision. There are no interior loading screens. Buildings have 3–18 occupied floors with 4.8-metre floor spacing. Switchback stairs connect every floor to an accessible roof. Window openings have glass and frames; entrance doors stand open. Smooth ramp collision under visible steps lets characters walk naturally. No elevator is required for access.
 
@@ -196,7 +212,7 @@ production work. Earlier results below are historical.
 - `Scripts/Test-VoyagerPolice.ps1`: warnings, attributed officer/drone damage, cover, dispatch, drone death and replication, innocent peer independence, legacy sentence removal and medical recovery. Supports `-Network`, `-Render` and `-Packaged`.
 - `Scripts/Test-VoyagerHunt.ps1`: animal damage/death, harvest validation and inventory. Supports `-Network`, `-Render` and `-Packaged`.
 - `Scripts/Test-VoyagerSurvival.ps1`: recipes, food/medical effects, inventory transactions and charge placement. Supports `-Render` and `-Packaged`.
-- `Scripts/Test-VoyagerCosmos.ps1`: atmosphere/orbit fixtures, seeded anomaly visuals, survey flight and hazards. Supports `-Render` and `-Packaged`.
+- `Scripts/Test-VoyagerCosmos.ps1`: verifies atmosphere, orbit, map navigation, approach cancellation, two jumps and both arrival saves. Use `-Packaged -Render -FromOrbit -Seed 700001` for a full Asterion flight or add `-WormholeOnly` to skip weather checks. Run `-Packaged -Network -WormholeOnly -Seed 42` separately to check both arrivals with a second client.
 
 These new audits use distinct `Voyager-Automation-Police`, `-Hunt`, `-Survival`, `-Cosmos` and `-Destruction` slots. Normal expedition saves are checked for preservation.
 

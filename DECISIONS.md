@@ -2539,3 +2539,47 @@ Run Scripts/Test-VoyagerHangar.ps1 -Packaged -Render for a save-isolated walkthr
 The script checks recovery, fleet selection, roof collision, cabin use, launch,
 return, model serialization, navigation keys and a hillside exit. Use
 Scripts/Test-VoyagerProduction.ps1 -Packaged for unrelated landing seeds.
+
+## D-081 - Traversable wormholes (2026-12-19)
+
+B previously flew to a destructive survey anomaly. The new request replaces
+that encounter with interstellar travel. H remains the sequential route, and
+Home remains a way back from space.
+
+* Use the existing anomaly centres and radii. The first B command ends 2.9
+  mouth radii from the centre and faces the sphere. The final leg is opt-in.
+  B within 3.3 radii guides the ship through. Manual flight works from any
+  side. Crossing takes the shared expedition to the linked system.
+* The host submits accepted local flight segments in integer metres to
+  `livingcity/world/Wormhole.h`. This avoids trigger overlaps, half-second
+  damage polling and false jumps across a teleport. A tangent or outward
+  crossing does not trigger travel. A fixed stride coprime with the positive
+  31-bit seed count avoids short cycles and needs no saved portal registry.
+* Reuse replicated flight waypoints and the system transition. A replicated
+  flag selects a 2.8 second lens effect. The existing arrival path places each
+  pilot in a separate orbit slot, leaves ship damage intact, omits the initial
+  pirate wave and queues an autosave after the city service refreshes.
+  Manual H travel retains its previous rules. No save schema changes.
+* The first two-player test rebuilt 698 full-detail patches using a crew
+  member's old surface position. For orbital arrivals, build the 30 root
+  faces first and let normal streaming refine them from the new ship views.
+  During wormhole transit each peer prepares one set of root mesh data on a
+  worker. A late peer can generate the 30 faces synchronously. Surface starts
+  still install collision before spawning. The host prepares one inactive
+  city district per service update during transit and finishes any remaining
+  work at handoff. No destination simulation thread runs before the switch.
+  After visitor transfer, a bounded worker job owns and compresses the
+  retired cities. Autosaves retry until the snapshot is ready. Blocking
+  saves and subsequent system changes join it before reading archives.
+  This retains one extra set of cities briefly to keep compression off
+  the arrival frame without changing the save schema.
+* A single back-facing sphere uses a project shader to sample two procedural
+  skies and bend apparent light paths. Its cost scales with projected size.
+  No second world, scene captures, dynamic lights or per-star actors are
+  required. This trades an exact view into a live second system for a preview
+  with the destination's seed and first biome. The shader and its provenance
+  live under Art/Cosmos.
+* Run Scripts/Test-VoyagerCosmos.ps1 -Packaged -Render -FromOrbit -Seed 700001
+  for screenshots and shared flight checks. The -WormholeOnly option skips
+  weather fixtures. Use -Packaged -WormholeOnly -Network -Seed 42 to verify
+  both system changes on a second local game process.

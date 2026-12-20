@@ -153,6 +153,7 @@ public:
     float MapYaw=35.f,MapPitch=35.f,MapZoom=1.f;
     int32 MapTarget=0;
     void ToggleNavigation();
+    void WormholeNavigation();
     void CloseNavigation();
     void MapUp();void MapDown();void MapZoomIn();void MapZoomOut();
     void MapNextTarget();void MapPreviousTarget();void MapTravel();void MapHome();
