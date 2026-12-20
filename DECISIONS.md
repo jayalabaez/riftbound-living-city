@@ -2583,3 +2583,42 @@ Home remains a way back from space.
   for screenshots and shared flight checks. The -WormholeOnly option skips
   weather fixtures. Use -Packaged -WormholeOnly -Network -Seed 42 to verify
   both system changes on a second local game process.
+
+## D-082 - Prepare orbital arrivals during wormhole travel (2026-12-19)
+
+D-081 moved terrain generation onto a worker. Uploading every root face,
+rebuilding ocean geometry, and removing a passenger's ground collision
+still stalled actual frames. Extending the transition alone would move
+the pause to a later frame.
+
+* Keep one sky, the native atmosphere, sun, skylight and postprocess
+  components alive. Reposition and resize each planet's cloud and limb
+  meshes. Reassign two ocean shells by biome, since a seeded permutation
+  has at most two wet worlds. Preserve the 450 m sea depth, surface
+  collision rules, planet centres and deterministic terrain.
+* The worker owns plain mesh data. During the existing 2.8 s crossing the
+  game thread stages up to two of the 30 root patches per world tick.
+  Local controllers hide these renderable, collision-free components until
+  the authoritative seed changes. This allows early GPU uploads. The price
+  is temporary memory for one additional set of coarse meshes. A peer that
+  misses preparation builds only the missing faces on arrival. Initial ground
+  spawns still build collision synchronously.
+* A committed crossing freezes walking passengers. Their cameras see the
+  same lens while the old district, terrain and foliage retire in batches.
+  Keep the old planet silhouettes until the switch. The authoritative seed,
+  save pipeline, crew, fuel and damage rules are unchanged. A brief orbital
+  view guard prevents old client pawn coordinates from requesting ground
+  detail before the new ships replicate.
+* With every observer in orbit, stream siblings together by level. In the
+  previous distance-first order, completing one missing sibling could make
+  several levels of child meshes visible at once. Keep distance-first
+  priorities whenever anyone needs ground collision.
+* An original direction-based sky replaces 1,200 individual star instances.
+  A planet-local orbital cloud layer fades against native volume clouds.
+  This bounds the cost of distant clouds without rendering a second system.
+  These are visual models. Neither changes simulation or resource spawning.
+
+The [arrival benchmark](docs/benchmarks/wormhole-20261219/README.md) records
+the transition and first three seconds in orbit separately from screenshot
+runs. The test also checks ocean assignment, atmosphere placement, save
+contents and co-op travel.

@@ -1,4 +1,5 @@
 #include "VoyagerFlightDeck.h"
+#include "VoyagerCosmos.h"
 #include "VoyagerShip.h"
 #include "VoyagerCharacter.h"
 #include "VoyagerGameMode.h"
@@ -75,7 +76,7 @@ void AVoyagerShip::CentreView()
 void AVoyagerShip::CalcCamera(float DeltaSeconds,FMinimalViewInfo& Out)
 {
     Super::CalcCamera(DeltaSeconds,Out);
-    if(!Inside())return;
+    if(VoyagerCosmos::CrewView(GetWorld(),Out)||!Inside())return;
     Out.Location=GetActorTransform().TransformPosition(Deck.Using==1?FVector(-924,-157,23):Deck.LocalEye());
     Out.Rotation=(GetActorQuat()*Deck.Look.Quaternion()).Rotator();
     Out.FOV=WalkingDeck()?94.f:98.f;

@@ -348,19 +348,58 @@ namespace
         return Base;
     }
 
+    void DisposeComponent(AActor* Owner, UActorComponent* Component)
+    {
+        if (!IsValid(Component)) return;
+        Owner->RemoveInstanceComponent(Component);
+        Component->DestroyComponent();
+        Component->SetFlags(RF_Transient);
+        const FName Retired = MakeUniqueObjectName(GetTransientPackage(), Component->GetClass(), TEXT("RetiredSettlement"));
+        Component->Rename(*Retired.ToString(),GetTransientPackage(),
+            REN_DontCreateRedirectors | REN_NonTransactional | REN_DoNotDirty | REN_SkipComponentRegWork);
+    }
     void Dispose(AActor* Owner, TArray<TObjectPtr<UActorComponent>>& Components)
     {
-        for (UActorComponent* Component : Components)
-        {
-            if (!IsValid(Component)) continue;
-            Owner->RemoveInstanceComponent(Component);
-            Component->DestroyComponent();
-            Component->SetFlags(RF_Transient);
-            const FName Retired = MakeUniqueObjectName(GetTransientPackage(), Component->GetClass(), TEXT("RetiredSettlement"));
-            Component->Rename(*Retired.ToString(),GetTransientPackage(),
-                REN_DontCreateRedirectors | REN_NonTransactional | REN_DoNotDirty | REN_SkipComponentRegWork);
-        }
+        for (UActorComponent* Component : Components) DisposeComponent(Owner,Component);
         Components.Empty();
+    }
+
+    // A passenger may still have a furnished district with thousands of Chaos
+    // bodies. Release them behind the shared crossing, in whole ISM batches.
+    // Only the owning component lists survive, so damage callbacks and lifts
+    // cannot find stale piece indices while a district is partially retired.
+    void RetireDeparture(AActor* Owner, int32 System, TMap<int32,FVoyagerSettlementRecord>& Districts)
+    {
+        if (Districts.IsEmpty()) return;
+        constexpr double SliceSeconds = .002;
+        constexpr int32 MaxComponents = 48;
+        const double Started = FPlatformTime::Seconds();
+        int32 Removed = 0;
+        for (auto It=Districts.CreateIterator(); It; ++It)
+        {
+            auto& City = It.Value();
+            if (City.Buildings > 0)
+            {
+                auto Core = MoveTemp(City.Core);
+                auto Details = MoveTemp(City.Details);
+                City = FVoyagerSettlementRecord{};
+                City.Core = MoveTemp(Core);
+                City.Details = MoveTemp(Details);
+            }
+            while ((!City.Details.IsEmpty() || !City.Core.IsEmpty()) &&
+                Removed < MaxComponents && FPlatformTime::Seconds()-Started < SliceSeconds)
+            {
+                auto& Remaining = City.Details.IsEmpty() ? City.Core : City.Details;
+                DisposeComponent(Owner,Remaining.Pop(EAllowShrinking::No).Get());
+                ++Removed;
+            }
+            if (!City.Details.IsEmpty() || !City.Core.IsEmpty()) break;
+            It.RemoveCurrent();
+            if (Removed >= MaxComponents || FPlatformTime::Seconds()-Started >= SliceSeconds) break;
+        }
+        if (FParse::Param(FCommandLine::Get(),TEXT("VoyagerCosmosAudit")))
+            UE_LOG(LogTemp,Display,TEXT("VOYAGER CITY DEPARTURE system=%d removed=%d remaining_districts=%d slice_ms=%.3f"),
+                System,Removed,Districts.Num(),(FPlatformTime::Seconds()-Started)*1000.);
     }
     UInstancedStaticMeshComponent* Instances(AActor* Owner, FVoyagerSettlementRecord& Record,
         bool bDetail, const FString& Name, const TCHAR* Shape, FVector Origin,
@@ -626,11 +665,31 @@ void AVoyagerSettlement::BeginPlay()
     // Doors animate every rendered frame; a dedicated server draws nothing and keeps the
     // original quarter-second streaming cadence.
     if (GetNetMode() == NM_DedicatedServer) SetActorTickInterval(.25f);
-    Refresh();
+    const auto* State=GetWorld()->GetGameState<AVoyagerState>();
+    if (State && State->bWormholeTransit) BuiltSystem=State->SystemSeed;
+    else Refresh();
 }
 void AVoyagerSettlement::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
+    if (const auto* State=GetWorld()->GetGameState<AVoyagerState>())
+    {
+        // Also catch late replicas which missed transit. Their local pawn may
+        // still be on the old surface when the new orbital seed first arrives.
+        const bool OrbitalArrival = BuiltSystem!=INDEX_NONE && BuiltSystem!=State->SystemSeed && State->Mode==1;
+        if (State->bWormholeTransit || OrbitalArrival)
+        {
+            if (GetActorTickInterval()>0.f) SetActorTickInterval(0.f);
+            RetireDeparture(this,BuiltSystem,Cities);
+            if (OrbitalArrival && Cities.IsEmpty())
+            {
+                if(GetNetMode()==NM_DedicatedServer)SetActorTickInterval(.25f);
+                BuiltSystem=State->SystemSeed;
+                SlowUpdateIn=.25f;
+            }
+            return;
+        }
+    }
     SlowUpdateIn -= DeltaSeconds;
     if (SlowUpdateIn <= 0)
     {
@@ -772,7 +831,7 @@ void AVoyagerSettlement::ApplyDestruction(FVoyagerChunkRequest* Request)
     PresentStats=FPresentStats();
     for(auto& Pair:Cities)
     {
-        auto& City=Pair.Value;if(City.DamageRevision==Damage->Revision())continue;
+        auto& City=Pair.Value;if(!City.Buildings||City.DamageRevision==Damage->Revision())continue;
         const int32 Planet=Voyager::CityPlanet(BuiltSystem,Pair.Key),Site=Voyager::CitySite(BuiltSystem,Pair.Key),Count=City.BuildingInfo.Num();
         // One record lookup per building. Standing floors, glass and openings all feed the damage
         // key, so only buildings whose key changed need their pieces visited at all.

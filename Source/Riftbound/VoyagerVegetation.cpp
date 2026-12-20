@@ -248,6 +248,13 @@ void AVoyagerVegetation::Evaluate(bool bForce)
     if(!State)return;
     if(BuiltSystem!=State->SystemSeed)
     {ClearAll();BuiltSystem=State->SystemSeed;bForce=true;}
+    if(State->bWormholeTransit)
+    {
+        // A walking crew member has already stopped moving. Let Tick use its
+        // normal retirement limits throughout transit, even on the client.
+        WantedCellKeys.Reset();WantedTrunks.Reset();DesiredCells.Reset();DesiredTrunks.Reset();
+        return;
+    }
     if(State->bTransitioning)return;
     TArray<FVector> RenderViews,CollisionViews;
     const bool bAuthorityWorld=GetNetMode()!=NM_Client;

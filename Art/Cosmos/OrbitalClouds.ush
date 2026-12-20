@@ -1,0 +1,22 @@
+// Wind-sheared cloud fronts in planet-local directions. No UV seam at
+// the poles and no large world-space subtraction across a solar system.
+float3 n=normalize(Normal);
+float3 wind=cross(float3(.17,.08,1.),n);
+float3 p=n*5.2 + SeedOffset.rgb + wind*(Clock*.0006);
+float broad=N.Value(p*.61);
+float curl=N.Value(p*1.15+11.)-.5;
+float3 q=p+wind*(1.75*curl+.66*(broad-.5));
+q+=float3(-n.y,n.z,n.x)*(.46*N.Value(q*2.2));
+q.z*=1.46;
+float front=.36*broad+.31*N.Value(q*1.8)+.20*N.Value(q*4.3)+.13*N.Value(q*8.9);
+float fine=.55*N.Value(q*19.)+.29*N.Value(q*41.)+.16*N.Value(q*89.);
+float weather=front+.15*(fine-.5);
+float coverage=smoothstep(CoverageStart-.04,CoverageStart+.20,weather);
+float edge=1.-saturate(dot(n,normalize(View)));
+float sun=dot(n,normalize(float3(-.5784,.6203,.5299)));
+float day=smoothstep(-.12,.94,sun);
+float3 tint=lerp(float3(.002,.003,.007),float3(.38,.44,.54),day);
+tint+=float3(.25,.206,.16)*day*smoothstep(.36,.68,weather);
+tint+=float3(.105,.048,.016)*exp(-abs(sun-.03)*12.);
+tint+=float3(.052,.088,.16)*edge*edge*smoothstep(-.13,.43,sun);
+return float4(tint*(.65+.64*fine),coverage*(.51+.34*fine)*CloudFade);

@@ -160,11 +160,18 @@ private:
     void HideLandmark(FVoyagerLandmark& Landmark);
     bool LandmarkTarget(const FVoyagerLandmark& Landmark,FVoyagerBreakTarget& Out) const;
     TArray<FVoyagerLandmark> Landmarks;
-    void ClearScene();
+    void ClearScene(bool bKeepSky=false);
+    void PrepareOrbit(int32 System);
+    void ReleaseStagedOrbit();
+    void RetireSurface();
+    void ReportTerrainCosts();
+    void BuildGroundMaterials(int32 System,TArray<TObjectPtr<UMaterialInstanceDynamic>>& Materials);
+    void CreatePatch(FVoyagerTerrainChunk& Chunk,FVoyagerPatchMesh&& Mesh,bool bAsyncCook,int32 System,
+        int32 Revision,UMaterialInstanceDynamic* Material);
     void BuildLighting();
     void BuildBackdrop();
     void BuildLandmarks();
-    void UpdateAtmosphere();
+    void UpdateAtmosphere(bool bArrival=false);
     void GatherViews();
     void EvaluateLOD();
     void StreamPatches();
@@ -207,7 +214,18 @@ private:
     UPROPERTY() TObjectPtr<class AVoyagerCosmos> Cosmos;
     UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> AtmosphereShells;
     UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> CloudShells;
-    UPROPERTY() TArray<TObjectPtr<UInstancedStaticMeshComponent>> StarFields;
+    UPROPERTY() TObjectPtr<UStaticMeshComponent> DeepSky;
+    UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> DeepSkyMaterial;
+    UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> SeaPool;
+    UPROPERTY() TArray<TObjectPtr<UActorComponent>> LandmarkComponents;
+    UPROPERTY() TMap<uint64, FVoyagerTerrainChunk> StagedRoots;
+    UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> StagedMaterials;
+    TArray<FVoyagerPatchMesh> ReadyFaces;
+    TArray<uint64> DepartingPatches;
+    TArray<uint64> DepartingDetails;
+    double LastRetireMs=0.;
+    double MaxStageMs=0.;
+    float ArrivalGrace=0.f;
     // Only the six lowest-detail faces of each body, scoped to the pending link.
     TFuture<TArray<FVoyagerPatchMesh>> ArrivalFaces;
     int32 ArrivalSystem=INDEX_NONE;

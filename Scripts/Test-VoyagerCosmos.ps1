@@ -1,15 +1,18 @@
 <# Isolated atmosphere, orbital and two-hop wormhole integration audit. #>
 [CmdletBinding()]
 param([switch]$Render,[switch]$Packaged,[switch]$Diagnostic,[ValidateRange(60,300)][int]$TimeoutSeconds=240,
-    [switch]$WormholeOnly,[switch]$FromOrbit,[switch]$Network,[ValidateRange(1024,65535)][int]$Port=7797,[ValidateRange(1,2147483647)][int]$Seed=1)
+    [switch]$WormholeOnly,[switch]$FromOrbit,[switch]$Network,[ValidateRange(1024,65535)][int]$Port=7797,[ValidateRange(1,2147483647)][int]$Seed=1,
+    [switch]$NoCapture,[ValidateRange(1,500)][int]$MaxFrameMs=50)
 $ErrorActionPreference='Stop'
-if($Network -and ($Diagnostic -or $Render)){throw 'The co-op test runs headless. Run visual tests separately.'}
+if($Network -and ($Diagnostic -or ($Render -and !$NoCapture))){throw 'Use -Network -Render -NoCapture for a rendered host with a headless client.'}
 if($WormholeOnly -and $Diagnostic){throw 'Choose a wormhole run or a cloud diagnostic.'}
+if($NoCapture -and $Diagnostic){throw 'Diagnostic mode requires screenshots.'}
 $projectRoot=[IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
 $variant=$(if($Packaged){'Packaged'}else{'Editor'})+$(if($Render){'Rendered'}else{'Headless'})
 if($Network){$variant+='Network'}
 if($Diagnostic){$variant+='Diagnostic'}
 if($WormholeOnly){$variant+='WormholeOnly'}
+if($NoCapture){$variant+='Timing'}
 $runDirectory=Join-Path $projectRoot ('Saved\VoyagerCosmosAudit\'+$variant+'-'+$Seed+'-'+[DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss-fff'))
 [IO.Directory]::CreateDirectory($runDirectory)|Out-Null
 $logPath=Join-Path $runDirectory 'Host.log'
@@ -45,7 +48,11 @@ $arguments+="-VoyagerAuditSeed=$Seed"
 if($Diagnostic){$arguments+='-VoyagerCloudDiagnostic'}
 if($WormholeOnly){$arguments+='-VoyagerWormholeOnly'}
 if($FromOrbit){$arguments+='-VoyagerWormholeOrbit'}
-if($Render){$arguments+=@('-windowed','-ResX=1920','-ResY=1080','-VoyagerCosmosCapture')}else{$arguments+='-NullRHI'}
+if($Render){
+    $arguments+=@('-windowed','-ResX=1920','-ResY=1080')
+    if(!$NoCapture){$arguments+='-VoyagerCosmosCapture'}
+}else{$arguments+='-NullRHI'}
+if($NoCapture){$arguments+='-VoyagerCosmosTiming'}
 function Test-ArrivalHorizon([string]$Path) {
     # From the ship's default arrival pitch the sunlit limb fills two
     # clear strips between the wings and side panels at 1920x1080.
@@ -120,9 +127,30 @@ try{
     $after=@(Save-Hashes);$preserved=$true
     for($i=0;$i -lt $before.Count;$i++){if($before[$i].hash -ne $after[$i].hash){$preserved=$false}}
     $checks['NORMAL_SAVES_UNCHANGED']=$preserved
-    $captureNames=if($Diagnostic){@('DenseWeather','DirectVolume','EngineCloud')}else{@('Route','Wormhole','Approach','Transit','Arrival')}
+    $timings=@()
+    if($NoCapture){
+        $timings=@([regex]::Matches($log,'VOYAGER COSMOS TIMING (\{[^\r\n]+\})') | ForEach-Object {
+            $sample=$_.Groups[1].Value|ConvertFrom-Json
+            if($sample.phase -eq 'arrival'){
+                # The first arrival sample starts before the game mode changes system.
+                $sample | Add-Member -NotePropertyName handoff_ms -NotePropertyValue $sample.first_ms
+            }
+            $sample
+        })
+        $checks['FRAME_TIMINGS']=$timings.Count -eq 4 -and (Test-Path -LiteralPath (Join-Path $runDirectory 'Frames.csv'))
+        foreach($hop in 1,2){
+            foreach($phase in 'transit','arrival'){
+                $rows=@($timings | Where-Object {$_.hop -eq $hop -and $_.phase -eq $phase})
+                $checks["TIMING_${hop}_$phase"]=$rows.Count -eq 1 -and $rows[0].frames -gt 1 -and $rows[0].first_ms -gt 0
+            }
+        }
+        $checks['FRAME_BUDGET']=@($timings|Where-Object {$_.worst_ms -gt $MaxFrameMs}).Count -eq 0
+        $checks['STAGED_ORBITS']=[regex]::Matches($log,'VOYAGER ORBIT BUILD system=\d+ roots=30 staged=30\b').Count -eq 2
+        $timings | Format-Table hop,phase,frames,fps,p95_ms,worst_ms,over_33ms,handoff_ms | Out-Host
+    }
+    $captureNames=if($Diagnostic){@('DenseWeather','DirectVolume','EngineCloud')}else{@('OpenSpace','Route','Wormhole','Approach','Transit','Arrival')}
     if(-not $Diagnostic -and -not $WormholeOnly){$captureNames+=@('NaturalSky','PlanetOrbit','CloudFlight')}
-    if($Render){foreach($name in $captureNames){
+    if($Render -and !$NoCapture){foreach($name in $captureNames){
         $path=Join-Path $runDirectory ($name+'.png');$checks["CAPTURE_$name"]=(Test-Path -LiteralPath $path) -and (Get-Item -LiteralPath $path).Length -gt 10000
     }}
     if($Render -and !$Diagnostic -and $Seed -eq 700001 -and $checks['CAPTURE_Arrival']){
@@ -130,6 +158,12 @@ try{
     }
     if(-not $failure -and @($checks.Values|Where-Object{-not $_}).Count){$failure='Required checks failed: '+(($checks.Keys|Where-Object{-not $checks[$_]}) -join ', ')}
     $report=[ordered]@{status=$(if($failure){'failed'}else{'passed'});variant=$variant;seed=$Seed;elapsed_seconds=[Math]::Round($clock.Elapsed.TotalSeconds,2);checks=$checks;failure=$failure;log=$logPath;normal_saves_before=$before;normal_saves_after=$after;evidence=@([regex]::Matches($log,'VOYAGER COSMOS (?:AUDIT PASS|ROUTE|ARRIVAL|APPROACH|CRUISE)[^\r\n]*')|ForEach-Object{$_.Value})}
+    if($NoCapture){
+        $report['timings']=$timings
+        $report['max_frame_ms']=$MaxFrameMs
+        $report['frames']=Join-Path $runDirectory 'Frames.csv'
+        $report['timing_method']='Post-actor wall time at 60 FPS cap with captures disabled. Each arrival includes the transition handoff frame and the next three seconds. p95 uses nearest rank.'
+    }
     $json=$report|ConvertTo-Json -Depth 7
     [IO.File]::WriteAllText((Join-Path $runDirectory 'Report.json'),$json)
     [IO.File]::WriteAllText((Join-Path $projectRoot ('Saved\VoyagerCosmos'+$variant+'Report.json')),$json)

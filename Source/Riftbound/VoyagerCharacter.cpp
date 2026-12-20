@@ -1,4 +1,5 @@
 #include "VoyagerCharacter.h"
+#include "VoyagerCosmos.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
 #include "Camera/CameraTypes.h"
@@ -276,6 +277,13 @@ void AVoyagerCharacter::ServerSprint_Implementation(bool V){bSprinting=V;GetChar
 void AVoyagerCharacter::Tick(float D)
 {
     auto PlanetState=GetWorld()->GetGameState<AVoyagerState>();
+    if(PlanetState&&PlanetState->bWormholeTransit&&PlanetState->bTransitioning)
+    {
+        // Departure is committed. The crew boards ships at the handoff and
+        // ground collision can now retire without dropping a walking player.
+        auto* Move=GetCharacterMovement();
+        if(Move->MovementMode!=MOVE_None){Move->StopMovementImmediately();Move->DisableMovement();}
+    }
     if(PlanetState)
     {
         const int32 Planet=Voyager::NearestPlanet(PlanetState->SystemSeed,GetActorLocation());
@@ -514,7 +522,7 @@ void AVoyagerCharacter::UpdateHomeAction()
 void AVoyagerCharacter::CalcCamera(float DeltaTime,FMinimalViewInfo& OutResult)
 {
     Super::CalcCamera(DeltaTime,OutResult);
-    if(!HomeMotion.Active())return;
+    if(VoyagerCosmos::CrewView(GetWorld(),OutResult)||!HomeMotion.Active())return;
     const auto* State=GetWorld()->GetGameState<AVoyagerState>();
     if(!State)return;
     const auto View=HomeMotion.View(float(State->GetServerWorldTimeSeconds()));

@@ -90,6 +90,44 @@ def main():
             raise RuntimeError('Save failed: ' + mat.get_path_name())
         results.append({'asset': mat.get_path_name(), 'expressions': edit.get_num_material_expressions(mat), 'compiler_errors': []})
 
+    # Depth testing places this additive sky behind the opaque planets. A
+    # camera ray is enough to generate a seam-free field at any world origin.
+    command_line = unreal.SystemLibrary.get_command_line()
+    if '-WormholeOnly' not in command_line and '-OrbitalCloudsOnly' not in command_line:
+        mat = material('M_CosmosDeepSky', unreal.BlendMode.BLEND_ADDITIVE)
+        mat.set_editor_property('two_sided', False)
+        sky = custom(mat, NOISE + (ROOT / 'Art/Cosmos/DeepSky.ush').read_text(encoding='utf-8'), {
+            'View': node(mat, unreal.MaterialExpressionCameraVectorWS),
+            'Visibility': scalar(mat, 'Visibility', 1),
+            'Seed': scalar(mat, 'Seed', 1)}, 3)
+        output(sky, unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+        output(node(mat, unreal.MaterialExpressionConstant, r=1.0), unreal.MaterialProperty.MP_OPACITY)
+        save(mat)
+        if '-DeepSkyOnly' in command_line:
+            (ROOT / 'Saved/DeepSkyMaterialReport.json').write_text(json.dumps({'status': 'success', 'materials': results}, indent=2))
+            unreal.log('VOYAGER DEEP SKY MATERIAL SUCCESS')
+            return
+
+    if '-WormholeOnly' not in command_line:
+        mat = material('M_CosmosCloudDistant', unreal.BlendMode.BLEND_TRANSLUCENT)
+        mat.set_editor_property('two_sided', False)
+        clouds = custom(mat, NOISE + (ROOT / 'Art/Cosmos/OrbitalClouds.ush').read_text(encoding='utf-8'), {
+            'Normal': node(mat, unreal.MaterialExpressionVertexNormalWS),
+            'View': node(mat, unreal.MaterialExpressionCameraVectorWS),
+            'Clock': node(mat, unreal.MaterialExpressionTime),
+            'CloudFade': scalar(mat, 'CloudFade', 1),
+            'CoverageStart': scalar(mat, 'CoverageStart', .39),
+            'SeedOffset': vector(mat, 'SeedOffset', (17.3, 28.1, 4.8))}, 4)
+        for colour, prop in [(True, unreal.MaterialProperty.MP_EMISSIVE_COLOR), (False, unreal.MaterialProperty.MP_OPACITY)]:
+            mask = node(mat, unreal.MaterialExpressionComponentMask, r=colour, g=colour, b=colour, a=not colour)
+            link(clouds, mask, '')
+            output(mask, prop)
+        save(mat)
+        if '-OrbitalCloudsOnly' in command_line:
+            (ROOT / 'Saved/OrbitalCloudsMaterialReport.json').write_text(json.dumps({'status': 'success', 'materials': results}, indent=2))
+            unreal.log('VOYAGER ORBITAL CLOUDS SUCCESS')
+            return
+
     # One back-facing translucent shell. Subtract positions before the custom node
     # so Unreal evaluates the relative centre in large-world precision.
     mat = material('M_CosmosWormhole', unreal.BlendMode.BLEND_TRANSLUCENT)
@@ -158,23 +196,6 @@ return grazing*day*.55;''', {'N': normal, 'V': view, 'SunDirection': vector(mat,
     edit.set_material_instance_vector_parameter_value(weather_instance, 'Cloud_AlbedoColor', unreal.LinearColor(.98, .985, 1, .5))
     assets.save_loaded_asset(weather_instance, False)
     results.append({'asset': weather_instance.get_path_name(), 'parent': engine_weather.get_path_name(), 'compiler_errors': []})
-
-    mat = material('M_CosmosCloudDistant', unreal.BlendMode.BLEND_TRANSLUCENT)
-    mat.set_editor_property('two_sided', False)
-    world = node(mat, unreal.MaterialExpressionWorldPosition)
-    center = vector(mat, 'PlanetCenter', (0, 0, -60000000))
-    coords = custom(mat, 'return (W-C.rgb)*.000001+Seed.rgb+float3(T*.0007,T*.0002,0);',
-                    {'W': world, 'C': center, 'Seed': vector(mat, 'SeedOffset', (17.3, 28.1, 4.8)), 'T': node(mat, unreal.MaterialExpressionTime)}, 3)
-    weather = custom(mat, NOISE + '''float broad=.58*N.Value(P*.22)+.29*N.Value(P*.65+17)+.13*N.Value(P*1.9-9);
-float coverage=smoothstep(CoverageStart,CoverageStart+.14,broad);
-float puffs=.54*N.Value(P*2.7)+.29*N.Value(P*7.1)+.17*N.Value(P*17.3);
-return saturate(coverage-(1-puffs)*.18);''', {'P': coords, 'CoverageStart': scalar(mat, 'CoverageStart', .39)})
-    normal = node(mat, unreal.MaterialExpressionVertexNormalWS)
-    lighting = custom(mat, 'return float3(.92,.94,.98)*(.035+.82*smoothstep(-.08,.7,dot(normalize(N),normalize(float3(-.5784,.6203,.5299)))));', {'N': normal}, 3)
-    output(lighting, unreal.MaterialProperty.MP_EMISSIVE_COLOR)
-    opacity = custom(mat, 'return saturate(D*2.2);', {'D': weather})
-    output(opacity, unreal.MaterialProperty.MP_OPACITY)
-    save(mat)
 
     mat = material('M_CosmosOcean', lit=True)
     mat.set_editor_property('tangent_space_normal', False)

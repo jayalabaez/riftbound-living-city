@@ -20,6 +20,21 @@ The two celestial fields and repeated images near a critical curve draw on
 The game uses its own bounded angular approximation for visual design.
 It performs no numerical geodesic integration.
 
+The original shader `Art/Cosmos/DeepSky.ush` supplies the background seen in
+open space. `M_CosmosDeepSky` combines a seeded luminous disk, dust lanes and
+three layers of stars with different angular sizes. The sky depends only on
+view direction, the system seed and atmospheric visibility. The colors and
+distribution are artistic choices. No sky photographs, star catalogs or
+external textures are used. The editor bootstrap accepts `-DeepSkyOnly`
+to regenerate just this material and write `Saved/DeepSkyMaterialReport.json`.
+
+The distant cloud shader in `Art/Cosmos/OrbitalClouds.ush` warps several
+scales of seeded noise along the wind direction on a spherical shell.
+The orbital and engine weather layers crossfade with altitude. This is a
+visual approximation of cloud cover. The two layers do not track individual
+clouds between them. Use `-OrbitalCloudsOnly` with the same bootstrap to
+regenerate `M_CosmosCloudDistant`.
+
 ## Installed Unreal Engine weather
 
 `MI_CosmosWeather` is a project material instance whose hard parent reference is:

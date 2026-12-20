@@ -281,6 +281,7 @@ void AVoyagerWorld::EndPlay(const EEndPlayReason::Type Reason)
     Vegetation=nullptr;
     if(IsValid(Cosmos))Cosmos->Destroy();
     Cosmos=nullptr;
+    ReleaseStagedOrbit();
     ClearScene();
     Super::EndPlay(Reason);
 }
@@ -290,9 +291,42 @@ void AVoyagerWorld::Tick(float DeltaSeconds)
     const AVoyagerState* State = GetWorld()->GetGameState<AVoyagerState>();
     if (!State) return;
     if (BuiltSystem != State->SystemSeed || BuiltRevision != State->Revision) RebuildNow();
-    if(State->bTransitioning&&State->bWormholeTransit&&ArrivalSystem==INDEX_NONE)
+    // During a committed crossing, stop requesting surface cells from old
+    // pawn positions. The collision-free roots continue to draw the old sky.
+    if(State->bTransitioning&&State->bWormholeTransit)
     {
-        ArrivalSystem=VoyagerCosmos::Destination(State->SystemSeed);
+        PrepareOrbit(VoyagerCosmos::Destination(State->SystemSeed));
+        UpdateAtmosphere();
+        return;
+    }
+    if(ArrivalGrace>0.f)
+    {
+        ArrivalGrace-=DeltaSeconds;
+        if(ArrivalGrace<=0.f)LODCountdown=0.f;
+    }
+    else GatherViews();
+    UpdateAtmosphere();
+    LODCountdown -= DeltaSeconds;
+    if (LODCountdown <= 0.f) { EvaluateLOD(); LODCountdown = .24f; }
+    StreamPatches();
+    DetailCountdown -= DeltaSeconds;
+    if (DetailCountdown <= 0.f) { StreamDetails(); DetailCountdown = .16f; }
+    ReportTerrainCosts();
+}
+
+void AVoyagerWorld::PrepareOrbit(int32 System)
+{
+    TRACE_CPUPROFILER_EVENT_SCOPE(Voyager.PrepareOrbit);
+    const double Start=FPlatformTime::Seconds();
+    if(ArrivalSystem!=System)
+    {
+        ReleaseStagedOrbit();
+        ArrivalSystem=System;
+        MaxStageMs=LastRetireMs=0.;
+        PendingMeshes.Reset();
+        Chunks.GetKeys(DepartingPatches);
+        DetailCells.GetKeys(DepartingDetails);
+        BuildGroundMaterials(System,StagedMaterials);
         ArrivalFaces=Async(EAsyncExecution::ThreadPool,[System=ArrivalSystem]()
         {
             TArray<FVoyagerPatchMesh> Faces;
@@ -302,13 +336,59 @@ void AVoyagerWorld::Tick(float DeltaSeconds)
             return Faces;
         });
     }
-    GatherViews();
-    UpdateAtmosphere();
-    LODCountdown -= DeltaSeconds;
-    if (LODCountdown <= 0.f) { EvaluateLOD(); LODCountdown = .24f; }
-    StreamPatches();
-    DetailCountdown -= DeltaSeconds;
-    if (DetailCountdown <= 0.f) { StreamDetails(); DetailCountdown = .16f; }
+    if(ArrivalFaces.IsValid()&&ArrivalFaces.IsReady())ReadyFaces=ArrivalFaces.Consume();
+    // The scene proxy needs to be live for the render thread to upload it.
+    // Exclude it per view instead of rebuilding every proxy on the jump frame.
+    for(int32 Batch=0;Batch<2&&!ReadyFaces.IsEmpty();++Batch)
+    {
+        auto Face=ReadyFaces.Pop(EAllowShrinking::No);
+        const uint64 Key=Face.Key;
+        auto& Chunk=StagedRoots.Add(Key);
+        CreatePatch(Chunk,MoveTemp(Face),false,System,BuiltRevision+1,StagedMaterials[PatchPlanet(Key)]);
+        Chunk.bVisible=true;
+        Chunk.Terrain->bVisibleInRealTimeSkyCaptures=false;
+        Chunk.Terrain->SetVisibility(true);
+        for(FConstPlayerControllerIterator It=GetWorld()->GetPlayerControllerIterator();It;++It)
+            if(auto* PC=It->Get();PC&&PC->IsLocalController())PC->HiddenPrimitiveComponents.Add(Chunk.Terrain.Get());
+    }
+    RetireSurface();
+    MaxStageMs=FMath::Max(MaxStageMs,1000.*(FPlatformTime::Seconds()-Start));
+}
+
+void AVoyagerWorld::RetireSurface()
+{
+    const double Start=FPlatformTime::Seconds();
+    // Keep the distant silhouettes. Bounded removal of a co-op partner's
+    // collision and resources avoids one very large physics scene edit.
+    for(int32 N=0;N<24 && FPlatformTime::Seconds()-Start<.0015;++N)
+    {
+        if(!DepartingDetails.IsEmpty())RemoveDetailCell(DepartingDetails.Pop(EAllowShrinking::No));
+        else if(!DepartingPatches.IsEmpty())
+        {
+            const uint64 Key=DepartingPatches.Pop(EAllowShrinking::No);
+            if(PatchLevel(Key)>0)RemovePatch(Key);
+            else if(auto* Chunk=Chunks.Find(Key);Chunk&&!Chunk->bVisible)
+            {
+                Chunk->Terrain->SetVisibility(true);
+                Chunk->bVisible=true;
+            }
+        }
+        else break;
+    }
+    LastRetireMs=FMath::Max(LastRetireMs,1000.*(FPlatformTime::Seconds()-Start));
+}
+
+void AVoyagerWorld::ReleaseStagedOrbit()
+{
+    for(auto& Pair:StagedRoots)Dispose(this,Pair.Value.Components);
+    StagedRoots.Reset();StagedMaterials.Reset();ReadyFaces.Reset();
+    DepartingPatches.Reset();DepartingDetails.Reset();
+    ArrivalFaces=TFuture<TArray<FVoyagerPatchMesh>>();
+    ArrivalSystem=INDEX_NONE;
+}
+
+void AVoyagerWorld::ReportTerrainCosts()
+{
     const double Now = FPlatformTime::Seconds();
     if (Now - TerrainCosts.Started >= 1.0)
     {
@@ -336,13 +416,44 @@ void AVoyagerWorld::GatherViews()
         Views.Add(Voyager::SurfacePoint(FMath::Max(1, BuiltSystem), P, FVector::UpVector, 180.0));
     }
 }
+void AVoyagerWorld::BuildGroundMaterials(int32 System,TArray<TObjectPtr<UMaterialInstanceDynamic>>& Materials)
+{
+    UMaterialInterface* Surface = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Nature/Materials/M_NatureTerrain.M_NatureTerrain"));
+    if(!Surface)Surface=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Materials/M_VoyagerTerrain.M_VoyagerTerrain"));
+    for (int32 P = 0; P < Voyager::PlanetCount; ++P)
+    {
+        const FLinearColor Tint = Voyager::BiomeColor(Voyager::Biome(System, P));
+        UMaterialInstanceDynamic* Material = Surface ? UMaterialInstanceDynamic::Create(Surface, this) : RiftVisual::Material(this, Tint * .72f);
+        const FVector Center = Voyager::PlanetCenter(System, P);
+        const uint32 Seed = uint32(Voyager::PlanetSeed(System, P));
+        Material->SetVectorParameterValue(TEXT("Tint"), Tint * .67f);
+        Material->SetVectorParameterValue(TEXT("LandTint"), Tint * 1.28f);
+        Material->SetVectorParameterValue(TEXT("PlanetCenter"), FLinearColor(float(Center.X), float(Center.Y), float(Center.Z), 1.f));
+        Material->SetScalarParameterValue(TEXT("PlanetRadius"), float(Voyager::PlanetRadius(System, P)));
+        static const float SnowCoverage[]={0.f,0.f,.72f,0.f,.025f};
+        Material->SetScalarParameterValue(TEXT("SnowCoverage"),SnowCoverage[Voyager::Biome(System,P)]);
+        static const FLinearColor FarLand[]={FLinearColor(.045f,.095f,.025f),FLinearColor(.24f,.15f,.07f),
+            FLinearColor(.38f,.45f,.5f),FLinearColor(.07f,.045f,.035f),FLinearColor(.10f,.13f,.09f)};
+        Material->SetVectorParameterValue(TEXT("FarLandTint"),FarLand[Voyager::Biome(System,P)]);
+        Material->SetVectorParameterValue(TEXT("SeedOffset"), FLinearColor(float(Seed % 997) * .117f, float(Voyager::Hash(Seed) % 991) * .131f, float(Voyager::Hash(Seed + 37) % 983) * .109f));
+        if(Voyager::IsCityPlanet(System,P))
+        {
+            Material->SetScalarParameterValue(TEXT("SnowCoverage"),.16f);
+            Material->SetVectorParameterValue(TEXT("FarLandTint"),FLinearColor(.09f,.16f,.13f));
+            Material->SetVectorParameterValue(TEXT("SnowTint"),FLinearColor(.47f,.56f,.60f));
+        }
+        Materials.Add(Material);
+    }
+}
 void AVoyagerWorld::RebuildNow()
 {
     const AVoyagerState* State = GetWorld()->GetGameState<AVoyagerState>();
     if (!State || (BuiltSystem == State->SystemSeed && BuiltRevision == State->Revision)) return;
     const double Started=FPlatformTime::Seconds();
     const bool OrbitalArrival=BuiltSystem!=INDEX_NONE&&BuiltSystem!=State->SystemSeed&&State->Mode==1;
-    ClearScene();
+    const bool ReuseSky=BuiltSystem!=INDEX_NONE;
+    ClearScene(ReuseSky);
+    const double Cleared=FPlatformTime::Seconds();
     BuiltSystem = State->SystemSeed;
     BuiltRevision = State->Revision;
     if(OrbitalArrival)
@@ -353,61 +464,49 @@ void AVoyagerWorld::RebuildNow()
         Views.Add(Voyager::SurfacePoint(BuiltSystem,State->PlanetIndex,FVector::UpVector,Voyager::AtmosphereHeight*1.5));
     }
     else GatherViews();
-    UMaterialInterface* Surface = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Nature/Materials/M_NatureTerrain.M_NatureTerrain"));
-    if(!Surface)Surface=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Materials/M_VoyagerTerrain.M_VoyagerTerrain"));
-    for (int32 P = 0; P < Voyager::PlanetCount; ++P)
+    ArrivalGrace=OrbitalArrival?.16f:0.f;
+    const bool Prepared=OrbitalArrival&&ArrivalSystem==BuiltSystem&&StagedMaterials.Num()==Voyager::PlanetCount;
+    const int32 Staged=Prepared?StagedRoots.Num():0;
+    if(Prepared)
     {
-        const FLinearColor Tint = Voyager::BiomeColor(Voyager::Biome(BuiltSystem, P));
-        UMaterialInstanceDynamic* Material = Surface ? UMaterialInstanceDynamic::Create(Surface, this) : RiftVisual::Material(this, Tint * .72f);
-        const FVector Center = Voyager::PlanetCenter(BuiltSystem, P);
-        const uint32 Seed = uint32(Voyager::PlanetSeed(BuiltSystem, P));
-        Material->SetVectorParameterValue(TEXT("Tint"), Tint * .67f);
-        Material->SetVectorParameterValue(TEXT("LandTint"), Tint * 1.28f);
-        Material->SetVectorParameterValue(TEXT("PlanetCenter"), FLinearColor(float(Center.X), float(Center.Y), float(Center.Z), 1.f));
-        Material->SetScalarParameterValue(TEXT("PlanetRadius"), float(Voyager::PlanetRadius(BuiltSystem, P)));
-        static const float SnowCoverage[]={0.f,0.f,.72f,0.f,.025f};
-        Material->SetScalarParameterValue(TEXT("SnowCoverage"),SnowCoverage[Voyager::Biome(BuiltSystem,P)]);
-        static const FLinearColor FarLand[]={FLinearColor(.045f,.095f,.025f),FLinearColor(.24f,.15f,.07f),
-            FLinearColor(.38f,.45f,.5f),FLinearColor(.07f,.045f,.035f),FLinearColor(.10f,.13f,.09f)};
-        Material->SetVectorParameterValue(TEXT("FarLandTint"),FarLand[Voyager::Biome(BuiltSystem,P)]);
-        Material->SetVectorParameterValue(TEXT("SeedOffset"), FLinearColor(float(Seed % 997) * .117f, float(Voyager::Hash(Seed) % 991) * .131f, float(Voyager::Hash(Seed + 37) % 983) * .109f));
-        if(Voyager::IsCityPlanet(BuiltSystem,P))
+        GroundMaterials=MoveTemp(StagedMaterials);
+        Chunks=MoveTemp(StagedRoots);
+        for(auto& Pair:Chunks)
         {
-            Material->SetScalarParameterValue(TEXT("SnowCoverage"),.16f);
-            Material->SetVectorParameterValue(TEXT("FarLandTint"),FLinearColor(.09f,.16f,.13f));
-            Material->SetVectorParameterValue(TEXT("SnowTint"),FLinearColor(.47f,.56f,.60f));
+            auto* Mesh=Pair.Value.Terrain.Get();
+            for(FConstPlayerControllerIterator It=GetWorld()->GetPlayerControllerIterator();It;++It)
+                if(auto* PC=It->Get();PC&&PC->IsLocalController())PC->HiddenPrimitiveComponents.RemoveSingleSwap(Mesh);
         }
-        GroundMaterials.Add(Material);
+        // A slow client can have CPU faces left when the server changes seed.
+        if(ArrivalFaces.IsValid()&&ArrivalFaces.IsReady())ReadyFaces=ArrivalFaces.Consume();
+        for(auto& Face:ReadyFaces)InstallPatch(MoveTemp(Face));
     }
-    BuildLighting();
+    else BuildGroundMaterials(BuiltSystem,GroundMaterials);
+    ReleaseStagedOrbit();
+    const double Activated=FPlatformTime::Seconds();
+    if(!ReuseSky)BuildLighting();
     BuildBackdrop();
+    const double SkyReady=FPlatformTime::Seconds();
     EvaluateLOD();
     // Startup still needs all nearby collision. A space arrival only needs
     // complete planetary silhouettes, then normal bounded LOD streaming.
-    const bool Prepared=OrbitalArrival&&ArrivalSystem==BuiltSystem&&ArrivalFaces.IsValid()&&ArrivalFaces.IsReady();
-    if(Prepared)
-    {
-        auto Faces=ArrivalFaces.Consume();
-        for(auto& Face:Faces)InstallPatch(MoveTemp(Face));
-    }
-    else for(uint64 K:DesiredOrder)
+    for(uint64 K:DesiredOrder)
     {
         if(OrbitalArrival&&PatchLevel(K)!=0)break;
-        InstallPatch(GeneratePatch(BuiltSystem,K));
+        if(!Chunks.Contains(K))InstallPatch(GeneratePatch(BuiltSystem,K));
     }
-    ArrivalFaces=TFuture<TArray<FVoyagerPatchMesh>>();
-    ArrivalSystem=INDEX_NONE;
     UpdatePatchVisibility();
     BuildLandmarks();
     StreamDetails(!OrbitalArrival);
-    UpdateAtmosphere();
+    UpdateAtmosphere(OrbitalArrival);
     if(OrbitalArrival)
-        UE_LOG(LogTemp,Display,TEXT("VOYAGER ORBIT BUILD system=%d roots=%d prepared=%d elapsed_ms=%.2f"),
-            BuiltSystem,Chunks.Num(),int(Prepared),(FPlatformTime::Seconds()-Started)*1000.);
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER ORBIT BUILD system=%d roots=%d staged=%d elapsed_ms=%.2f clear_ms=%.2f activate_ms=%.2f sky_ms=%.2f stage_peak_ms=%.2f retire_peak_ms=%.2f"),
+            BuiltSystem,Chunks.Num(),Staged,(FPlatformTime::Seconds()-Started)*1000.,(Cleared-Started)*1000.,
+            (Activated-Cleared)*1000.,(SkyReady-Activated)*1000.,MaxStageMs,LastRetireMs);
     LODCountdown = .24f;
     DetailCountdown = .16f;
 }
-void AVoyagerWorld::ClearScene()
+void AVoyagerWorld::ClearScene(bool bKeepSky)
 {
     CookPending.Reset();
     ResetExcavationPresenter();
@@ -417,12 +516,17 @@ void AVoyagerWorld::ClearScene()
     for (uint64 K : Keys) RemovePatch(K);
     DetailCells.GetKeys(Keys);
     for (uint64 K : Keys) RemoveDetailCell(K);
-    Dispose(this, SceneComponents);
-    Landmarks.Empty();
-    GroundMaterials.Empty();
-    Atmosphere = nullptr; Skylight = nullptr; Clouds=nullptr;CloudMaterial=nullptr;
-    AtmosphereShells.Empty();CloudShells.Empty(); StarFields.Empty();
-    OceanShells.Empty(); Ambient = nullptr; Enclosure = 0;
+    Dispose(this,LandmarkComponents);
+    Landmarks.Reset();
+    GroundMaterials.Reset();
+    if(!bKeepSky)
+    {
+        Dispose(this,SceneComponents);
+        Atmosphere=nullptr;Skylight=nullptr;Clouds=nullptr;CloudMaterial=nullptr;
+        DeepSky=nullptr;DeepSkyMaterial=nullptr;Ambient=nullptr;SunLight=nullptr;
+        AtmosphereShells.Reset();CloudShells.Reset();SeaPool.Reset();OceanShells.Reset();
+    }
+    Enclosure=0;
     UndergroundSunOcclusion = NextUndergroundSunProbe = 0; bUndergroundSunBlocked = false;
     DesiredNodes.Empty(); DesiredOrder.Empty();
     HarvestedResources.Empty(); HarvestedOrder.Empty();
@@ -471,10 +575,25 @@ void AVoyagerWorld::EvaluateLOD()
     DesiredOrder = DesiredNodes.Array();
     TMap<uint64, double> Distances;
     for (uint64 K : DesiredOrder) Distances.Add(K, PatchDistance(BuiltSystem, K, Views));
-    DesiredOrder.Sort([&Distances](uint64 A, uint64 B)
+    const bool InOrbit=!Views.IsEmpty()&&!Views.ContainsByPredicate([this](const FVector& Eye)
+    {
+        return Voyager::SurfaceAltitude(BuiltSystem,Voyager::NearestPlanet(BuiltSystem,Eye),Eye)<Voyager::AtmosphereHeight;
+    });
+    DesiredOrder.Sort([&Distances,InOrbit](uint64 A, uint64 B)
     {
         const int32 LA = PatchLevel(A), LB = PatchLevel(B);
         if (LA == 0 || LB == 0) return LA == LB ? A < B : LA < LB;
+        // In orbit, finish each quartet before building grandchildren.
+        // Near-first order could reveal an entire hidden subtree in one
+        // render frame. A surface observer still needs nearest-first collision.
+        if(InOrbit)
+        {
+            if(LA!=LB)return LA<LB;
+            const uint64 PA=Parent(A),PB=Parent(B);
+            if(PA==PB)return A<B;
+            const double DA=Distances.FindChecked(PA),DB=Distances.FindChecked(PB);
+            return DA==DB?PA<PB:DA<DB;
+        }
         // Near branches win; an ancestor is always generated before its descendants.
         const double DA = Distances.FindChecked(A), DB = Distances.FindChecked(B);
         if (DA != DB) return DA < DB;
@@ -498,17 +617,23 @@ bool AVoyagerWorld::InstallPatch(FVoyagerPatchMesh&& Mesh, bool bAsyncCook)
         }
         return false;
     }
-    FVoyagerTerrainChunk& Chunk = Chunks.Add(Mesh.Key);
+    FVoyagerTerrainChunk& Chunk=Chunks.Add(Mesh.Key);
+    CreatePatch(Chunk,MoveTemp(Mesh),bAsyncCook,BuiltSystem,BuiltRevision,GroundMaterials[PatchPlanet(Mesh.Key)]);
+    return true;
+}
+void AVoyagerWorld::CreatePatch(FVoyagerTerrainChunk& Chunk,FVoyagerPatchMesh&& Mesh,bool bAsyncCook,
+    int32 System,int32 Revision,UMaterialInstanceDynamic* Material)
+{
     Chunk.Origin = Mesh.Origin;
     Chunk.bCollision = Mesh.bCollision;
     Chunk.bVisible = false;
-    const FString Name = FString::Printf(TEXT("SpherePatch_%llu_%d"), Mesh.Key, BuiltRevision);
+    const FString Name = FString::Printf(TEXT("SpherePatch_%llu_%d"), Mesh.Key, Revision);
     auto* Terrain = Component<UProceduralMeshComponent>(this, Name, Chunk.Components);
     Chunk.Terrain = Terrain;
     Terrain->SetRelativeLocation(Mesh.Origin);
     // Carry only the fractional 4m tile origin into the shader. Near vertices
     // remain precise even when their planet is thousands of kilometres away.
-    const FVector TextureOrigin=(Mesh.Origin-Voyager::PlanetCenter(BuiltSystem,PatchPlanet(Mesh.Key)))/400.0;
+    const FVector TextureOrigin=(Mesh.Origin-Voyager::PlanetCenter(System,PatchPlanet(Mesh.Key)))/400.0;
     Terrain->SetCustomPrimitiveDataVector3(0,FVector(TextureOrigin.X-FMath::FloorToDouble(TextureOrigin.X),
         TextureOrigin.Y-FMath::FloorToDouble(TextureOrigin.Y),TextureOrigin.Z-FMath::FloorToDouble(TextureOrigin.Z)));
     Terrain->SetCollisionProfileName(TEXT("BlockAll"));
@@ -518,7 +643,7 @@ bool AVoyagerWorld::InstallPatch(FVoyagerPatchMesh&& Mesh, bool bAsyncCook)
     Terrain->bUseComplexAsSimpleCollision = true;
     Terrain->bUseAsyncCooking = bAsyncCook;
     Terrain->SetMobility(EComponentMobility::Static);
-    Terrain->SetMaterial(0, GroundMaterials[PatchPlanet(Mesh.Key)]);
+    Terrain->SetMaterial(0, Material);
     Terrain->SetVisibility(false);
     Terrain->RegisterComponent();
     TArray<FLinearColor> Colors;
@@ -537,7 +662,6 @@ bool AVoyagerWorld::InstallPatch(FVoyagerPatchMesh&& Mesh, bool bAsyncCook)
     ++TerrainCosts.Installs; TerrainCosts.InstallMs += Ms; TerrainCosts.MaxInstallMs = FMath::Max(TerrainCosts.MaxInstallMs, Ms);
     TerrainCosts.MaxTriangles = FMath::Max(TerrainCosts.MaxTriangles, Mesh.Indices.Num() / 3);
     if (bAsyncCook) { ++ForcedInstalls; ForcedInstallMaxMs = FMath::Max(ForcedInstallMaxMs, Ms); }
-    return true;
 }
 bool AVoyagerWorld::IsPatchReady(const FVoyagerTerrainChunk& Chunk) const
 {
@@ -661,7 +785,7 @@ void AVoyagerWorld::StreamPatches()
         // At most MaxInFlightCooks forced patches cook at once, so their finishes cannot pile up
         // in one frame; a ready result waits in its job until a cook slot frees.
         if (bForced && PendingMeshes[I]->Future.Get().bCollision && CookPending.Num() >= MaxInFlightCooks) continue;
-        FVoyagerPatchMesh Result = PendingMeshes[I]->Future.Get();
+        FVoyagerPatchMesh Result = PendingMeshes[I]->Future.Consume();
         PendingMeshes.RemoveAtSwap(I);
         if (DesiredNodes.Contains(Result.Key))
         {
@@ -840,13 +964,16 @@ void AVoyagerWorld::BuildLighting()
     Post->Settings.ScreenSpaceReflectionQuality = 65.f;
     Post->RegisterComponent();
 }
-void AVoyagerWorld::UpdateAtmosphere()
+void AVoyagerWorld::UpdateAtmosphere(bool bArrival)
 {
     if (!Atmosphere || Views.IsEmpty()) return;
     FVector Eye = Views[0];
-    for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
-        if (const APlayerController* PC = It->Get())
-            if (PC->IsLocalController()) { FRotator Rotation; PC->GetPlayerViewPoint(Eye, Rotation); break; }
+    if(!bArrival&&ArrivalGrace<=0.f)
+    {
+        for (FConstPlayerControllerIterator It = GetWorld()->GetPlayerControllerIterator(); It; ++It)
+            if (const APlayerController* PC = It->Get())
+                if (PC->IsLocalController()) { FRotator Rotation; PC->GetPlayerViewPoint(Eye, Rotation); break; }
+    }
     const int32 Nearest = Voyager::NearestPlanet(BuiltSystem, Eye);
     // A capture at the universe origin samples black space on remote planets.
     // Follow the local camera in bounded increments; real-time capture refreshes it.
@@ -855,14 +982,18 @@ void AVoyagerWorld::UpdateAtmosphere()
     const double Altitude = Voyager::SurfaceAltitude(BuiltSystem, Nearest, Eye);
     const FVector Up = Voyager::SurfaceNormal(BuiltSystem, Nearest, Eye);
     const double Daylight = FVector::DotProduct(Up, -FRotator(-32.f, -47.f, 0.f).Vector());
-    for (UInstancedStaticMeshComponent* Stars : StarFields)
+    if(DeepSky&&DeepSkyMaterial)
     {
-        Stars->SetWorldLocation(Eye);
-        const float EscapeFade=float(FMath::SmoothStep(1600000.0,5000000.0,Altitude));
-        const float NightFade=float(1.0-FMath::SmoothStep(-.2,.05,Daylight));
-        const float Visibility=FMath::Max(EscapeFade,NightFade);
-        Stars->SetVisibility(Visibility>.001f);
-        if(auto* Material=Cast<UMaterialInstanceDynamic>(Stars->GetMaterial(0)))Material->SetScalarParameterValue(TEXT("Glow"),Visibility*2.f);
+        // The shell is translation invariant. Avoid updating its enormous
+        // bounds on small camera movements. Fade by air column and daylight.
+        if(FVector::DistSquared(DeepSky->GetComponentLocation(),Eye)>FMath::Square(50000000.))
+            DeepSky->SetWorldLocation(Eye);
+        const float Escape=float(FMath::SmoothStep(1300000.,5500000.,Altitude));
+        const float Night=float(1.-FMath::SmoothStep(-.22,.05,Daylight));
+        const float Brightness=FMath::Lerp(Night*.48f*(1.f-SkyDimming),1.f,Escape);
+        const bool Visible=Brightness>.001f;
+        if(DeepSky->IsVisible()!=Visible)DeepSky->SetVisibility(Visible);
+        if(Visible)DeepSkyMaterial->SetScalarParameterValue(TEXT("Visibility"),Brightness);
     }
     // D-048 A1 S6: authored darkness underground. The enclosure factor rises as the open-sky
     // floor above the eye sinks past 1 m over it, and saturates at 4 m of cover (S8: a 4 m tunnel
@@ -901,7 +1032,10 @@ void AVoyagerWorld::UpdateAtmosphere()
         }
         const double SunTarget = bUndergroundSunBlocked ? 1.0 : 0.0;
         UndergroundSunOcclusion += (SunTarget - UndergroundSunOcclusion) * FMath::Clamp(double(GetWorld()->GetDeltaSeconds()) / .2, 0.0, 1.0);
-        const float SunTransmission = float((1.0 - .88 * SkyDimming) * (1.0 - UndergroundSunOcclusion));
+        // Reduce solar glare on the ship and bright ice when most of the
+        // camera frame is dark space. No change to surface lighting.
+        const float SpaceLight=float(FMath::Lerp(1.,.47,FMath::SmoothStep(2100000.,8200000.,Altitude)));
+        const float SunTransmission = float((1.0 - .88 * SkyDimming) * (1.0 - UndergroundSunOcclusion))*SpaceLight;
         if (SunLight && !FMath::IsNearlyEqual(SunDimmingApplied, SunTransmission, .0001f))
         { SunDimmingApplied = SunTransmission; SunLight->SetIntensity(9.f * SunTransmission); }
         if (OceanShells.IsValidIndex(Nearest)) if (UProceduralMeshComponent* Ocean = OceanShells[Nearest])
@@ -910,6 +1044,20 @@ void AVoyagerWorld::UpdateAtmosphere()
             const bool bHide = Enclosure > .5 || Length < SeaRadius + 5000.0;
             if (Ocean->IsVisible() == bHide) Ocean->SetVisibility(!bHide);
         }
+    }
+    // Crossfade a global layer of cloud fronts over the local volumetric
+    // cloud deck. Keep the orbital layer active for all distant worlds.
+    if(Clouds&&CloudMaterial&&CloudShells.IsValidIndex(Nearest))
+    {
+        const float Orbital=float(FMath::SmoothStep(1800000.,8200000.,Altitude));
+        if(auto* Shell=CloudShells[Nearest].Get())
+        {
+            if(Shell->IsVisible()!=(Orbital>.001f))Shell->SetVisibility(Orbital>.001f);
+            if(auto* Layer=Cast<UMaterialInstanceDynamic>(Shell->GetMaterial(0)))
+                Layer->SetScalarParameterValue(TEXT("CloudFade"),Orbital);
+        }
+        CloudMaterial->SetScalarParameterValue(TEXT("Cloud_GlobalDensity"),.008f*(1.f-Orbital));
+        if(Clouds->IsVisible()!=(Orbital<.999f))Clouds->SetVisibility(Orbital<.999f);
     }
     if (Nearest == AtmospherePlanet) return;
     AtmospherePlanet = Nearest;
@@ -953,116 +1101,129 @@ void AVoyagerWorld::UpdateAtmosphere()
     for (int32 P = 0; P < AtmosphereShells.Num(); ++P)
         if (AtmosphereShells[P]) AtmosphereShells[P]->SetVisibility(P != Nearest);
     for(int32 P=0;P<CloudShells.Num();++P)
-        if(CloudShells[P])CloudShells[P]->SetVisibility(P!=Nearest);
+        if(P!=Nearest&&CloudShells[P])
+        {
+            CloudShells[P]->SetVisibility(true);
+            if(auto* Layer=Cast<UMaterialInstanceDynamic>(CloudShells[P]->GetMaterial(0)))
+                Layer->SetScalarParameterValue(TEXT("CloudFade"),1.f);
+        }
 }
 void AVoyagerWorld::BuildBackdrop()
 {
     if (GetNetMode() == NM_DedicatedServer) return;
-    FRandomStream Random{int32(Voyager::Hash(uint32(BuiltSystem)))};
-    auto* Stars = Instances(this, SceneComponents, TEXT("DeepSpaceStars"), TEXT("Sphere"), FLinearColor(.63f, .78f, 1.f), FVector::ZeroVector, true, true);
-    auto* Warm = Instances(this, SceneComponents, TEXT("WarmStars"), TEXT("Sphere"), FLinearColor(1.f, .76f, .48f), FVector::ZeroVector, true, true);
-    StarFields.Add(Stars); StarFields.Add(Warm);
-    for (int32 I = 0; I < 1200; ++I)
+    if(!DeepSky)
     {
-        const FVector Direction = Random.VRand();
-        const float Size = Random.FRandRange(90000.f, 240000.f);
-        Instance(I % 7 ? Stars : Warm, Direction * 2.e10, FVector(Size));
+        auto* Base=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Cosmos/M_CosmosDeepSky.M_CosmosDeepSky"));
+        auto* Sphere=LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+        if(Base&&Sphere)
+        {
+            DeepSkyMaterial=UMaterialInstanceDynamic::Create(Base,this);
+            DeepSky=Component<UStaticMeshComponent>(this,TEXT("GalacticSky"),SceneComponents);
+            DeepSky->SetMobility(EComponentMobility::Movable);
+            DeepSky->SetStaticMesh(Sphere);
+            DeepSky->SetRelativeScale3D(FVector(2.e10/50.));
+            DeepSky->SetReverseCulling(true);
+            DeepSky->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+            DeepSky->SetGenerateOverlapEvents(false);
+            DeepSky->SetCanEverAffectNavigation(false);
+            DeepSky->SetCastShadow(false);
+            DeepSky->bVisibleInRealTimeSkyCaptures=false;
+            DeepSky->SetTranslucentSortPriority(-100);
+            DeepSky->SetMaterial(0,DeepSkyMaterial);
+            DeepSky->RegisterComponent();
+        }
+        else UE_LOG(LogTemp,Error,TEXT("VOYAGER COSMOS MISSING DEEP SKY"));
     }
-    // SkyAtmosphere draws the physical sun disk; an extra emissive sphere would
-    // double it and ignore atmospheric extinction on approach to the horizon.
-    UMaterialInterface* RimBase = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Cosmos/M_CosmosLimb.M_CosmosLimb"));
-    AtmosphereShells.SetNum(Voyager::PlanetCount);
-    CloudShells.SetNum(Voyager::PlanetCount);
-    UMaterialInterface* CloudBase=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Cosmos/M_CosmosCloudDistant.M_CosmosCloudDistant"));
-    UMaterialInterface* OceanBase=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Cosmos/M_CosmosOcean.M_CosmosOcean"));
-    if (!RimBase) return;
-    for (int32 P = 0; P < Voyager::PlanetCount; ++P)
+    if(DeepSkyMaterial)DeepSkyMaterial->SetScalarParameterValue(TEXT("Seed"),float(Voyager::Hash(BuiltSystem)%32767)*.001f);
+
+    // Only the scale, placement and material parameters change with the
+    // system. Rebuilding dense, identical ocean topology cost tens of ms.
+    static constexpr double ReferenceRadius=750.*Voyager::CentimetersPerKm;
+    auto MakeShell=[this](const FString& Name,const TCHAR* Asset,int32 Resolution,FVector Center,double Radius)
     {
-        auto* Shell = Component<UProceduralMeshComponent>(this, FString::Printf(TEXT("AtmosphereShell%d"), P), SceneComponents);
-        Shell->SetRelativeLocation(Voyager::PlanetCenter(BuiltSystem, P));
-        Shell->SetMobility(EComponentMobility::Static);
+        auto* Base=LoadObject<UMaterialInterface>(nullptr,Asset);
+        if(!Base){UE_LOG(LogTemp,Error,TEXT("VOYAGER COSMOS MISSING %s"),Asset);return (UProceduralMeshComponent*)nullptr;}
+        auto* Shell=Component<UProceduralMeshComponent>(this,Name,SceneComponents);
+        Shell->SetMobility(EComponentMobility::Movable);
+        Shell->SetRelativeLocation(Center);
+        Shell->SetRelativeScale3D(FVector(Radius/ReferenceRadius));
         Shell->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Shell->SetGenerateOverlapEvents(false);
+        Shell->SetCanEverAffectNavigation(false);
         Shell->SetCastShadow(false);
-        UMaterialInstanceDynamic* Material = UMaterialInstanceDynamic::Create(RimBase, this);
-        Material->SetVectorParameterValue(TEXT("Tint"), FLinearColor(.17f,.39f,.86f));
-        Material->SetVectorParameterValue(TEXT("SunDirection"),FLinearColor(-FRotator(-32.f,-47.f,0.f).Vector()));
-        Shell->SetMaterial(0, Material);
+        Shell->SetMaterial(0,UMaterialInstanceDynamic::Create(Base,this));
         Shell->RegisterComponent();
-        TArray<FVector> V, N;
+        TArray<FVector> V,N;
         TArray<int32> T;
         TArray<FVector2D> UV;
-        TArray<FLinearColor> C;
-        TArray<FProcMeshTangent> Tangents;
-        constexpr int32 Resolution = 48, Stride = Resolution + 1;
-        const double Radius = Voyager::PlanetRadius(BuiltSystem, P) + Voyager::AtmosphereHeight * .16;
-        for (int32 F = 0; F < 6; ++F)
+        const int32 Stride=Resolution+1;
+        V.Reserve(6*Stride*Stride);N.Reserve(6*Stride*Stride);UV.Reserve(6*Stride*Stride);
+        T.Reserve(36*Resolution*Resolution);
+        for(int32 Face=0;Face<6;++Face)
         {
-            const int32 Base = V.Num();
-            for (int32 Y = 0; Y <= Resolution; ++Y)
-                for (int32 X = 0; X <= Resolution; ++X)
-                {
-                    const FVector Up = CubeDirection(F, -1.0 + 2.0 * X / Resolution, -1.0 + 2.0 * Y / Resolution);
-                    V.Add(Up * Radius); N.Add(Up); UV.Add(FVector2D(double(X) / Resolution, double(Y) / Resolution));
-                }
-            for (int32 Y = 0; Y < Resolution; ++Y)
-                for (int32 X = 0; X < Resolution; ++X)
-                {
-                    const int32 A = Base + Y * Stride + X, B = A + 1, E = A + Stride, D = E + 1;
-                    T.Append({A, E, B, B, E, D});
-                }
-        }
-        Shell->CreateMeshSection_LinearColor(0, V, T, N, UV, C, Tangents, false);
-        AtmosphereShells[P] = Shell;
-        if(CloudBase)
-        {
-            auto* Veil=Component<UProceduralMeshComponent>(this,FString::Printf(TEXT("DistantClouds%d"),P),SceneComponents);
-            const FVector Center=Voyager::PlanetCenter(BuiltSystem,P);
-            const uint32 Seed=uint32(Voyager::PlanetSeed(BuiltSystem,P));
-            Veil->SetRelativeLocation(Center);Veil->SetMobility(EComponentMobility::Static);
-            Veil->SetCollisionEnabled(ECollisionEnabled::NoCollision);Veil->SetCastShadow(false);
-            auto* CloudMID=UMaterialInstanceDynamic::Create(CloudBase,this);
-            CloudMID->SetVectorParameterValue(TEXT("PlanetCenter"),FLinearColor(float(Center.X),float(Center.Y),float(Center.Z),0));
-            CloudMID->SetVectorParameterValue(TEXT("SeedOffset"),FLinearColor(float(Seed%97)*.117f,float(Seed%73)*.131f,float(Seed%53)*.109f,0));
-            static const float Coverage[]={.39f,.56f,.43f,.60f,.41f};
-            CloudMID->SetScalarParameterValue(TEXT("CoverageStart"),Coverage[Voyager::Biome(BuiltSystem,P)]);
-            Veil->SetMaterial(0,CloudMID);Veil->RegisterComponent();
-            for(FVector& Vertex:V)Vertex*=((Voyager::PlanetRadius(BuiltSystem,P)+500000.0)/Radius);
-            Veil->CreateMeshSection_LinearColor(0,V,T,N,UV,C,Tangents,false);
-            CloudShells[P]=Veil;
-        }
-        // A spherical sea intersects the very same terrain field seen on foot.
-        // It sits 450m below nominal terrain, below the settlement clearings.
-        // Frozen worlds retain ice terrain; only temperate biomes have open water.
-        const int32 Climate=Voyager::Biome(BuiltSystem,P);
-        if(OceanBase&&!Voyager::IsCityPlanet(BuiltSystem,P)&&(Climate==0||Climate==4))
-        {
-            auto* Ocean=Component<UProceduralMeshComponent>(this,FString::Printf(TEXT("PlanetaryOcean%d"),P),SceneComponents);
-            Ocean->SetRelativeLocation(Voyager::PlanetCenter(BuiltSystem,P));Ocean->SetMobility(EComponentMobility::Static);
-            Ocean->SetCollisionEnabled(ECollisionEnabled::NoCollision);Ocean->SetCastShadow(false);
-            auto* OceanMaterial=UMaterialInstanceDynamic::Create(OceanBase,this);
-            OceanMaterial->SetVectorParameterValue(TEXT("Tint"),Climate==0?FLinearColor(.006f,.036f,.060f):FLinearColor(.009f,.029f,.049f));
-            Ocean->SetMaterial(0,OceanMaterial);Ocean->RegisterComponent();
-            if(OceanShells.Num()<Voyager::PlanetCount)OceanShells.SetNum(Voyager::PlanetCount);
-            OceanShells[P]=Ocean;
-            TArray<FVector> SeaVertices,SeaNormals;TArray<FVector2D> SeaUV;TArray<int32> SeaTriangles;
-            constexpr int32 SeaResolution=160,SeaStride=SeaResolution+1;
-            const double SeaRadius=Voyager::PlanetRadius(BuiltSystem,P)-45000.0;
-            for(int32 Face=0;Face<6;++Face)
+            const int32 Start=V.Num();
+            for(int32 Y=0;Y<=Resolution;++Y)for(int32 X=0;X<=Resolution;++X)
             {
-                const int32 Base=SeaVertices.Num();
-                for(int32 Y=0;Y<=SeaResolution;++Y)for(int32 X=0;X<=SeaResolution;++X)
-                {
-                    const FVector Up=CubeDirection(Face,-1.0+2.0*X/SeaResolution,-1.0+2.0*Y/SeaResolution);
-                    SeaVertices.Add(Up*SeaRadius);SeaNormals.Add(Up);SeaUV.Add(FVector2D(double(X)/SeaResolution,double(Y)/SeaResolution));
-                }
-                for(int32 Y=0;Y<SeaResolution;++Y)for(int32 X=0;X<SeaResolution;++X)
-                {
-                    const int32 A=Base+Y*SeaStride+X,B=A+1,E=A+SeaStride,D=E+1;SeaTriangles.Append({A,E,B,B,E,D});
-                }
+                const FVector Up=CubeDirection(Face,-1.+2.*X/Resolution,-1.+2.*Y/Resolution);
+                V.Add(Up*ReferenceRadius);N.Add(Up);UV.Add(FVector2D(double(X)/Resolution,double(Y)/Resolution));
             }
-            Ocean->CreateMeshSection_LinearColor(0,SeaVertices,SeaTriangles,SeaNormals,SeaUV,C,Tangents,false);
+            for(int32 Y=0;Y<Resolution;++Y)for(int32 X=0;X<Resolution;++X)
+            {
+                const int32 A=Start+Y*Stride+X,E=A+Stride;
+                T.Append({A,E,A+1,A+1,E,E+1});
+            }
+        }
+        Shell->CreateMeshSection_LinearColor(0,V,T,N,UV,{}, {},false);
+        return Shell;
+    };
+    AtmosphereShells.SetNum(Voyager::PlanetCount);
+    CloudShells.SetNum(Voyager::PlanetCount);
+    OceanShells.Reset();
+    OceanShells.SetNum(Voyager::PlanetCount);
+    int32 SeaIndex=0;
+    for(int32 P=0;P<Voyager::PlanetCount;++P)
+    {
+        const FVector Center=Voyager::PlanetCenter(BuiltSystem,P);
+        const double Radius=Voyager::PlanetRadius(BuiltSystem,P);
+        const auto Place=[&](TObjectPtr<UProceduralMeshComponent>& Mesh,const FString& Name,const TCHAR* Asset,int32 Resolution,double Height)
+        {
+            if(!Mesh)Mesh=MakeShell(Name,Asset,Resolution,Center,Radius+Height);
+            else
+            {
+                Mesh->SetWorldTransform(FTransform(FQuat::Identity,Center,FVector((Radius+Height)/ReferenceRadius)));
+                Mesh->SetVisibility(true);
+            }
+            return Mesh?Cast<UMaterialInstanceDynamic>(Mesh->GetMaterial(0)):nullptr;
+        };
+        if(auto* Rim=Place(AtmosphereShells[P],FString::Printf(TEXT("AtmosphereShell%d"),P),
+            TEXT("/Game/Cosmos/M_CosmosLimb.M_CosmosLimb"),48,Voyager::AtmosphereHeight*.16))
+        {
+            Rim->SetVectorParameterValue(TEXT("Tint"),FLinearColor(.17f,.39f,.86f));
+            Rim->SetVectorParameterValue(TEXT("SunDirection"),FLinearColor(-FRotator(-32.f,-47.f,0.f).Vector()));
+        }
+        const int32 Climate=Voyager::Biome(BuiltSystem,P);
+        if(auto* Veil=Place(CloudShells[P],FString::Printf(TEXT("DistantClouds%d"),P),
+            TEXT("/Game/Cosmos/M_CosmosCloudDistant.M_CosmosCloudDistant"),48,500000.))
+        {
+            const uint32 Seed=uint32(Voyager::PlanetSeed(BuiltSystem,P));
+            Veil->SetVectorParameterValue(TEXT("SeedOffset"),FLinearColor(float(Seed%97)*.117f,float(Seed%73)*.131f,float(Seed%53)*.109f,0));
+            static const float Coverage[]={.398f,.52f,.426f,.55f,.412f};
+            Veil->SetScalarParameterValue(TEXT("CoverageStart"),Coverage[Climate]);
+        }
+        // The five climates form a permutation. At most two have liquid oceans.
+        if(!Voyager::IsCityPlanet(BuiltSystem,P)&&(Climate==0||Climate==4))
+        {
+            if(!SeaPool.IsValidIndex(SeaIndex))SeaPool.Add(nullptr);
+            if(auto* Sea=Place(SeaPool[SeaIndex],FString::Printf(TEXT("PlanetaryOcean%d"),SeaIndex),
+                TEXT("/Game/Cosmos/M_CosmosOcean.M_CosmosOcean"),160,-45000.))
+            {
+                Sea->SetVectorParameterValue(TEXT("Tint"),Climate==0?FLinearColor(.006f,.036f,.060f):FLinearColor(.009f,.029f,.049f));
+                OceanShells[P]=SeaPool[SeaIndex];
+            }
+            ++SeaIndex;
         }
     }
+    for(;SeaIndex<SeaPool.Num();++SeaIndex)if(SeaPool[SeaIndex])SeaPool[SeaIndex]->SetVisibility(false);
 }
 
 void AVoyagerWorld::StreamDetails(bool bSynchronous)
@@ -1195,9 +1356,9 @@ void AVoyagerWorld::BuildLandmarks()
         auto Landmark = [&](const FString& Name, UStaticMeshComponent* Mesh, FVector Location, FVector Scale, FRotator Rotation, FLinearColor Tint, bool bGlow, uint8 Visual)
         { RecordLandmark(P, Name, Mesh, INDEX_NONE, Location, Rotation.Quaternion(), Scale * 100.0, Tint, bGlow, Visual); };
         const FRotator PadRotation = FRotator::ZeroRotator;
-        Landmark(Prefix + TEXT("LandingPad"), Part(this, SceneComponents, Prefix + TEXT("LandingPad"), TEXT("Cylinder"), GroundAt(400, 0, -16),
+        Landmark(Prefix + TEXT("LandingPad"), Part(this, LandmarkComponents, Prefix + TEXT("LandingPad"), TEXT("Cylinder"), GroundAt(400, 0, -16),
             FVector(12.f, 12.f, .3f), Metal), GroundAt(400, 0, -16), FVector(12.f, 12.f, .3f), PadRotation, Metal, false, 7);
-        auto* Markers = Instances(this, SceneComponents, Prefix + TEXT("LandingLights"), TEXT("Cube"), Light,
+        auto* Markers = Instances(this, LandmarkComponents, Prefix + TEXT("LandingLights"), TEXT("Cube"), Light,
             Voyager::SurfacePoint(BuiltSystem, P, FVector::UpVector), true);
         for (int32 I = 0; I < 12; ++I)
         {
@@ -1210,21 +1371,21 @@ void AVoyagerWorld::BuildLandmarks()
         const FVector Ruin = GroundAt(2100, 900, 0);
         const FVector Up = Voyager::SurfaceNormal(BuiltSystem, P, Ruin);
         const FQuat Frame = Voyager::TangentRotation(Up).Quaternion();
-        Landmark(Prefix + TEXT("ArchiveBase"), Part(this, SceneComponents, Prefix + TEXT("ArchiveBase"), TEXT("Cylinder"), Ruin + Up * 8,
+        Landmark(Prefix + TEXT("ArchiveBase"), Part(this, LandmarkComponents, Prefix + TEXT("ArchiveBase"), TEXT("Cylinder"), Ruin + Up * 8,
             FVector(9.f, 9.f, .16f), Stone, false, Frame.Rotator(), true), Ruin + Up * 8, FVector(9.f, 9.f, .16f), Frame.Rotator(), Stone, false, 7);
         for (int32 I = 0; I < 4; ++I)
         {
             const double A = I * UE_HALF_PI;
             const FVector Offset = Frame.RotateVector(FVector(FMath::Cos(A) * 280, FMath::Sin(A) * 280, 0));
             const FString Pillar = Prefix + FString::Printf(TEXT("ArchivePillar%d"), I), Rune = Prefix + FString::Printf(TEXT("ArchiveRune%d"), I);
-            Landmark(Pillar, Part(this, SceneComponents, Pillar, TEXT("Cube"), Ruin + Offset + Up * 220, FVector(.95f, .95f, 4.4f), Stone, false, Frame.Rotator(), true),
+            Landmark(Pillar, Part(this, LandmarkComponents, Pillar, TEXT("Cube"), Ruin + Offset + Up * 220, FVector(.95f, .95f, 4.4f), Stone, false, Frame.Rotator(), true),
                 Ruin + Offset + Up * 220, FVector(.95f, .95f, 4.4f), Frame.Rotator(), Stone, false, 0);
-            Landmark(Rune, Part(this, SceneComponents, Rune, TEXT("Cube"), Ruin + Offset + Up * 235 - Frame.GetAxisY() * 49, FVector(.23f, .05f, 1.9f), Light, true, Frame.Rotator()),
+            Landmark(Rune, Part(this, LandmarkComponents, Rune, TEXT("Cube"), Ruin + Offset + Up * 235 - Frame.GetAxisY() * 49, FVector(.23f, .05f, 1.9f), Light, true, Frame.Rotator()),
                 Ruin + Offset + Up * 235 - Frame.GetAxisY() * 49, FVector(.23f, .05f, 1.9f), Frame.Rotator(), Light, true, 0);
         }
-        Landmark(Prefix + TEXT("ArchiveCore"), Part(this, SceneComponents, Prefix + TEXT("ArchiveCore"), TEXT("Sphere"), Ruin + Up * 205, FVector(1.45f), Light, true),
+        Landmark(Prefix + TEXT("ArchiveCore"), Part(this, LandmarkComponents, Prefix + TEXT("ArchiveCore"), TEXT("Sphere"), Ruin + Up * 205, FVector(1.45f), Light, true),
             Ruin + Up * 205, FVector(1.45f), FRotator::ZeroRotator, Light, true, 8);
-        Landmark(Prefix + TEXT("ArchiveCanopy"), Part(this, SceneComponents, Prefix + TEXT("ArchiveCanopy"), TEXT("Cube"), Ruin + Up * 445,
+        Landmark(Prefix + TEXT("ArchiveCanopy"), Part(this, LandmarkComponents, Prefix + TEXT("ArchiveCanopy"), TEXT("Cube"), Ruin + Up * 445,
             FVector(6.9f, 6.9f, .4f), Stone, false, Frame.Rotator(), true), Ruin + Up * 445, FVector(6.9f, 6.9f, .4f), Frame.Rotator(), Stone, false, 0);
     }
     if (const auto* Breakage = AVoyagerBreakage::Find(GetWorld()))

@@ -1,5 +1,6 @@
 #include "VoyagerCosmos.h"
 #include "VoyagerData.h"
+#include "Camera/CameraTypes.h"
 #include "VoyagerGameMode.h"
 #include "livingcity/world/Wormhole.h"
 #include "Components/StaticMeshComponent.h"
@@ -26,6 +27,22 @@ namespace VoyagerCosmos
         return Center-Center.GetSafeNormal()*MouthRadius(System)*2.9;
     }
     int32 Destination(int32 System){return lc::WormholeDestination(System);}
+    bool CrewView(UWorld* World,FMinimalViewInfo& Out)
+    {
+        const auto* State=World->GetGameState<AVoyagerState>();
+        if(!State||!State->bWormholeTransit||!State->bTransitioning)return false;
+        const FVector Center=AnomalyCenter(State->SystemSeed);
+        const double Radius=MouthRadius(State->SystemSeed);
+        if(FVector::DistSquared(Out.Location,Center)<FMath::Square(Radius*1.6))return false;
+        // Distant crew see the same lens as the pilot. No pawn is moved
+        // to the mouth, and the host still owns every actual crossing.
+        const double T=FMath::Clamp(1.-State->TransitionTime/TransitSeconds,0.,1.);
+        const FVector Direction=Center.GetSafeNormal();
+        Out.Location=Center-Direction*Radius*(1.28-.46*T);
+        Out.Rotation=Direction.Rotation();
+        Out.FOV=89.f+float(12.*T);
+        return true;
+    }
     bool Crosses(int32 System,const FVector& Start,const FVector& End)
     {
         const FVector Center=AnomalyCenter(System);

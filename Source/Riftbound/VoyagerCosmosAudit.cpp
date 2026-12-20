@@ -21,10 +21,15 @@
 #include "HAL/PlatformTime.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Paths.h"
+#include "Misc/FileHelper.h"
 #include "UnrealClient.h"
 
 namespace VoyagerCosmosAudit
 {
+    struct FTimingWindow
+    {
+        TArray<double> Transit,Arrival;
+    };
     struct FRun
     {
         TWeakObjectPtr<UWorld> World;
@@ -39,18 +44,67 @@ namespace VoyagerCosmosAudit
         TArray<int32> Items;
         bool Finished=false,WormholeOnly=false,Canceled=false,Reengaged=false,Approach=false,Transit=false;
         bool FromOrbit=false,MapOpened=false,MapShot=false;
+        bool Timing=false,OpenSpace=false;
+        double PreviousFrame=0.;
+        FTimingWindow Hops[2];
     };
     TUniquePtr<FRun> Run;
     void Pass(const TCHAR* Name){++Run->Checks;UE_LOG(LogTemp,Display,TEXT("VOYAGER COSMOS AUDIT PASS %s"),Name);}
     void Fail(const TCHAR* Name){Run->Finished=true;UE_LOG(LogTemp,Error,TEXT("VOYAGER COSMOS AUDIT FAIL stage=%d %s"),Run->Stage,Name);FPlatformMisc::RequestExit(false);}
     void Advance(double Now){++Run->Stage;Run->StageTime=Now;}
-    void Capture(const TCHAR* Name,bool ShowUI=false)
+    FString OutputFolder()
     {
-        if(!FParse::Param(FCommandLine::Get(),TEXT("VoyagerCosmosCapture")))return;
         FString Folder;FParse::Value(FCommandLine::Get(),TEXT("VoyagerCosmosOutput="),Folder);
         if(Folder.IsEmpty())Folder=FPaths::ProjectSavedDir()/TEXT("VoyagerCosmosAudit");
         IFileManager::Get().MakeDirectory(*Folder,true);
-        FScreenshotRequest::RequestScreenshot(Folder/(FString(Name)+TEXT(".png")),ShowUI,false);
+        return Folder;
+    }
+    void Capture(const TCHAR* Name,bool ShowUI=false)
+    {
+        if(!FParse::Param(FCommandLine::Get(),TEXT("VoyagerCosmosCapture")))return;
+        FScreenshotRequest::RequestScreenshot(OutputFolder()/(FString(Name)+TEXT(".png")),ShowUI,false);
+    }
+    void RecordFrame(double Now,bool Transitioning)
+    {
+        // Post-actor to post-actor wall time includes rendering, pacing, blocked
+        // work and the entire game-mode handoff. Never use clamped simulation dt.
+        const double Ms=(Now-Run->PreviousFrame)*1000.;
+        Run->PreviousFrame=Now;
+        const int32 Stage=Run->Stage;
+        if(Stage<9||Stage>15||Stage==12)return;
+        auto& Window=Run->Hops[Stage>=13?1:0];
+        if(Transitioning)Window.Transit.Add(Ms);
+        else if(!Window.Transit.IsEmpty())Window.Arrival.Add(Ms);
+    }
+    bool ReportTimings()
+    {
+        // Defer sorting and file I/O until the second arrival window ends.
+        FString Csv=TEXT("hop,phase,frame,wall_ms\n");
+        for(int32 I=0;I<2;++I)
+        {
+            auto& Hop=Run->Hops[I];
+            for(bool Arrival:{false,true})
+            {
+                TArray<double>& Frames=Arrival?Hop.Arrival:Hop.Transit;
+                const int32 Count=Frames.Num();
+                if(Count<2)return false;
+                const TCHAR* Phase=Arrival?TEXT("arrival"):TEXT("transit");
+                const double First=Frames[0];
+                double Total=0.;
+                int32 Over33=0;
+                for(int32 N=0;N<Count;++N)
+                {
+                    Total+=Frames[N];
+                    if(Frames[N]>33.)++Over33;
+                    Csv+=FString::Printf(TEXT("%d,%s,%d,%.6f\n"),I+1,Phase,N,Frames[N]);
+                }
+                if(Total<=0.)return false;
+                Frames.Sort();
+                UE_LOG(LogTemp,Display,TEXT("VOYAGER COSMOS TIMING {\"hop\":%d,\"phase\":\"%s\",\"frames\":%d,\"wall_ms\":%.4f,\"fps\":%.3f,\"p95_ms\":%.4f,\"worst_ms\":%.4f,\"over_33ms\":%d,\"first_ms\":%.4f}"),
+                    I+1,Phase,Count,Total,1000.*Count/Total,Frames[FMath::CeilToInt(.95*Count)-1],Frames.Last(),Over33,First);
+            }
+        }
+        return FFileHelper::SaveStringToFile(Csv,*(OutputFolder()/TEXT("Frames.csv")),FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
     }
     void PositionShip(FVector At,FVector Facing)
     {
@@ -66,6 +120,8 @@ namespace VoyagerCosmosAudit
             if(World->GetTimeSeconds()<8.f)return;
             auto* PC=Cast<AVoyagerController>(World->GetFirstPlayerController());if(!PC||!PC->GetPawn())return;
             Run=MakeUnique<FRun>();Run->World=World;Run->PC=PC;Run->Started=Run->StageTime=FPlatformTime::Seconds();
+            Run->Timing=FParse::Param(FCommandLine::Get(),TEXT("VoyagerCosmosTiming"))&&!FParse::Param(FCommandLine::Get(),TEXT("VoyagerCosmosCapture"));
+            if(Run->Timing)for(auto& Hop:Run->Hops){Hop.Transit.Reserve(512);Hop.Arrival.Reserve(512);}
             for(TActorIterator<AVoyagerWorld> It(World);It;++It){Run->Terrain=*It;break;}
         }
         if(Run->World.Get()!=World||Run->Finished)return;
@@ -74,6 +130,7 @@ namespace VoyagerCosmosAudit
         auto* State=World->GetGameState<AVoyagerState>();auto* Terrain=Run->Terrain.Get();auto* Cosmos=AVoyagerCosmos::Find(World);
         auto* GM=World->GetAuthGameMode<AVoyagerGameMode>();auto* PC=Run->PC.Get();
         if(!State||!Terrain||!Cosmos||!GM||!PC)return;
+        if(Run->Timing)RecordFrame(Now,State->bTransitioning);
         if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerCloudDiagnostic")))
         {
             auto* Clouds=Terrain->FindComponentByClass<UVolumetricCloudComponent>();
@@ -187,9 +244,23 @@ namespace VoyagerCosmosAudit
             if(Elapsed<8)return;
             Pass(TEXT("ATMOSPHERE_DESCENT_RETAINS_COORDINATES"));Capture(TEXT("CloudFlight"));Advance(Now);return;
         }
+        case 21:
+            if(Elapsed<2.5)return;
+            Capture(TEXT("OpenSpace"));
+            Run->Stage=6;Run->StageTime=Now;return;
         case 6:
         {
             if(Elapsed<1)return;
+            if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerCosmosCapture"))&&!Run->OpenSpace)
+            {
+                // Frame two sunlit worlds over the ship's wings without a HUD.
+                Run->OpenSpace=true;
+                if(auto* HUD=PC->GetHUD())HUD->bShowHUD=false;
+                PositionShip(Voyager::PlanetCenter(Run->Seed,0)+FVector(-1400,2600,0)*Voyager::CentimetersPerKm,
+                    FRotator(-8,-38,0).Vector());
+                Run->Stage=21;Run->StageTime=Now;return;
+            }
+            if(Run->OpenSpace)if(auto* HUD=PC->GetHUD())HUD->bShowHUD=true;
             auto* Ship=Run->Ship.Get();
             auto* PS=PC->GetPlayerState<AVoyagerPlayerState>();
             if(!PS||!PS->AddItem(EVoyagerItem::Medkit,1)){Fail(TEXT("CARGO_FIXTURE"));return;}
@@ -341,6 +412,16 @@ namespace VoyagerCosmosAudit
                Ship->bLanded||Ship->bCruising||Ship->NearestPlanetIndex()!=0||
                FMath::Abs(Ship->SurfaceAltitude()-90.*Voyager::CentimetersPerKm)>100.)
             {Fail(TEXT("ARRIVAL_NOT_IN_STABLE_ORBIT"));return;}
+            if(Terrain->ActiveAtmospherePlanet()!=0||Terrain->ActiveChunkCount()<Voyager::PlanetCount*6||
+               !Terrain->PhysicalAtmosphere()||!Terrain->HasPlanetaryWeather()||
+               FVector::Dist(Terrain->PhysicalAtmosphere()->GetComponentLocation(),Voyager::PlanetCenter(Run->Destination,0))>1.)
+            {Fail(TEXT("ARRIVAL_PLANET_COVERAGE"));return;}
+            for(int32 P=0;P<Voyager::PlanetCount;++P)
+            {
+                const int32 Climate=Voyager::Biome(Run->Destination,P);
+                const bool Wet=!Voyager::IsCityPlanet(Run->Destination,P)&&(Climate==0||Climate==4);
+                if(Wet!=Terrain->IsOceanShellVisible(P)){Fail(TEXT("ARRIVAL_OCEAN_ASSIGNMENT"));return;}
+            }
             if(Cosmos->ActiveSystem()!=Run->Destination||!Cosmos->HasVisuals()||
                VoyagerCosmos::AnomalyCenter(Run->Destination)==VoyagerCosmos::AnomalyCenter(Run->Seed))
             {Fail(TEXT("NEXT_SYSTEM_WORMHOLE"));return;}
@@ -366,6 +447,7 @@ namespace VoyagerCosmosAudit
             }
             Pass(TEXT("DEPARTURE_CITIES_RESTORED"));
             Pass(TEXT("MANUAL_ARRIVAL_SAVED"));Pass(TEXT("SHIP_AND_CARGO_PRESERVED"));
+            if(Run->Timing&&!ReportTimings()){Fail(TEXT("FRAME_TIMING_REPORT"));return;}
             UE_LOG(LogTemp,Display,TEXT("VOYAGER COSMOS AUDIT COMPLETE PASS checks=%d seconds=%.2f"),Run->Checks,Now-Run->Started);
             Run->Finished=true;FPlatformMisc::RequestExit(false);return;
         }

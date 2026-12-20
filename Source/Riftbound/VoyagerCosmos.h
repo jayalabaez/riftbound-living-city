@@ -4,6 +4,7 @@
 #include "VoyagerCosmos.generated.h"
 
 class UStaticMeshComponent;
+struct FMinimalViewInfo;
 class UMaterialInstanceDynamic;
 
 namespace VoyagerCosmos
@@ -11,6 +12,7 @@ namespace VoyagerCosmos
     RIFTBOUND_API FVector AnomalyCenter(int32 System);
     RIFTBOUND_API double MouthRadius(int32 System);
     RIFTBOUND_API FVector SurveyPoint(int32 System);
+    bool CrewView(UWorld* World,FMinimalViewInfo& Out);
     RIFTBOUND_API int32 Destination(int32 System);
     bool Crosses(int32 System,const FVector& Start,const FVector& End);
     constexpr float TransitSeconds=2.8f;

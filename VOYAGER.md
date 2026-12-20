@@ -138,7 +138,15 @@ The system index supports over two billion system seeds, with five destinations 
 
 The lens shows an artistic preview. The clouds, stars and light paths are generated
 in a shader, and the small world takes its palette from the destination biome.
-The game generates the actual system at arrival and autosaves the new system and cargo.
+During transit the game prepares the new planets and cities in the background.
+Pilots near the mouth keep their existing camera. Distant crew members see the
+crossing through a shared view and board their ships at the destination.
+The game autosaves the new system and cargo on arrival.
+
+In open space, look for the galactic disk, dark dust lanes and clusters of
+fainter stars. Each system has its own sky. Above 18 km a layer of orbital
+cloud fronts begins to replace local volumetric clouds. The change finishes
+at 82 km. Both layers follow the spherical planet.
 Use **Play Voyager.cmd** to resume. **Play Voyager Home.cmd** explicitly starts at home.
 
 ## Cities, wildlife, and landscapes
@@ -212,7 +220,7 @@ production work. Earlier results below are historical.
 - `Scripts/Test-VoyagerPolice.ps1`: warnings, attributed officer/drone damage, cover, dispatch, drone death and replication, innocent peer independence, legacy sentence removal and medical recovery. Supports `-Network`, `-Render` and `-Packaged`.
 - `Scripts/Test-VoyagerHunt.ps1`: animal damage/death, harvest validation and inventory. Supports `-Network`, `-Render` and `-Packaged`.
 - `Scripts/Test-VoyagerSurvival.ps1`: recipes, food/medical effects, inventory transactions and charge placement. Supports `-Render` and `-Packaged`.
-- `Scripts/Test-VoyagerCosmos.ps1`: verifies atmosphere, orbit, map navigation, approach cancellation, two jumps and both arrival saves. Use `-Packaged -Render -FromOrbit -Seed 700001` for a full Asterion flight or add `-WormholeOnly` to skip weather checks. Run `-Packaged -Network -WormholeOnly -Seed 42` separately to check both arrivals with a second client.
+- `Scripts/Test-VoyagerCosmos.ps1`: verifies atmosphere, orbit, map navigation, approach cancellation, two jumps and both arrival saves. Use `-Packaged -Render -FromOrbit -Seed 700001` for a full Asterion flight or add `-WormholeOnly` to skip weather checks. For arrival timings, add `-NoCapture` to a rendered run or to a separate `-Packaged -Network -WormholeOnly -Seed 42` run. See the [wormhole benchmark](docs/benchmarks/wormhole-20261219/README.md) for the test commands, measurements and limits.
 
 These new audits use distinct `Voyager-Automation-Police`, `-Hunt`, `-Survival`, `-Cosmos` and `-Destruction` slots. Normal expedition saves are checked for preservation.
 

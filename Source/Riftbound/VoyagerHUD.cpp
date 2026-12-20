@@ -88,11 +88,18 @@ void AVoyagerHUD::DrawHUD()
     if(State->bTransitioning&&State->bWormholeTransit)
     {
         const float Phase=FMath::Clamp(1.f-State->TransitionTime/VoyagerCosmos::TransitSeconds,0.f,1.f);
-        // A crew member far from the lens sees the shared jump message too.
-        const float Fade=Range>1.6?.89f:FMath::SmoothStep(.74f,1.f,Phase);
-        Rect(0,0,VW,VH,FLinearColor(.007f,.014f,.029f,Fade));
+        LastLensTime=SampleTime;
+        // Carry the last light of the lens into the destination view.
+        const float Fade=FMath::SmoothStep(.80f,1.f,Phase);
+        Rect(0,0,VW,VH,FLinearColor(.48f,.61f,.74f,Fade));
         Center(TEXT("T R A N S I T     /     ")+State->TransitionLabel,VW*.5f,VH-85,.74f,White);
         Bar(VW*.5f-137,VH-46,274,Phase,Mint);
+        return;
+    }
+    if(LastLensTime>=0.&&SampleTime-LastLensTime<.55)
+    {
+        const float T=float((SampleTime-LastLensTime)/.55);
+        Rect(0,0,VW,VH,FLinearColor(.48f,.61f,.74f,1.f-FMath::SmoothStep(0.f,1.f,T)));
         return;
     }
     if(Ship&&bSpace&&!PC->bMenuVisible&&!PC->bCityPhoneVisible&&!State->bTransitioning&&

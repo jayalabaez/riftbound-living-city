@@ -14,6 +14,7 @@ public:
     static FString DepthReadout(double SurfaceAltitudeCm);
 private:
     void DrawNavigation(class AVoyagerController* Controller);
+    double LastLensTime=-1.;
     bool bMapSpace=false;
     int32 MapModeSystem=INDEX_NONE;
     double NextMapSample=0;
