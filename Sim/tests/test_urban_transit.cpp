@@ -73,3 +73,20 @@ LC_TEST(lift_interlock_precedes_express_ride_in_both_directions) {
         LC_CHECK(lc::LiftPosition(up,t+1)>=lc::LiftPosition(up,t));
     }
 }
+
+#include "livingcity/world/Landing.h"
+LC_TEST(ship_gear_accepts_planar_relief_but_refuses_ridges_and_cliffs) {
+    lc::LandingObservation o;
+    o.minimumUpDotMilli=939;
+    lc::LandingLimits l;l.minimumUpDotMilli=908;
+    for(int i=0;i<9;++i)o.supportHeightsCm[i]=280*(i/3-1)-88*(i%3-1);
+    LC_CHECK(lc::EvaluateLanding(o,l)==lc::LandingDecision::Uneven);
+    auto plane=lc::FitLandingPlane(o);
+    LC_CHECK(plane.riseX==280&&plane.riseY==-88&&plane.clearance==0);
+    LC_CHECK(lc::EvaluateLanding(o,l)==lc::LandingDecision::Safe);
+    o.supportHeightsCm[4]=160;
+    plane=lc::FitLandingPlane(o);
+    LC_CHECK(lc::EvaluateLanding(o,l)==lc::LandingDecision::Uneven);
+    o.minimumUpDotMilli=840;
+    LC_CHECK(lc::EvaluateLanding(o,l)==lc::LandingDecision::Steep);
+}

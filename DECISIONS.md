@@ -2511,3 +2511,31 @@ Use Scripts/Test-VoyagerDeck.ps1 -Packaged -Render for a boarding,
 launch and transfer walkthrough. The same test accepts -Seed 700001
 for the Asterion plaza. Test-VoyagerProduction.ps1 -Packaged verifies
 landing and disembarkation independently.
+
+## D-080 - Fleet berths, recall and hillside landings (2026-12-19)
+
+A ship left behind after recovery could strand an explorer. Large flat hulls also
+rejected graded ground because the relief test mixed slope with roughness.
+
+* Reuse each pilot's flight pawn. L tests a bounded spiral of landing sites and
+  moves that pawn to a verified site. No extra ship spawns on recall. Keep the
+  refusal path if collision has not streamed or the exit is unsafe.
+* Fit a plane to nine quantized support heights in the simulation. Check residual
+  relief, local slope, intact terrain, the tilted hull sweep and upright exit
+  separately. Use the actual fore/aft extent for the longer Odyssey. This lets the
+  hull settle on a hillside without permitting cliff landings.
+* Cut the hangar in the radial terrain field at a fixed site on Asterion Prime.
+  A shared replicated actor drives the roof from server time. Static detailing is
+  instanced. Guided vertical departure holds the ship until the roof clears.
+  Reserved docking and a plaza transfer avoid autonomous approaches through city
+  traffic. Transfers are instant. There is no simulated ferry route.
+* The host model is an additive save field with the survey ship as the legacy
+  default. Ownership and bay availability are session state. The game does not
+  persist every parked ship's transform or the roof animation. Each pilot uses
+  the local deck from D-079. The city worker applies rest and washing to the
+  existing resident. Cooking uses the inventory recipe.
+
+Run Scripts/Test-VoyagerHangar.ps1 -Packaged -Render for a save-isolated walkthrough.
+The script checks recovery, fleet selection, roof collision, cabin use, launch,
+return, model serialization, navigation keys and a hillside exit. Use
+Scripts/Test-VoyagerProduction.ps1 -Packaged for unrelated landing seeds.

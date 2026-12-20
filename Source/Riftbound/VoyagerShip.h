@@ -67,11 +67,21 @@ public:
     void ToggleDeck();
     void FreeLook();
     void CentreView();
+    // Set once before spawning. Clients receive this in the initial bunch.
+    UPROPERTY(Replicated) uint8 Model=0;
+    bool LongShip()const{return Model==1;}
+    double HullShift()const{return LongShip()?-320.:0.;}
+    double HalfLength()const{return 840.-HullShift();}
+    double Reach()const{return VoyagerDeck::BoardRange-HullShift()*.25;}
+    double BoardingDistance(const FVector& Point)const;
+    FString ShipName()const;
+    UFUNCTION(Server,Reliable) void ServerCabinService(uint8 Service);
     bool Inside()const{return Deck.Mode!=VoyagerDeck::EMode::Chase;}
     bool WalkingDeck()const{return Deck.Mode==VoyagerDeck::EMode::Walk;}
     FString InteriorPrompt()const;
     UFUNCTION(Client,Reliable) void ClientEnterDeck();
-    UFUNCTION(Server,Reliable) void ServerPilotView(bool FirstPerson);
+    UFUNCTION(Server,Reliable) void ServerPilotView(uint8 Mode);
+    bool OnCrewDeck()const{return LongShip()&&bCrewDeck;}
     virtual void SetupPlayerInputComponent(UInputComponent* Input) override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     virtual float TakeDamage(float Damage,const FDamageEvent& Event,AController* DamageInstigator,AActor* Causer) override;
@@ -113,8 +123,12 @@ public:
 private:
     UPROPERTY(VisibleAnywhere) TObjectPtr<USphereComponent> Collision;
     friend struct FVoyagerDeckAudit;
+    friend struct FHangarAudit;
     VoyagerDeck::FDeck Deck;
     bool bPilotSight=false;
+    double LastCabinService=-12;
+    bool bCrewDeck=false;
+    double LastRoofRequest=-5;
     FVector WeaponSight()const;
     void SetView(VoyagerDeck::EMode Mode,bool Entry=false);
     bool UseConsole();

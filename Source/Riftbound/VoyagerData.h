@@ -66,6 +66,9 @@ namespace Voyager
         const double Rise=FMath::SmoothStep(44800.,53600.,R);
         return -(2120.*Bank+650.*Shelf)*(1.-Rise);
     }
+    // Cut below the north plateau beyond the capital ring. A collar overlaps
+    // the sloped edge so the same radial field works for terrain and flight.
+    constexpr double PortX=-20000.,PortY=70000.,PortFloor=-1350.;
     inline double TerrainHeight(int32 System,int32 Index,FVector Direction)
     {
         // The same radial field drives rendering, excavation and flight.
@@ -76,6 +79,8 @@ namespace Voyager
         if(Home && ArcDistance<90000.)
         {
             const double Scale=PlanetRadius(System,Index)/Direction.Z;
+            const double Pit=FMath::Max(FMath::Abs(Direction.X*Scale-PortX)-3340.,FMath::Abs(Direction.Y*Scale-PortY)-4700.);
+            if(Pit<360.)return (PortFloor-120.)*(1.-FMath::SmoothStep(0.,360.,Pit));
             const double R2=FMath::Square(Direction.X*Scale-30000.)+FMath::Square(Direction.Y*Scale-12000.);
             if(R2<FMath::Square(30000.))
                 return VoyagerTerraces::Height(Direction.X*Scale-30000.,Direction.Y*Scale-12000.,FMath::Sqrt(R2));

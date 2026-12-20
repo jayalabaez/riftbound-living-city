@@ -134,6 +134,11 @@ public:
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     UPROPERTY(Replicated) int32 Magazine=24;
     UPROPERTY(Replicated) float ReloadRemaining=0.f;
+    void RecallShip();
+    void HangarTravel();
+    void RoofSwitch();
+    double LastFleetAction=-10;
+    UFUNCTION(Server,Reliable) void ServerFleet(uint8 Action);
     UFUNCTION(Server,Reliable) void ServerReload();
     UFUNCTION(Server,Reliable) void ServerSurrender();
     void ToggleMenu();

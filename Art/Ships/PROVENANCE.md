@@ -12,3 +12,11 @@ instruments and switches are original procedural geometry authored in
 Source/Riftbound/VoyagerFlightDeck.cpp. It uses the project's original
 Kestrel materials and textures and Unreal's text components. The Kestrel
 import pipeline remains in use for autonomous spacecraft.
+
+## Asterion fleet (D-080)
+
+Odyssey and Swift extend the original survey hull. The extended shell, furniture,
+galley appliances, cushions and washroom are authored in VoyagerFlightDeck.cpp.
+VoyagerHangar.cpp builds the landing bays and roof from instanced Unreal primitives,
+text, lights and project materials. Fabric uses the existing Voyager interior shader.
+No new third-party assets were imported.

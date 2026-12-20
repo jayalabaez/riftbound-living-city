@@ -153,7 +153,7 @@ namespace
 class FVoyagerCityLifeHost final : public FRunnable
 {
 public:
-    enum class EInput : uint8 { Action,Presence,Controlled,Embodied,Health,Offense,Recovery,FieldCare,PlayerDamage,ResidentUse };
+    enum class EInput : uint8 { Action,Presence,Controlled,Embodied,Health,Offense,Recovery,FieldCare,CabinCare,PlayerDamage,ResidentUse };
     struct FInput { EInput Type;int32 City=0,Citizen=0,Value=0,Extra=0;uint64 Id=0;lc::PlanetaryCommand Command; };
     struct FResult {uint64 Id;lc::PlanetaryResult Result;};
     mutable FCriticalSection Mutex;
@@ -191,7 +191,7 @@ public:
     uint64 Submit(FInput Input)
     {
         FScopeLock Lock(&Mutex);if(Inputs.Num()>=512)return 0;
-        if(Input.Type==EInput::FieldCare)
+        if(Input.Type==EInput::FieldCare||Input.Type==EInput::CabinCare)
         {
             const auto* Resident=Cities.IsValidIndex(Input.City)?Cities[Input.City]->Citizen(Input.Citizen):nullptr;
             if(!Resident||!Resident->alive)return 0;
@@ -242,6 +242,7 @@ public:
                     case EInput::PlayerDamage:City.Damage(Input.Citizen,uint16(Input.Value));break;
                     case EInput::Offense:City.RecordOffense(Input.Citizen,Input.Value>=100?lc::PlanetaryOffense::Homicide:Input.Value>=35?lc::PlanetaryOffense::PatrolAttack:Input.Value==25?lc::PlanetaryOffense::PropertyDamage:lc::PlanetaryOffense::Assault,uint16(Input.Extra),Row->lastEvidenceId+1);break;
                     case EInput::Recovery:City.EmergencyRecovery(Input.Citizen);break;
+                    case EInput::CabinCare:City.CabinCare(Input.Citizen,Input.Value==1);break;
                     case EInput::FieldCare:City.RelieveNeeds(Input.Citizen,uint16(Input.Value),uint16(Input.Extra&1023),uint16((Input.Extra>>10)&1023));break;
                     }
                 }
@@ -419,6 +420,11 @@ void AVoyagerCityLife::RecoverPlayer(AController* Controller)
     const FVoyagerCityLifeHost::FInput Input{FVoyagerCityLifeHost::EInput::Recovery,PlayerCityKey(Controller),PlayerOrdinal(Controller)};
     uint64 Id=Host->Submit(Input);if(!Id){Host->Flush();Id=Host->Submit(Input);}
     if(Id){PendingPlayerHealth.Remove(Controller);PendingRecovery.Add(Controller,Id);}
+}
+bool AVoyagerCityLife::ShipCare(AController* Controller,bool Rest)
+{
+    if(!HasAuthority()||!Host||!Controller||!PlayerSlots.Contains(Controller))return false;
+    return Host->Submit({FVoyagerCityLifeHost::EInput::CabinCare,PlayerCityKey(Controller),PlayerOrdinal(Controller),Rest?1:0})!=0;
 }
 bool AVoyagerCityLife::ApplyFieldCare(AController* Controller,int32 Food,int32 Water,int32 Health)
 {

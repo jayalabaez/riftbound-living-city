@@ -3,6 +3,8 @@
 #include "VoyagerCharacter.h"
 #include "VoyagerGameMode.h"
 #include "VoyagerData.h"
+#include "VoyagerHangar.h"
+#include "VoyagerCityLife.h"
 #include "Camera/CameraComponent.h"
 #include "Components/TextRenderComponent.h"
 #include "Components/PointLightComponent.h"
@@ -18,6 +20,7 @@ void AVoyagerShip::SetView(EMode Mode,bool Entry)
     // autopilot when the pilot sits down.
     Deck.bWaitForNeutral=WalkingDeck()&&Mode!=EMode::Walk;
     Deck.Mode=Mode;
+    Deck.Using=0;
     Deck.bFreeLook=false;
     Deck.Look=FRotator::ZeroRotator;
     Deck.Bob=0;
@@ -27,12 +30,17 @@ void AVoyagerShip::SetView(EMode Mode,bool Entry)
     VisualRoot->SetRelativeRotation(FRotator::ZeroRotator);
     if(WalkingDeck())
     {
-        Deck.Feet=Entry?FVector2D(-439,0):FVector2D(217,0);
+        Deck.Feet=Entry?FVector2D(LongShip()?-1070.:-439.,0):FVector2D(217,0);
         if(!Entry)Deck.Look.Yaw=180;
     }
-    if(IsLocallyControlled()&&GetController())ServerPilotView(Mode==EMode::Cockpit);
+    if(IsLocallyControlled()&&GetController())ServerPilotView(uint8(Mode));
 }
-void AVoyagerShip::ServerPilotView_Implementation(bool FirstPerson){bPilotSight=FirstPerson;}
+void AVoyagerShip::ServerPilotView_Implementation(uint8 Mode)
+{
+    if(!GetController()||Mode>uint8(EMode::Walk))return;
+    bPilotSight=Mode==uint8(EMode::Cockpit);
+    bCrewDeck=Mode==uint8(EMode::Walk);
+}
 FVector AVoyagerShip::WeaponSight()const
 {
     return bPilotSight?GetActorTransform().TransformPosition(VoyagerDeck::Eye()):Camera->GetComponentLocation();
@@ -41,7 +49,7 @@ void AVoyagerShip::ClientEnterDeck_Implementation(){SetView(EMode::Walk,true);}
 void AVoyagerShip::UnPossessed()
 {
     Super::UnPossessed();
-    bPilotSight=false;
+    bPilotSight=bCrewDeck=false;
     SetView(EMode::Chase);
     ThrottleInput=StrafeInput=LiftInput=0;
 }
@@ -68,7 +76,7 @@ void AVoyagerShip::CalcCamera(float DeltaSeconds,FMinimalViewInfo& Out)
 {
     Super::CalcCamera(DeltaSeconds,Out);
     if(!Inside())return;
-    Out.Location=GetActorTransform().TransformPosition(Deck.LocalEye());
+    Out.Location=GetActorTransform().TransformPosition(Deck.Using==1?FVector(-924,-157,23):Deck.LocalEye());
     Out.Rotation=(GetActorQuat()*Deck.Look.Quaternion()).Rotator();
     Out.FOV=WalkingDeck()?94.f:98.f;
     Out.PostProcessSettings.bOverride_MotionBlurAmount=true;
@@ -84,11 +92,12 @@ void VoyagerDeck::FDeck::Move(float Forward,float Right,float Delta,bool Run)
     const FVector2D Start=Feet;
     const FVector2D Travel=Input*(Run?395.:248.)*FMath::Min(Delta,.1f);
     const int32 Steps=FMath::Max(1,FMath::CeilToInt(Travel.Size()/8.));
-    auto Clear=[](const FVector2D& P)
+    auto Clear=[this](const FVector2D& P)
     {
         const double Y=FMath::Abs(P.Y);
-        if(P.X < -490||P.X>378||Y>196)return false;
-        if(P.X < -252&&Y>95)return false;
+        if(P.X < (Long?-1120:-490)||P.X>378||Y>196)return false;
+        if(P.X < -252&&P.X>=-590&&Y>95)return false;
+        if(Long&&P.X<-550&&Y>65)return false;
         if(P.X > 50&&P.X < 171&&Y>61)return false;
         if(P.X > 252&&Y<83)return false;
         if(P.X > 177&&Y>148)return false;
@@ -129,10 +138,38 @@ bool AVoyagerShip::UseConsole()
         default:return false;
     }
 }
+int32 VoyagerDeck::FDeck::Fixture()const
+{
+    if(!Long||Mode!=EMode::Walk||Feet.X<-1000||Feet.X>-606)return 0;
+    const double Side=Look.Vector().Y;
+    if(Side<-.45||(Side<.45&&Feet.Y<0))return Feet.X<-748?1:0;
+    return Feet.X>-859?2:3;
+}
+void AVoyagerShip::ServerCabinService_Implementation(uint8 Service)
+{
+    if(!CanAct()||!OnCrewDeck()||Service<1||Service>3)return;
+    auto* PC=Cast<AVoyagerController>(GetController());
+    if(!PC||PC->GetPawn()!=this)return;
+    const double Now=GetWorld()->GetTimeSeconds();
+    if(Now-LastCabinService<1.)return;
+    if(Service==2){LastCabinService=Now;PC->ServerSurvivalAction(2);return;}
+    auto* Life=AVoyagerCityLife::Find(GetWorld());
+    if(!Life||!Life->ShipCare(PC,Service==1)){PC->Notify(TEXT("Ship services unavailable."));return;}
+    LastCabinService=Now;
+    PC->Notify(Service==1?TEXT("Bunk   /   Rest and energy restored"):TEXT("Washroom   /   Hygiene restored"));
+}
+
 FString AVoyagerShip::InteriorPrompt()const
 {
     if(WalkingDeck())
     {
+        if(Deck.Using)return Deck.Using==1?TEXT("RESTING   /   E GET UP"):TEXT("WASHING   /   E FINISH");
+        switch(Deck.Fixture())
+        {
+            case 1:return TEXT("E   REST IN BUNK");
+            case 2:return TEXT("E   COOK MEAL   /   1 RAW MEAT + 1 MINERAL");
+            case 3:return TEXT("E   USE WASHROOM");
+        }
         if(Deck.AtSeat())return TEXT("E   TAKE PILOT SEAT");
         if(Deck.AtHatch())return bLanded?TEXT("E   EXIT THROUGH AFT HATCH"):TEXT("AFT HATCH   /   SEALED IN FLIGHT");
         return TEXT("WASD   WALK     /     MOUSE   LOOK     /     G   RETURN TO HELM");
@@ -147,6 +184,8 @@ FString AVoyagerShip::InteriorPrompt()const
             default:return TEXT("LOOK AT A CONSOLE KEY AND CLICK     /     RELEASE ALT TO STEER");
         }
     }
+    if(bLanded&&AVoyagerHangar::Berth(this)!=INDEX_NONE)
+        return TEXT("HOLD SPACE   OPEN & LAUNCH     /     O   ROOF     /     E   EXIT");
     if(bLanded)return TEXT("SPACE   LAUNCH     /     E   EXIT     /     G   WALK     /     V   CHASE");
     if(SurfaceAltitude()<1000)return TEXT("E   LAND & EXIT     /     G   WALK     /     V   CHASE");
     return TEXT("ALT   LOOK & CLICK     /     G   WALK     /     V   CHASE     /     TAB   TARGET     /     J   CRUISE");
@@ -156,7 +195,7 @@ namespace VoyagerDeck
 {
 namespace
 {
-enum EFinish {Ivory,Charcoal,Alloy,Teal,Seat,Brass,Strip,Ice,Amber,Window,DriveBlue,Count};
+enum EFinish {Ivory,Charcoal,Alloy,Teal,Seat,Brass,Strip,Ice,Amber,Window,DriveBlue,Linen,Quilt,Count};
 struct FBatch
 {
     TArray<FVector> V,N;
@@ -169,6 +208,7 @@ struct FBatch
 struct FBuilder
 {
     FBatch Parts[Count];
+    double Shift=0;
     void Face(EFinish M,FVector A,FVector B,FVector C,FVector D,FVector Out)
     {
         auto& P=Parts[M];
@@ -188,6 +228,7 @@ struct FBuilder
     }
     void Block(EFinish M,FVector P,FVector Size,FQuat R=FQuat::Identity)
     {
+        P.X+=Shift;
         const FVector X=R.GetAxisX()*Size.X*.5,Y=R.GetAxisY()*Size.Y*.5,Z=R.GetAxisZ()*Size.Z*.5;
         for(double S:{-1.,1.})
         {
@@ -195,6 +236,26 @@ struct FBuilder
             Face(M,A-Y-Z,A+Y-Z,A+Y+Z,A-Y+Z,X*S);
             Face(M,B-X-Z,B+X-Z,B+X+Z,B-X+Z,Y*S);
             Face(M,C-X-Y,C+X-Y,C+X+Y,C-X+Y,Z*S);
+        }
+    }
+    // Inset the upper and lower fabric panels and round the four corners.
+    void Cushion(EFinish M,FVector P,FVector Size)
+    {
+        P.X+=Shift;
+        const double X=Size.X*.5,Y=Size.Y*.5,H=Size.Z*.5;
+        const FVector Corners[]={{X-6,Y,0},{-X+6,Y,0},{-X,Y-6,0},{-X,6-Y,0},
+            {6-X,-Y,0},{X-6,-Y,0},{X,6-Y,0},{X,Y-6,0}};
+        for(double Sign:{-1.,1.})
+        {
+            const FVector Z(0,0,Sign*H);
+            auto Inset=[&](FVector V){return P+V*FVector(1.-5./X,1.-5./Y,1.)+Z;};
+            for(int I=0;I<8;++I)
+            {
+                const auto A=Corners[I],B=Corners[(I+1)%8];
+                Face(M,P+A,P+B,Inset(B),Inset(A),A+B+Z);
+            }
+            for(int I=0;I<3;++I)
+                Face(M,Inset(Corners[0]),Inset(Corners[1+I*2]),Inset(Corners[2+I*2]),Inset(Corners[3+I*2]),Z);
         }
     }
     void Beam(EFinish M,FVector A,FVector B,double Gauge,double Height)
@@ -229,11 +290,29 @@ struct FBuilder
         return Mesh;
     }
 };
-void BuildHull(FBuilder& H,FBuilder& Feet)
+void BuildHull(FBuilder& H,FBuilder& Feet,bool Long)
 {
     // Chamfered pressure shell, swept bow and raked panoramic windscreen.
     H.Block(Charcoal,{0,0,-92},{1272,500,44});
     H.Block(Ivory,{-12,0,207},{1156,434,22});
+    if(Long)
+    {
+        H.Block(Charcoal,{-940,0,-92},{665,500,44});
+        H.Block(Ivory,{-873,0,207},{640,439,22});
+        for(double S:{-1.,1.})
+        {
+            H.Block(Ivory,{-891,S*230,63},{646,38,270});
+            H.Block(Teal,{-976,S*251,70},{670,10,66});
+            for(int I=0;I<5;++I)
+                H.Block(Alloy,{-1160.+I*107,S*256,49},{11,14,278});
+            H.Beam(Teal,{-1190,S*209,220},{-628,S*209,220},32,17);
+            H.Beam(Alloy,{-1160,S*240,26},{-664,S*458,-25},63,87);
+            Feet.Beam(Alloy,{-1017,S*181,-92},{-1059,S*229,-147},19,18);
+            Feet.Block(Charcoal,{-1059,S*229,-151},{132,73,18});
+            H.Block(Charcoal,{-940,S*93,220},{420,125,16});
+        }
+        H.Shift=-640;
+    }
     H.Block(Charcoal,{-581,0,58},{30,480,278});
     H.Block(Ivory,{-644,0,27},{106,430,226});
     H.Block(Charcoal,{-701,0,46},{12,226,235});
@@ -251,6 +330,7 @@ void BuildHull(FBuilder& H,FBuilder& Feet)
         H.Beam(Teal,{-698,S*220,37},{-514,S*279,16},22,22);
     }
     H.Block(Strip,{-717,0,152},{8,151,5});
+    H.Shift=0;
     H.Block(Charcoal,{629,0,-43},{110,468,73});
     H.Face(Window,{680,-230,-8},{680,230,-8},{548,205,197},{548,-205,197},{1,0,1});
     H.Beam(Alloy,{678,-233,-6},{678,233,-6},10,15);
@@ -335,6 +415,7 @@ void BuildHull(FBuilder& H,FBuilder& Feet)
     }
     H.Block(Alloy,{-95,0,222},{535,148,12});
     for(int32 I=0;I<13;++I)H.Block(Charcoal,{-314.+I*36,0,230},{19,116,7});
+    if(Long)H.Shift=-640;
     H.Block(Teal,{-592,0,192},{101,282,41});
     // Sloped dorsal fairing above the aft hatch.
     H.Beam(Ivory,{-698,0,153},{-536,0,216},398,15);
@@ -346,7 +427,7 @@ void BuildHull(FBuilder& H,FBuilder& Feet)
     }
 }
 
-void BuildCabin(FBuilder& C)
+void BuildCabin(FBuilder& C,bool Long)
 {
     C.Block(Charcoal,{0,0,-69},{1128,448,2});
     // Cargo rails frame a walk-through arch and a clear viewing gallery.
@@ -388,6 +469,87 @@ void BuildCabin(FBuilder& C)
     for(int I=0;I<14;++I)C.Block(Alloy,{-526.+I*64,0,-67},{61,143,2});
     C.Block(Teal,{112,0,169},{41,224,50});
     C.Block(Strip,{88,0,157},{9,147,4});
+    if(Long)
+    {
+        C.Block(Charcoal,{-875,0,-69},{642,445,2});
+        for(int I=0;I<10;++I)C.Block(Alloy,{-1166.+I*64,0,-67},{61,143,2});
+        for(double S:{-1.,1.})
+        {
+            C.Block(Ice,{-879,S*74,-66},{630,3,2});
+            C.Block(Charcoal,{-867,S*142,173},{622,139,45});
+            C.Block(Strip,{-870,S*87,148},{580,13,4});
+            C.Block(Teal,{-597,S*154,51},{16,108,238});
+            C.Block(Brass,{-607,S*98,40},{7,6,216});
+        }
+        // Port bunk, reading sconce and two under-bed drawers.
+        C.Block(Seat,{-861,-160,-38},{229,109,54});
+        C.Cushion(Linen,{-861,-160,-6},{218,99,15});
+        C.Cushion(Quilt,{-833,-161,5},{148,98,15});
+        C.Cushion(Linen,{-943,-161,9},{44,84,18});
+        C.Cushion(Linen,{-894,-161,12},{22,97,5});
+        for(int J=0;J<5;++J)C.Cushion(Quilt,{-870.+J*24,-161,11},{25,93,6});
+        C.Block(Charcoal,{-861,-163,112},{241,120,12});
+        C.Block(Strip,{-932,-176,104},{70,17,5});
+        for(int J=0;J<2;++J)
+        {
+            C.Block(Alloy,{-915.+J*110,-103,-38},{103,7,42});
+            C.Block(Brass,{-915.+J*110,-98,-32},{39,4,6});
+        }
+        for(double X:{-983.,-739.})C.Block(Ivory,{X,-160,45},{9,117,221});
+        C.Block(Teal,{-675,-162,40},{113,114,216});
+        C.Block(Alloy,{-674,-100,55},{84,8,157});
+        C.Block(Charcoal,{-705,-93,52},{6,7,60});
+        // Starboard galley, two induction rings, pot, backsplash, cupboards.
+        C.Block(Teal,{-735,164,-25},{225,92,86});
+        C.Block(Ivory,{-735,160,21},{236,106,7});
+        C.Block(Charcoal,{-735,202,67},{239,8,88});
+        C.Block(Brass,{-735,191,60},{226,5,6});
+        for(int J=0;J<3;++J)
+        {
+            const double X=-811+J*76.;
+            C.Block(Ivory,{X,165,119},{71,83,57});
+            C.Block(Brass,{X,121,104},{47,5,4});
+            C.Block(Alloy,{X,115,-24},{68,6,69});
+            C.Block(Charcoal,{X,110,1},{48,4,5});
+        }
+        C.Block(Strip,{-735,140,88},{210,11,5});
+        C.Block(Charcoal,{-786,151,26},{118,68,3});
+        for(double X:{-814.,-760.})
+        {
+            for(int J=0;J<16;++J)
+            {
+                const double A=J*UE_PI/8.;
+                C.Block(Amber,{X+18*FMath::Cos(A),151+18*FMath::Sin(A),28},{2,7,1},FQuat(FVector::UpVector,A));
+            }
+        }
+        C.Block(Alloy,{-673,155,26},{80,65,4});
+        C.Block(Charcoal,{-673,155,29},{68,53,3});
+        C.Block(Alloy,{-673,188,43},{6,6,30});
+        C.Block(Alloy,{-673,173,58},{6,36,6});
+        // Enclosed wet head with privacy returns, basin, toilet and shower rail.
+        for(double X:{-1100.,-858.})C.Block(Ivory,{X,155,47},{10,119,234});
+        for(double X:{-1070.,-888.})C.Block(Teal,{X,99,47},{64,9,234});
+        C.Block(Teal,{-979,99,139},{119,9,46});
+        C.Block(Alloy,{-979,158,-64},{229,104,5});
+        C.Block(Ivory,{-1034,169,-39},{48,60,52});
+        C.Block(Ivory,{-1034,161,-10},{63,73,10});
+        C.Block(Charcoal,{-1034,161,-3},{45,53,4});
+        C.Block(Ivory,{-1034,195,12},{62,14,59});
+        C.Block(Teal,{-912,177,-25},{78,58,83});
+        C.Block(Ivory,{-912,173,18},{85,67,11});
+        C.Block(Alloy,{-912,173,24},{60,46,4});
+        C.Block(Charcoal,{-912,173,26},{48,33,2});
+        C.Block(Alloy,{-912,198,37},{6,6,24});
+        C.Block(Alloy,{-912,188,49},{6,25,5});
+        C.Block(Alloy,{-912,176,46},{6,5,7});
+        for(double X:{-931.,-893.})C.Block(Brass,{X,197,29},{8,7,9});
+        C.Block(Alloy,{-912,204,78},{83,5,82});
+        C.Block(Strip,{-912,200,123},{84,5,4});
+        C.Block(Alloy,{-980,198,58},{5,5,178});
+        C.Block(Alloy,{-980,176,139},{7,49,7});
+        C.Block(Ivory,{-980,153,133},{31,24,5});
+        C.Shift=-640;
+    }
     C.Block(Charcoal,{-550,0,53},{24,196,244});
     for(double S:{-1.,1.})
     {
@@ -396,6 +558,7 @@ void BuildCabin(FBuilder& C)
         C.Block(Amber,{-534,S*91,60},{9,4,188});
         C.Block(Charcoal,{-525,S*12,27},{12,8,34});
     }
+    C.Shift=0;
     C.Block(Alloy,{342,0,-45},{45,51,45});
     C.Block(Seat,{348,0,-23},{80,78,15});
     C.Block(Seat,{310,0,22},{17,76,99});
@@ -456,7 +619,7 @@ void FDeck::Build(AVoyagerShip* Owner,USceneComponent* Root)
     Material(Ivory,TEXT("HullPaint"),{.68f,.69f,.66f});
     Material(Charcoal,TEXT("DarkPanels"),{.056f,.072f,.087f});
     Material(Alloy,TEXT("BrushedMetal"),{.27f,.33f,.37f});
-    Material(Teal,TEXT("Livery"),{.024f,.22f,.25f});
+    Material(Teal,TEXT("Livery"),Long?FLinearColor(.71f,.22f,.054f):Owner->Model==2?FLinearColor(.16f,.24f,.73f):FLinearColor(.024f,.22f,.25f));
     Material(Seat,TEXT("Interior"),{.17f,.072f,.039f});
     Material(Brass,TEXT("BrushedMetal"),{.60f,.33f,.11f});
     Material(Strip,TEXT("Instrument"),{.99f,.82f,.64f},2);
@@ -464,12 +627,26 @@ void FDeck::Build(AVoyagerShip* Owner,USceneComponent* Root)
     Material(Amber,TEXT("Instrument"),{1,.36f,.084f},2);
     Material(Window,TEXT("CanopyGlass"),{.076f,.135f,.19f});
     Material(DriveBlue,TEXT("Thruster"),{.12f,.63f,1},1);
+    if(Long)
+    {
+        auto* Fabric=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Materials/M_VoyagerInterior.M_VoyagerInterior"));
+        for(EFinish Slot:{Linen,Quilt})
+        {
+            Mats[Slot]=Mats[Seat];
+            if(!Fabric)continue;
+            auto* M=UMaterialInstanceDynamic::Create(Fabric,Owner);
+            M->SetVectorParameterValue(TEXT("Tint"),Slot==Linen?FLinearColor(.82f,.76f,.62f):FLinearColor(.065f,.18f,.24f));
+            M->SetScalarParameterValue(TEXT("SurfaceType"),3.f);
+            M->SetScalarParameterValue(TEXT("BumpStrength"),.08f);
+            Mats[Slot]=M;
+        }
+    }
     Drive=Mats[DriveBlue];
     FBuilder Hull,Legs,Cabin;
-    BuildHull(Hull,Legs);
+    BuildHull(Hull,Legs,Long);
     Hull.Finish(Owner,Root,Mats);
     Gear=Legs.Finish(Owner,Root,Mats);
-    BuildCabin(Cabin);
+    BuildCabin(Cabin,Long);
     auto* Room=Cabin.Finish(Owner,Root,Mats);
     Room->SetCastShadow(false);
     Interior=Room;
@@ -477,12 +654,19 @@ void FDeck::Build(AVoyagerShip* Owner,USceneComponent* Root)
     for(int32 I=0;I<3;++I)Label(Owner,Room,KeyCentre(I)+FVector(-2.5,0,.8),Keys[I],5.3f);
     Label(Owner,Room,{133,0,170},TEXT("02    /    OBSERVATION"),10,0);
     Label(Owner,Room,{87,0,174},TEXT("01    /    FLIGHT DECK"),10);
-    Label(Owner,Room,{-523,0,89},TEXT("AIRLOCK     03"),12,0);
+    if(Long)
+    {
+        Label(Owner,Room,{-979,93,134},TEXT("WASH"),12,-90);
+        Label(Owner,Room,{-861,-99,114},TEXT("BERTH"),10,90);
+        Label(Owner,Room,{-735,118,124},TEXT("GALLEY"),11,-90);
+    }
+    Label(Owner,Room,{Long?-1163.:-523.,0,89},TEXT("AIRLOCK     03"),12,0);
     Speed=Label(Owner,Room,{448,-84,18},TEXT(""),5.8f);
     Health=Label(Owner,Room,{448,84,18},TEXT(""),5.8f);
     Destination=Label(Owner,Room,{454,0,35},TEXT(""),6);
-    for(double X:{-210.,341.})
+    for(double X:{-210.,341.,-872.})
     {
+        if(!Long&&X<-500)continue;
         auto* Light=NewObject<UPointLightComponent>(Owner);
         Light->SetupAttachment(Room);
         Light->SetRelativeLocation({X,0,142});

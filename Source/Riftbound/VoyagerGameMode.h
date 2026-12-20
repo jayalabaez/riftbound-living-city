@@ -14,6 +14,7 @@
 class AVoyagerCharacter;
 class AVoyagerShip;
 class AVoyagerWorld;
+class AVoyagerHangar;
 
 UCLASS()
 class RIFTBOUND_API AVoyagerState : public AGameStateBase
@@ -78,6 +79,7 @@ public:
     int32 Schema() const{return IsUnmarked()?5:WrittenSchema;}
     // An explicit player reset increments this; ordinary launches never wipe a world.
     UPROPERTY() int32 AsterionResetSerial=0;
+    UPROPERTY() uint8 ActiveShipModel=0;
     void ResetAsterion();
     UPROPERTY() TArray<int32> Items=VoyagerItems::StartingInventory();
     UPROPERTY() TArray<FVoyagerBuildingDamage> BuildingDamage;
@@ -118,6 +120,7 @@ public:
     virtual void Logout(AController* Exiting) override;
     virtual AActor* ChoosePlayerStart_Implementation(AController* Player) override;
     virtual void PreLogin(const FString& Options,const FString& Address,const FUniqueNetIdRepl& UniqueId,FString& ErrorMessage) override;
+    void VisitHangar(AController* Pilot);
     void BoardShip(AVoyagerCharacter* Explorer,bool Cabin=false);
     void LeaveShip(AVoyagerShip* Ship);
     void EnterSpace(AController* Pilot);
@@ -132,6 +135,9 @@ public:
     AVoyagerShip* ShipFor(AController* Pilot);
 private:
     UPROPERTY() TObjectPtr<AVoyagerWorld> WorldBuilder;
+    UPROPERTY() TObjectPtr<AVoyagerHangar> Hangar;
+    void SyncHangar();
+    uint8 HostModel=0;
     UPROPERTY() TObjectPtr<UVoyagerSave> LoadedSave;
     UPROPERTY() TObjectPtr<UVoyagerSave> PendingSave;
     UPROPERTY() TMap<TObjectPtr<AController>,TObjectPtr<AVoyagerShip>> Ships;

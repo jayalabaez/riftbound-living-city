@@ -191,7 +191,13 @@ LC_TEST(planetary_city_field_supplies_restore_needs_without_minting_or_resurrect
     LC_CHECK_EQ(city.Citizen(1)->needs[4], before.needs[4] - 350);
     LC_CHECK_EQ(city.Stats().totalMoneyMinor, money);
     LC_CHECK_FALSE(city.RelieveNeeds(1, 1001, 0, 0));
+    LC_CHECK(city.CabinCare(1, true));
+    LC_CHECK(city.CabinCare(1, false));
+    LC_CHECK(city.Citizen(1)->needs[2] < before.needs[2]);
+    LC_CHECK(city.Citizen(1)->needs[3] < before.needs[3]);
+    LC_CHECK(city.Citizen(1)->needs[5] <= before.needs[5]);
     city.Kill(1); LC_CHECK_FALSE(city.RelieveNeeds(1, 500, 100, 1000));
+    LC_CHECK_FALSE(city.CabinCare(1, true));
     LC_CHECK_FALSE(city.Citizen(1)->alive); LC_CHECK(city.ConservationHolds());
 }
 

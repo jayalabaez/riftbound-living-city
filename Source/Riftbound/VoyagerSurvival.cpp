@@ -58,7 +58,9 @@ void AVoyagerController::ServerSurvivalAction_Implementation(uint8 Action)
     LastSurvivalAction=Now;
     auto* PS=GetPlayerState<AVoyagerPlayerState>();auto* State=GetWorld()->GetGameState<AVoyagerState>();
     auto* Explorer=Cast<AVoyagerCharacter>(GetPawn());
-    if(!PS||!State||State->bTransitioning||!Explorer||Explorer->Health<=0.f)
+    const auto* Ship=Cast<AVoyagerShip>(GetPawn());
+    const bool Galley=Action==2&&Ship&&Ship->OnCrewDeck()&&Ship->Hull>0;
+    if(!PS||!State||State->bTransitioning||(!Galley&&(!Explorer||Explorer->Health<=0.f)))
     {Notify(TEXT("Use survival equipment while on foot and alive."));return;}
     if(auto* Law=AVoyagerLaw::Find(GetWorld()))if(Law->IsJailed(this))
     {Notify(TEXT("Your equipment is secured while you are in custody."));return;}
@@ -86,7 +88,7 @@ void AVoyagerController::ServerSurvivalAction_Implementation(uint8 Action)
         if(!Consume(EVoyagerItem::RawMeat,1)){Missing();return;}
         Food=200;RawDamage=8.f;Message=TEXT("Ate raw meat: nourishment restored, but unsafe food costs 8 health. Cook your next meal.");break;
     case 2:
-        if(!AtCookingStation(this,Explorer,State)){Notify(TEXT("Cook beside your landed ship (within 12 m), or inside a cafe or residence."));return;}
+        if(!Galley&&!AtCookingStation(this,Explorer,State)){Notify(TEXT("Cook beside your landed ship (within 12 m), or inside a cafe or residence."));return;}
         if(!Consume(EVoyagerItem::RawMeat,1)||!Spend(1)||!Produce(EVoyagerItem::CookedMeat,1)){Missing();return;}
         Message=TEXT("Cooked one meal using raw meat and 1 mineral for the heater.");break;
     case 3:
@@ -141,7 +143,7 @@ void AVoyagerController::ServerSurvivalAction_Implementation(uint8 Action)
         Charge->Arm(this);
     }
     PS->Items=MoveTemp(Next);PS->Minerals=Minerals;PS->ForceNetUpdate();
-    Explorer->RefreshHeldSupply();
+    if(Explorer)Explorer->RefreshHeldSupply();
     if(RawDamage>0.f)UGameplayStatics::ApplyDamage(Explorer,RawDamage,nullptr,Explorer,nullptr);
     if(auto* GM=GetWorld()->GetAuthGameMode<AVoyagerGameMode>())GM->SaveExpedition();
     Notify(Message);

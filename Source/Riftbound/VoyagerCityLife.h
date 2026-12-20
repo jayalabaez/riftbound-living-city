@@ -133,6 +133,7 @@ public:
     void RecordCrime(AController* Offender,int32 Severity,int32 Confidence);
     void ApplyPlayerDamage(AController* Controller,float DamageApplied,float HealthRemaining);
     void RecoverPlayer(AController* Controller);
+    bool ShipCare(AController* Controller,bool Rest);
     bool ApplyFieldCare(AController* Controller,int32 Food,int32 Water,int32 Health);
     bool AuditConservation(int64& Total,int64& Issued) const;
     void SaveTo(UVoyagerSave* Save);

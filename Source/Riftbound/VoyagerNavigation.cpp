@@ -1,6 +1,7 @@
 #include "VoyagerHUD.h"
 #include "VoyagerCharacter.h"
 #include "VoyagerShip.h"
+#include "VoyagerHangar.h"
 #include "VoyagerGameMode.h"
 #include "VoyagerSettlement.h"
 #include "VoyagerUrbanLayout.h"
@@ -53,6 +54,7 @@ void AVoyagerHUD::DrawNavigation(AVoyagerController* PC)
     const float Scale=FMath::Min(Canvas->SizeX/1600.f,Canvas->SizeY/900.f);
     const FVector Position=Pawn->GetActorLocation();const int32 Planet=Voyager::NearestPlanet(State->SystemSeed,Position);
     const double Altitude=Voyager::SurfaceAltitude(State->SystemSeed,Planet,Position);
+    if(!Full&&Voyager::IsCityPlanet(State->SystemSeed,Planet)&&AVoyagerHangar::Inside(Position))return;
     if(MapModeSystem!=State->SystemSeed){bMapSpace=Altitude>=Voyager::AtmosphereHeight;MapModeSystem=State->SystemSeed;}
     bMapSpace=VoyagerUrban::SpaceMap(bMapSpace,Altitude);
     const float X=Full?70*Scale:30*Scale,Y=Full?65*Scale:400*Scale;
@@ -134,6 +136,13 @@ void AVoyagerHUD::DrawNavigation(AVoyagerController* PC)
         for(int32 I=0;I<Voyager::CitySiteCount(State->SystemSeed,Planet);++I)
         {const FVector2D P=Point(Voyager::SurfacePoint(State->SystemSeed,Planet,AVoyagerSettlement::SiteDirection(State->SystemSeed,Planet,I)));if(Inside(P)){Disc(P,5*Scale,Gold);if(Full)Label(I==0&&Voyager::IsCityPlanet(State->SystemSeed,Planet)?TEXT("HOME / CAPITAL PLAZA"):AVoyagerSettlement::SiteName(State->SystemSeed,Planet,I),P.X+9*Scale,P.Y-25*Scale,1.1f,Gold);}}
         for(TActorIterator<AVoyagerShip> It(GetWorld());It;++It)if(It->GetOwner()==PC){const auto P=Point(It->GetActorLocation());Disc(P,4*Scale,Cyan);if(Full&&Inside(P))Label(TEXT("YOUR SHIP"),P.X+7*Scale,P.Y+6*Scale,1.f,Cyan);}
+        if(Voyager::IsCityPlanet(State->SystemSeed,Planet))
+        {
+            const FVector2D Port=Point(AVoyagerHangar::Datum().GetLocation());
+            const FVector2D Pin=C+(Port-C).GetClampedToMaxSize((H-101*Scale)*.46);
+            Disc(Pin,6*Scale,Gold);
+            if(Full)Label(TEXT("K  HANGAR"),Pin.X+10*Scale,Pin.Y-6*Scale,1.25f,Gold);
+        }
         const FVector Heading=Pawn->GetActorForwardVector();FVector2D Tip(FVector::DotProduct(Heading,East),-FVector::DotProduct(Heading,North));Tip.Normalize();const FVector2D Side(-Tip.Y,Tip.X);
         Line(C+Tip*10*Scale,C-Tip*6*Scale+Side*6*Scale,White,2);Line(C+Tip*10*Scale,C-Tip*6*Scale-Side*6*Scale,White,2);
         Label(TEXT("N"),C.X,Y+38*Scale,1.f,White);
@@ -160,8 +169,14 @@ void AVoyagerHUD::DrawNavigation(AVoyagerController* PC)
         }
         const FVector2D Player=Project(Position);Line(Player,Project(Voyager::PlanetCenter(State->SystemSeed,PC->MapTarget)),FLinearColor(.2f,.7f,.85f,.45f),1);Disc(Player,4*Scale,White);
         if(Full&&Inside(Player))Label(TEXT("YOU"),Player.X+6*Scale,Player.Y-16*Scale,1.f,White);
-        Label(Full?TEXT("ARROWS rotate   +/- zoom   [ ] select   ENTER cruise   HOME return to Asterion"):TEXT("M EXPAND / HOME RETURN"),X+14*Scale,Y+H-24*Scale,1.f,Muted);
+        if(Full)
+        {
+            const int32 Target=PC->MapTarget;
+            const double Km=FMath::Max(0.,Voyager::SurfaceAltitude(State->SystemSeed,Target,Position))*.00001;
+            Label(FString::Printf(TEXT("[%d] %s    /    %.0f km"),Target+1,*Voyager::PlanetName(State->SystemSeed,Target),Km),X+14*Scale,Y+H-52*Scale,1.35f,Gold);
+        }
+        Label(Full?TEXT("ARROWS rotate   +/- zoom   1-5 or [ ] select   ENTER cruise   HOME return to Asterion"):TEXT("M EXPAND / HOME RETURN"),X+14*Scale,Y+H-24*Scale,1.f,Muted);
     }
-    if(Full)Label(TEXT("M / ESC CLOSE   /   LIVE MAP - WORLD CONTINUES"),X+W-440*Scale,Y+12*Scale,1.f,Muted);
+    if(Full)Label(TEXT("M CLOSE     L RECALL SHIP     K HANGAR     HOME ASTERION"),X+W-440*Scale,Y+12*Scale,1.f,Muted);
     else Label(TEXT("M"),X+W-24*Scale,Y+10*Scale,1.f,White);
 }

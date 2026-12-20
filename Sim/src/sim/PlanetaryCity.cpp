@@ -196,6 +196,17 @@ bool PlanetaryCity::Kill(u32 citizen) {
     c.needs[planetary_detail::N(PlanetaryNeed::Health)] = 1000; c.workMinutes = 0;
     return true;
 }
+bool PlanetaryCity::CabinCare(u32 citizen,bool rest) {
+    if(citizen>=citizens_.size()||!citizens_[citizen].alive)return false;
+    auto& needs=citizens_[citizen].needs;
+    auto lower=[&](PlanetaryNeed kind,u16 amount){
+        auto& n=needs[planetary_detail::N(kind)];
+        n=planetary_detail::Lower(n,amount);
+    };
+    if(rest){lower(PlanetaryNeed::Rest,400);lower(PlanetaryNeed::Energy,250);}
+    else lower(PlanetaryNeed::Hygiene,600);
+    return true;
+}
 bool PlanetaryCity::RelieveNeeds(u32 citizen, u16 food, u16 water, u16 health) {
     if (citizen >= citizens_.size() || !citizens_[citizen].alive || food > 1000 || water > 1000 || health > 1000) return false;
     auto& needs = citizens_[citizen].needs;

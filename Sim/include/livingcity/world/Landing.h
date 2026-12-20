@@ -1,6 +1,7 @@
 #pragma once
 #include "livingcity/core/Core.h"
 #include <array>
+#include <algorithm>
 
 namespace lc {
 // Quantized geometry observations supplied by the host. No engine or physics state
@@ -21,6 +22,25 @@ struct LandingObservation {
     // False when the host finds excavated ground under the support samples (D-048 A1).
     bool groundIntact = true;
 };
+// Opposite edges give the pitch/roll of the best-fit plane of a 3x3 grid.
+// Retain the residuals for the usual uneven-ground guard. Integer centimetres.
+struct LandingPlane { i32 riseX=0,riseY=0,clearance=0; };
+inline LandingPlane FitLandingPlane(LandingObservation& o) {
+    i64 x=0,y=0;
+    for (int i=0;i<9;++i) {
+        const auto h=static_cast<i64>(o.supportHeightsCm[i]);
+        x+=h*(i/3-1); y+=h*(i%3-1);
+    }
+    LandingPlane p{static_cast<i32>(x/6),static_cast<i32>(y/6),0};
+    for(int i=0;i<9;++i) {
+        auto& h=o.supportHeightsCm[i];
+        const i64 r=static_cast<i64>(h)-i64(p.riseX)*(i/3-1)-i64(p.riseY)*(i%3-1);
+        if(r>100000 || r< -100000)o.finite=false;
+        h=static_cast<i32>(std::clamp<i64>(r,-100000,100000));
+        p.clearance=std::max(p.clearance,h);
+    }
+    return p;
+}
 enum class LandingDecision : u8 { Safe, Invalid, TooHigh, TooFast, Steep, Uneven, Obstructed, Excavated };
 inline LandingDecision EvaluateLanding(const LandingObservation& o, const LandingLimits& limits = {}) {
     if (!o.finite || o.altitudeCm < 0 || o.speedCmPerSecond < 0 ||

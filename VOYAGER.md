@@ -54,9 +54,36 @@ These settings change rendering quality, not simulation populations or collision
 - **R** reloads the sidearm's 24-shot magazine in 1.4 seconds. Each shot consumes one energy cell; the backpack can craft more.
 - With the sidearm armed, **right mouse** fires an explosive blaster bolt for four energy cells, every 0.7 seconds. It detonates on the first thing it hits with a 7 m blast that opens buildings, loads their supports and throws nearby rubble.
 
+## Recall and the underground fleet hangar
+
+Open **Esc** for clickable map, fleet and hangar controls. Press **L** on foot to bring your current ship to nearby clear terrain, including after
+respawning. Recall relocates the existing ship. It preserves its condition. If the area
+is obstructed, move outside or away from structures and try again.
+
+On Asterion Prime press **K** to transfer to the hangar with your ship. This is a
+fast travel shortcut. Finish any pursuit or cruise first. **K** again on foot inside
+takes you to the capital plaza. From another system use **Home** in space first.
+
+| Bay | Ship | Role |
+| --- | --- | --- |
+| 01 | Kestrel | Standard survey ship |
+| 02 | Odyssey | 23.2 m liveaboard with an extended aft cabin |
+| 03 | Swift | Courier with faster acceleration |
+
+Approach the rear of the ship you want. Press **G** to walk inside or **E** to pilot.
+The previous ship stays in its bay. **O** opens and closes the split roof. Hold **Space**
+to open it automatically and rise straight out of the hangar. Keep holding until clear.
+**K** docks you again. The host's selected model carries over on load. The bays are
+shared during co-op and a berth can be occupied.
+
+In Odyssey, walk down the aft aisle and look toward a fixture. Press **E** at the
+bunk to rest, at the galley to cook one raw meat with one mineral, or at the
+washroom to improve hygiene. Rest and washing affect your city character's needs.
+Press **E** again to end the rest or wash view early.
+
 ## Walking aboard the survey ship
 
-The new 16.8 m ship has an aft airlock, a windowed gallery and a pilot station.
+The 16.8 m survey ship has an aft airlock, a windowed gallery and a pilot station.
 At your parked ship, press **G** for the deck or **E** for direct piloting.
 
 - Walk with **WASD**, look around with the mouse, and hold **Shift** to move faster.
@@ -77,7 +104,8 @@ At your parked ship, press **G** for the deck or **E** for direct piloting.
 - **Shift** boosts forward flight and ascent/descent. **Left mouse** fires twin lasers. **Right mouse** fires the ship's heavy explosive blaster at the reticle, every 1.1 seconds, with a 15 m blast; it only fires in flight.
 - Keep climbing to fly through the **60 km** atmosphere into space. The planet stays beneath you throughout the flight; crossing the atmosphere never teleports the ship.
 - On a planet, descend below 10 metres, release thrust and brake to 5 m/s or slower,
-  then press **E** over a level clearing. The full wing area and exit route must be clear.
+  then press **E** over an open clearing. The ship tilts to match smooth slopes up to
+  about 25 degrees. Sharp ridges, excavations and obstructed exits can still prevent landing.
   If terrain collision is still streaming, wait briefly and try again. You stay aboard
   when no safe exit exists; a blocked left side can use another clear side.
 
@@ -222,7 +250,7 @@ This remains a prototype with natural ground assets, clothed skeletal residents 
 Use **Play Voyager Home.cmd** to visit Asterion Prime with your current cargo and archives.
 New expeditions begin there. Fifteen districts share one capital region surrounded by snowy wilderness.
 **M** opens a local street map on a planet and a perspective 3D system map in
-space. Use **arrows** to rotate the system view, **+/-** or the wheel to zoom, **[ / ]** to
+space. Use **arrows** to rotate the system view, **+/-** or the wheel to zoom, **1–5** or **[ / ]** to
 select a world and **Enter** to request cruise. **Home** requests a return to Asterion from
 space. Surface flight itself remains continuous. See
 [home-world scope and validation](docs/phases/VOYAGER_HOME_WORLD.md).

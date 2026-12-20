@@ -8,6 +8,7 @@
 #include "VoyagerCharacter.h"
 #include "VoyagerGameMode.h"
 #include "VoyagerShip.h"
+#include "VoyagerHangar.h"
 #include "VoyagerWorld.h"
 #include "VoyagerData.h"
 #include "VoyagerSettlement.h"
@@ -88,7 +89,7 @@ void AVoyagerHUD::DrawHUD()
         Text(FString::Printf(TEXT("%.2f KM     /     %.0f M/S"),AltitudeKm,DisplayedSpeedCm*.01),39,54,.52f,White);
         Panel(VW-300,22,276,58);
         Text(FString::Printf(TEXT("HULL  %.0f    /    SHIELD  %.0f"),Ship->Hull,Ship->Shield),VW-285,31,.55f,Ship->Hull<35?Red:White);
-        Text(Walk?TEXT("02    OBSERVATION DECK"):TEXT("01    FLIGHT DECK"),VW-285,54,.48f,Muted);
+        Text(Walk&&Ship->LongShip()?TEXT("ODYSSEY    /    CREW DECK"):Walk?TEXT("02    OBSERVATION DECK"):TEXT("01    FLIGHT DECK"),VW-285,54,.48f,Muted);
         if(!Walk)
         {
             Stroke(Mid-11,VH*.5f,Mid-4,VH*.5f,Mint,1.5f);
@@ -101,9 +102,33 @@ void AVoyagerHUD::DrawHUD()
         }
         Panel(Mid-350,VH-62,700,42);
         Center(Ship->InteriorPrompt(),Mid,VH-50,.55f,Mint,675);
+        if(Voyager::IsCityPlanet(State->SystemSeed,NearestPlanet)&&!AVoyagerHangar::Inside(Position))
+            Text(TEXT("K   DOCK AT HANGAR"),VW-274,90,.5f,Mint);
         if(PC->NoticeTime>0&&!PC->Notice.IsEmpty())Center(PC->Notice,Mid,91,.57f,White,800);
         if(Ship->DamageFeedback>0||Ship->Hull<35)Center(TEXT("HULL ALERT"),Mid,124,.65f,Red);
         if(Expedition&&Expedition->WantedStars>0)Text(FString::Printf(TEXT("WANTED   %d"),Expedition->WantedStars),VW-270,90,.54f,Amber);
+        return;
+    }
+    if((Ship||Explorer)&&!PC->bMenuVisible&&!PC->bCityPhoneVisible&&!State->bTransitioning&&
+       Voyager::IsCityPlanet(State->SystemSeed,NearestPlanet)&&AVoyagerHangar::Inside(Position))
+    {
+        const float Mid=VW*.5f;
+        auto* Port=AVoyagerHangar::Find(GetWorld());
+        auto* Choice=Explorer?AVoyagerHangar::Closest(Explorer):Ship;
+        const bool Opening=Port&&Port->Opening();
+        Panel(30,26,344,67);
+        Text(TEXT("ASTERION   /   FLIGHT HANGAR"),46,35,.66f,White);
+        Text(Opening?(Port->Clear()?TEXT("ROOF OPEN"):TEXT("OPENING ROOF")):(Port&&Port->Closed()?TEXT("ROOF CLOSED"):TEXT("CLOSING ROOF")),46,65,.46f,Opening?Mint:Amber);
+        Panel(Mid-373,VH-98,746,75);
+        Center(Choice?Choice->ShipName():TEXT("01   KESTREL        /        02   ODYSSEY        /        03   SWIFT"),Mid,VH-85,.71f,White,700);
+        const FString Use=Ship?TEXT("HOLD SPACE TO LAUNCH     E EXIT     V COCKPIT"):
+            Choice?TEXT("E PILOT     G WALK INSIDE"):TEXT("WALK TO A REAR HATCH");
+        Center(Use+(Opening?TEXT("     O CLOSE ROOF"):TEXT("     O OPEN ROOF"))+(Explorer?TEXT("     K PLAZA"):TEXT("")),Mid,VH-53,.51f,Mint,709);
+        if(PC->NoticeTime>0&&!PC->Notice.IsEmpty())
+        {
+            Panel(Mid-347,28,694,45);
+            Center(PC->Notice,Mid,41,.56f,White,670);
+        }
         return;
     }
     if(Explorer && Explorer->InHomeAction() && !PC->bMenuVisible && !PC->bCityPhoneVisible && !State->bTransitioning)
@@ -380,10 +405,10 @@ void AVoyagerHUD::DrawHUD()
                 ParkedShip = *It;
             }
         }
-        if (ParkedShip && NearestShip < FMath::Square(VoyagerDeck::BoardRange))
+        if (ParkedShip && ParkedShip->BoardingDistance(Position)<ParkedShip->Reach())
         {
             Action = TEXT("E  PILOT SHIP     /     G  ENTER CABIN");
-            SubAction = TEXT("Walk to the helm or board directly.");
+            SubAction = ParkedShip->ShipName();
         }
         else if (ParkedShip)
         {
@@ -404,7 +429,7 @@ void AVoyagerHUD::DrawHUD()
             Stroke(SX - 8, SY + 6, SX, SY - 8, Mint, 1.5f);
             Stroke(SX, SY - 8, SX + 8, SY + 6, Mint, 1.5f);
             Stroke(SX + 8, SY + 6, SX - 8, SY + 6, Mint, 1.5f);
-            Center(FString::Printf(TEXT("STARSHIP  /  %.0f m"), FMath::Sqrt(NearestShip) / 100.f), SX, SY + 19, .50f, Mint);
+            Center(FString::Printf(TEXT("SHIP  /  %.0f m    L  RECALL"), FMath::Sqrt(NearestShip) / 100.f), SX, SY + 19, .50f, Mint);
         }
         if (Explorer->Camera)
         {
@@ -498,10 +523,15 @@ void AVoyagerHUD::DrawHUD()
             Action = TEXT("SPACE  LAUNCH    /    E  DISEMBARK");
             SubAction = TEXT("Your ship rises away from the planet beneath you.");
         }
+        else if (Voyager::IsCityPlanet(State->SystemSeed,NearestPlanet)&&AVoyagerHangar::OverPad(Position))
+        {
+            Action=TEXT("K  DOCK IN HANGAR");
+            SubAction=TEXT("Automatic berth assignment   /   SPACE rise");
+        }
         else if (bNearGround)
         {
             Action = TEXT("E  LAND & DISEMBARK    /    SPACE  RISE");
-            SubAction = TEXT("Touch down anywhere. Your ship stays where you park.");
+            SubAction = TEXT("Brake below 5 m/s. Choose a clear, even slope with room to exit.");
         }
         else if (Ship->bCruising)
         {
@@ -591,6 +621,7 @@ void AVoyagerHUD::DrawHUD()
     }
     if(Explorer)if(auto* Metro=AVoyagerMetro::Find(GetWorld())){const FString Transit=Metro->Prompt(Explorer);if(!Transit.IsEmpty()){Action=Transit;SubAction=TEXT("SOUTH GATE / NORTH GATE  -  CAPITAL LINE");}}
     if(Explorer)if(auto* Lift=AVoyagerLifts::ForPawn(Explorer)){Action=Lift->Prompt(Explorer);SubAction=TEXT("TWIN PASSENGER LIFTS / APARTMENTS AND SERVICES");}
+    const bool AtHome=Voyager::IsCityPlanet(State->SystemSeed,NearestPlanet);
     if (!Action.IsEmpty())
     {
         const float ActionWidth = FMath::Min(790.f, VW - 760.f);
@@ -636,7 +667,7 @@ void AVoyagerHUD::DrawHUD()
         }
     }
     const FString Footer = Ship ? TEXT("V COCKPIT   G WALK INSIDE   WASD THRUST   SHIFT BOOST   SPACE / CTRL VERTICAL   LMB / RMB FIRE   TAB TARGET   J CRUISE   B ANOMALY   H NEXT STAR") : TEXT("WASD MOVE   SHIFT SPRINT   SPACE JUMP / HOLD JETPACK   E INTERACT   1-8 / WHEEL EQUIP   LMB USE   R RELOAD   I PACK   P PHONE");
-    Center(Footer, CX, VH - 27, .48f, Muted);
+    Center((Explorer?TEXT("L RECALL     "):FString())+(AtHome?FString(TEXT("K HANGAR     ")):FString())+Footer, CX, VH - 27, .48f, Muted);
 
     if (Ship && Ship->DamageFeedback > 0)
     {

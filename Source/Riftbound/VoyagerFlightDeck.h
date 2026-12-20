@@ -20,6 +20,10 @@ namespace VoyagerDeck
         EMode Mode=EMode::Chase;
         FVector2D Feet{-440,0};
         FRotator Look=FRotator::ZeroRotator;
+        bool Long=false;
+        int32 Fixture()const;
+        int32 Using=0;
+        float Until=0;
         bool bFreeLook=false, bWaitForNeutral=false;
         double Stride=0, Bob=0;
         float NextRefresh=0;
@@ -33,7 +37,7 @@ namespace VoyagerDeck
         void Move(float Forward,float Right,float Delta,bool Run);
         int32 Button()const;
         bool AtSeat()const{return Feet.X>178 && FMath::Abs(Feet.Y)<128;}
-        bool AtHatch()const{return Feet.X<-377 && FMath::Abs(Feet.Y)<120;}
+        bool AtHatch()const{return Feet.X<(Long?-1010:-377) && FMath::Abs(Feet.Y)<120;}
         FVector LocalEye()const{return Mode==EMode::Walk?FVector(Feet,Floor+164.+Bob):Eye();}
     };
 }

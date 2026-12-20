@@ -4,6 +4,7 @@
 #include "Camera/CameraTypes.h"
 #include "Engine/DamageEvents.h"
 #include "VoyagerMetro.h"
+#include "VoyagerHangar.h"
 #include "VoyagerLifts.h"
 #include "VoyagerCityfall.h"
 #include "Components/SpotLightComponent.h"
@@ -234,7 +235,12 @@ void AVoyagerCharacter::ServerSelectQuickSlot_Implementation(int32 Slot)
 }
 void AVoyagerController::SelectQuickSlot(int32 Slot)
 {
-    if(bMenuVisible||bCityPhoneVisible||bNavigationOpen||ConversationTime>0)return;
+    if(bNavigationOpen)
+    {
+        if(Slot>=0&&Slot<Voyager::PlanetCount)MapTarget=Slot;
+        return;
+    }
+    if(bMenuVisible||bCityPhoneVisible||ConversationTime>0)return;
     if(auto* Explorer=Cast<AVoyagerCharacter>(GetPawn()))Explorer->ServerSelectQuickSlot(Slot);
 }
 void AVoyagerCharacter::ServerLiftFloor_Implementation(int32 Step){if(CanAct())if(auto* Lift=AVoyagerLifts::ForPawn(this))Lift->Select(this,Step);}
@@ -734,6 +740,9 @@ void AVoyagerController::EndPlay(const EEndPlayReason::Type R){UVoyagerLocalAI::
 void AVoyagerController::SetupInputComponent()
 {
     Super::SetupInputComponent();InputComponent->BindAction("Menu",IE_Pressed,this,&AVoyagerController::ToggleMenu);InputComponent->BindAction("Save",IE_Pressed,this,&AVoyagerController::SaveInput);InputComponent->BindAction("Upgrade",IE_Pressed,this,&AVoyagerController::UpgradeInput);
+    InputComponent->BindKey(EKeys::L,IE_Pressed,this,&AVoyagerController::RecallShip);
+    InputComponent->BindKey(EKeys::K,IE_Pressed,this,&AVoyagerController::HangarTravel);
+    InputComponent->BindKey(EKeys::O,IE_Pressed,this,&AVoyagerController::RoofSwitch);
     InputComponent->BindKey(EKeys::P,IE_Pressed,this,&AVoyagerController::ToggleCityPhone);
     InputComponent->BindKey(EKeys::M,IE_Pressed,this,&AVoyagerController::ToggleNavigation);
     InputComponent->BindKey(EKeys::Up,IE_Pressed,this,&AVoyagerController::MapUp);
@@ -801,6 +810,10 @@ void AVoyagerController::ShowMenu()
 {
     if(!IsLocalController()||!GEngine||!GEngine->GameViewport)return;bMenuVisible=true;bShowMouseCursor=true;FlushPressedKeys();
     auto Label=[](const FString& S,int Size){return SNew(STextBlock).Text(FText::FromString(S)).Font(FCoreStyle::GetDefaultFontStyle("Regular",Size)).ColorAndOpacity(FLinearColor(.85f,.96f,.94f));};
+    const auto* State=GetWorld()->GetGameState<AVoyagerState>();
+    const APawn* Traveler=GetPawn();
+    const bool OnFoot=Cast<AVoyagerCharacter>(Traveler)!=nullptr;
+    const bool InPort=State&&Traveler&&State->SystemSeed==Voyager::HomeSystem&&AVoyagerHangar::Inside(Traveler->GetActorLocation());
     TSharedRef<SWidget> Content=SNew(SOverlay)
     +SOverlay::Slot()[SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush")).BorderBackgroundColor(FLinearColor(.004f,.012f,.021f,.97f))]
     +SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Center)
@@ -808,6 +821,19 @@ void AVoyagerController::ShowMenu()
       +SVerticalBox::Slot().AutoHeight().Padding(0,0,0,8)[Label(TEXT("V O Y A G E R"),40)]
       +SVerticalBox::Slot().AutoHeight().Padding(0,0,0,20)[Label(TEXT("RIFTBOUND  /  THE NEXT HORIZON IS YOURS"),12)]
       +SVerticalBox::Slot().AutoHeight().Padding(0,4)[SNew(SButton).ContentPadding(13).OnClicked_Lambda([this](){HideMenu();return FReply::Handled();})[Label(TEXT("CONTINUE EXPEDITION"),17)]]
+      +SVerticalBox::Slot().AutoHeight().Padding(0,4)
+      [SNew(SHorizontalBox)
+        +SHorizontalBox::Slot().Padding(0,0,4,0)
+        [SNew(SButton).ContentPadding(10).OnClicked_Lambda([this](){HideMenu();ToggleNavigation();return FReply::Handled();})[Label(TEXT("MAP   /   M"),12)]]
+        +SHorizontalBox::Slot().Padding(0,0,4,0)
+        [SNew(SButton).ContentPadding(10).IsEnabled(OnFoot||InPort)
+          .OnClicked_Lambda([this,InPort](){HideMenu();if(InPort)RoofSwitch();else RecallShip();return FReply::Handled();})
+          [Label(InPort?TEXT("ROOF   /   O"):TEXT("RECALL   /   L"),12)]]
+        +SHorizontalBox::Slot()
+        [SNew(SButton).ContentPadding(10).IsEnabled(!InPort||OnFoot)
+          .OnClicked_Lambda([this](){HideMenu();HangarTravel();return FReply::Handled();})
+          [Label(InPort?TEXT("PLAZA   /   K"):TEXT("HANGAR   /   K"),12)]]
+      ]
       +SVerticalBox::Slot().AutoHeight().Padding(0,4)[SNew(SButton).ContentPadding(12).OnClicked_Lambda([this](){ServerSave();HideMenu();return FReply::Handled();})[Label(TEXT("SAVE EXPEDITION   /   F5"),14)]]
       +SVerticalBox::Slot().AutoHeight().Padding(0,4)[SNew(SButton).ContentPadding(12).OnClicked_Lambda([this](){ServerUpgrade();HideMenu();return FReply::Handled();})[Label(TEXT("UPGRADE LASERS   /   75 MINERALS   /   U"),14)]]
       +SVerticalBox::Slot().AutoHeight().Padding(0,4)[SNew(SButton).ContentPadding(12).OnClicked_Lambda([this](){CycleGraphics();return FReply::Handled();})[SNew(STextBlock).Text_Lambda([this](){return FText::FromString(GraphicsLabel());}).Font(FCoreStyle::GetDefaultFontStyle("Regular",14))]]
@@ -815,7 +841,7 @@ void AVoyagerController::ShowMenu()
       +SVerticalBox::Slot().AutoHeight().Padding(0,14,0,4)[Label(TEXT("Join a host IP  /  shared star system  /  up to 4 players"),11)]
       +SVerticalBox::Slot().AutoHeight().Padding(0,4)[SAssignNew(AddressBox,SEditableTextBox).Text(FText::FromString(TEXT("127.0.0.1"))).Font(FCoreStyle::GetDefaultFontStyle("Regular",16))]
       +SVerticalBox::Slot().AutoHeight().Padding(0,4)[SNew(SButton).ContentPadding(12).OnClicked_Lambda([this](){FString Address=AddressBox->GetText().ToString().TrimStartAndEnd();bool Valid=!Address.IsEmpty();for(TCHAR C:Address)if(!FChar::IsAlnum(C)&&C!=TEXT('.')&&C!=TEXT(':')&&C!=TEXT('-'))Valid=false;if(Valid){HideMenu();ClientTravel(Address,TRAVEL_Absolute);}return FReply::Handled();})[Label(TEXT("CONNECT TO EXPEDITION"),14)]]
-      +SVerticalBox::Slot().AutoHeight().Padding(0,18,0,6)[Label(TEXT("ON FOOT  WASD move / F scan / LMB mine / V sidearm / E interact\nSURVIVAL  I backpack / 1-8 craft, cook or eat / R reload\nLAW  Escape pursuit / watch for armed security drones\nCITY  P phone / arrows pages / 1-8 actions / P or Esc close\nWalk through signed doors / 1-3 dialogue / Backspace end\nFLIGHT  WASD thrust / mouse steer / Space rise / Ctrl descend\nShift boost / LMB lasers / E land below 10 m or exit\nSPACE above 60 km / Tab target / J cruise / B black hole / H next star\nFly directly into or out of the atmosphere."),11)]
+      +SVerticalBox::Slot().AutoHeight().Padding(0,18,0,6)[Label(TEXT("ON FOOT  WASD move / F scan / LMB mine / V sidearm / E interact\nSURVIVAL  I backpack / 1-8 craft, cook or eat / R reload\nLAW  Escape pursuit / watch for armed security drones\nCITY  P phone / arrows pages / 1-8 actions / P or Esc close\nWalk through signed doors / 1-3 dialogue / Backspace end\nFLIGHT  WASD thrust / mouse steer / Space rise / Ctrl descend\nShift boost / LMB lasers / E land below 10 m or exit\nSPACE above 60 km / Tab target / J cruise / B black hole / H next star\nHANGAR   O roof / hold Space to launch / G cabin / E pilot"),11)]
       +SVerticalBox::Slot().AutoHeight().Padding(0,4)[SNew(SButton).ContentPadding(10).OnClicked_Lambda([this](){ServerSave();ConsoleCommand(TEXT("quit"));return FReply::Handled();})[Label(TEXT("SAVE AND QUIT"),13)]]
     ]];
     MenuWidget=SNew(SVoyagerMenu).OnClose_Lambda([this](){HideMenu();})[Content];GEngine->GameViewport->AddViewportWidgetContent(MenuWidget.ToSharedRef(),100);

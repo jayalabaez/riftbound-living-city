@@ -1,6 +1,7 @@
 #include "VoyagerShip.h"
 #include "VoyagerLaw.h"
 #include "VoyagerLanding.h"
+#include "VoyagerHangar.h"
 #include "VoyagerCosmos.h"
 #include "VoyagerDestruction.h"
 #include "VoyagerCharacter.h"
@@ -102,7 +103,7 @@ namespace
         return Desired;
     }
 
-    FVector ConstrainSettlementSegment(UWorld* World,const AActor* Ship,const FVector& Start,
+    FVector ConstrainSettlementSegment(UWorld* World,const AVoyagerShip* Ship,const FVector& Start,
         const FVector& Desired,bool& bContact,FVector& ContactNormal)
     {
         bContact=false;ContactNormal=FVector::ZeroVector;
@@ -123,9 +124,9 @@ namespace
         if(!bHasCity)return Desired;
         FCollisionObjectQueryParams Objects;Objects.AddObjectTypesToQuery(ECC_WorldStatic);
         FHitResult Hit;
-        const FVector Offset=Ship->GetActorUpVector()*49.;
+        const FVector Offset=Ship->GetActorUpVector()*49.+Ship->GetActorForwardVector()*Ship->HullShift();
         if(!World->SweepSingleByObjectType(Hit,Start+Offset,Desired+Offset,Ship->GetActorQuat(),Objects,
-            FCollisionShape::MakeBox(FVector(790,470,155)),Query)||(!Cast<AVoyagerSettlement>(Hit.GetActor())&&!Cast<AVoyagerEcumenopolis>(Hit.GetActor())))return Desired;
+            FCollisionShape::MakeBox(FVector(790-Ship->HullShift(),470,155)),Query)||(!Cast<AVoyagerSettlement>(Hit.GetActor())&&!Cast<AVoyagerEcumenopolis>(Hit.GetActor())))return Desired;
         const FVector Normal=Hit.Normal.GetSafeNormal();
         // A ship inside newly streamed geometry can still move outward; do not
         // teleport it to a recovery location or pin it by an initial overlap.
@@ -235,7 +236,22 @@ AVoyagerShip::AVoyagerShip()
 
 void AVoyagerShip::BeginPlay()
 {
-    Super::BeginPlay();BuildVisuals();LastInputPacketTime=GetWorld()->GetTimeSeconds();
+    Super::BeginPlay();
+    Deck.Long=LongShip();
+    if(LongShip())
+    {
+        auto* HullBox=NewObject<UBoxComponent>(this);
+        HullBox->SetupAttachment(Collision);
+        HullBox->SetRelativeLocation({-984,0,48});
+        HullBox->InitBoxExtent({344,237,151});
+        HullBox->SetCollisionProfileName(TEXT("Pawn"));
+        HullBox->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+        HullBox->SetGenerateOverlapEvents(false);
+        HullBox->SetCanEverAffectNavigation(false);
+        HullBox->RegisterComponent();
+        SpringArm->TargetArmLength=2960;SpringArm->SocketOffset.Z=627;
+    }
+    BuildVisuals();LastInputPacketTime=GetWorld()->GetTimeSeconds();
     if(HasAuthority())PublishFlightState();
 }
 
@@ -255,6 +271,7 @@ void AVoyagerShip::BuildVisuals()
 void AVoyagerShip::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+    DOREPLIFETIME_CONDITION(AVoyagerShip,Model,COND_InitialOnly);
     DOREPLIFETIME(AVoyagerShip,Hull);DOREPLIFETIME(AVoyagerShip,Shield);DOREPLIFETIME(AVoyagerShip,TargetPlanet);
     DOREPLIFETIME_CONDITION(AVoyagerShip,Speed,COND_SkipOwner);
     DOREPLIFETIME_CONDITION(AVoyagerShip,bLanded,COND_SkipOwner);
@@ -355,6 +372,35 @@ void AVoyagerShip::SimulateMove(const FVoyagerFlightMove& Move,bool bPermitTrave
     if(!State||State->bTransitioning||Move.bPaused||Hull<=0){FlightVelocity=FVector::ZeroVector;return;}
     const float D=FMath::Clamp(Move.Seconds,.000001f,.06f);
     SimulatedFlightSeconds+=double(D);
+    if(State->SystemSeed==Voyager::HomeSystem&&AVoyagerHangar::OverPad(GetActorLocation()))
+    {
+        auto* Port=AVoyagerHangar::Find(GetWorld());
+        if(Port)
+        {
+            const auto Frame=AVoyagerHangar::Datum();
+            FVector L=Frame.InverseTransformPosition(GetActorLocation());
+            // Keep free-flight clearance distinct from the release height.
+            // A round trip through the radial frame can shift Z by a fraction of a cm.
+            if(bLanded||(Port->Clear()&&L.Z<1560.))
+            {
+                // Hold heading on the launch rails until the entire hull has cleared the doors.
+                if(Move.Lift>0&&HasAuthority()&&!Port->Opening()&&SimulatedFlightSeconds-LastRoofRequest>.4)
+                {
+                    LastRoofRequest=SimulatedFlightSeconds;
+                    if(!Port->Toggle(true))
+                        if(auto* PC=Cast<AVoyagerController>(GetController()))PC->Notify(TEXT("Clear the roof before launching."));
+                }
+                Speed=0;FlightVelocity=FVector::ZeroVector;
+                if(!Port->Clear()||(bLanded&&Move.Lift<=0))return;
+                const double Was=L.Z;
+                L.Z=FMath::Max(160.,Was+Move.Lift*950.*D);
+                bLanded=L.Z<=160.;
+                FlightVelocity=Frame.GetUnitAxis(EAxis::Z)*((L.Z-Was)/D);
+                SetActorLocation(Frame.TransformPosition(L),false);
+                return;
+            }
+        }
+    }
     const bool bManual=FMath::Abs(Move.Throttle)>.1f||FMath::Abs(Move.Strafe)>.1f||FMath::Abs(Move.Lift)>.1f||FMath::Abs(Move.Yaw)>.015f||FMath::Abs(Move.Pitch)>.015f;
     // Old lift/throttle packets can arrive just after the reliable cruise request.
     // Only inputs sampled after observing cruise may cancel it.
@@ -388,7 +434,7 @@ void AVoyagerShip::SimulateMove(const FVoyagerFlightMove& Move,bool bPermitTrave
     SetActorRotation(Orientation);
     const float Blend=float(1.0-FMath::Exp(-Altitude/500000.0));
     const float Maximum=Move.bBoost?FMath::Lerp(20000.f,2000000.f,Blend):FMath::Lerp(6000.f,800000.f,Blend);
-    const float Acceleration=Maximum*.65f+10000.f;
+    const float Acceleration=(Maximum*.65f+10000.f)*(Model==2?1.32f:LongShip()?.88f:1.f);
     if(Move.Throttle>.02f)Speed+=Move.Throttle*Acceleration*D;
     else if(Move.Throttle<-.02f)Speed+=Move.Throttle*Acceleration*1.4f*D;
     else Speed=FMath::Max(0.f,Speed-(35.f+Voyager::AtmosphereDensity(Altitude)*350.f)*D);
@@ -403,6 +449,19 @@ void AVoyagerShip::SimulateMove(const FVoyagerFlightMove& Move,bool bPermitTrave
     if(RadialSpeed<-MaximumDescent)Velocity+=Up*(-MaximumDescent-RadialSpeed);
     bool bContact=false;
     FVector Position=ConstrainFlightSegment(State->SystemSeed,Start,Start+Velocity*D,bContact);
+    // Manual descent stops above the sliding doors. Only docking can allocate
+    // a bay and put a ship back on the vertical launch rails.
+    if(State->SystemSeed==Voyager::HomeSystem&&AVoyagerHangar::OverPad(Position))
+    {
+        const FTransform Frame=AVoyagerHangar::Datum();
+        FVector L=Frame.InverseTransformPosition(Position);
+        if(L.Z<1570.)
+        {
+            L.Z=1570.;
+            Position=Frame.TransformPosition(L);
+            bContact=true;
+        }
+    }
     bool bCityContact=false;FVector CityNormal;
     if(Altitude<60000.0||Voyager::SurfaceAltitude(State->SystemSeed,Planet,Position)<60000.0)
         Position=ConstrainSettlementSegment(GetWorld(),this,Start,Position,bCityContact,CityNormal);
@@ -533,7 +592,7 @@ void AVoyagerShip::Tick(float DeltaSeconds)
         {
             Deck.Look.Yaw=FRotator::NormalizeAxis(Deck.Look.Yaw+MouseYaw*1.45);
             Deck.Look.Pitch=FMath::Clamp(Deck.Look.Pitch+MousePitch*1.25,-82.,82.);
-            if(WalkingDeck())Deck.Move(ThrottleInput,StrafeInput,DeltaSeconds,bBoostInput);
+            if(WalkingDeck()&&!Deck.Using)Deck.Move(ThrottleInput,StrafeInput,DeltaSeconds,bBoostInput);
         }
         else if(!UI){PendingYaw+=MouseYaw*1.15f;PendingPitch-=MousePitch*1.05f;}
         const int32 Steps=FMath::FloorToInt(SimulationAccumulator/Step);
@@ -581,6 +640,7 @@ void AVoyagerShip::Tick(float DeltaSeconds)
     VisualBank=FMath::FInterpTo(VisualBank,DesiredBank,DeltaSeconds,4.f);
     VisualRoot->SetRelativeRotation(FRotator(0,0,VisualBank));
     VisualRoot->SetRelativeLocation(FVector::ZeroVector);
+    if(Deck.Using&&Age>=Deck.Until)Deck.Using=0;
     Deck.Update(this,DeltaSeconds,Age);
     Camera->SetFieldOfView(FMath::FInterpTo(Camera->FieldOfView,88.f+FMath::Clamp(float(FlightVelocity.Size())/2000000.f,0.f,1.f)*13.f,DeltaSeconds,3.f));
     if(EffectsRemaining>0)
@@ -628,6 +688,14 @@ void AVoyagerShip::Interact()
     if(!CanAct())return;
     if(WalkingDeck())
     {
+        if(Deck.Using){Deck.Using=0;return;}
+        if(const int32 Use=Deck.Fixture())
+        {
+            ServerCabinService(uint8(Use));
+            if(Use==1)Deck.Look=FRotator(22,10,0);
+            if(Use!=2){Deck.Using=Use;Deck.Until=Age+(Use==1?6.f:3.f);}
+            return;
+        }
         if(Deck.AtSeat())SetView(VoyagerDeck::EMode::Cockpit);
         else if(Deck.AtHatch()&&bLanded)ServerInteract();
         return;
@@ -646,6 +714,8 @@ void AVoyagerShip::ServerInteract_Implementation()
     if(!CanAct())return;
     auto State=GetWorld()->GetGameState<AVoyagerState>();auto GM=GetWorld()->GetAuthGameMode<AVoyagerGameMode>();if(!State||!GM)return;
     if(bLanded){GM->LeaveShip(this);return;}
+    if(State->SystemSeed==Voyager::HomeSystem&&AVoyagerHangar::OverPad(GetActorLocation()))
+    {if(auto* PC=Cast<AVoyagerController>(GetController()))PC->ServerFleet(1);return;}
     {
         FVector Position,Exit;FRotator Facing;FString Reason;
         if(!VoyagerLanding::FindLanding(this,Position,Facing,Reason))
@@ -734,7 +804,7 @@ void AVoyagerShip::ConfirmHit_Implementation(){HitFeedback=.2f;}
 
 float AVoyagerShip::TakeDamage(float Damage,const FDamageEvent& Event,AController* DamageInstigator,AActor* Causer)
 {
-    if(!HasAuthority()||Hull<=0||bRecovering||Damage<=0||!FMath::IsFinite(Damage))return 0;
+    if(!HasAuthority()||Hull<=0||bRecovering||Damage<=0||!FMath::IsFinite(Damage)||(!GetController()&&AVoyagerHangar::Berth(this)!=INDEX_NONE))return 0;
     if(auto State=GetWorld()->GetGameState<AVoyagerState>())if(State->bTransitioning)return 0;
     LastDamage=GetWorld()->GetTimeSeconds();const float Absorbed=FMath::Min(Shield,Damage);Shield-=Absorbed;
     Hull=FMath::Max(0.f,Hull-Damage+Absorbed);DamageEffect(Hull<=0);ForceNetUpdate();
