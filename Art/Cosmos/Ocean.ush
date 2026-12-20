@@ -1,0 +1,78 @@
+// The wave vectors are integers in a 163.84 m cube, so each component
+// repeats continuously in world space even across a pole or tile boundary.
+// Project the resulting gradient into the local tangent plane. Filter short
+// ripples before their period becomes smaller than a pixel in the distance.
+float3 up=normalize(Radial);
+float3 eye=normalize(ToEye);
+float3 sun=normalize(float3(-.5784,.6203,.5299));
+float incidence=dot(up,sun);
+float lit=smoothstep(-.13,.54,incidence)*Sunlight;
+float facing=dot(up,eye);
+float rangeM=RangeCm*.01;
+float close=1.-smoothstep(350.,2200.,rangeM);
+float3 slope=0.;
+float run=0.;
+float gust=.5;
+float sheen=0.;
+[branch] if(close>0.)
+{
+    float3 p=Tile*6.2831853;
+    float3 Flow=WaterPos*11.+Clock*float3(-.17,.12,.074);
+    float chop=N.Value(Flow);
+    float breeze=N.Value(Flow*2.31+float3(.3,.8,.4));
+    float swell=sin(dot(p,float3(7.,-5.,3.))+Clock*1.8+3.8*chop);
+    float crossSea=sin(dot(p,float3(4.,10.,9.))-Clock*2.19+3.5*breeze);
+    // Keep wind variation continuous across the repeating wave tile.
+    gust=N.Value(WaterPos*5.1+Clock*float3(-.074,.037,.055));
+    float drift=.78*swell+.57*crossSea+3.6*gust+4.*breeze;
+    float3 wave=sin(float3(dot(p,float3(15.,-12.,5.)),dot(p,float3(-9.,21.,12.)),
+                           dot(p,float3(29.,-4.,-17.)))+drift+Clock*float3(2.69,-3.08,3.58));
+    float fine=1.-smoothstep(32.,140.,rangeM);
+    float3 ripple=sin(float3(dot(p,float3(71.,-54.,13.)),dot(p,float3(15.,91.,-57.)),
+                             dot(p,float3(147.,43.,52.)))+wave.yzx*1.8+Clock*float3(5.74,-6.23,7.5));
+    slope=close*(swell*float3(.035,-.025,.015)+crossSea*float3(.009,.022,.02)
+        +wave.x*float3(.028,-.022,.009)+wave.y*float3(-.008,.019,.011)
+        +wave.z*float3(.022,-.003,-.013)+ripple*fine*.032);
+    slope*=.64+.79*gust;
+    slope+=close*.082*float3(breeze-chop,chop-gust,0.);
+    float capillary=N.Value(Flow*3.5+Clock*.16);
+    run=(swell+.6*wave.x+.45*wave.z+.75*ripple.z*fine)*close;
+    float sparkle=saturate(.54*wave.y+.38*ripple.x+.51*ripple.z+.48*crossSea);
+    sheen=close*(.03*wave.z+.04*swell+.34*(capillary-.5)+fine*(.044*ripple.y+.08*pow(sparkle,8.)));
+}
+float3 n=normalize(up+slope-up*dot(slope,up));
+float3 reflected=reflect(-eye,n);
+float fresnel=.024+.95*pow(1.-saturate(abs(dot(n,eye))),4.6);
+// Use optical path thickness for transparency. Vertical depth controls
+// sediment colour and wave wash. The scene already contains submerged fish.
+float column=WaterColumn*60.;
+float depth=column*max(.10,abs(facing));
+float shelf=exp2(-.096*depth)*(1.-smoothstep(.83,1.,WaterColumn));
+float3 body=lerp(Tint.rgb,Shelf.rgb,shelf)*(.048+lit*(.70+.43*saturate(incidence)));
+body*=max(.47,1.+sheen+(.5-gust)*.48);
+float3 sky=lerp(float3(.44,.60,.77),float3(.075,.21,.45),saturate(dot(reflected,up)*1.5));
+sky*=.022+lit;
+float dusk=exp(-abs(incidence-.065)*9.)*Sunlight;
+sky+=float3(.56,.16,.034)*dusk;
+float spec=saturate(dot(reflected,sun));
+float shine=lit*(pow(spec,160.)*.69+pow(spec,lerp(590.,1270.,close))*4.8);
+float3 colour=lerp(body,sky,fresnel)+float3(1.,.93,.79)*shine;
+colour+=float3(.36,.59,.67)*lit*(.009*max(0.,run)*close+.22*max(0.,sheen-.085));
+float alpha=1.-(1.-fresnel)*.83*exp2(-column*.152);
+if(facing<0.)
+{
+    // Viewed from below, open a light window through the underside.
+    float window=smoothstep(.63,.72,-dot(n,eye));
+    colour=lerp(body,sky*.5,window);
+    alpha=lerp(.91,.35,window);
+}
+else
+{
+    float swash=depth-.16*run-.085*sin(Clock*1.5+run);
+    float wash=1.-smoothstep(.09,.86,swash);
+    float lace=1.-smoothstep(.025,.27,abs(swash-.96-.36*gust));
+    float foam=close*smoothstep(.005,.085,depth)*(wash+lace*.43)*saturate(.62+.28*run);
+    colour=lerp(colour,float3(.70,.83,.81)*(.03+lit),foam);
+    alpha=lerp(alpha,.95,foam);
+}
+return float4(colour,saturate(alpha)*smoothstep(0.,.045,column));

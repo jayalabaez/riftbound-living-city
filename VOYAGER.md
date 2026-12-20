@@ -109,7 +109,7 @@ At your parked ship, press **G** for the deck or **E** for direct piloting.
   If terrain collision is still streaming, wait briefly and try again. You stay aboard
   when no safe exit exists; a blocked left side can use another clear side.
 
-The HUD identifies the physically nearest planet and measures altitude above its local terrain. It shows metres near the ground, kilometres higher up, actual speed in m/s or km/s, atmospheric density, and a reentry indicator while descending quickly. Selecting a different navigation target does not change these local flight readings.
+The ship HUD identifies the nearest planet and measures clearance above terrain or the water surface, whichever is higher. Find dry land to park. It shows metres near the ground, kilometres higher up, actual speed in m/s or km/s, atmospheric density, and a reentry indicator while descending quickly. Selecting a different navigation target does not change these local flight readings.
 
 ## Visiting more worlds
 
@@ -149,19 +149,52 @@ Above 18 km orbital cloud fronts begin to replace local volumetric clouds.
 The change finishes at 82 km. Both layers follow the spherical planet.
 Use **Play Voyager.cmd** to resume. **Play Voyager Home.cmd** starts at home.
 
+## Finding the wilderness
+
+Press **M** near a planet to open the surface map. The amber arrow points toward
+the local high country. A turquoise arrow marks **Tidal Bay** on ocean worlds.
+Distances follow the planet's curvature. Follow the bearing when a landmark is
+off the map and check the distance as you fly.
+
+| Asterion destination | What to look for |
+| --- | --- |
+| Asterion Prime | Fly past the outer districts to Ice Range or the cold coast at Tidal Bay. |
+| Eos c | Approach Caldera above the rim to see cracked lava, ash and airborne cinders. |
+| Talos d | Follow the violet foothills to Spore Ridge, or find schools of fish off the beach. |
+| Ilyra e | Look for grazers and sailrunners in the meadow, then fly low over the bay to see swimmers. |
+| Amethyst f | Red Mesa has terraced sandstone cliffs and a high table above the dunes. |
+
+The same climate families occur in other systems in a different order.
+The new relief can change the depth of old wilderness tunnels. Excavations keep
+their absolute locations, so an old cut can be buried or exposed. City addresses,
+expedition slots and inventory use the existing save format.
+
 ## Cities, wildlife, and landscapes
 
 The volume weather material is `MI_CosmosWeather`, a project instance of Unreal's installed `m_SimpleVolumetricCloud_Inst`. Native atmosphere and cloud components render it. The wormhole and distant orbital cloud materials are original project work; the engine parent is credited separately in [Art/Cosmos/PROVENANCE.md](Art/Cosmos/PROVENANCE.md).
 
-Each planet has three deterministic settlement sites: one near the north landing area and two remote sites. Each city is roughly 400 metres across, with **60 fully enterable buildings**, terrain foundations, roads, roof equipment, antennae, and a central landing plaza. The city palette follows the planet's biome. Street ramps, open doorways, rooms and the surrounding planet share the same coordinates and collision. There are no interior loading screens. Buildings have 3–18 occupied floors with 4.8-metre floor spacing. Switchback stairs connect every floor to an accessible roof. Window openings have glass and frames; entrance doors stand open. Smooth ramp collision under visible steps lets characters walk naturally. No elevator is required for access.
+Outside the home system each planet has three deterministic settlement sites, one near the north landing area and two remote sites. In the home system all fifteen districts are on Asterion Prime. Each city is roughly 400 metres across, with **60 fully enterable buildings**, terrain foundations, roads, roof equipment, antennae, and a central landing plaza. The city palette follows the planet's biome. Street ramps, open doorways, rooms and the surrounding planet share the same coordinates and collision. There are no interior loading screens. Buildings have 3–18 occupied floors with 4.8-metre floor spacing. Switchback stairs connect every floor to an accessible roof. Window openings have glass and frames; entrance doors stand open. Smooth ramp collision under visible steps lets characters walk naturally. No elevator is required for access.
 
 Six furnished layouts provide cafe seating and counters, clinic beds, market shelves, workshop benches, residential lounges and security dispatch desks. Original procedural materials add plaster, wood, metal, fabric and ceramic finishes. Nearby rooms receive warm lighting from a pool of at most eight active lights, with four more lights illuminating nearby streets. The multitool is lowered while you explore a city; using it brings it back up.
 
 The system keeps **54,000 persistent resident records** across its 15 cities, with up to **72 humanoid residents** embodied near a city and a shared **72-person visual cap** across co-op players. Residents retain names, homes, employment, money, inventory, needs and health while offscreen. Their utility goals come from the city simulation; visible actors take real street and doorway routes and report arrivals before location-dependent actions can complete. Occupations and guard clothing match actual workplaces. Mining tools and nearby ship weapons can make civilians seek shelter and guards investigate. Conversations use the resident's actual address, shift, balance, needs and destination; optional local Ollama rewrites remain validated. The default clock advances one game minute per real second. This is a routine/economy clock, not a planetary day/night lighting simulation. City archives preserve dead residents across streaming and save/load; active patrol pursuit remains session state.
 
-Five biome species graze, wander, and flee from approaching explorers: crestback grazers, dune sailrunners, tundra tuskbeasts, ashwing striders, and lanternback browsers. Their articulated bodies animate as they move over the spherical ground. The server manages a shared population of up to 24 nearby animals; distant animals and city detail stream out to keep runtime memory bounded.
+Climate, altitude and proximity to water influence which animals share a habitat. Five species graze, wander and flee from approaching explorers, including crestback grazers, dune sailrunners, tundra tuskbeasts, ashwing striders, and lanternback browsers. Their articulated bodies animate as they move over the spherical ground. The server manages a shared population of up to 24 nearby animals; distant animals and city detail stream out to keep runtime memory bounded.
 
-Terrain combines an original generated rock-and-grit albedo texture with biome tinting and procedural variation. Continuous surface coordinates keep material detail aligned across terrain patches. Planetary atmospheres, spherical cloud layers, distant cloud coverage, and changing views of the curved horizon connect the ground and orbital views. Texture provenance is recorded in [Art/Textures/PROVENANCE.md](Art/Textures/PROVENANCE.md).
+Nearby flocks bank and glide over the landscape. Schools of fish and rays swim
+under the waves and occasionally breach. These are ambient wildlife. The existing
+hunting and harvest actions apply to the ground animals. Vent ash, ejecta and
+moving lava are visual effects with no damage or loot attached.
+
+The spherical terrain uses folded ridges, valleys, eroded escarpments and coastal
+shelves. Slope, climate and elevation vary snow, rock, sand and vegetation.
+See the [nature credits](Art/Nature/PROVENANCE.md) and
+[ocean credits](Art/Cosmos/PROVENANCE.md).
+
+Run `Scripts/Test-VoyagerWilderness.ps1` against a packaged build to check twenty
+generated planets and capture nine gameplay views. Add `-Timing` to skip image
+capture, or `-Seed 42` to change the system used for the nine views. The script
+writes a game log and frame interval CSV under `Saved/VoyagerWildAudit`.
 
 ## Living in a planetary city
 

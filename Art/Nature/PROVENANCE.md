@@ -97,3 +97,13 @@ imports only LOD1/LOD2, leaves LOD0 intact, and runs the read-only asset audit.
 No Python package, DCC application or plugin download is required by this
 pipeline. Source meshes and PBR maps are retained so changing geometry or
 materials does not require downloading the assets again.
+
+## Wilderness materials and fauna
+
+The cliff and mountain layers resample the existing Rock Boulder Cracked scan
+in three projections. Relief.ush and Lava.ush are original project shaders.
+Use bootstrap_voyager_nature.py with -TerrainOnly to rebuild M_NatureTerrain
+from the imported assets without downloading or replacing any source maps.
+VoyagerAmbientFauna.cpp generates the flight and swimming shapes, markings
+and animation in code. The volcanic plume and ballistic spray use the existing
+dust and glow materials on installed Unreal primitive meshes.

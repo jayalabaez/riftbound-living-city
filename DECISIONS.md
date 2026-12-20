@@ -2659,3 +2659,34 @@ for the turn-in-place route. Add `-GuideReturn -NoCapture` to time a guided
 round trip. Repeat with `-Network -NoCapture` to check a second process.
 The default run still covers two successive forward links. See the
 [paired flight measurements](docs/benchmarks/paired-wormholes-20261219/README.md).
+
+## D-084 - Share wilderness geometry and separate ambient wildlife (2026-12-20)
+
+The former low-relief terrain and broad exclusion around the capital made land
+outside settlements feel empty. A visual-only height displacement would have
+separated the surface from collision, excavation, plants and landing.
+
+- Keep one radial height function in VoyagerData and VoyagerRelief. It combines
+  warped folds, erosion, benches and a seed-derived local watershed. A soft limit
+  inside 2,220 m protects flight and excavation bounds. Preserve grading around
+  city and outpost anchors. A thread-local cache holds one region per planet and
+  invalidates on system changes, including when an orbit is prepared in parallel.
+- Keep the hard seabed for terrain queries. Flight uses the higher of that floor
+  and sea level. Water prevents landing. Ocean meshes concentrate vertices under
+  the viewer and reuse up to three shells across systems. Waves are optical and
+  do not modify vehicle simulation. The new shell allocation uses fewer triangles
+  across three seas than the previous pair of uniform spheres.
+- Retain the shared 24-animal ground limit and authority checks for hunting. A
+  client draws at most 20 flyers and 20 swimmers in one two-section procedural
+  mesh at up to 30 Hz. Position, seed and server time select their paths. Skipping
+  those draws leaves gameplay unchanged. A pair of world-owned instance batches
+  displays 19 ash puffs and 32 cinders only near the active crater. No replicated
+  bodies, per-particle actors, damage events or changes to Chaos authority.
+- The terrain signature changes. Preserve absolute excavation records using the
+  existing archive policy. Reprojecting edits against a new surface could shear
+  tunnels across chunk boundaries. Old remote cuts and resource positions may
+  change relative to the surface. No expedition save format changes.
+- If assets are unavailable the existing terrain fallback remains, and the vent
+  can omit its two visual batches. The wilderness audit checks the shared height
+  contract, habitat boundaries, movement, sea-level flight and landing rejection.
+  Timing runs omit screenshots and measure warm frame intervals per scene.

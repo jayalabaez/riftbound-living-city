@@ -1,0 +1,62 @@
+// Blend measured fissures at multiple scales. Snow collects on ledges,
+// leaving dark rock faces and wind-scoured patches along the ridges.
+float h=(length(Rel)-RadiusCm)*.01;
+float nearField=1.-smoothstep(260000.,1140000.,DistanceCm);
+float3 luma=float3(.23,.64,.13);
+float fine=dot(Bedrock,luma);
+float midTone=dot(CliffScan,luma);
+float farTone=dot(Massif,luma);
+float var=clamp((farTone-.31)*4.6+(midTone-.31)*2.8,-1.,1.);
+float grain=saturate(fine*1.62);
+float band=clamp((midTone-.31)*5.3+(fine-.31)*2.6,-1.,1.);
+float steep=smoothstep(.012,.19,Slope-.045*var);
+float outcrop=saturate(steep*(1.-.15*band));
+float shading=clamp(1.+nearField*(.69*var+.58*band),.28,1.65);
+float3 stone=float3(.123,.132,.148)*shading*(.6+grain*.85);
+float3 col=Base;
+float wet=saturate(IsWet)*(1.-smoothstep(-454.,-427.+var*6.,h));
+float shoreBlend=smoothstep(-454.,-443.,h);
+float altitude=h+var*130.+band*50.;
+float snow=0.;
+[branch] if(Family<.5)
+{
+    float valley=1.-smoothstep(120.,670.,altitude);
+    float3 pasture=lerp(float3(.026,.083,.022),float3(.091,.185,.054),saturate(.57+var*.47));
+    col=lerp(col,pasture*(.50+grain),.72*valley);
+    col=lerp(col,stone*float3(.89,.96,1.),outcrop);
+    snow=smoothstep(760.,1090.,altitude);
+}
+else if(Family<1.5)
+{
+    float t=saturate(.32+var*.38+band*.36*nearField);
+    float3 ochre=lerp(float3(.23,.069,.032),float3(.59,.31,.14),t);
+    col=lerp(ochre*(.67+.84*grain),stone*float3(1.48,.75,.46),.70*outcrop);
+}
+else if(Family<2.5)
+{
+    float3 forest=lerp(float3(.048,.104,.055),float3(.121,.169,.084),saturate(.46+var*.51));
+    col=lerp(forest*(.53+grain),Base,.38);
+    col=lerp(col,stone*float3(.64,.72,.84),outcrop);
+    snow=smoothstep(120.,510.,altitude+110.*(1.-IsWet));
+}
+else if(Family<3.5)
+{
+    float oxide=smoothstep(.27,.68,Geology+var*.28+.23*band*nearField);
+    col=lerp(float3(.019,.023,.034),float3(.138,.051,.031),oxide)*(.51+grain);
+    col=lerp(col,stone*float3(.61,.52,.51),outcrop*.78);
+    float basin=1.-smoothstep(1240.,1340.,length(Rel-normalize(Vent)*RadiusCm)*.01);
+    col*=1.-basin*.65;
+}
+else
+{
+    float3 moss=lerp(float3(.043,.109,.093),float3(.182,.058,.126),smoothstep(-.31,.43,var));
+    col=lerp(lerp(moss*(.5+grain),Base,.38),stone*float3(.75,.68,.87),outcrop);
+    snow=smoothstep(840.,1210.,altitude);
+}
+float3 shore=lerp(float3(.16,.129,.09),float3(.49,.39,.236),shoreBlend)*(.56+grain);
+col=lerp(col,shore,wet*(1.-outcrop*.86));
+float cold=1.-smoothstep(.1,.55,abs(Family-2.));
+float cover=snow*(1.-smoothstep(.038+.074*cold,.21+.11*cold,Slope-.13*var-.058*band));
+col=lerp(col,stone,snow*(1.-cover));
+col=lerp(col,float3(.58,.70,.80)*(.74+.32*grain+.105*var),cover);
+return saturate(col*(.77+.33*Geology+.18*var*nearField));

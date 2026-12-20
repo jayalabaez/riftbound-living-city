@@ -1,11 +1,14 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "Engine/TimerHandle.h"
 #include "VoyagerWildlife.generated.h"
 
 class UStaticMeshComponent;
 class UMaterialInstanceDynamic;
 class UCapsuleComponent;
+class UProceduralMeshComponent;
+struct FVoyagerAmbientFauna;
 
 USTRUCT()
 struct FVoyagerAnimalIdentity
@@ -107,7 +110,17 @@ public:
     int32 PopulationOnPlanet(int32 Planet) const;
     int32 SpeciesPresentCount() const { return SpeciesPresent; }
     static constexpr int32 MaximumPopulation=24;
+    // Local visual batches are separate from the replicated, huntable population.
+    int32 ActiveFlyerCount() const;
+    int32 ActiveSwimmerCount() const;
+    bool NearestFlyerLocation(const FVector& From,FVector& Out) const;
+    bool NearestSwimmerLocation(const FVector& From,FVector& Out) const;
 private:
+    UPROPERTY() TObjectPtr<UProceduralMeshComponent> FaunaMesh;
+    TSharedPtr<FVoyagerAmbientFauna> Ambient;
+    FTimerHandle AmbientTimer;
+    void StartAmbient();
+    void UpdateAmbient();
     UPROPERTY() TArray<TObjectPtr<AVoyagerAnimal>> Animals;
     UPROPERTY(Replicated) int32 Population=0;
     UPROPERTY(Replicated) TArray<int32> PlanetPopulations;

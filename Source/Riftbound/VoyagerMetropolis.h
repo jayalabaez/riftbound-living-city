@@ -104,6 +104,21 @@ namespace VoyagerMetropolis
         }
         return false;
     }
+    // Wildlife and natural cover share the built footprint. The five-kilometre
+    // grading envelope also contains undeveloped land between neighbourhoods.
+    constexpr double CivicReserve=RingRadius+2.*ParkRadius+RoadHalfWidth+Pavement+1200.;
+    inline bool Developed(FVector Up,double Padding)
+    {
+        Padding=FMath::Max(0.,Padding);
+        const FVector2D P=Local(Up);
+        if(P.SizeSquared()>FMath::Square(500000.+Padding))return false;
+        if(P.SizeSquared()<=FMath::Square(CivicReserve+Padding))return true;
+        const FVector2D PortOffset=P-FVector2D(Voyager::PortX-30000.,Voyager::PortY-12000.);
+        if(FMath::Abs(PortOffset.X)<9000.+Padding&&FMath::Abs(PortOffset.Y)<9000.+Padding)return true;
+        for(int32 I=1;I<DistrictCount;++I)
+            if((P-District(I)).SizeSquared()<FMath::Square(33000.+Padding))return true;
+        return Reserved(Up,Padding);
+    }
     inline uint64 Cell(FVector Up)
     {
         int32 Face;double U,V;VoyagerUrban::Address(Up,Face,U,V);const int32 N=1<<VoyagerUrban::FineLevel;

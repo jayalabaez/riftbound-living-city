@@ -51,6 +51,9 @@ static bool TestSite(const AVoyagerShip* Ship,FVector At,FVector Ahead,bool Call
     for(int32 X=-1;X<=1;++X)for(int32 Y=-1;Y<=1;++Y) {
         const FVector Sample=Grid+Rotation.RotateVector(FVector(X*Half,Y*VoyagerDeck::Width*.5,0));
         const FVector G=Ground(System,Planet,Sample);
+        if(Voyager::HasOcean(System,Planet)&&
+            FVector::Dist(G,Voyager::PlanetCenter(System,Planet))<=Voyager::PlanetRadius(System,Planet)+Voyager::SeaLevel+80.)
+        {Reason=TEXT("Open water. Find dry ground above the surf.");return false;}
         Observation.supportHeightsCm[Index++]=Quantize(FVector::DotProduct(G-Base,Up));
         const FVector GX=Ground(System,Planet,Sample+Rotation.Vector()*50);
         const FVector GY=Ground(System,Planet,Sample+Rotation.RotateVector(FVector(0,50,0)));

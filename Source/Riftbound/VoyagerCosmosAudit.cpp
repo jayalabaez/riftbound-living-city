@@ -495,8 +495,7 @@ namespace VoyagerCosmosAudit
             {Fail(TEXT("ARRIVAL_PLANET_COVERAGE"));return;}
             for(int32 P=0;P<Voyager::PlanetCount;++P)
             {
-                const int32 Climate=Voyager::Biome(Run->Destination,P);
-                const bool Wet=!Voyager::IsCityPlanet(Run->Destination,P)&&(Climate==0||Climate==4);
+                const bool Wet=Voyager::HasOcean(Run->Destination,P);
                 if(Wet!=Terrain->IsOceanShellVisible(P)){Fail(TEXT("ARRIVAL_OCEAN_ASSIGNMENT"));return;}
             }
             if(Cosmos->ActiveSystem()!=Run->Destination||!Cosmos->HasVisuals()||

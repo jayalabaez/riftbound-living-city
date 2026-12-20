@@ -446,7 +446,7 @@ def prepare_geometry():
     return results
 
 
-def build_assets(materials_only=False):
+def build_assets(materials_only=False, terrain_only=False):
     import unreal
     sources=json.loads((ART/"sources.json").read_text())
     geometry=json.loads((ART/"meshes.json").read_text())
@@ -543,7 +543,7 @@ def build_assets(materials_only=False):
 
     materials={}
     palettes={"Bark":(1,1,1),"Leaves":(1,1,1),"DryLeaves":(.83,.64,.34),"Needles":(.90,1.02,.83),"Grass":(1,1,1),"Fern":(1,1,1),"Rock":(1,1,1)}
-    for kind in palettes:
+    for kind in ([] if terrain_only else palettes):
         label="Leaves" if kind=="DryLeaves" else kind
         foliage=kind in ("Leaves","DryLeaves","Needles","Grass","Fern")
         masked=foliage and kind!="Needles"
@@ -601,8 +601,8 @@ def build_assets(materials_only=False):
     weight_sum=custom(mat,"return (W.x+W.y+W.z).xxx;",{"W":weights})
     weights=binary(mat,unreal.MaterialExpressionDivide,weights,weight_sum)
 
-    def triplanar(label,channel):
-        samples=[sample(mat,label,channel,mask(mat,coords,plane)) for plane in ("gb","rb","rg")]
+    def triplanar(label,channel,domain=coords):
+        samples=[sample(mat,label,channel,mask(mat,domain,plane)) for plane in ("gb","rb","rg")]
         if channel=="Normal":
             return custom(mat,"float3 g=0; g+=float3(0,X.x,X.y)/max(X.z,.2)*sign(N.x)*W.x; g+=float3(Y.x,0,Y.y)/max(Y.z,.2)*sign(N.y)*W.y; g+=float3(Z.x,Z.y,0)/max(Z.z,.2)*sign(N.z)*W.z; g-=N*dot(g,N); return normalize(N+g*S);",
                           {"X":samples[0],"Y":samples[1],"Z":samples[2],"N":normal,"W":weights,"S":scalar(mat,"NormalStrength",.65)})
@@ -631,17 +631,36 @@ def build_assets(materials_only=False):
     snow=binary(mat,unreal.MaterialExpressionMultiply,snow,scalar(mat,"SnowCoverage",.10))
     snow=binary(mat,unreal.MaterialExpressionMultiply,snow,unary(mat,unreal.MaterialExpressionOneMinus,rock))
     color=blend(mat,color,vector(mat,"SnowTint",(.79,.84,.87)),snow)
-    output(color,unreal.MaterialProperty.MP_BASE_COLOR)
+    # Layer metre, cliff and mountainside scales in the same planet-relative
+    # frame. Reuse scan samplers and let their mips filter into the distance.
+    cliff=scale(mat,relative,1/13500)
+    mountain=scale(mat,relative,1/77500)
+    family=scalar(mat,"Family",0)
+    vent=vector(mat,"VentDirection",(1,0,0))
+    globals_in={"Rel":relative,"RadiusCm":scalar(mat,"PlanetRadius",1000000),
+                "Family":family,"Vent":vent}
+    lithology=custom(mat,(ART/"Relief.ush").read_text(encoding="utf-8"),{
+        **globals_in,"Base":color,"Slope":slope,"Geology":macro,
+        "IsWet":scalar(mat,"HasSea",0),"DistanceCm":node(mat,unreal.MaterialExpressionPixelDepth),
+        "Bedrock":rocky,"CliffScan":triplanar("Rock","Color",cliff),"Massif":triplanar("Rock","Color",mountain)})
+    output(lithology,unreal.MaterialProperty.MP_BASE_COLOR)
+    lava=custom(mat,(ART/"Lava.ush").read_text(encoding="utf-8"),
+                {**globals_in,"Clock":node(mat,unreal.MaterialExpressionTime)})
+    output(lava,unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     rough=blend(mat,triplanar("Ground","Roughness"),triplanar("Rock","Roughness"),rock)
     output(mask(mat,rough,"r"),unreal.MaterialProperty.MP_ROUGHNESS)
     detailnormal=blend(mat,triplanar("Ground","Normal"),triplanar("Rock","Normal"),rock)
     fade=unary(mat,unreal.MaterialExpressionSmoothStep,node(mat,unreal.MaterialExpressionPixelDepth),"Value",const_min=20000,const_max=70000)
-    finalnormal=unary(mat,unreal.MaterialExpressionNormalize,blend(mat,detailnormal,normal,fade))
+    regional=blend(mat,normal,triplanar("Rock","Normal",cliff),plus(mat,scale(mat,rock,.5),.29))
+    finalnormal=unary(mat,unreal.MaterialExpressionNormalize,blend(mat,detailnormal,regional,fade))
     output(finalnormal,unreal.MaterialProperty.MP_NORMAL)
     output(constant(mat,.18),unreal.MaterialProperty.MP_SPECULAR)
     finish(mat)
 
-    terrain_contract=["Tint","LandTint","FarLandTint","BiomeTintStrength","PlanetCenter","PlanetRadius","SeedOffset","SnowCoverage","SnowTint","DetailOriginFraction","NormalStrength"]
+    terrain_contract=["VentDirection","Family","HasSea","Tint","LandTint","FarLandTint","BiomeTintStrength","PlanetCenter","PlanetRadius","SeedOffset","SnowCoverage","SnowTint","DetailOriginFraction","NormalStrength"]
+    if terrain_only:
+        log("TERRAIN SUCCESS "+str(saved))
+        return
     if materials_only:
         report=json.loads(REPORT.read_text())
         report["terrain_contract"]=terrain_contract
@@ -785,6 +804,7 @@ def main():
     import unreal
     try:
         if "-NatureLODRefresh" in unreal.SystemLibrary.get_command_line():refresh_lods()
+        elif "-TerrainOnly" in unreal.SystemLibrary.get_command_line():build_assets(materials_only=True,terrain_only=True)
         elif "-NatureAudit" in unreal.SystemLibrary.get_command_line():audit_assets()
         else:build_assets(materials_only="-NatureMaterialsOnly" in unreal.SystemLibrary.get_command_line())
     except Exception:

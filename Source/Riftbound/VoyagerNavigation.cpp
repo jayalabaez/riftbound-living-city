@@ -158,6 +158,28 @@ void AVoyagerHUD::DrawNavigation(AVoyagerController* PC)
             Disc(Pin,6*Scale,Gold);
             if(Full)Label(TEXT("K  HANGAR"),Pin.X+10*Scale,Pin.Y-6*Scale,1.25f,Gold);
         }
+        if(Full)
+        {
+            // A great-circle bearing is stable beyond the local map boundary.
+            auto Landmark=[&](FVector Destination,const TCHAR* Name,FLinearColor Hue)
+            {
+                const double Angle=FMath::Acos(FMath::Clamp(Up.Dot(Destination),-1.,1.));
+                const double Metres=Angle*Voyager::PlanetRadius(State->SystemSeed,Planet)*.01;
+                FVector2D Bearing(Destination.Dot(East),-Destination.Dot(North));
+                if(!Bearing.Normalize())Bearing=FVector2D(0.,-1.);
+                const FVector2D Pin=C+Bearing*FMath::Min(Metres*100.*Pixels,(H-132*Scale)*.43);
+                const FVector2D Tip=Pin+Bearing*(9.*Scale),Wing(-Bearing.Y*5.*Scale,Bearing.X*5.*Scale);
+                Line(Pin+Wing,Tip,Hue,2);Line(Pin-Wing,Tip,Hue,2);Line(Pin-Wing,Pin+Wing,Hue);
+                const FString Distance=Metres>=1000.?FString::Printf(TEXT("%.1f km"),Metres*.001):FString::Printf(TEXT("%.0f m"),Metres);
+                Label(FString(Name)+TEXT("  /  ")+Distance,Pin.X+(Bearing.X<0.?-147.:13.)*Scale,
+                    Pin.Y+(Bearing.Y<0.?-18.:8.)*Scale,1.06f,Hue);
+            };
+            const int32 Family=Voyager::Biome(State->SystemSeed,Planet);
+            static const TCHAR* Peaks[]={TEXT("HIGH RIDGE"),TEXT("RED MESA"),TEXT("ICE RANGE"),TEXT("CALDERA"),TEXT("SPORE RIDGE")};
+            Landmark(Voyager::SummitDirection(State->SystemSeed,Planet),Peaks[Family],FLinearColor(1.f,.60f,.33f));
+            if(Voyager::HasOcean(State->SystemSeed,Planet))
+                Landmark(Voyager::BayDirection(State->SystemSeed,Planet),TEXT("TIDAL BAY"),FLinearColor(.31f,.92f,.85f));
+        }
         const FVector Heading=Pawn->GetActorForwardVector();FVector2D Tip(FVector::DotProduct(Heading,East),-FVector::DotProduct(Heading,North));Tip.Normalize();const FVector2D Side(-Tip.Y,Tip.X);
         Line(C+Tip*10*Scale,C-Tip*6*Scale+Side*6*Scale,White,2);Line(C+Tip*10*Scale,C-Tip*6*Scale-Side*6*Scale,White,2);
         Label(TEXT("N"),C.X,Y+38*Scale,1.f,White);

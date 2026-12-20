@@ -1477,11 +1477,7 @@ FVector AVoyagerSettlement::SiteDirection(int32 System, int32 Planet, int32 Site
     {
         return VoyagerMetropolis::Direction(VoyagerMetropolis::District(Site));
     }
-    if (Site <= 0) return FVector(30000,12000,Voyager::PlanetRadius(System,Planet)).GetSafeNormal();
-    FRandomStream Random{int32(Voyager::Hash(uint32(Voyager::PlanetSeed(System,Planet)) + uint32(Site) * 104729u))};
-    FVector Direction = Random.VRand();
-    if (Direction.Z > .75) Direction.Z = -.35;
-    return Direction.GetSafeNormal();
+    return Voyager::OutpostDirection(System,Planet,Site);
 }
 FString AVoyagerSettlement::SiteName(int32 System, int32 Planet, int32 Site)
 {
@@ -1493,18 +1489,23 @@ FString AVoyagerSettlement::SiteName(int32 System, int32 Planet, int32 Site)
 bool AVoyagerSettlement::IsWithinSite(int32 System, int32 Planet, FVector UnitDirection, double PaddingCm)
 {
     if(Voyager::IsCityPlanet(System,Planet))
-        return (UnitDirection.GetSafeNormal()-FVector::UpVector).SizeSquared()*FMath::Square(Voyager::PlanetRadius(System,Planet))<=FMath::Square(500000.+FMath::Max(0.,PaddingCm));
+        return VoyagerMetropolis::Developed(UnitDirection.GetSafeNormal(),PaddingCm);
     const double Limit = CityHalfWidth + FMath::Max(0.0,PaddingCm);
     const double Radius = Voyager::PlanetRadius(System,Planet);
     UnitDirection = UnitDirection.GetSafeNormal();
-    for (int32 Site = 0; Site < Voyager::CitySiteCount(System,Planet); ++Site)
+    const int32 Count=Voyager::CitySiteCount(System,Planet);
+    for (int32 Site = 0; Site < Count; ++Site)
     {
-        const FCityFrame Frame = CityFrame(System,Planet,Site);
-        const double Facing = FVector::DotProduct(UnitDirection,Frame.Up);
+        // This hot test only needs the tangent plane, never the site's
+        // terrain elevation. Reject distant candidates before building axes.
+        const FVector Up = SiteDirection(System,Planet,Site);
+        const double Facing = FVector::DotProduct(UnitDirection,Up);
         if (Facing < .999) continue;
-        const FVector Delta = (UnitDirection / Facing - Frame.Up) * Radius;
-        if (FMath::Abs(FVector::DotProduct(Delta,Frame.Forward)) <= Limit &&
-            FMath::Abs(FVector::DotProduct(Delta,Frame.Right)) <= Limit) return true;
+        const FVector Delta = (UnitDirection / Facing - Up) * Radius;
+        if(Delta.SizeSquared()>2.*Limit*Limit+1.)continue;
+        const FQuat Axes = Voyager::TangentRotation(Up).Quaternion();
+        if (FMath::Abs(FVector::DotProduct(Delta,Axes.GetAxisX())) <= Limit &&
+            FMath::Abs(FVector::DotProduct(Delta,Axes.GetAxisY())) <= Limit) return true;
     }
     return false;
 }

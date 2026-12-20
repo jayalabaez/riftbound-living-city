@@ -55,6 +55,17 @@ namespace Voyager
             FVector(-3000,6500,-1200),FVector(-6300,-2400,800),FVector(1800,-8200,1500)};
         return CentersKm[FMath::Clamp(Index,0,PlanetCount-1)]*CentimetersPerKm-FVector(0,0,PlanetRadius(System,0));
     }
+    // All radial heights are centimetres above the reference sphere.
+    constexpr double SeaLevel=-45000.;
+    inline bool HasOcean(int32 System,int32 Index)
+    {
+        const int32 Family=Biome(System,Index);
+        return Family==0||Family==4||IsCityPlanet(System,Index);
+    }
+    RIFTBOUND_API FVector SummitDirection(int32 System,int32 Index);
+    RIFTBOUND_API FVector BayDirection(int32 System,int32 Index);
+    RIFTBOUND_API FVector OutpostDirection(int32 System,int32 Index,int32 Site);
+    RIFTBOUND_API double WildHeight(int32 System,int32 Index,const FVector& Direction,double ArcDistance);
     inline FVector SurfaceNormal(int32 System,int32 Index,const FVector& Position)
     {return (Position-PlanetCenter(System,Index)).GetSafeNormal(UE_SMALL_NUMBER,FVector::UpVector);}
     // The civic plateau and metro portals stop at 305 m. Two sloping
@@ -94,18 +105,7 @@ namespace Voyager
             }
         }
         if(ArcDistance<=Clearing)return 0.;
-        const uint32 Seed=uint32(PlanetSeed(System,Index));
-        const FVector Offset(double(Seed%997)*.117,double(Hash(Seed)%991)*.131,double(Hash(Seed+37)%983)*.109);
-        const FVector P=Direction*(PlanetRadius(System,Index)/2200000.0)+Offset;
-        const double Continents=FMath::PerlinNoise3D(Direction*4.7+Offset)*95000.0;
-        const double Mountains=FMath::PerlinNoise3D(P)*110000.0;
-        const double Hills=FMath::PerlinNoise3D(P*4.13+FVector(9.1,17.3,-5.7))*17000.0;
-        const double Detail=FMath::PerlinNoise3D(P*23.17+FVector(-3.7,2.3,8.1))*1500.0;
-        // A small shared north-pole landing clearing; every other point uses the same
-        // radial field for collision, low-altitude patches and the orbital silhouette.
-        double Blend=FMath::Clamp((ArcDistance-Clearing)/520000.0,0.0,1.0);
-        Blend=Blend*Blend*(3.0-2.0*Blend);
-        return (Continents+Mountains+Hills+Detail)*Blend;
+        return WildHeight(System,Index,Direction,ArcDistance);
     }
     inline FVector SurfacePoint(int32 System,int32 Index,FVector Direction,double Clearance=0.0)
     {
@@ -116,6 +116,13 @@ namespace Voyager
     {
         const FVector Relative=Position-PlanetCenter(System,Index);
         return Relative.Size()-PlanetRadius(System,Index)-TerrainHeight(System,Index,Relative.GetSafeNormal());
+    }
+    // Aircraft skim liquid surfaces. Excavation and walking still use the seabed.
+    inline double FlightAltitude(int32 System,int32 Index,const FVector& Position)
+    {
+        const FVector Offset=Position-PlanetCenter(System,Index);
+        const double H=TerrainHeight(System,Index,Offset);
+        return Offset.Size()-PlanetRadius(System,Index)-(HasOcean(System,Index)?FMath::Max(H,SeaLevel):H);
     }
     inline int32 NearestPlanet(int32 System,const FVector& Position)
     {

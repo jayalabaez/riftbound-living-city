@@ -45,6 +45,11 @@ namespace
         if(FX){FX->Size=Size;FX->Color=Color;UGameplayStatics::FinishSpawningActor(FX,FX->GetActorTransform());}
     }
 
+    FVector FlightFloor(int32 System,int32 Planet,FVector Position)
+    {
+        return Position+Voyager::SurfaceNormal(System,Planet,Position)*(160.-Voyager::FlightAltitude(System,Planet,Position));
+    }
+
     // All broad-phase geometry stays in double precision. The shared terrain
     // field is then used to resolve the actual surface instead of a planet shell.
     FVector ConstrainFlightSegment(int32 System,const FVector& Start,const FVector& Desired,bool& bContact)
@@ -72,23 +77,23 @@ namespace
                 const double Entry=(-B-FMath::Sqrt(Discriminant))/LengthSquared;
                 if(Entry>=0.0&&Entry<EndT)EndT=FMath::Min(1.0,Entry+.000001);
             }
-            const double StartAltitude=Voyager::SurfaceAltitude(System,Planet,Start);
+            const double StartAltitude=Voyager::FlightAltitude(System,Planet,Start);
             if(StartAltitude<159.0)
             {
                 bContact=true;
-                return Voyager::SurfacePoint(System,Planet,Voyager::SurfaceNormal(System,Planet,Start),160.0);
+                return FlightFloor(System,Planet,Start);
             }
             double ClearT=0.0;
             constexpr int32 Samples=12;
             for(int32 Sample=1;Sample<=Samples;++Sample)
             {
                 const double T=EndT*double(Sample)/Samples;
-                if(Voyager::SurfaceAltitude(System,Planet,Start+Delta*T)>160.0){ClearT=T;continue;}
+                if(Voyager::FlightAltitude(System,Planet,Start+Delta*T)>160.0){ClearT=T;continue;}
                 double HitT=T;
                 for(int32 Refine=0;Refine<16;++Refine)
                 {
                     const double Mid=(ClearT+HitT)*.5;
-                    if(Voyager::SurfaceAltitude(System,Planet,Start+Delta*Mid)>160.0)ClearT=Mid;else HitT=Mid;
+                    if(Voyager::FlightAltitude(System,Planet,Start+Delta*Mid)>160.0)ClearT=Mid;else HitT=Mid;
                 }
                 if(HitT<=FirstContact){FirstContact=HitT;ContactPlanet=Planet;}
                 break;
@@ -98,7 +103,7 @@ namespace
         {
             bContact=true;
             const FVector At=Start+Delta*FirstContact;
-            return Voyager::SurfacePoint(System,ContactPlanet,Voyager::SurfaceNormal(System,ContactPlanet,At),160.0);
+            return FlightFloor(System,ContactPlanet,At);
         }
         return Desired;
     }
@@ -181,7 +186,7 @@ namespace
         FVector RouteStart=From;
         // Leave the nearest world radially before planning interplanetary legs.
         // This initial segment always increases clearance and needs no teleport.
-        if(Voyager::SurfaceAltitude(System,Home,From)<Voyager::AtmosphereHeight*1.55)
+        if(Voyager::FlightAltitude(System,Home,From)<Voyager::AtmosphereHeight*1.55)
         {
             RouteStart=Voyager::SurfacePoint(System,Home,Up,Voyager::AtmosphereHeight*1.65);
             Route.Add(RouteStart);
@@ -325,7 +330,7 @@ bool AVoyagerShip::CanAct() const
 double AVoyagerShip::SurfaceAltitude() const
 {
     const auto State=GetWorld()->GetGameState<AVoyagerState>();
-    return State?Voyager::SurfaceAltitude(State->SystemSeed,NearestPlanetIndex(),GetActorLocation()):0.0;
+    return State?Voyager::FlightAltitude(State->SystemSeed,NearestPlanetIndex(),GetActorLocation()):0.0;
 }
 
 int32 AVoyagerShip::NearestPlanetIndex() const
@@ -427,7 +432,7 @@ void AVoyagerShip::SimulateMove(const FVoyagerFlightMove& Move,bool bPermitTrave
     }
     const int32 Planet=Voyager::NearestPlanet(State->SystemSeed,Start);
     const FVector Up=Voyager::SurfaceNormal(State->SystemSeed,Planet,Start);
-    const double Altitude=FMath::Max(0.0,Voyager::SurfaceAltitude(State->SystemSeed,Planet,Start));
+    const double Altitude=FMath::Max(0.0,Voyager::FlightAltitude(State->SystemSeed,Planet,Start));
     if(bLanded)
     {
         Speed=0;FlightVelocity=FVector::ZeroVector;
@@ -481,7 +486,7 @@ void AVoyagerShip::SimulateMove(const FVoyagerFlightMove& Move,bool bPermitTrave
         }
     }
     bool bCityContact=false;FVector CityNormal;
-    if(Altitude<60000.0||Voyager::SurfaceAltitude(State->SystemSeed,Planet,Position)<60000.0)
+    if(Altitude<60000.0||Voyager::FlightAltitude(State->SystemSeed,Planet,Position)<60000.0)
         Position=ConstrainSettlementSegment(GetWorld(),this,Start,Position,bCityContact,CityNormal);
     FlightVelocity=(Position-Start)/D;
     SetActorLocation(Position,false);

@@ -58,3 +58,10 @@ No paid Fab, marketplace or other third-party planet, atmosphere or black-hole p
 acquired for this pass. Existing character, nature, audio and ship credits retain their
 separate provenance documents. Do not describe the native weather parent as CC0 or as
 project-owned artwork.
+
+## Coastal water
+
+Ocean.ush is original project shader code. It combines planet-relative normals,
+world-space travelling waves and wind, view direction, scene depth and transmitted
+sunlight. The camera-centred cap uses generated geometry. Rebuild M_CosmosOcean
+with bootstrap_voyager_cosmos.py and -OceanOnly. No external maps are required.

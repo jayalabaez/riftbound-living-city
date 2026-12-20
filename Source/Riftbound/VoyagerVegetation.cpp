@@ -3,6 +3,7 @@
 #include "VoyagerData.h"
 #include "VoyagerGameMode.h"
 #include "VoyagerSettlement.h"
+#include "VoyagerMetropolis.h"
 #include "VoyagerDestruction.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
@@ -27,9 +28,8 @@ namespace
     constexpr int32 MaxTreesPerView=64, MaxPlayerViews=4;
     constexpr double CanopyRange=65000., GroundRange=11000., TrunkRange=6500.;
     constexpr double CanopyAltitude=85000., GroundAltitude=11000.;
-    // Until standing oceans are installed this reserves wet low basins on the
-    // two humid climate families. No ocean surface or planet radius is changed.
-    constexpr double WetBasinLevel=-25000.;
+    // Keep roots above wave crests, and leave a beach between the surf and the forest.
+    constexpr double BeachClearance=160.,TreeClearance=720.;
     constexpr uint64 CoordinateMask=(1ull<<18)-1;
     /** Canopy placement ids carry their cell in the high bits (GeneratePlacements). */
     constexpr int32 CanopyIdShift=9;
@@ -145,7 +145,9 @@ namespace
         const int32 Planet=Voyager::NearestPlanet(System,View);
         const double Radius=Voyager::PlanetRadius(System,Planet);
         const FVector Up=Voyager::SurfaceNormal(System,Planet,View);
-        if(Voyager::IsCityPlanet(System,Planet)&&(Up-FVector::UpVector).Size()*Radius+Range+2.*Radius/(1<<Level)<500000.)return;
+        const bool Home=Voyager::IsCityPlanet(System,Planet);
+        const double CellSpan=2.*Radius/(1<<Level);
+        if(Home&&VoyagerMetropolis::Local(Up).Size()+Range+CellSpan<VoyagerMetropolis::CivicReserve)return;
         const int32 Face=DominantFace(Up),Count=1<<Level;
         double U=0,V=0;FaceUV(Up,Face,U,V);
         const double Span=2./Count;
@@ -154,7 +156,10 @@ namespace
         // A normalized cube face is narrowest at its corners. This conservative
         // radius also covers cells remapped across either adjacent face.
         const int32 Reach=FMath::Clamp(FMath::CeilToInt(Range/(Radius*Span*.42))+2,1,16);
-        const FVector OnGround=Voyager::SurfacePoint(System,Planet,Up);
+        // Test horizontal reach first. The cell centre may be across a ridge
+        // even when a corner touches the player. Sampling the field for every
+        // discarded candidate adds hundreds of expensive height calls in flight.
+        const double RadiusSquared=Radius*Radius;
         for(int32 Y=-Reach;Y<=Reach;++Y)for(int32 X=-Reach;X<=Reach;++X)
         {
             const FVector D=CubeDirection(Face,-1.+(CX+X+.5)*Span,-1.+(CY+Y+.5)*Span);
@@ -162,10 +167,12 @@ namespace
             const int32 DX=FMath::Clamp(FMath::FloorToInt((DU+1.)*.5*Count),0,Count-1);
             const int32 DY=FMath::Clamp(FMath::FloorToInt((DV+1.)*.5*Count),0,Count-1);
             const uint64 K=CellKey(Planet,F,Level,DX,DY);
-            const double Distance=FVector::DistSquared(OnGround,Voyager::SurfacePoint(System,Planet,CellDirection(K)));
+            const FVector CellUp=CellDirection(K);
+            const double Distance=FVector::DistSquared(Up,CellUp)*RadiusSquared;
             // Include a cell's full extent to avoid a moving circular cutout in
             // deterministic placements near the streaming boundary.
             if(Distance>FMath::Square(Range+Radius*Span*.8))continue;
+            if(Home&&VoyagerMetropolis::Local(CellUp).Size()+CellSpan<VoyagerMetropolis::CivicReserve)continue;
             if(double* Existing=Out.Find(K))*Existing=FMath::Min(*Existing,Distance);
             else Out.Add(K,Distance);
         }
@@ -268,7 +275,16 @@ void AVoyagerVegetation::Evaluate(bool bForce)
         const auto* Store=UVoyagerExcavationSubsystem::Find(GetWorld());
         const double Lower=Store&&Store->IsCarvedAuthoritative(BuiltSystem,Planet,Position-Voyager::PlanetCenter(BuiltSystem,Planet))?-41000.0:-2000.0;
         if(Altitude>CanopyAltitude||Altitude<Lower)continue;
-        if(PC->IsLocalController()&&GetNetMode()!=NM_DedicatedServer&&RenderViews.Num()<MaxPlayerViews)RenderViews.Add(Position);
+        if(PC->IsLocalController()&&GetNetMode()!=NM_DedicatedServer&&RenderViews.Num()<MaxPlayerViews)
+        {
+            // Lead the existing bounded stream by at most one grass cell on
+            // foot-level passes and one canopy cell on faster overflights.
+            // Movement and collision always use the actual observer.
+            const FVector Up=Voyager::SurfaceNormal(BuiltSystem,Planet,Position);
+            const FVector Ahead=FVector::VectorPlaneProject(Pawn->GetVelocity(),Up);
+            const double Lead=Cast<ACharacter>(Pawn)?0.:(Altitude<GroundAltitude?3300.:14500.);
+            RenderViews.Add(Position+(Ahead*.56).GetClampedToMaxSize(Lead));
+        }
         if((bAuthorityWorld||PC->IsLocalController())&&Cast<ACharacter>(Pawn)&&CollisionViews.Num()<MaxPlayerViews)
             CollisionViews.Add(Position);
     }
@@ -321,6 +337,9 @@ TArray<FVoyagerNaturePlacement> AVoyagerVegetation::GeneratePlacements(uint64 K)
     FRandomStream Random{int32(Seed)};
     const uint32 ClimateSeed=Voyager::Hash(uint32(Voyager::PlanetSeed(BuiltSystem,Planet))^0x1491c32bu);
     const FVector ClimateOffset(double(ClimateSeed%77),double(ClimateSeed%41),double(ClimateSeed%103));
+    const bool Wet=Voyager::HasOcean(BuiltSystem,Planet);
+    const FVector Vent=Biome==3?Voyager::SummitDirection(BuiltSystem,Planet):FVector::ZeroVector;
+    const auto* Store=UVoyagerExcavationSubsystem::Find(GetWorld());
     Result.Reserve(Candidates);
     for(int32 I=0;I<Candidates;++I)
     {
@@ -335,22 +354,27 @@ TArray<FVoyagerNaturePlacement> AVoyagerVegetation::GeneratePlacements(uint64 K)
         if(AVoyagerSettlement::IsWithinSite(BuiltSystem,Planet,Up,1200.))continue;
         if((Up-FVector(2100.,900.,Radius).GetSafeNormal()).Size()*Radius<(bGround?750.:1800.))continue;
         const double Height=Voyager::TerrainHeight(BuiltSystem,Planet,Up);
-        if((Biome==0||Biome==4)&&Height<WetBasinLevel)continue;
+        // Low basins on the two original ocean climates used to skip the rest
+        // of this candidate before drawing a species. Preserve the sequence
+        // on adjacent dry land by giving the new shore its own random stream.
+        const bool Shore=(Biome==0||Biome==4)&&Height<-25000.;
+        FRandomStream ShoreRandom(int32(Voyager::Hash(Seed^uint32(I)*0xd31f1737u)));
+        FRandomStream& Pick=Shore?ShoreRandom:Random;
         const double Habitat=.5+.5*FMath::PerlinNoise3D(Up*(Radius/140000.)+ClimateOffset);
         int32 Mesh=Boulder;
-        const float Roll=Random.FRand();
+        const float Roll=Pick.FRand();
         if(bGround)
         {
             if(Biome==3&&Roll>.08f)continue;
             if(Biome==1&&Roll>.27f)continue;
             if(Biome==2&&Roll>.43f)continue;
-            if(Random.FRand()>FMath::Clamp(Habitat+.36,.2,.97))continue;
-            Mesh=((Biome==0||Biome==4)&&Random.FRand()<(Biome==4?.23f:.09f))?Fern:Grass;
-            if(Biome==1&&Random.FRand()<.12f)Mesh=DryShrub;
+            if(Pick.FRand()>FMath::Clamp(Habitat+.36,.2,.97))continue;
+            Mesh=((Biome==0||Biome==4)&&Pick.FRand()<(Biome==4?.23f:.09f))?Fern:Grass;
+            if(Biome==1&&Pick.FRand()<.12f)Mesh=DryShrub;
         }
         else
         {
-            if(Random.FRand()>FMath::Clamp(Habitat+.27,.20,.95))continue;
+            if(Pick.FRand()>FMath::Clamp(Habitat+.27,.20,.95))continue;
             switch(Biome)
             {
             case 0:Mesh=Roll<.61f?Broadleaf:Roll<.77f?Conifer:Roll<.88f?DryShrub:Boulder;break;
@@ -360,40 +384,71 @@ TArray<FVoyagerNaturePlacement> AVoyagerVegetation::GeneratePlacements(uint64 K)
             default:Mesh=Roll<.56f?Broadleaf:Roll<.78f?DryShrub:Boulder;break;
             }
         }
-        const FQuat Tangent=Voyager::TangentRotation(Up).Quaternion();
-        const FVector Position=Voyager::PlanetCenter(BuiltSystem,Planet)+Up*(Radius+Height);
-        // D-048 A1 S6: nothing grows where the ground under it was dug away.
-        if(const auto* Store=UVoyagerExcavationSubsystem::Find(GetWorld()))
-            if(Store->IsCarvedAuthoritative(BuiltSystem,Planet,Up*(Radius+Height-50.0)))continue;
-        const FVector PX=Voyager::SurfacePoint(BuiltSystem,Planet,(Up+Tangent.GetAxisX()*200./Radius).GetSafeNormal());
-        const FVector PY=Voyager::SurfacePoint(BuiltSystem,Planet,(Up+Tangent.GetAxisY()*200./Radius).GetSafeNormal());
-        const FVector Normal=FVector::CrossProduct(PX-Position,PY-Position).GetSafeNormal(UE_SMALL_NUMBER,Up);
-        const double Slope=FVector::DotProduct(Normal,Up);
-        if(Slope<(Mesh==Broadleaf||Mesh==Conifer?.84:Mesh==Boulder?.62:.74))continue;
-        const float Size=Random.FRandRange(bGround?.65f:.65f,bGround?1.45f:1.45f);
-        const float Yaw=Random.FRandRange(0.f,360.f);
+        const float Size=Pick.FRandRange(.65f,1.45f);
+        const float Yaw=Pick.FRandRange(0.f,360.f);
         FVoyagerNaturePlacement Placement;
         // Near placements reserve two low bits for satellite grass clumps.
         // Coarse obstacle identities are unchanged; their level13 encoding has
         // bit45 set, whereas the level15 near encoding cannot set that bit.
         Placement.Id=bGround?(K<<11)|(uint64(I)<<2):(K<<9)|uint64(I);
         Placement.Mesh=Mesh;
-        // Trees remain radial; low vegetation follows the sampled ground normal.
-        const FVector LocalUp=Mesh==Broadleaf||Mesh==Conifer?Up:Normal;
-        Placement.Rotation=Voyager::TangentRotation(LocalUp).Quaternion()*FRotator(0,Yaw,0).Quaternion();
-        Placement.Scale=FVector(Size*Random.FRandRange(.88f,1.13f),Size*Random.FRandRange(.88f,1.13f),Size);
-        if(Mesh==Boulder)Placement.Scale*=Random.FRandRange(.42f,1.45f);
+        Placement.Scale=FVector(Size*Pick.FRandRange(.88f,1.13f),Size*Pick.FRandRange(.88f,1.13f),Size);
+        if(Mesh==Boulder)Placement.Scale*=Pick.FRandRange(.42f,1.45f);
         if(Mesh==DryShrub&&bGround)Placement.Scale*=.55;
+        // Consume the original stream before filtering. An excavation or a
+        // change in slope must never reshuffle the next tree's location.
+        const bool Tree=Mesh==Broadleaf||Mesh==Conifer;
+        if(Wet&&Height<Voyager::SeaLevel+(Tree?TreeClearance:BeachClearance))continue;
+        if(Biome==3&&FVector::DistSquared(Up,Vent)<FMath::Square(40000./Radius))continue;
+        if(Store&&Store->IsCarvedAuthoritative(BuiltSystem,Planet,Up*(Radius+Height-50.)))continue;
+        const FQuat Tangent=Voyager::TangentRotation(Up).Quaternion();
+        const FVector Position=Voyager::PlanetCenter(BuiltSystem,Planet)+Up*(Radius+Height);
+        const FVector PX=Voyager::SurfacePoint(BuiltSystem,Planet,Up+Tangent.GetAxisX()*(200./Radius));
+        const FVector PY=Voyager::SurfacePoint(BuiltSystem,Planet,Up+Tangent.GetAxisY()*(200./Radius));
+        const FVector Normal=FVector::CrossProduct(PX-Position,PY-Position).GetSafeNormal(UE_SMALL_NUMBER,Up);
+        const double Slope=FVector::DotProduct(Normal,Up);
+        if(Slope<(Tree?.84:Mesh==Boulder?.62:.74))continue;
+        // Shared three-dimensional patches continue across cube-face joins.
+        // Below the timberline sheltered stands are tall, separated by glades.
+        // Above it vegetation gives way to weathered outcrops.
+        const double Patch=FMath::PerlinNoise3D(Up*(Radius/9300.)+ClimateOffset);
+        const double Shelter=FMath::SmoothStep(-.24,.32,Patch+.52*(Habitat-.5));
+        const double Alpine=FMath::SmoothStep(Biome==2?52000.:97000.,Biome==2?121000.:202000.,Height);
+        const double Chance=double(Voyager::Hash(Seed^uint32(I)*0x9e3779b9u))/4294967296.;
+        if(Tree)
+        {
+            const double Density=FMath::Lerp(1.,.31+.69*Shelter,FMath::SmoothStep(20000.,46000.,NorthDistance));
+            if(Chance>Density*(1.-Alpine))continue;
+            Placement.Scale*=(.93+.61*Shelter)*(1.-.39*Alpine);
+        }
+        else if(Mesh==Boulder)
+        {
+            // Erosion exposes spines of basalt and broken granite. Scale
+            // stays on the placement, shared by trunk collision and debris.
+            const double Vein=1.-FMath::SmoothStep(.02,.18,FMath::Abs(Patch));
+            const double Exposure=FMath::Max(Alpine,FMath::SmoothStep(.06,.29,1.-Slope));
+            const double Weathering=Vein*(Biome==3?1.:.2+.8*Exposure);
+            Placement.Scale.X*=1.+Weathering*.58;
+            Placement.Scale.Y*=1.+Weathering*.75;
+            Placement.Scale.Z*=1.+Weathering*(Biome==3?2.1:1.12);
+        }
+        else
+        {
+            if(Chance>1.-Alpine*.91)continue;
+            Placement.Scale*=.79+.55*Shelter;
+        }
+        // Trees remain radial, low vegetation follows the sampled ground normal.
+        Placement.Rotation=(Tree?Tangent:Voyager::TangentRotation(Normal).Quaternion())*FRotator(0,Yaw,0).Quaternion();
         Placement.Position=Position-Up*(Mesh==Boulder?14.:2.);
         Result.Add(Placement);
     }
-    if(bGround&&(Biome==0||Biome==4)&&!Result.IsEmpty())
+    if(bGround&&Wet&&!Result.IsEmpty())
     {
         // Photographed clumps read as isolated tufts at two-metre spacing. Keep
         // the stable base distribution and fill its neighbourhood with up to
         // three varied satellites, rather than increasing the streaming radius.
         // Each round visits every base before adding another satellite, and the
-        // hard per-cell cap bounds a fully populated64-cell meadow at49,152.
+        // hard per-cell cap bounds a fully populated 64-cell meadow at 49,152.
         const int32 BaseCount=Result.Num();
         Result.Reserve(MaxGroundInstancesPerCell);
         for(int32 Round=1;Round<=3&&Result.Num()<MaxGroundInstancesPerCell;++Round)
@@ -410,12 +465,11 @@ TArray<FVoyagerNaturePlacement> AVoyagerVegetation::GeneratePlacements(uint64 K)
                 if(AVoyagerSettlement::IsWithinSite(BuiltSystem,Planet,Up,1200.))continue;
                 if((Up-FVector(2100.,900.,Radius).GetSafeNormal()).Size()*Radius<750.)continue;
                 const double Height=Voyager::TerrainHeight(BuiltSystem,Planet,Up);
-                if(Height<WetBasinLevel)continue;
+                if(Height<Voyager::SeaLevel+BeachClearance)continue;
                 FVoyagerNaturePlacement Satellite=Base;
                 Satellite.Id=Base.Id|uint64(Round);
                 Satellite.Position=Voyager::PlanetCenter(BuiltSystem,Planet)+Up*(Radius+Height-2.);
-                if(const auto* Store=UVoyagerExcavationSubsystem::Find(GetWorld()))
-                    if(Store->IsCarvedAuthoritative(BuiltSystem,Planet,Up*(Radius+Height-12.)))continue;
+                if(Store&&Store->IsCarvedAuthoritative(BuiltSystem,Planet,Up*(Radius+Height-12.)))continue;
                 Satellite.Rotation=Base.Rotation*FRotator(0,ClusterRandom.FRandRange(-95.f,95.f),0).Quaternion();
                 Satellite.Scale*=ClusterRandom.FRandRange(.86f,1.10f);
                 Result.Add(Satellite);
@@ -488,7 +542,7 @@ void AVoyagerVegetation::BuildCell(uint64 Key)
         }
         Instances->SetCollisionEnabled(ECollisionEnabled::NoCollision);Instances->SetGenerateOverlapEvents(false);
         Instances->SetCanEverAffectNavigation(false);Instances->SetCastShadow(!bGround);
-        Instances->SetCullDistances(bGround?6500:44000,bGround?12000:75000);
+        Instances->SetCullDistances(bGround?6500:50000,bGround?12000:97000);
         Instances->bAutoRebuildTreeOnInstanceChanges=false;
         Instances->RegisterComponent();
         Instances->AddInstances(Batches[Mesh],false,false,false);

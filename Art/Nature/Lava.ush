@@ -1,0 +1,30 @@
+// Thermal fissures follow the bowl in the actual terrain on ash worlds.
+[branch] if(abs(Family-3.)>.2||dot(Rel,Vent)<=0.)return float3(0.,0.,0.);
+float3 local=(Rel-normalize(Vent)*RadiusCm)*.01;
+float h=(length(Rel)-RadiusCm)*.01;
+float d=length(local-normalize(Vent)*dot(local,normalize(Vent)));
+[branch] if(d>400.||h>1330.)return float3(0.,0.,0.);
+float pool=(1.-smoothstep(1223.,1260.,h))*(1.-smoothstep(182.,277.,d));
+// Advect irregular plates of cooling basalt over the incandescent melt.
+float t=Clock*.23;
+float2 p=local.xy*.031;
+p+=.38*sin(p.yx*.91+t)+.116*cos(p.xy*2.51-p.yx*3.17-t)+.042*sin(p.yx*12.+p.xy*5.6);
+float2 cell=floor(p);
+float first=10.,second=10.;
+[unroll] for(int y=-1;y<=1;++y)
+[unroll] for(int x=-1;x<=1;++x)
+{
+    float2 id=cell+float2(x,y);
+    float3 h3=frac(float3(id.xyx)*float3(.1031,.1030,.0973));
+    h3+=dot(h3,h3.yzx+33.33);
+    float2 rnd=frac((h3.xx+h3.yz)*h3.zy);
+    float2 v=id+.13+.74*rnd+.08*sin(t+rnd*6.283)-p;
+    float dist=dot(v,v);
+    second=min(second,max(first,dist));
+    first=min(first,dist);
+}
+float gap=sqrt(second)-sqrt(first);
+float heat=.5+.5*sin(dot(p,float2(.7,1.2))+t*2.+sin(p.y*.63-t));
+float melt=1.-smoothstep(.001,.038+.112*heat,gap);
+float glow=pool*(.024+.067*heat+1.32*melt+.17*exp2(-gap*9.));
+return glow*float3(3.9,.22+.59*melt,.017);

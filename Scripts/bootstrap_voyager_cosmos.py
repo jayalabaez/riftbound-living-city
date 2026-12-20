@@ -90,9 +90,39 @@ def main():
             raise RuntimeError('Save failed: ' + mat.get_path_name())
         results.append({'asset': mat.get_path_name(), 'expressions': edit.get_num_material_expressions(mat), 'compiler_errors': []})
 
+    def ocean():
+        # One surface in both directions. World position stays in large-world
+        # precision until wrapped to the exact 163.84 m wave period.
+        mat = material('M_CosmosOcean', unreal.BlendMode.BLEND_TRANSLUCENT)
+        reduced = mul(mat, node(mat, unreal.MaterialExpressionWorldPosition),
+                      node(mat, unreal.MaterialExpressionConstant, r=1.0 / 16384))
+        waves = node(mat, unreal.MaterialExpressionFrac)
+        link(reduced, waves, '')
+        water = custom(mat, NOISE + (ROOT / 'Art/Cosmos/Ocean.ush').read_text(encoding='utf-8'), {
+            'Tile': waves, 'WaterPos': reduced,
+            'Radial': node(mat, unreal.MaterialExpressionVertexNormalWS),
+            'ToEye': node(mat, unreal.MaterialExpressionCameraVectorWS),
+            'Clock': node(mat, unreal.MaterialExpressionTime),
+            'WaterColumn': node(mat, unreal.MaterialExpressionDepthFade, fade_distance_default=6000.0),
+            'RangeCm': node(mat, unreal.MaterialExpressionPixelDepth),
+            'Tint': vector(mat, 'Tint', (.006, .045, .081)),
+            'Shelf': vector(mat, 'Shelf', (.035, .38, .32)),
+            'Sunlight': scalar(mat, 'Sunlight', 1.0)}, 4)
+        for colour, prop in [(True, unreal.MaterialProperty.MP_EMISSIVE_COLOR), (False, unreal.MaterialProperty.MP_OPACITY)]:
+            mask = node(mat, unreal.MaterialExpressionComponentMask, r=colour, g=colour, b=colour, a=not colour)
+            link(water, mask, '')
+            output(mask, prop)
+        save(mat)
+
+    command_line = unreal.SystemLibrary.get_command_line()
+    if '-OceanOnly' in command_line:
+        ocean()
+        (ROOT / 'Saved/OceanMaterialReport.json').write_text(json.dumps({'status': 'success', 'materials': results}, indent=2))
+        unreal.log('VOYAGER OCEAN MATERIAL SUCCESS')
+        return
+
     # Depth testing places this additive sky behind the opaque planets. A
     # camera ray is enough to generate a seam-free field at any world origin.
-    command_line = unreal.SystemLibrary.get_command_line()
     shared_sky = (ROOT / 'Art/Cosmos/DeepSky.ush').read_text(encoding='utf-8')
     if '-WormholeOnly' not in command_line and '-OrbitalCloudsOnly' not in command_line:
         mat = material('M_CosmosDeepSky', unreal.BlendMode.BLEND_ADDITIVE)
@@ -207,18 +237,7 @@ return grazing*day*.55;''', {'N': normal, 'V': view, 'SunDirection': vector(mat,
     assets.save_loaded_asset(weather_instance, False)
     results.append({'asset': weather_instance.get_path_name(), 'parent': engine_weather.get_path_name(), 'compiler_errors': []})
 
-    mat = material('M_CosmosOcean', lit=True)
-    mat.set_editor_property('tangent_space_normal', False)
-    world = node(mat, unreal.MaterialExpressionWorldPosition)
-    normal = node(mat, unreal.MaterialExpressionVertexNormalWS)
-    output(vector(mat, 'Tint', (.006, .036, .06)), unreal.MaterialProperty.MP_BASE_COLOR)
-    output(node(mat, unreal.MaterialExpressionConstant, r=.17), unreal.MaterialProperty.MP_ROUGHNESS)
-    output(node(mat, unreal.MaterialExpressionConstant, r=.65), unreal.MaterialProperty.MP_SPECULAR)
-    waves = custom(mat, '''float3 up=normalize(N);float3 side=normalize(cross(up,abs(up.z)<.9?float3(0,0,1):float3(1,0,0)));
-float3 forward=cross(up,side);float a=sin(dot(P,side)*.008+T*.6);float b=sin(dot(P,forward)*.005-T*.4);
-return normalize(up+side*a*.025+forward*b*.018);''', {'N': normal, 'P': world, 'T': node(mat, unreal.MaterialExpressionTime)}, 3)
-    output(waves, unreal.MaterialProperty.MP_NORMAL)
-    save(mat)
+    ocean()
 
     mat = material('M_CosmosDust', unreal.BlendMode.BLEND_TRANSLUCENT)
     mat.set_editor_property('two_sided', False)

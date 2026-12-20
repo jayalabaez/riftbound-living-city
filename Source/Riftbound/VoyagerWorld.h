@@ -140,6 +140,7 @@ public:
     void SetSkyDimming(float Amount) { SkyDimming = FMath::Clamp(Amount, 0.f, 1.f); }
     float GetSkyDimming() const { return SkyDimming; }
     bool IsOceanShellVisible(int32 Planet) const;
+    bool IsVentVisible() const;
     int32 ActiveAtmospherePlanet() const { return AtmospherePlanet; }
     const USkyAtmosphereComponent* PhysicalAtmosphere() const { return Atmosphere; }
     bool HasPlanetaryWeather() const { return Clouds && CloudMaterial; }
@@ -169,6 +170,9 @@ private:
     void CreatePatch(FVoyagerTerrainChunk& Chunk,FVoyagerPatchMesh&& Mesh,bool bAsyncCook,int32 System,
         int32 Revision,UMaterialInstanceDynamic* Material);
     void BuildLighting();
+    void UpdateVent(int32 Planet,const FVector& Eye);
+    UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> Ash;
+    UPROPERTY() TObjectPtr<UInstancedStaticMeshComponent> Cinders;
     void BuildBackdrop();
     void BuildLandmarks();
     void UpdateAtmosphere(bool bArrival=false);
@@ -297,6 +301,7 @@ public:
 private:
     UFUNCTION() void OnRep_State();
     UFUNCTION() void OnRep_Rest();
+    int32 DisplayKind=INDEX_NONE;
     UPROPERTY() TObjectPtr<UStaticMeshComponent> Crystal;
     UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> Shards;
 };

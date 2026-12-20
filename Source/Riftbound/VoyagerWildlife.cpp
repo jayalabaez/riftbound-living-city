@@ -13,9 +13,40 @@
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "Net/UnrealNetwork.h"
+#include "TimerManager.h"
 
 namespace
 {
+    bool LandHabitat(int32 System,int32 Planet,const FVector& Up,double Padding)
+    {
+        // Keep a body-length buffer around the 400 m geothermal exclusion
+        // already used by vegetation. Test the same limit for spawn and motion.
+        if(Voyager::Biome(System,Planet)==3&&
+           FVector::DistSquared(Up,Voyager::SummitDirection(System,Planet))<
+               FMath::Square((40000.+Padding)/Voyager::PlanetRadius(System,Planet)))return false;
+        if(AVoyagerSettlement::IsWithinSite(System,Planet,Up,Padding))return false;
+        return !Voyager::HasOcean(System,Planet)||Voyager::TerrainHeight(System,Planet,Up)>Voyager::SeaLevel+65.;
+    }
+
+    // Primary grazers share a range with a second, habitat-dependent species.
+    // Reuse the same five body plans, hunt rules and bounded population.
+    int32 SpeciesAt(int32 System,int32 Planet,const FVector& Up,uint32 Seed)
+    {
+        const int32 Biome=Voyager::Biome(System,Planet);
+        const double Height=Voyager::TerrainHeight(System,Planet,Up);
+        const uint32 Roll=Voyager::Hash(Seed^0x613bac37u)%100;
+        if(Biome==0)
+        {
+            if(Height>65000.)return Roll<70?2:0; // alpine grazers
+            if(Height<Voyager::SeaLevel+8100.)return Roll<58?4:0;
+            return Roll<28?1:0;
+        }
+        if(Biome==1)return Roll<(Height>48000.?36u:17u)?3:1;
+        if(Biome==2)return Height<22000.&&Roll<33?0:2;
+        if(Biome==3)return Height<38000.&&Roll<27?1:3;
+        return Roll<(Height<0.?15u:35u)?0:4;
+    }
+
     USceneComponent* Joint(AActor* Owner,USceneComponent* Parent,const FVector& Position,TArray<TObjectPtr<UActorComponent>>& Parts)
     {
         auto Component=NewObject<USceneComponent>(Owner);
@@ -181,7 +212,7 @@ void AVoyagerAnimal::BuildVisuals()
     static const FLinearColor Hides[]={FLinearColor(.32f,.39f,.18f),FLinearColor(.62f,.38f,.14f),FLinearColor(.65f,.71f,.7f),FLinearColor(.20f,.115f,.075f),FLinearColor(.28f,.22f,.37f)};
     static const FLinearColor Accents[]={FLinearColor(.67f,.58f,.34f),FLinearColor(.30f,.18f,.09f),FLinearColor(.28f,.36f,.38f),FLinearColor(.48f,.25f,.13f),FLinearColor(.43f,.63f,.54f)};
     FRandomStream Appearance(Identity.Seed);
-    const FLinearColor Hide=Hides[Identity.Species]*Appearance.FRandRange(.86f,1.12f);
+    const FLinearColor Hide=Hides[Identity.Species]*Appearance.FRandRange(.61f,1.04f);
     Materials.Add(AnimalMaterial(this,Hide,true));
     Materials.Add(AnimalMaterial(this,Accents[Identity.Species],false));
     Materials.Add(AnimalMaterial(this,FLinearColor(.045f,.038f,.027f),false));
@@ -283,7 +314,10 @@ void AVoyagerAnimal::SimulateBehavior(float D)
     if(!Identity.bInitialized||!IsAlive())return;
     const auto State=GetWorld()->GetGameState<AVoyagerState>();if(!State||State->SystemSeed!=Identity.System||State->bTransitioning)return;
     const FVector Position=GetActorLocation();const FVector Up=Voyager::SurfaceNormal(Identity.System,Identity.Planet,Position);
-    APawn* Threat=nullptr;double ClosestThreat=Pose.Behavior==2?FMath::Square(1750.0):FMath::Square(800.0);
+    // Slow tuskbeasts stand their ground longer than skittish sailrunners.
+    constexpr double AlertCm[]={1050.,1610.,780.,1370.,980.};
+    APawn* Threat=nullptr;
+    double ClosestThreat=FMath::Square(AlertCm[Identity.Species]*(Pose.Behavior==2?2.:1.));
     for(FConstPlayerControllerIterator It=GetWorld()->GetPlayerControllerIterator();It;++It)
     {
         const auto Controller=It->Get();APawn* Pawn=Controller?Controller->GetPawn():nullptr;if(!Pawn)continue;
@@ -305,7 +339,9 @@ void AVoyagerAnimal::SimulateBehavior(float D)
         if(Pose.Behavior==2){Pose.Behavior=1;ThinkRemaining=3.f;}
         if(ThinkRemaining<=0)
         {
-            Pose.Behavior=Random.FRand()<.53f?0:1;ThinkRemaining=Random.FRandRange(4.f,12.f);
+            constexpr float GrazingChance[]={.63f,.32f,.69f,.38f,.54f};
+            Pose.Behavior=Random.FRand()<GrazingChance[Identity.Species]?0:1;
+            ThinkRemaining=Random.FRandRange(4.f,12.f);
             const FVector Forward=Voyager::TangentRotation(Up).Vector();
             const FVector Right=FVector::CrossProduct(Up,Forward);
             const float Angle=Random.FRandRange(0.f,2.f*PI);
@@ -325,19 +361,20 @@ void AVoyagerAnimal::SimulateBehavior(float D)
     const FQuat Facing=Voyager::TangentRotation(Up,Direction).Quaternion();
     FQuat Rotation=FQuat::Slerp(GetActorQuat(),Facing,1.f-FMath::Exp(-D*(Pose.Behavior==2?4.f:1.6f))).GetNormalized();
     FVector Candidate=Position+Rotation.GetForwardVector()*CurrentSpeed*D;
-    if(AVoyagerSettlement::IsWithinSite(Identity.System,Identity.Planet,Voyager::SurfaceNormal(Identity.System,Identity.Planet,Candidate),350.0))
+    if(!LandHabitat(Identity.System,Identity.Planet,Voyager::SurfaceNormal(Identity.System,Identity.Planet,Candidate),350.0))
     {
-        // Turn along the settlement boundary before a creature's body can enter
-        // a plot. This also provides an escape route when a player startles it.
+        // Turn along a shoreline, vent or settlement boundary when startled.
         bool bClearPath=false;
         static const float Turns[]={75.f,-75.f,130.f,-130.f,180.f};
         for(float Turn:Turns)
         {
             const FVector Avoid=FQuat(Up,FMath::DegreesToRadians(Turn)).RotateVector(Rotation.GetForwardVector());
             const FVector LookAhead=Position+Avoid*FMath::Max(CurrentSpeed*D,250.f);
-            if(AVoyagerSettlement::IsWithinSite(Identity.System,Identity.Planet,Voyager::SurfaceNormal(Identity.System,Identity.Planet,LookAhead),350.0))continue;
+            if(!LandHabitat(Identity.System,Identity.Planet,Voyager::SurfaceNormal(Identity.System,Identity.Planet,LookAhead),350.0))continue;
+            const FVector Step=Position+Avoid*CurrentSpeed*D;
+            if(!LandHabitat(Identity.System,Identity.Planet,Voyager::SurfaceNormal(Identity.System,Identity.Planet,Step),350.0))continue;
             Rotation=Voyager::TangentRotation(Up,Avoid).Quaternion();
-            Candidate=Position+Avoid*CurrentSpeed*D;Destination=Position+Avoid*1400.f;ThinkRemaining=4.f;bClearPath=true;break;
+            Candidate=Step;Destination=Position+Avoid*1400.f;ThinkRemaining=4.f;bClearPath=true;break;
         }
         if(!bClearPath){Candidate=Position;CurrentSpeed=0;ThinkRemaining=0;}
     }
@@ -446,7 +483,9 @@ AVoyagerWildlifeManager::AVoyagerWildlifeManager()
 
 void AVoyagerWildlifeManager::BeginPlay()
 {
-    Super::BeginPlay();if(!HasAuthority())SetActorTickEnabled(false);
+    Super::BeginPlay();
+    if(!HasAuthority())SetActorTickEnabled(false);
+    if(GetNetMode()!=NM_DedicatedServer)StartAmbient();
 }
 
 void AVoyagerWildlifeManager::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -489,7 +528,7 @@ bool AVoyagerWildlifeManager::SpawnNear(APawn* Explorer,int32 Planet,int32 Exist
     const float Distance=ExistingNearby<3?Stream.FRandRange(2300.f,4900.f):Stream.FRandRange(5000.f,17000.f);
     const FVector Candidate=Position+(Forward*FMath::Cos(Angle)+Right*FMath::Sin(Angle))*Distance;
     const FVector Direction=Voyager::SurfaceNormal(ActiveSystem,Planet,Candidate);
-    if(AVoyagerSettlement::IsWithinSite(ActiveSystem,Planet,Direction,450.0))return false;
+    if(!LandHabitat(ActiveSystem,Planet,Direction,450.0))return false;
     const FVector Ground=Voyager::SurfacePoint(ActiveSystem,Planet,Direction,3.f);
     if(const auto* Store=UVoyagerExcavationSubsystem::Find(GetWorld()))
         if(Store->IsCarvedAuthoritative(ActiveSystem,Planet,Ground-Voyager::PlanetCenter(ActiveSystem,Planet)-Direction*150.0))return false;
@@ -501,7 +540,7 @@ bool AVoyagerWildlifeManager::SpawnNear(APawn* Explorer,int32 Planet,int32 Exist
     const FTransform SpawnTransform(Voyager::TangentRotation(Up,Heading),Ground);
     auto Animal=GetWorld()->SpawnActorDeferred<AVoyagerAnimal>(AVoyagerAnimal::StaticClass(),SpawnTransform,nullptr,nullptr,ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
     if(!Animal)return false;
-    Animal->InitializeAnimal(ActiveSystem,Planet,Voyager::Biome(ActiveSystem,Planet),int32(Seed&0x7fffffff));
+    Animal->InitializeAnimal(ActiveSystem,Planet,SpeciesAt(ActiveSystem,Planet,Direction,Seed),int32(Seed&0x7fffffff));
     Animal->FinishSpawning(SpawnTransform);Animals.Add(Animal);return true;
 }
 
@@ -546,5 +585,8 @@ void AVoyagerWildlifeManager::Tick(float DeltaSeconds)
 
 void AVoyagerWildlifeManager::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
-    if(HasAuthority())ClearPopulation();Super::EndPlay(EndPlayReason);
+    GetWorldTimerManager().ClearTimer(AmbientTimer);
+    Ambient.Reset();
+    if(HasAuthority())ClearPopulation();
+    Super::EndPlay(EndPlayReason);
 }
