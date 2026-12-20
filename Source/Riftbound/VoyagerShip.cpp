@@ -136,23 +136,41 @@ namespace
         return Start+Delta*FMath::Clamp(double(Hit.Time)-2.0/Distance,0.0,1.0);
     }
 
-    bool CruiseSegmentBlocked(int32 System,const FVector& Start,const FVector& End,int32& BlockingPlanet,FVector& Closest)
+    // Ordinary cruises and observation approaches avoid both mouths. Only
+    // the explicit final crossing and manual flight can enter a portal.
+    bool CruiseSegmentBlocked(int32 System,const FVector& Start,const FVector& End,FVector& Detour)
     {
         const FVector Delta=End-Start;
         const double LengthSquared=Delta.SizeSquared();
         if(LengthSquared<1.0)return false;
-        double Earliest=2.0;
-        BlockingPlanet=INDEX_NONE;
-        for(int32 Planet=0;Planet<Voyager::PlanetCount;++Planet)
+        double Earliest=2.;
+        auto Check=[&](const FVector& Center,double Radius,bool Portal)
         {
-            const FVector Center=Voyager::PlanetCenter(System,Planet);
-            const double T=FMath::Clamp(FVector::DotProduct(Center-Start,Delta)/LengthSquared,0.0,1.0);
-            const FVector Candidate=Start+Delta*T;
-            const double SafeRadius=Voyager::PlanetRadius(System,Planet)+Voyager::AtmosphereHeight*1.17;
-            if((Candidate-Center).SizeSquared()<FMath::Square(SafeRadius)&&T<Earliest)
-            {Earliest=T;BlockingPlanet=Planet;Closest=Candidate;}
-        }
-        return BlockingPlanet!=INDEX_NONE;
+            const double T=FMath::Clamp((Center-Start).Dot(Delta)/LengthSquared,0.,1.);
+            if(T>=Earliest)return;
+            const FVector Relative=Start+Delta*T-Center;
+            if(Relative.SizeSquared()>=FMath::Square(Radius))return;
+            if(Portal&&T==0.)return; // Already near a rim and moving away.
+            Earliest=T;
+            const FVector Direction=Delta.GetSafeNormal();
+            FVector Outward=Relative.GetSafeNormal();
+            if(Portal)
+            {
+                // Detour along the sky side of an orbital mouth so the new
+                // waypoint never sends the ship below the horizon.
+                const FVector Up=Voyager::SurfaceNormal(System,0,Center);
+                if(Outward.IsNearlyZero()||Outward.Dot(Up)<0.)
+                    Outward=FVector::VectorPlaneProject(Up,Direction).GetSafeNormal();
+            }
+            if(Outward.IsNearlyZero())Outward=FVector::VectorPlaneProject(FVector::UpVector,Direction).GetSafeNormal();
+            if(Outward.IsNearlyZero())Outward=FVector::VectorPlaneProject(FVector::RightVector,Direction).GetSafeNormal();
+            Detour=Center+Outward*(Portal?Radius*1.65:Radius*1.08+500000.);
+        };
+        for(int32 Planet=0;Planet<Voyager::PlanetCount;++Planet)
+            Check(Voyager::PlanetCenter(System,Planet),Voyager::PlanetRadius(System,Planet)+Voyager::AtmosphereHeight*1.17,false);
+        Check(VoyagerCosmos::AnomalyCenter(System),VoyagerCosmos::MouthRadius(System)*1.02,true);
+        Check(VoyagerCosmos::ReturnCenter(System),VoyagerCosmos::ReturnRadius(System)*1.02,true);
+        return Earliest<2.;
     }
 
     bool BuildCruiseRoute(int32 System,const FVector& From,int32 Destination,TArray<FVector>& Route,const FVector* Survey=nullptr)
@@ -175,16 +193,10 @@ namespace
         {
             const FVector A=Leg>0?Route[Leg-1]:From;
             const FVector B=Route[Leg];
-            int32 BlockingPlanet=INDEX_NONE;FVector Closest;
-            if(!CruiseSegmentBlocked(System,A,B,BlockingPlanet,Closest)){++Leg;continue;}
+            FVector Detour;
+            if(!CruiseSegmentBlocked(System,A,B,Detour)){++Leg;continue;}
             if(Route.Num()>=48)return false;
-            const FVector Center=Voyager::PlanetCenter(System,BlockingPlanet);
-            const FVector Direction=(B-A).GetSafeNormal();
-            FVector Outward=(Closest-Center).GetSafeNormal();
-            if(Outward.IsNearlyZero())Outward=FVector::VectorPlaneProject(FVector::UpVector,Direction).GetSafeNormal();
-            if(Outward.IsNearlyZero())Outward=FVector::VectorPlaneProject(FVector::RightVector,Direction).GetSafeNormal();
-            const double SafeRadius=Voyager::PlanetRadius(System,BlockingPlanet)+Voyager::AtmosphereHeight*1.17;
-            Route.Insert(Center+Outward*(SafeRadius*1.08+500000.0),Leg);
+            Route.Insert(Detour,Leg);
             // Recheck both new segments. Multiple insertions form a clear arc
             // around an obstructing planet instead of passing through its body.
         }
@@ -407,8 +419,9 @@ void AVoyagerShip::SimulateMove(const FVoyagerFlightMove& Move,bool bPermitTrave
     const FVector Start=GetActorLocation();
     if(bCruising)
     {
+        const bool Crossing=EnteringMouth(State->SystemSeed);
         SimulateCruise(D,bPermitTravel);
-        if(bPermitTravel&&HasAuthority())if(auto* GM=GetWorld()->GetAuthGameMode<AVoyagerGameMode>())
+        if(Crossing&&bPermitTravel&&HasAuthority())if(auto* GM=GetWorld()->GetAuthGameMode<AVoyagerGameMode>())
             GM->CrossWormhole(this,Start);
         return;
     }
@@ -524,11 +537,14 @@ void AVoyagerShip::SimulateCruise(float D,bool bAuthorityEffects)
     const FVector Direction=Delta.GetSafeNormal();
     const bool Inbound=EnteringMouth(State->SystemSeed);
     const bool Approach=!Inbound&&WormholeCourse(State->SystemSeed);
+    const bool FinalApproach=Approach&&CruiseLeg==CruiseWaypoints.Num()-1;
+    const bool BackingOut=FinalApproach&&ReturnCourse(State->SystemSeed);
     // Accelerate on long legs, but reserve the final 1,400 km for a
     // conventional 250 km/s approach. Brake *before* changing envelopes.
     const double Km=Voyager::CentimetersPerKm;
     const double ArrivalSpeed=CruiseLeg==CruiseWaypoints.Num()-1?0.:30.*Km;
-    const double Radius=Inbound?VoyagerCosmos::MouthRadius(State->SystemSeed):0.;
+    const double Radius=Inbound?(ReturnCourse(State->SystemSeed)?VoyagerCosmos::ReturnRadius(State->SystemSeed):
+        VoyagerCosmos::MouthRadius(State->SystemSeed)):0.;
     double Acceleration=Inbound?Radius*.15:25.*Km;
     double DesiredSpeed=FMath::Min(Inbound?Radius*.36:250.*Km,
         FMath::Sqrt(ArrivalSpeed*ArrivalSpeed+2.*Acceleration*Distance));
@@ -544,10 +560,16 @@ void AVoyagerShip::SimulateCruise(float D,bool bAuthorityEffects)
     FlightVelocity=(Position-Start)/D;SetActorLocation(Position,false);
     if(!Direction.IsNearlyZero())
     {
-        const FVector Up=Voyager::SurfaceNormal(State->SystemSeed,NearestPlanetIndex(),Position);
-        FVector CameraUp=FVector::VectorPlaneProject(Up,Direction).GetSafeNormal();
+        // The optical basis is fixed to the star system, even if the nearest
+        // planet changes during the approach.
+        const FVector Up=(FinalApproach||Inbound)?FVector::UpVector:
+            Voyager::SurfaceNormal(State->SystemSeed,NearestPlanetIndex(),Position);
+        // Back away from the return aperture while turning to observe it.
+        // This avoids snapping the camera around 180 degrees at the stop.
+        const FVector Facing=BackingOut?(VoyagerCosmos::ReturnCenter(State->SystemSeed)-Position).GetSafeNormal():Direction;
+        FVector CameraUp=FVector::VectorPlaneProject(Up,Facing).GetSafeNormal();
         if(CameraUp.IsNearlyZero())CameraUp=GetActorUpVector();
-        const FQuat Aim=FRotationMatrix::MakeFromXZ(Direction,CameraUp).ToQuat();
+        const FQuat Aim=FRotationMatrix::MakeFromXZ(Facing,CameraUp).ToQuat();
         SetActorRotation(FQuat::Slerp(GetActorQuat(),Aim,1.0-FMath::Exp(-D*3.0)).GetNormalized());
     }
     if(bContact){CancelCruise();Speed=0;return;}
@@ -562,11 +584,19 @@ void AVoyagerShip::SimulateCruise(float D,bool bAuthorityEffects)
             const int32 Planet=NearestPlanetIndex();
             const FVector Up=Voyager::SurfaceNormal(State->SystemSeed,Planet,GetActorLocation());
             SetActorRotation(Voyager::TangentRotation(Up,GetActorForwardVector()));
-            const bool Survey=FVector::DistSquared(GetActorLocation(),VoyagerCosmos::SurveyPoint(State->SystemSeed))<10000;
-            if(Survey)SetActorRotation(FRotationMatrix::MakeFromXZ((VoyagerCosmos::AnomalyCenter(State->SystemSeed)-GetActorLocation()).GetSafeNormal(),Up).Rotator());
+            const bool Return=GetActorLocation().Equals(VoyagerCosmos::ReturnSurveyPoint(State->SystemSeed),1.);
+            const bool Survey=Return||GetActorLocation().Equals(VoyagerCosmos::SurveyPoint(State->SystemSeed),1.);
+            if(Survey)
+            {
+                const FVector Center=Return?VoyagerCosmos::ReturnCenter(State->SystemSeed):VoyagerCosmos::AnomalyCenter(State->SystemSeed);
+                SetActorRotation(FRotationMatrix::MakeFromXZ((Center-GetActorLocation()).GetSafeNormal(),FVector::UpVector).Rotator());
+            }
             if(bAuthorityEffects)
             {
-                if(auto PC=Cast<AVoyagerController>(GetController()))PC->Notify(Survey?TEXT("Wormhole in sight. Press B to cross or fly into the sphere. J returns to planetary cruise."):TEXT("Cruise complete: 90 km orbit. Hold CTRL to descend toward the surface."));
+                if(auto PC=Cast<AVoyagerController>(GetController()))
+                    PC->Notify(Return?TEXT("Return mouth in sight. Press Y to cross or fly into the sphere."):
+                        Survey?TEXT("Outbound mouth in sight. Press B to cross or fly into the sphere."):
+                        TEXT("Cruise complete: 90 km orbit. Hold CTRL to descend toward the surface."));
                 UE_LOG(LogTemp,Display,TEXT("VOYAGER CRUISE COMPLETE planet=%d altitude=%.2f epoch=%d"),Planet,SurfaceAltitude(),FlightEpoch);
             }
         }
@@ -753,15 +783,22 @@ void AVoyagerShip::ServerWarp_Implementation(){if(CanAct())if(auto GM=GetWorld()
 void AVoyagerShip::ServerNextSystem_Implementation(){if(CanAct())if(auto GM=GetWorld()->GetAuthGameMode<AVoyagerGameMode>())GM->NextSystem(GetController());}
 bool AVoyagerShip::EnteringMouth(int32 System)const
 {
-    return bCruising&&!CruiseWaypoints.IsEmpty()&&
-        CruiseWaypoints.Last().Equals(VoyagerCosmos::AnomalyCenter(System),1.);
+    if(!bCruising||CruiseWaypoints.IsEmpty())return false;
+    const FVector& Goal=CruiseWaypoints.Last();
+    return Goal.Equals(VoyagerCosmos::AnomalyCenter(System),1.)||Goal.Equals(VoyagerCosmos::ReturnCenter(System),1.);
+}
+bool AVoyagerShip::ReturnCourse(int32 System)const
+{
+    if(!bCruising||CruiseWaypoints.IsEmpty())return false;
+    const FVector& Goal=CruiseWaypoints.Last();
+    return Goal.Equals(VoyagerCosmos::ReturnSurveyPoint(System),1.)||Goal.Equals(VoyagerCosmos::ReturnCenter(System),1.);
 }
 bool AVoyagerShip::WormholeCourse(int32 System)const
 {
     return bCruising&&!CruiseWaypoints.IsEmpty()&&
-        (EnteringMouth(System)||CruiseWaypoints.Last().Equals(VoyagerCosmos::SurveyPoint(System),1.));
+        (ReturnCourse(System)||EnteringMouth(System)||CruiseWaypoints.Last().Equals(VoyagerCosmos::SurveyPoint(System),1.));
 }
-void AVoyagerShip::ServerSurveyAnomaly_Implementation()
+void AVoyagerShip::ServerSurveyAnomaly_Implementation(bool bReturn)
 {
     if(!CanAct())return;
     if(auto Law=AVoyagerLaw::Find(GetWorld());Law&&Law->IsJailed(GetController()))return;
@@ -779,28 +816,32 @@ void AVoyagerShip::ServerSurveyAnomaly_Implementation()
     if(bLanded||SurfaceAltitude()<Voyager::AtmosphereHeight)
     {PC->Notify(TEXT("Climb above 60 km to approach the wormhole. Hold SPACE + SHIFT."));return;}
     const int32 Seed=State->SystemSeed;
-    const FVector Center=VoyagerCosmos::AnomalyCenter(Seed);
-    const double Range=FVector::Dist(GetActorLocation(),Center)/VoyagerCosmos::MouthRadius(Seed);
-    const bool Enter=Range>1.&&Range<=VoyagerCosmos::EntryRange;
-    const FVector Goal=Enter?Center:VoyagerCosmos::SurveyPoint(Seed);
-    if(!BuildCruiseRoute(Seed,GetActorLocation(),0,CruiseWaypoints,&Goal))
-    {PC->Notify(TEXT("Wormhole route obstructed. Fly farther from this world."));return;}
-    if(!Enter)
+    const FVector Center=bReturn?VoyagerCosmos::ReturnCenter(Seed):VoyagerCosmos::AnomalyCenter(Seed);
+    const double Radius=bReturn?VoyagerCosmos::ReturnRadius(Seed):VoyagerCosmos::MouthRadius(Seed);
+    const double Range=FVector::Dist(GetActorLocation(),Center)/Radius;
+    const FVector Survey=bReturn?VoyagerCosmos::ReturnSurveyPoint(Seed):VoyagerCosmos::SurveyPoint(Seed);
+    // Ships emerge close to the return mouth facing away. First Y deliberately
+    // stages at the observation point, even though arrival is inside entry range.
+    const bool Enter=bReturn?GetActorLocation().Equals(Survey,100.):Range>1.&&Range<=VoyagerCosmos::EntryRange;
+    if(Enter)
     {
-        // An explorer can arrive behind the mouth. Detour around it rather
-        // than allowing the first B command to jump through the near side.
-        const FVector From=GetActorLocation()-Center;
-        const FVector To=Goal-Center;
-        if(From.Dot(To)<0)
-        {
-            const FVector A=From.GetSafeNormal(),B=To.GetSafeNormal();
-            FVector Side=FVector::VectorPlaneProject(A,B).GetSafeNormal();
-            if(Side.IsNearlyZero())Side=FVector::CrossProduct(B,FVector::UpVector).GetSafeNormal();
-            CruiseWaypoints.Insert(Center+Side*To.Size(),CruiseWaypoints.Num()-1);
-        }
+        CruiseWaypoints.Reset();
+        CruiseWaypoints.Add(Center);
+    }
+    else
+    {
+        // The observation point can be below the interplanetary routing
+        // clearance. Approach it on the same safe axis as the arrival slot.
+        const FVector Stage=bReturn?VoyagerCosmos::ArrivalPoint(Seed):Survey;
+        if(bReturn&&FVector::DistSquared(GetActorLocation(),Stage)<FMath::Square(Voyager::CentimetersPerKm))
+            CruiseWaypoints.Reset();
+        else if(!BuildCruiseRoute(Seed,GetActorLocation(),0,CruiseWaypoints,&Stage))
+        {PC->Notify(TEXT("Wormhole route obstructed. Fly farther from this world."));return;}
+        if(bReturn)CruiseWaypoints.Add(Survey);
     }
     bCruising=true;CruiseLeg=0;PublishFlightState();ForceNetUpdate();
-    if(!Enter)PC->Notify(TEXT("Approaching wormhole. Autopilot will stop outside the mouth."));
+    if(!Enter)PC->Notify(bReturn?TEXT("Approaching return mouth. Press Y again after stopping."):
+        TEXT("Approaching outbound mouth. Press B again after stopping."));
 }
 
 void AVoyagerShip::ServerShoot_Implementation()

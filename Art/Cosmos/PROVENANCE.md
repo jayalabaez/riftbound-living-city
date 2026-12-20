@@ -15,18 +15,21 @@ and the graph code in `Scripts/bootstrap_voyager_cosmos.py`. The shell uses the
 installed Unreal sphere primitive. All stars, clouds, lens bands, planet shading
 and crossing effects in the lens are procedural. No external imagery was used.
 
-The two celestial fields and repeated images near a critical curve draw on
-[James et al., Visualizing Interstellar's Wormhole (2015)](https://arxiv.org/abs/1502.03809).
-The game uses its own bounded angular approximation for visual design.
-It performs no numerical geodesic integration.
+The game uses an original real-time approximation of the two skies described
+by [James et al.](https://arxiv.org/abs/1502.03809). The optical model uses
+a spherical throat with zero redshift, also known as the
+[Ellis wormhole](https://arxiv.org/abs/1701.09169). The shader evaluates
+approximate elliptic integrals for both transmitted and turning rays.
+The finite planet images and final alignment with the flight camera are
+artistic approximations.
 
-The original shader `Art/Cosmos/DeepSky.ush` supplies the background seen in
-open space. `M_CosmosDeepSky` combines a seeded luminous disk, dust lanes and
-three layers of stars with different angular sizes. The sky depends only on
-view direction, the system seed and atmospheric visibility. The colors and
-distribution are artistic choices. No sky photographs, star catalogs or
-external textures are used. The editor bootstrap accepts `-DeepSkyOnly`
-to regenerate just this material and write `Saved/DeepSkyMaterialReport.json`.
+`Art/Cosmos/DeepSky.ush` supplies both materials with the same seeded sky.
+Faint inclined galaxies, dust and small stars take visual inspiration from
+[NASA's simulated Roman fields](https://science.nasa.gov/svs/openuniverse-simulated-universe-views-for-roman/).
+The shapes, colors and positions are generated entirely by project code.
+No observations, catalogs, images, videos or external textures are included.
+Regenerate both materials together with `-PairedSky` in the bootstrap.
+Check `Saved/WormholeMaterialReport.json` for compiler errors.
 
 The distant cloud shader in `Art/Cosmos/OrbitalClouds.ush` warps several
 scales of seeded noise along the wind direction on a spherical shell.

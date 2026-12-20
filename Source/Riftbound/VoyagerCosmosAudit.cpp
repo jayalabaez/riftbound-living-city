@@ -45,6 +45,9 @@ namespace VoyagerCosmosAudit
         bool Finished=false,WormholeOnly=false,Canceled=false,Reengaged=false,Approach=false,Transit=false;
         bool FromOrbit=false,MapOpened=false,MapShot=false;
         bool Timing=false,OpenSpace=false;
+        int32 Origin=0;
+        bool RoundTrip=false,Guided=false,EarlyTransit=false,ExitShot=false,ReturnShot=false;
+        FVector TurnPosition=FVector::ZeroVector;
         double PreviousFrame=0.;
         FTimingWindow Hops[2];
     };
@@ -178,6 +181,8 @@ namespace VoyagerCosmosAudit
         case 0:
         {
             Run->Seed=State->SystemSeed;
+            Run->Origin=Run->Seed;
+            Run->RoundTrip=FParse::Param(FCommandLine::Get(),TEXT("VoyagerWormholeRoundTrip"));
             Run->WormholeOnly=FParse::Param(FCommandLine::Get(),TEXT("VoyagerWormholeOnly"));
             if(Cosmos->ActiveSystem()!=Run->Seed||!Cosmos->HasVisuals()){Fail(TEXT("WORMHOLE_VISUALS_MISSING"));return;}
             Pass(TEXT("SEEDED_WORMHOLE_VISUALS"));
@@ -349,8 +354,30 @@ namespace VoyagerCosmosAudit
         }
         case 12:
         {
-            if(Elapsed<1)return; // Finish the arrival screenshot before repositioning.
+            if(Elapsed<1)return; // Allow the arrival screenshot to finish.
             Run->Seed=State->SystemSeed;Run->Revision=State->Revision;
+            if(!Run->ReturnShot&&(Run->RoundTrip||FParse::Param(FCommandLine::Get(),TEXT("VoyagerCosmosCapture"))))
+            {
+                Run->Destination=VoyagerCosmos::Source(Run->Seed);
+                if(Run->Destination!=Run->Origin){Fail(TEXT("PAIR_NOT_INVERTIBLE"));return;}
+                auto* Ship=Run->Ship.Get();
+                Run->TurnPosition=Ship->GetActorLocation();Run->Epoch=Ship->GetFlightEpoch();
+                const FVector ToMouth=VoyagerCosmos::ReturnCenter(Run->Seed)-Run->TurnPosition;
+                const double Range=ToMouth.Size()/VoyagerCosmos::MouthRadius(Run->Origin);
+                if(FMath::Abs(Range-2.2)>.01||ToMouth.Dot(Ship->GetActorForwardVector())>=0)
+                {Fail(TEXT("RETURN_MOUTH_PLACEMENT"));return;}
+                Run->Guided=Run->RoundTrip&&FParse::Param(FCommandLine::Get(),TEXT("VoyagerGuideReturn"));
+                if(Run->Guided)
+                {
+                    PC->ReturnWormholeNavigation();
+                    if(!Ship->bCruising){Fail(TEXT("RETURN_COURSE_REFUSED"));return;}
+                    Run->Stage=23;Run->StageTime=Now;return;
+                }
+                // Rotate at the actual arrival berth. Do not reset flight or change position.
+                Ship->SetActorRotation(ToMouth.Rotation());PC->SetControlRotation(ToMouth.Rotation());
+                if(auto* HUD=PC->GetHUD())HUD->bShowHUD=false;
+                Run->Stage=22;Run->StageTime=Now;return;
+            }
             Run->Destination=VoyagerCosmos::Destination(Run->Seed);
             const FVector Center=VoyagerCosmos::AnomalyCenter(Run->Seed);
             const FVector Inward=(Center-VoyagerCosmos::SurveyPoint(Run->Seed)).GetSafeNormal();
@@ -359,14 +386,50 @@ namespace VoyagerCosmosAudit
             Run->Ship->SetFlightTestInput(1,0,true);
             Advance(Now);return;
         }
-        case 9: // Autopilot into the first mouth.
-        case 13: // Manual boost into the destination system's mouth.
+        case 23: // First Y stages without crossing. Second Y must enter.
         {
-            const bool Manual=Run->Stage==13;
+            auto* Ship=Run->Ship.Get();
+            if(Elapsed>24||Ship->GetFlightEpoch()!=Run->Epoch||State->bTransitioning)
+            {Fail(TEXT("RETURN_STAGE_FAILED"));return;}
+            if(Ship->bCruising)return;
+            if(!Ship->GetActorLocation().Equals(VoyagerCosmos::ReturnSurveyPoint(Run->Seed),100.))
+            {Fail(TEXT("RETURN_SURVEY_POINT"));return;}
+            if(auto* HUD=PC->GetHUD())HUD->bShowHUD=false;
+            Advance(Now);return;
+        }
+        case 24:
+        {
+            if(Elapsed<.8)return;
+            if(!Run->ReturnShot){Run->ReturnShot=true;Capture(TEXT("ReturnMouth"));return;}
+            if(Elapsed<1.4)return;
+            if(auto* HUD=PC->GetHUD())HUD->bShowHUD=true;
+            PC->ReturnWormholeNavigation();
+            if(!Run->Ship->bCruising){Fail(TEXT("GUIDED_RETURN_REFUSED"));return;}
+            Pass(TEXT("GUIDED_RETURN_COURSE"));Run->Stage=13;Run->StageTime=Now;return;
+        }
+        case 22:
+        {
+            auto* Ship=Run->Ship.Get();
+            if(Ship->GetFlightEpoch()!=Run->Epoch||FVector::Dist(Ship->GetActorLocation(),Run->TurnPosition)>1.)
+            {Fail(TEXT("RETURN_REPOSITIONED"));return;}
+            if(Elapsed<.85)return;
+            if(!Run->ReturnShot){Run->ReturnShot=true;Capture(TEXT("ReturnMouth"));return;}
+            if(Elapsed<1.4)return;
+            if(auto* HUD=PC->GetHUD())HUD->bShowHUD=true;
+            if(!Run->RoundTrip){Run->Stage=12;Run->StageTime=Now-1.;return;}
+            Ship->SetFlightTestInput(1,0,true);
+            Pass(TEXT("TURN_IN_PLACE_FOR_RETURN"));Run->Stage=13;Run->StageTime=Now;return;
+        }
+        case 9: // Autopilot into the first mouth.
+        case 13: // Second crossing, manual boost or guided return.
+        {
+            const bool Manual=Run->Stage==13&&!Run->Guided;
             auto* Ship=Run->Ship.Get();
             if(Elapsed>40||State->SystemSeed!=Run->Seed||State->Revision!=Run->Revision||Ship->GetFlightEpoch()!=Run->Epoch)
             {Fail(TEXT("ENTRY_TIMEOUT_OR_EARLY_JUMP"));return;}
-            const double Range=FVector::Dist(Ship->GetActorLocation(),VoyagerCosmos::AnomalyCenter(Run->Seed))/VoyagerCosmos::MouthRadius(Run->Seed);
+            const bool Returning=Run->Stage==13&&Run->RoundTrip;
+            const FVector Center=Returning?VoyagerCosmos::ReturnCenter(Run->Seed):VoyagerCosmos::AnomalyCenter(Run->Seed);
+            const double Range=FVector::Dist(Ship->GetActorLocation(),Center)/VoyagerCosmos::MouthRadius(Returning?Run->Origin:Run->Seed);
             if(!State->bTransitioning)
             {
                 if(Manual&&Ship->bCruising){Fail(TEXT("MANUAL_INPUT_STARTED_AUTOPILOT"));return;}
@@ -378,9 +441,9 @@ namespace VoyagerCosmosAudit
                 return;
             }
             Ship->ClearFlightTestInput();
-            if(!State->bWormholeTransit||!Run->Approach||Range>1.05)
+            if(!State->bWormholeTransit||State->bReturnTransit!=Returning||!Run->Approach||Range>1.05)
             {Fail(TEXT("TRANSIT_NOT_AT_MOUTH"));return;}
-            Pass(Manual?TEXT("MANUAL_MOUTH_CROSSING"):TEXT("AUTOPILOT_MOUTH_CROSSING"));
+            Pass(Run->Guided?TEXT("GUIDED_RETURN_MOUTH_CROSSING"):Manual?TEXT("MANUAL_MOUTH_CROSSING"):TEXT("AUTOPILOT_MOUTH_CROSSING"));
             Run->Transit=false;Advance(Now);return;
         }
         case 10:
@@ -389,11 +452,21 @@ namespace VoyagerCosmosAudit
             if(Elapsed>12){Fail(TEXT("TRANSIT_TIMEOUT"));return;}
             if(State->bTransitioning)
             {
-                if(!State->bWormholeTransit||State->Revision!=Run->Revision){Fail(TEXT("TRANSIT_INTERRUPTED"));return;}
-                if(!Run->Transit&&State->TransitionTime<=1.4f)
+                if(!State->bWormholeTransit||State->bReturnTransit!=(Run->RoundTrip&&Run->Stage==14)||State->Revision!=Run->Revision)
+                {Fail(TEXT("TRANSIT_INTERRUPTED"));return;}
+                const float Fraction=1.f-State->TransitionTime/VoyagerCosmos::TransitSeconds;
+                if(Run->Stage==10&&!Run->EarlyTransit&&Fraction>=.15f)
+                {
+                    Run->EarlyTransit=true;Capture(TEXT("EarlyTransit"),true);
+                }
+                else if(!Run->Transit&&Fraction>=.5f)
                 {
                     Run->Transit=true;
                     if(Run->Stage==10)Capture(TEXT("Transit"),true);
+                }
+                else if(Run->Stage==10&&!Run->ExitShot&&Fraction>=.88f)
+                {
+                    Run->ExitShot=true;Capture(TEXT("Exit"),true);
                 }
                 return;
             }
@@ -407,14 +480,18 @@ namespace VoyagerCosmosAudit
             if(Elapsed<3)return;
             auto* Ship=Run->Ship.Get();
             auto* PS=PC->GetPlayerState<AVoyagerPlayerState>();
-            if(State->bTransitioning||State->bWormholeTransit||State->Revision!=Run->Revision+1||
+            const bool Returning=Run->RoundTrip&&Run->Stage==15;
+            const FVector Expected=Returning?VoyagerCosmos::SurveyPoint(Run->Origin):VoyagerCosmos::ArrivalPoint(Run->Destination);
+            const int32 Planet=Returning?Voyager::NearestPlanet(Run->Origin,Expected):0;
+            if(State->bTransitioning||State->bWormholeTransit||State->bReturnTransit||State->Revision!=Run->Revision+1||
                State->SystemSeed!=Run->Destination||Ship->GetFlightEpoch()!=Run->Epoch+1||
-               Ship->bLanded||Ship->bCruising||Ship->NearestPlanetIndex()!=0||
-               FMath::Abs(Ship->SurfaceAltitude()-90.*Voyager::CentimetersPerKm)>100.)
+               Ship->bLanded||Ship->bCruising||Ship->NearestPlanetIndex()!=Planet||
+               FVector::Dist(Ship->GetActorLocation(),Expected)>10000.||
+               (!Returning&&FMath::Abs(Ship->SurfaceAltitude()-90.*Voyager::CentimetersPerKm)>100.))
             {Fail(TEXT("ARRIVAL_NOT_IN_STABLE_ORBIT"));return;}
-            if(Terrain->ActiveAtmospherePlanet()!=0||Terrain->ActiveChunkCount()<Voyager::PlanetCount*6||
+            if(Terrain->ActiveAtmospherePlanet()!=Planet||Terrain->ActiveChunkCount()<Voyager::PlanetCount*6||
                !Terrain->PhysicalAtmosphere()||!Terrain->HasPlanetaryWeather()||
-               FVector::Dist(Terrain->PhysicalAtmosphere()->GetComponentLocation(),Voyager::PlanetCenter(Run->Destination,0))>1.)
+               FVector::Dist(Terrain->PhysicalAtmosphere()->GetComponentLocation(),Voyager::PlanetCenter(Run->Destination,Planet))>1.)
             {Fail(TEXT("ARRIVAL_PLANET_COVERAGE"));return;}
             for(int32 P=0;P<Voyager::PlanetCount;++P)
             {
@@ -428,14 +505,14 @@ namespace VoyagerCosmosAudit
             if(!PS||PS->Items!=Run->Items||PS->Minerals!=Run->Minerals||Ship->Hull!=73.f||Ship->Shield!=100.f)
             {Fail(TEXT("CARGO_OR_CONDITION_CHANGED"));return;}
             auto* Save=Cast<UVoyagerSave>(UGameplayStatics::LoadGameFromSlot(TEXT("Voyager-Automation-Cosmos"),0));
-            if(!Save||Save->bInvalidCityPayload||Save->SystemSeed!=Run->Destination||Save->PlanetIndex!=0||
+            if(!Save||Save->bInvalidCityPayload||Save->SystemSeed!=Run->Destination||Save->PlanetIndex!=Planet||
                Save->Items!=Run->Items||Save->Minerals!=Run->Minerals||Save->ActiveShipModel!=Ship->Model)
             {Fail(TEXT("ARRIVAL_SAVE"));return;}
             const auto* Old=Save->CityArchives.FindByPredicate([&](const FVoyagerCityArchive& A)
             {return A.System==Run->Seed&&A.Planet==0&&A.Site==0;});
             FVoyagerCitizenLifeView Resident;
             int64 Total=0,Issued=0;
-            if(Save->CityArchives.Num()!=(Run->Stage==11?30:45)||!Old||
+            if(Save->CityArchives.Num()!=((Run->Stage==11||Returning)?30:45)||!Old||
                !AVoyagerCityLife::ValidateArchive(*Old,0,Resident,Total,Issued))
             {Fail(TEXT("DEPARTURE_CITY_ARCHIVE"));return;}
             UE_LOG(LogTemp,Display,TEXT("VOYAGER COSMOS ARRIVAL system=%d revision=%d altitude_km=%.2f hull=%.1f minerals=%d"),
@@ -445,8 +522,16 @@ namespace VoyagerCosmosAudit
                 Pass(TEXT("OTHER_STAR_SYSTEM_REBUILDS_SEEDED_COSMOS"));Pass(TEXT("AUTOPILOT_ARRIVAL_SAVED"));
                 Capture(TEXT("Arrival"),true);Advance(Now);return;
             }
+            if(Returning)
+            {
+                const auto* Original=Save->CityArchives.FindByPredicate([&](const FVoyagerCityArchive& A)
+                {return A.System==Run->Origin&&A.Planet==0&&A.Site==0;});
+                if(!Original||!AVoyagerCityLife::ValidateArchive(*Original,0,Resident,Total,Issued))
+                {Fail(TEXT("ORIGIN_CITY_ARCHIVE"));return;}
+                Pass(TEXT("PAIRED_RETURN_TO_ORIGINAL_SYSTEM"));
+            }
             Pass(TEXT("DEPARTURE_CITIES_RESTORED"));
-            Pass(TEXT("MANUAL_ARRIVAL_SAVED"));Pass(TEXT("SHIP_AND_CARGO_PRESERVED"));
+            Pass(Run->Guided?TEXT("GUIDED_RETURN_SAVED"):TEXT("MANUAL_ARRIVAL_SAVED"));Pass(TEXT("SHIP_AND_CARGO_PRESERVED"));
             if(Run->Timing&&!ReportTimings()){Fail(TEXT("FRAME_TIMING_REPORT"));return;}
             UE_LOG(LogTemp,Display,TEXT("VOYAGER COSMOS AUDIT COMPLETE PASS checks=%d seconds=%.2f"),Run->Checks,Now-Run->Started);
             Run->Finished=true;FPlatformMisc::RequestExit(false);return;

@@ -48,6 +48,13 @@ void AVoyagerController::WormholeNavigation()
     if(bNavigationOpen)CloseNavigation();
     if(!bMenuVisible)Ship->ServerSurveyAnomaly();
 }
+void AVoyagerController::ReturnWormholeNavigation()
+{
+    auto* Ship=Cast<AVoyagerShip>(GetPawn());
+    if(!Ship||bCityPhoneVisible)return;
+    if(bNavigationOpen)CloseNavigation();
+    if(!bMenuVisible)Ship->ServerSurveyAnomaly(true);
+}
 void AVoyagerController::MapHome(){if(bNavigationOpen)CloseNavigation();if(!bMenuVisible)ServerMapTravel(Voyager::HomePlanet,true);}
 void AVoyagerController::ServerMapTravel_Implementation(int32 Planet,bool Home)
 {
@@ -176,19 +183,36 @@ void AVoyagerHUD::DrawNavigation(AVoyagerController* PC)
             if(Full&&Inside(P))Label(FString::Printf(TEXT("[%d] %s"),I+1,*Voyager::PlanetName(State->SystemSeed,I)),P.X+R+6*Scale,P.Y,1.2f,I==PC->MapTarget?Cyan:White);
         }
         const FVector2D Player=Project(Position);
-        const FVector2D Gate=Project(VoyagerCosmos::AnomalyCenter(State->SystemSeed));
+        const int32 System=State->SystemSeed;
+        const FVector2D Gate=Project(VoyagerCosmos::AnomalyCenter(System));
+        const FVector2D BackGate=Project(VoyagerCosmos::ReturnCenter(System));
         const auto* Ship=Cast<AVoyagerShip>(Pawn);
-        const bool ToGate=Ship&&Ship->WormholeCourse(State->SystemSeed);
-        Line(Player,ToGate?Gate:Project(Voyager::PlanetCenter(State->SystemSeed,PC->MapTarget)),FLinearColor(.2f,.7f,.85f,.45f),1);
-        // Keep the remote mouth findable at high zoom.
-        const FVector2D D=Gate-C;
-        const double Limit=FMath::Max(1.,FMath::Max(FMath::Abs(D.X)/(W*.5-30*Scale),FMath::Abs(D.Y)/(H*.5-51*Scale)));
-        const FVector2D Pin=C+D/Limit;
-        Disc(Pin,(Full?10:4)*Scale,Gold);
-        Disc(Pin,(Full?7:2)*Scale,Ink);
-        Disc(Pin,2*Scale,Cyan);
-        if(Full)Label(TEXT("B   WORMHOLE   /   ")+Voyager::SystemName(VoyagerCosmos::Destination(State->SystemSeed)),
-            Pin.X+(Pin.X>C.X?-230.:16.)*Scale,Pin.Y-9*Scale,1.1f,Gold);
+        const bool ToGate=Ship&&Ship->WormholeCourse(System);
+        const FVector2D Course=ToGate?(Ship->ReturnCourse(System)?BackGate:Gate):Project(Voyager::PlanetCenter(System,PC->MapTarget));
+        Line(Player,Course,FLinearColor(.2f,.7f,.85f,.45f),1);
+        // The return mouth projects almost on top of world 1. A leader
+        // separates its label from both the planet and the ship at low zoom.
+        auto Marker=[&](FVector2D Point,bool Returning)
+        {
+            const FVector2D D=Point-C;
+            const double Limit=FMath::Max(1.,FMath::Max(FMath::Abs(D.X)/(W*.5-30*Scale),FMath::Abs(D.Y)/(H*.5-62*Scale)));
+            const FVector2D Pin=C+D/Limit;
+            const FLinearColor Color=Returning?Cyan:Gold;
+            Disc(Pin,(Full?10:5)*Scale,Color);
+            Disc(Pin,(Full?7:3)*Scale,Ink);
+            Disc(Pin,2*Scale,Color);
+            if(!Full)return;
+            const double Side=Pin.X>C.X?-1.:1.;
+            const double Drop=Returning?(Pin.Y<Y+175*Scale?118.:-118.):(Pin.Y<Y+120*Scale?40.:-40.);
+            const FVector2D End=Pin+FVector2D(Side*(Returning?50.:13.),Drop)*Scale;
+            Line(Pin,End,Color);
+            const int32 Link=Returning?VoyagerCosmos::Source(System):VoyagerCosmos::Destination(System);
+            const FString Title=Returning?TEXT("Y   RETURN"):TEXT("B   OUTBOUND");
+            Label(Title+TEXT("   /   ")+Voyager::SystemName(Link),
+                End.X+(Side<0.?-230.:6.)*Scale,End.Y-9*Scale,1.1f,Color);
+        };
+        Marker(Gate,false);
+        Marker(BackGate,true);
         Disc(Player,4*Scale,White);
         if(Full&&Inside(Player))Label(TEXT("YOU"),Player.X+6*Scale,Player.Y-16*Scale,1.f,White);
         if(Full)
@@ -197,7 +221,7 @@ void AVoyagerHUD::DrawNavigation(AVoyagerController* PC)
             const double Km=FMath::Max(0.,Voyager::SurfaceAltitude(State->SystemSeed,Target,Position))*.00001;
             Label(FString::Printf(TEXT("[%d] %s    /    %.0f km"),Target+1,*Voyager::PlanetName(State->SystemSeed,Target),Km),X+14*Scale,Y+H-52*Scale,1.35f,Gold);
         }
-        Label(Full?TEXT("ARROWS rotate   +/- zoom   1-5 or [ ] select   ENTER cruise   B wormhole   HOME Asterion"):TEXT("M EXPAND / HOME RETURN"),X+14*Scale,Y+H-24*Scale,1.f,Muted);
+        Label(Full?TEXT("ARROWS rotate   +/- zoom   1-5 or [ ] select   ENTER cruise   B outbound   Y return   HOME Asterion"):TEXT("M EXPAND / HOME RETURN"),X+14*Scale,Y+H-24*Scale,1.f,Muted);
     }
     if(Full)Label(TEXT("M CLOSE     L RECALL SHIP     K HANGAR     HOME ASTERION"),X+W-440*Scale,Y+12*Scale,1.f,Muted);
     else Label(TEXT("M"),X+W-24*Scale,Y+10*Scale,1.f,White);

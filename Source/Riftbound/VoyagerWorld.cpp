@@ -295,7 +295,7 @@ void AVoyagerWorld::Tick(float DeltaSeconds)
     // pawn positions. The collision-free roots continue to draw the old sky.
     if(State->bTransitioning&&State->bWormholeTransit)
     {
-        PrepareOrbit(VoyagerCosmos::Destination(State->SystemSeed));
+        PrepareOrbit(State->bReturnTransit?VoyagerCosmos::Source(State->SystemSeed):VoyagerCosmos::Destination(State->SystemSeed));
         UpdateAtmosphere();
         return;
     }
@@ -451,6 +451,7 @@ void AVoyagerWorld::RebuildNow()
     if (!State || (BuiltSystem == State->SystemSeed && BuiltRevision == State->Revision)) return;
     const double Started=FPlatformTime::Seconds();
     const bool OrbitalArrival=BuiltSystem!=INDEX_NONE&&BuiltSystem!=State->SystemSeed&&State->Mode==1;
+    const bool ReverseArrival=OrbitalArrival&&VoyagerCosmos::Source(BuiltSystem)==State->SystemSeed;
     const bool ReuseSky=BuiltSystem!=INDEX_NONE;
     ClearScene(ReuseSky);
     const double Cleared=FPlatformTime::Seconds();
@@ -461,7 +462,8 @@ void AVoyagerWorld::RebuildNow()
         // Clients may still have their old surface pawn for one replication
         // frame. Do not build collision for its position in another system.
         Views.Reset();
-        Views.Add(Voyager::SurfacePoint(BuiltSystem,State->PlanetIndex,FVector::UpVector,Voyager::AtmosphereHeight*1.5));
+        Views.Add(ReverseArrival?VoyagerCosmos::SurveyPoint(BuiltSystem):
+            Voyager::SurfacePoint(BuiltSystem,State->PlanetIndex,FVector::UpVector,Voyager::AtmosphereHeight*1.5));
     }
     else GatherViews();
     ArrivalGrace=OrbitalArrival?.16f:0.f;

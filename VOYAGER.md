@@ -125,29 +125,29 @@ The system index supports over two billion system seeds, with five destinations 
 
 ### Flying the wormhole
 
-1. Climb above **60 km**. Press **B** while piloting or from the **M** system map.
-   The ship follows a continuous course and stops facing the spherical mouth.
-   The HUD names the linked system and gives the remaining distance to the rim.
-2. Press **B** again for a guided crossing, or aim into the sphere and use
-   **W + Shift**. **B** cancels an active cruise before the crossing.
-   **Tab** and **J** still plot a planetary cruise from the observation point.
-3. Entering the mouth takes the whole co-op expedition through a short transition.
-   You emerge 90 km above the first world in the linked system with your existing
-   ship, hull condition and inventory. A new wormhole is available in that system.
-   **H** still jumps to the next numbered star. **Home** returns to Asterion from space.
+1. Climb above **60 km**. Open **M** to see both ends of the route. Press
+   **B** to cruise to the outbound mouth. The ship stops facing the sphere.
+2. Press **B** again to enter or fly through it with **W + Shift**. Pressing
+   a route key during cruise cancels the course. **Tab** and **J** still
+   select a planet and plot a planetary cruise.
+3. You emerge in orbit above the first planet of the linked system. Turn
+   around to see the way back. Fly through it, or press **Y**, wait for
+   the ship to stop, then press **Y** again. You return to the original
+   observation point. **B** continues the chain from any system.
+4. **H** jumps to the next numbered star. **Home** returns to Asterion from space.
 
-The lens shows an artistic preview. The clouds, stars and light paths are generated
-in a shader, and the small world takes its palette from the destination biome.
-During transit the game prepares the new planets and cities in the background.
-Pilots near the mouth keep their existing camera. Distant crew members see the
-crossing through a shared view and board their ships at the destination.
-The game autosaves the new system and cargo on arrival.
+The mouth bends the current sky around a view of the other system. Its planets
+use their generated locations, sizes and biomes. The preview uses simplified
+surfaces. Detailed terrain appears as the ship emerges. Distant galaxies are
+part of the sky. The two marked spheres are navigable.
 
-In open space, look for the galactic disk, dark dust lanes and clusters of
-fainter stars. Each system has its own sky. Above 18 km a layer of orbital
-cloud fronts begins to replace local volumetric clouds. The change finishes
-at 82 km. Both layers follow the spherical planet.
-Use **Play Voyager.cmd** to resume. **Play Voyager Home.cmd** explicitly starts at home.
+Crossing takes the whole co-op expedition along. Pilots near the mouth keep
+their camera. Distant crew see a shared view and board their ships on arrival.
+The game saves the new system, ship condition and cargo automatically.
+
+Above 18 km orbital cloud fronts begin to replace local volumetric clouds.
+The change finishes at 82 km. Both layers follow the spherical planet.
+Use **Play Voyager.cmd** to resume. **Play Voyager Home.cmd** starts at home.
 
 ## Cities, wildlife, and landscapes
 
@@ -220,7 +220,7 @@ production work. Earlier results below are historical.
 - `Scripts/Test-VoyagerPolice.ps1`: warnings, attributed officer/drone damage, cover, dispatch, drone death and replication, innocent peer independence, legacy sentence removal and medical recovery. Supports `-Network`, `-Render` and `-Packaged`.
 - `Scripts/Test-VoyagerHunt.ps1`: animal damage/death, harvest validation and inventory. Supports `-Network`, `-Render` and `-Packaged`.
 - `Scripts/Test-VoyagerSurvival.ps1`: recipes, food/medical effects, inventory transactions and charge placement. Supports `-Render` and `-Packaged`.
-- `Scripts/Test-VoyagerCosmos.ps1`: verifies atmosphere, orbit, map navigation, approach cancellation, two jumps and both arrival saves. Use `-Packaged -Render -FromOrbit -Seed 700001` for a full Asterion flight or add `-WormholeOnly` to skip weather checks. For arrival timings, add `-NoCapture` to a rendered run or to a separate `-Packaged -Network -WormholeOnly -Seed 42` run. See the [wormhole benchmark](docs/benchmarks/wormhole-20261219/README.md) for the test commands, measurements and limits.
+- `Scripts/Test-VoyagerCosmos.ps1`: verifies atmosphere, orbit, map navigation, approach cancellation, two jumps and both arrival saves. Use `-Packaged -Render -FromOrbit -Seed 700001` for a full Asterion flight or add `-WormholeOnly` to skip weather checks. Add `-RoundTrip` to turn at the arrival berth and boost back manually or `-GuideReturn` to test both Y presses. For arrival timings, add `-NoCapture` to a rendered run or to a separate `-Packaged -Network -WormholeOnly -Seed 42` run. See the [paired flight results](docs/benchmarks/paired-wormholes-20261219/README.md) for timings and the [earlier benchmark](docs/benchmarks/wormhole-20261219/README.md) for historical comparisons.
 
 These new audits use distinct `Voyager-Automation-Police`, `-Hunt`, `-Survival`, `-Cosmos` and `-Destruction` slots. Normal expedition saves are checked for preservation.
 

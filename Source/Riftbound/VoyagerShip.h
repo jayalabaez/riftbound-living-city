@@ -103,6 +103,7 @@ public:
     void StartCruise(int32 Planet);
     void CancelCruise();
     bool WormholeCourse(int32 System)const;
+    bool ReturnCourse(int32 System)const;
     bool EnteringMouth(int32 System)const;
     int32 GetFlightEpoch() const { return FlightEpoch; }
     // Cumulative accepted simulation time; authority does not replay moves.
@@ -114,7 +115,7 @@ public:
     UFUNCTION(Server,Reliable) void ServerSelectTarget();
     UFUNCTION(Server,Reliable) void ServerWarp();
     UFUNCTION(Server,Reliable) void ServerNextSystem();
-    UFUNCTION(Server,Reliable) void ServerSurveyAnomaly();
+    UFUNCTION(Server,Reliable) void ServerSurveyAnomaly(bool bReturn=false);
     UFUNCTION(Server,Unreliable) void ServerShoot();
     /** Heavy explosive blaster bolt; ship must be airborne. */
     UFUNCTION(Server,Reliable) void ServerBlast();

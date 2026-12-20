@@ -154,6 +154,7 @@ public:
     int32 MapTarget=0;
     void ToggleNavigation();
     void WormholeNavigation();
+    void ReturnWormholeNavigation();
     void CloseNavigation();
     void MapUp();void MapDown();void MapZoomIn();void MapZoomOut();
     void MapNextTarget();void MapPreviousTarget();void MapTravel();void MapHome();

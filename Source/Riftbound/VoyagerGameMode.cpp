@@ -78,6 +78,7 @@ void AVoyagerState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLif
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME(AVoyagerState,SystemSeed);DOREPLIFETIME(AVoyagerState,PlanetIndex);DOREPLIFETIME(AVoyagerState,Mode);DOREPLIFETIME(AVoyagerState,Revision);
     DOREPLIFETIME(AVoyagerState,bWormholeTransit);
+    DOREPLIFETIME(AVoyagerState,bReturnTransit);
     DOREPLIFETIME(AVoyagerState,bTransitioning);DOREPLIFETIME(AVoyagerState,TransitionTime);DOREPLIFETIME(AVoyagerState,TransitionLabel);
 }
 void AVoyagerPlayerState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -384,11 +385,15 @@ void AVoyagerGameMode::CrossWormhole(AVoyagerShip* Ship,const FVector& Previous)
 {
     auto* State=GetGameState<AVoyagerState>();
     if(!State||State->bTransitioning||!Ship||!Ship->IsPlayerControlled()||Ship->bLanded)return;
-    if(!VoyagerCosmos::Crosses(State->SystemSeed,Previous,Ship->GetActorLocation()))return;
+    const int32 System=State->SystemSeed;
+    const bool Reverse=VoyagerCosmos::Crosses(System,Previous,Ship->GetActorLocation(),true);
+    if(!Reverse&&!VoyagerCosmos::Crosses(System,Previous,Ship->GetActorLocation()))return;
     if(!CanJump(Ship->GetController()))return;
-    const int32 Next=VoyagerCosmos::Destination(State->SystemSeed);
+    const int32 Next=Reverse?VoyagerCosmos::Source(System):VoyagerCosmos::Destination(System);
+    const int32 Target=Reverse?Voyager::NearestPlanet(Next,VoyagerCosmos::SurveyPoint(Next)):0;
+    State->bReturnTransit=Reverse;
     State->bWormholeTransit=true;
-    BeginTravel(1,Next,0,Voyager::SystemName(Next),VoyagerCosmos::TransitSeconds,true);
+    BeginTravel(1,Next,Target,Voyager::SystemName(Next),VoyagerCosmos::TransitSeconds,true);
 }
 
 void AVoyagerGameMode::ReturnHome(AController* Pilot)
@@ -418,13 +423,25 @@ void AVoyagerGameMode::FinishTravel()
             Facing=FRotator::ZeroRotator;
         }
         else {Position=NorthSite(PendingSystem,PendingPlanet,400,I*1850,160);Facing=FRotator::ZeroRotator;}
-        if(State->bWormholeTransit)Facing=FRotator(-22,28,0);
+        if(State->bWormholeTransit)
+        {
+            // Exit in the same frame used to project the far sky. Give each
+            // pilot a parallel path clear of the paired mouth and other ships.
+            Facing=VoyagerCosmos::ExitAxis(PendingSystem,State->bReturnTransit).Rotation();
+            Position=State->bReturnTransit?VoyagerCosmos::SurveyPoint(PendingSystem):VoyagerCosmos::ArrivalPoint(PendingSystem);
+            Position+=FRotationMatrix(Facing).GetUnitAxis(EAxis::Y)*(I*2400.);
+        }
         Ship->ResetFlight(Position,Facing,PendingMode==0);
         if(!State->bWormholeTransit){Ship->Hull=100;Ship->Shield=100;}
-        Tell(Pilot,PendingMode==0?TEXT("Touchdown. Press E to step outside and F to record your discovery."):TEXT("System reached. CTRL + SHIFT descends / TAB target / J cruise / H next star."));++I;
+        if(State->bWormholeTransit)
+            Tell(Pilot,State->bReturnTransit?TEXT("Back at the outer mouth    /    J cruise to planet    /    B re-enter"):
+                TEXT("Linked orbit    /    Y return    /    B onward    /    CTRL descend"));
+        else Tell(Pilot,PendingMode==0?TEXT("Touchdown. Press E to step outside and F to record your discovery."):TEXT("System reached. CTRL + SHIFT descends / TAB target / J cruise / H next star."));
+        ++I;
     }
     const bool Wormhole=State->bWormholeTransit;
     State->bWormholeTransit=false;
+    State->bReturnTransit=false;
     State->bTransitioning=false;State->TransitionTime=0;State->ForceNetUpdate();
     if(PendingMode==1&&!bPendingWarp)SpawnPirates();PirateTimer=90;
     // Let the new city worker refresh first. Normal shutdown still flushes the save.

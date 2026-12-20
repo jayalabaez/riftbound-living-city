@@ -2622,3 +2622,40 @@ The [arrival benchmark](docs/benchmarks/wormhole-20261219/README.md) records
 the transition and first three seconds in orbit separately from screenshot
 runs. The test also checks ocean assignment, atmosphere placement, save
 contents and co-op travel.
+
+## D-083 - Connect the two wormhole mouths (2026-12-19)
+
+The outgoing sphere used a different sky and invented planet positions. The
+player could arrive in orbit but turning around revealed no route home.
+Keeping two full simulations and rendering a second scene into a texture
+would duplicate streaming work during the most sensitive frame.
+
+* Keep the existing seed stride and add its modular inverse operation by
+  subtraction. Each system has an outer mouth and the previous system's
+  matching orbital mouth. No travel history or save migration is required.
+  The host validates inward motion against both spheres and replicates the
+  direction of the crossing. Ordinary cruise plans avoid the mouths.
+* Forward flight arrives facing away from the orbital mouth, 2.2 throat
+  radii from its centre. Reverse flight exits facing the original system
+  from its observation point. Both directions prepare terrain and city
+  archives for the selected seed. The existing resume rule still starts a
+  new session on the saved planet, which can be the nearest world to the
+  outer mouth. Arrival in continuous play stays in space.
+* Share one direction-based star and galaxy field between the sky and the
+  lens. Approximate a zero-redshift spherical throat using the proper
+  radial coordinate and two elliptic integrals. Bound work with four
+  duplication steps and filter the critical curve at pixel scale.
+  Five sphere intersections use the far system's actual planet centres,
+  radii, seeds and biomes. Surface details are an orbital approximation.
+  Ships, live weather and residents are absent from the preview.
+* The pilot keeps the flight camera. As the destination takes over, reuse
+  the departing projection for 0.48 seconds and fade it into the detailed
+  terrain. This costs a temporary translucent pass. The existing world
+  builder can still finish any missing coarse patches on arrival. Dedicated
+  servers perform no lens rendering.
+
+Use `Scripts/Test-VoyagerCosmos.ps1 -Packaged -Render -WormholeOnly -Seed 700001 -RoundTrip`
+for the turn-in-place route. Add `-GuideReturn -NoCapture` to time a guided
+round trip. Repeat with `-Network -NoCapture` to check a second process.
+The default run still covers two successive forward links. See the
+[paired flight measurements](docs/benchmarks/paired-wormholes-20261219/README.md).

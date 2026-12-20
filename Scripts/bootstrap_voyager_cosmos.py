@@ -93,10 +93,14 @@ def main():
     # Depth testing places this additive sky behind the opaque planets. A
     # camera ray is enough to generate a seam-free field at any world origin.
     command_line = unreal.SystemLibrary.get_command_line()
+    shared_sky = (ROOT / 'Art/Cosmos/DeepSky.ush').read_text(encoding='utf-8')
     if '-WormholeOnly' not in command_line and '-OrbitalCloudsOnly' not in command_line:
         mat = material('M_CosmosDeepSky', unreal.BlendMode.BLEND_ADDITIVE)
         mat.set_editor_property('two_sided', False)
-        sky = custom(mat, NOISE + (ROOT / 'Art/Cosmos/DeepSky.ush').read_text(encoding='utf-8'), {
+        sky = custom(mat, shared_sky + '''
+FGalacticField field;
+float3 sight=-normalize(View);
+return field.Sky(sight,Seed,max(length(ddx(sight)),length(ddy(sight))))*saturate(Visibility);''', {
             'View': node(mat, unreal.MaterialExpressionCameraVectorWS),
             'Visibility': scalar(mat, 'Visibility', 1),
             'Seed': scalar(mat, 'Seed', 1)}, 3)
@@ -108,7 +112,7 @@ def main():
             unreal.log('VOYAGER DEEP SKY MATERIAL SUCCESS')
             return
 
-    if '-WormholeOnly' not in command_line:
+    if '-WormholeOnly' not in command_line and '-PairedSky' not in command_line:
         mat = material('M_CosmosCloudDistant', unreal.BlendMode.BLEND_TRANSLUCENT)
         mat.set_editor_property('two_sided', False)
         clouds = custom(mat, NOISE + (ROOT / 'Art/Cosmos/OrbitalClouds.ush').read_text(encoding='utf-8'), {
@@ -135,19 +139,25 @@ def main():
     delta = node(mat, unreal.MaterialExpressionSubtract)
     link(node(mat, unreal.MaterialExpressionObjectPositionWS), delta, 'A')
     link(node(mat, unreal.MaterialExpressionCameraPositionWS), delta, 'B')
-    lens = custom(mat, NOISE + (ROOT / 'Art/Cosmos/Wormhole.ush').read_text(encoding='utf-8'), {
+    inputs = {
         'Centre': delta, 'View': node(mat, unreal.MaterialExpressionCameraVectorWS),
-        'Clock': node(mat, unreal.MaterialExpressionTime),
         'RadiusCm': scalar(mat, 'RadiusCm', 8000000),
         'Transit': scalar(mat, 'Transit', 0), 'Seed': scalar(mat, 'Seed', 1),
-        'Reference': vector(mat, 'Reference', (.7, .6, .3)),
-        'Tint': vector(mat, 'Tint', (.24, .32, .51))}, 4)
+        'LocalSeed': scalar(mat, 'LocalSeed', 2), 'ExitDistance': scalar(mat, 'ExitDistance', 2.2),
+        'EntryAxis': vector(mat, 'EntryAxis', (.7, .6, .3)),
+        'ExitAxis': vector(mat, 'ExitAxis', (.8, .45, -.375)),
+        'Resolve': scalar(mat, 'Resolve', 0)}
+    for i in range(5):
+        inputs['World' + str(i)] = vector(mat, 'World' + str(i), (0., 0., -10.))
+        inputs['Prop' + str(i)] = vector(mat, 'Prop' + str(i), (1., 1., 1.))
+    lens = custom(mat, NOISE + shared_sky +
+                  (ROOT / 'Art/Cosmos/Wormhole.ush').read_text(encoding='utf-8'), inputs, 4)
     for colour, prop in [(True, unreal.MaterialProperty.MP_EMISSIVE_COLOR), (False, unreal.MaterialProperty.MP_OPACITY)]:
         mask = node(mat, unreal.MaterialExpressionComponentMask, r=colour, g=colour, b=colour, a=not colour)
         link(lens, mask, '')
         output(mask, prop)
     save(mat)
-    if '-WormholeOnly' in unreal.SystemLibrary.get_command_line():
+    if '-WormholeOnly' in command_line or '-PairedSky' in command_line:
         (ROOT / 'Saved/WormholeMaterialReport.json').write_text(json.dumps({'status': 'success', 'materials': results}, indent=2))
         unreal.log('VOYAGER WORMHOLE MATERIAL SUCCESS')
         return

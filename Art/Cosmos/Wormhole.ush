@@ -1,100 +1,144 @@
-// Apparent impact distance and sky direction in the ray's meridional plane.
-// Centre is an LWC subtraction in the material graph, in world centimetres.
-float3 sight = -normalize(View);
-float3 axis = normalize(Centre);
-float3 perp = sight - axis * dot(sight,axis);
-float3 radial = perp * rsqrt(max(1e-12,dot(perp,perp)));
-float dist = length(Centre) / RadiusCm;
-float b = length(perp) * dist;
-float phase = saturate(Transit);
-float tunnel = sin(phase * 3.14159265);
-float edge = abs(b-1.);
-float grad = clamp(fwidth(b),.0005,.035);
-float limb = max(edge,grad);
-float alpha = (1-smoothstep(1.04,1.52,b))*smoothstep(-.02,.025,dot(sight,axis));
-
-// A bounded logarithmic turn produces repeated, laterally reversed images
-// near the critical curve. Reflected rays sample a second celestial field.
-float farSide = 1-smoothstep(1-grad,1+grad,b);
-float turn = -log(max(.002,limb)) * .81;
-float polar = asin(saturate(b/max(1.,dist)));
-float theta = polar + lerp(-turn-.52,turn+.34*b,farSide);
-theta += tunnel*b*(.93+.055*sin(16*b-15*phase));
-float3 ray = axis*cos(theta)+radial*sin(theta);
-float variant=Seed+lerp(4.72,0.,farSide);
-float3 pole=normalize(float3(.15*cos(variant),.27*sin(variant),1));
-float3 east=normalize(cross(pole,abs(axis.z)<.98?axis:float3(1,0,0)));
-float3 north=cross(axis,east);
-float3 sky=float3(dot(ray,east),dot(ray,north),dot(ray,axis));
-// Lock the vault to world space as the ship circles the mouth.
-float3 drift=axis-Reference.rgb;
-sky.xy+=float2(dot(drift,east),dot(drift,north))*.83;
-float ca=cos(.58+.36*sin(variant)),sa=sin(.58+.36*sin(variant));
-float2 p=float2(ca*sky.x-sa*sky.y,sa*sky.x+ca*sky.y);
-float3 q=float3(p.x,p.y,sky.z)*float3(2.6,5.,3.)+float3(variant,1.34,2.17);
-float large=N.Value(q*.83);
-q+=large*.95;
-float medium=N.Value(q*2.4);
-float fine=N.Value(q*6.1);
-float wisps=.40*large+.23*medium+.17*fine+.11*N.Value(q*15.)+.06*N.Value(q*38.)+.03*N.Value(q*97.);
-float band = p.y-.1+(.5-large)*.25+(.5-medium)*.085+.032*sin(8*p.x);
-float core = exp(-2.4*abs(p.x+.26)-6.*abs(band));
-float v=exp(-5.7*abs(band));
-float dust=exp(-20.*abs(band+.038+(.5-wisps)*.56))*smoothstep(.26,.6,wisps);
-float3 cool=lerp(float3(.041,.16,.58),float3(.029,.39,.51),.5+.5*cos(variant));
-float3 warm=lerp(float3(.72,.15,.06),float3(.48,.21,.14),.5+.5*sin(variant));
-float3 haze=lerp(cool,warm,smoothstep(-.42,.14,band+.36*wisps-.23));
-float3 light = float3(.0007,.0016,.0045)+(.008+.024*wisps)*cool;
-light+=haze*(.075+1.18*v)*pow(saturate((wisps-.09)*1.8),3.);
-light+=float3(.94,.61,.32)*(1.2*core+.07*v)*(.38+fine);
-light*=max(.044,1.-dust*1.45)*(.51+.48*wisps);
-light+=float3(.72,.87,1.)*pow(saturate(wisps*1.3),6.)*v*.7;
-
-// Two sparse layers of stars, with a footprint filter at grazing incidence.
-float3 space=normalize(ray+float3(.0001,.0001,.0001));
-float starGlow=0;
-[unroll] for(int layer=0;layer<2;layer++)
+// Zero-redshift Ellis / Morris-Thorne throat in units of its minimum
+// radius. r(l)^2 = 1 + l*l. Each null ray stays in a single radial plane.
+// Carlson duplication gives both K(m) and F(phi | m) without a ray march.
+struct FThroat
 {
-    float3 coord=space*(layer==0?55.:154.)+variant;
-    int3 cell=int3(floor(coord));
-    float3 delta=frac(coord)-.5;
-    float rnd=N.Hash(cell);
-    delta+=.57*(frac(rnd*float3(73.14,224.82,80.3))-.5);
-    float radius=(.052+.078*pow(rnd,7.))*(layer==0?1.:1.25);
-    float d2=dot(delta,delta)/(radius*radius);
-    float filterWidth=length(fwidth(coord));
-    float star=exp(-d2*2.4)+.04*exp(-d2*.14);
-    starGlow+=star*(.12+pow(rnd,9.)*4.)*(layer==0?1.:.48)*saturate(1.4-filterWidth);
+    float RF(float x, float y)
+    {
+        float z=1.;
+        [unroll] for(int i=0;i<4;i++)
+        {
+            float3 r=sqrt(max(float3(x,y,z),0.));
+            float lambda=r.x*r.y+r.y*r.z+r.z*r.x;
+            x=.25*(x+lambda); y=.25*(y+lambda); z=.25*(z+lambda);
+        }
+        float a=(x+y+z)/3.;
+        float u=1.-x/a,v=1.-y/a,w=1.-z/a;
+        float e2=u*v-w*w;
+        return (1.-.1*e2+u*v*w/14.+e2*e2/24.)*rsqrt(a);
+    }
+    float F(float s,float m)
+    {
+        return s*RF(1.-s*s,1.-m*s*s);
+    }
+    // Closest forward intersection in units of the throat radius.
+    void Body(float3 ray,float3 center,float3 props,inout float nearT,
+              inout float3 hit,inout float3 info)
+    {
+        float forward=dot(ray,center);
+        float3 lateral=center-ray*forward;
+        float depth=props.x*props.x-dot(lateral,lateral);
+        if(depth>0. && forward>0.)
+        {
+            float t=forward-sqrt(depth);
+            if(t>0. && t<nearT){nearT=t;hit=(ray*t-center)/props.x;info=props;}
+        }
+    }
+};
+FThroat optics;
+FGalacticField field;
+float3 sight=-normalize(View);
+float pixel=max(length(ddx(sight)),length(ddy(sight)));
+float3 entry=normalize(EntryAxis.rgb),exitDir=normalize(ExitAxis.rgb);
+float3 entryR=normalize(cross(float3(0,0,1),entry));
+float3 exitR=normalize(cross(float3(0,0,1),exitDir));
+float3 eUp=cross(entry,entryR),xUp=cross(exitDir,exitR);
+float phase=saturate(Transit);
+float3 axis=normalize(Centre);
+float dist=length(Centre)/RadiusCm;
+float along=dot(axis,sight);
+float3 transverse=sight-along*axis;
+float sinA=length(transverse);
+float3 tangent=transverse*rsqrt(max(1.e-12,dot(transverse,transverse)));
+// Extend the local optical path past the committed flight segment and
+// smoothly match the distant sky to the outgoing flight frame at the exit.
+float walk=smoothstep(0.,1.,phase);
+float ell=lerp(dist,-ExitDistance,walk);
+float r=sqrt(1.+ell*ell);
+float b=sinA*r;
+float foot=clamp(fwidth(b),.00006,.035);
+float m=min(b*b,1./max(1.e-7,b*b));
+m=min(m,1.-max(.000035,foot*.18));
+float K=optics.RF(0.,1.-m);
+float psi;
+bool through;
+if(b<1.)
+{
+    // Integral from the camera to infinity on either sheet.
+    // Substituting s=1/r gives the incomplete elliptic integral
+    // from this location to its own infinity. The opposite sky adds
+    // the second half of the path around the minimum sphere.
+    float f=optics.F(1./r,m);
+    through=along>=0.;
+    float own=b*f,other=b*(2.*K-f);
+    psi=through?(ell>=0.?other:own):3.14159265-(ell>=0.?own:other);
 }
-light+=float3(.84,.91,1.)*starGlow*(1.1+v);
-float2 uv=float2(dot(radial,east),dot(radial,north))*b;
-float2 offset=float2(dot(drift,east),dot(drift,north));
-float2 loc=uv-float2(.31,-.17)+offset*.52;
-float sun=length(loc);
-light+=float3(1.,.8,.54)*(.036/(sun+.008)+exp(-sun*25.)*.6+3.*exp(-sun*130.));
-light+=float3(.98,.77,.48)*.19*exp(-abs(loc.y)*455.-abs(loc.x)*6.);
-// A small, backlit representation of the destination's first world.
-float2 d=(uv-float2(-.31,.1)+offset*.62)/(.175+.033*saturate(2.9-dist));
-float h=length(d);
-float3 surf=float3(d,sqrt(saturate(1.-h*h)));
-float day=saturate(dot(surf,normalize(float3(1.,-.42,-.36))));
-float soil=N.Value(surf*6.+Seed);
-float cloud=smoothstep(.48,.77,.7*N.Value(surf*11.+Seed)+.3*N.Value(surf*30.));
-float3 globe=lerp(Tint.rgb*(.26+soil),float3(.74,.77,.86),cloud)*(.012+1.14*day);
-globe+=float3(.14,.46,.85)*pow(saturate(h),10.)*(.05+day);
-float planetFade=(1.-smoothstep(.04,.40,phase))*(1.-smoothstep(.71,.95,b));
-light=lerp(light,globe,(1.-smoothstep(.985,1.,h))*planetFade);
-light+=float3(.14,.46,.94)*exp(-abs(h-1.)*48.)*(.11+day)*planetFade;
-
-float az=dot(uv,float2(.72,.66));
-float3 rim=lerp(float3(.20,.51,.95),float3(1.,.70,.38),smoothstep(-.72,.85,az));
-float banding=.35+.65*N.Value(float3(uv*7.,variant+.024*Clock));
-float blaze=.0045/(limb+.004)+1.85*exp(-limb*145.)+.145*exp(-limb*13.);
-float echo=.26*exp(-abs(b-1.046)*210.)+.085*exp(-abs(b-.944)*210.);
-light*=lerp(.64,1.,farSide);
-light+=rim*(blaze+echo)*(.57+.78*banding);
-float3 t=radial*227.;
-float threads=pow(N.Value(t),6.)*4.+.12;
-light+=tunnel*rim*threads*b*b*(.45+.55*smoothstep(-1.,1.,sin(b*19.-Clock*11.)));
-light=lerp(light,float3(.63,.83,1.)*.95,smoothstep(.81,1.,phase));
-return float4(max(light,0.),alpha);
+else
+{
+    // The ray turns on its own side before reaching the minimum sphere.
+    float F=optics.F(sinA,m);
+    float bend=along*ell>0.?2.*K-F:F;
+    through=ell<0.;
+    psi=through?bend:3.14159265-bend;
+}
+float3 bent=axis*cos(psi)+tangent*sin(psi);
+float3 outgoing=exitDir*dot(bent,entry)+exitR*dot(bent,entryR)+xUp*dot(bent,eUp);
+float3 ray=through?outgoing:bent;
+float3 flat=exitDir*dot(sight,entry)+exitR*dot(sight,entryR)+xUp*dot(sight,eUp);
+float escape=smoothstep(.61,1.,phase);
+ray=normalize(lerp(ray,flat,escape)+1.e-8);
+if(Resolve>0.){ray=sight;through=true;}
+// Fade local deflection into the ordinary sky outside the optical shell.
+float bound=dist*sinA;
+float alpha=(1.-smoothstep(1.27,1.79,bound))*smoothstep(-.035,.035,along);
+alpha=lerp(alpha,1.,smoothstep(.02,.5,phase));
+float footprint=max(pixel,.56*max(length(ddx(ray)),length(ddy(ray))));
+float3 light=field.Sky(ray,through?Seed:LocalSeed,min(.024,footprint));
+if(through)
+{
+    float3 eye=exitDir*(ExitDistance*smoothstep(.32,.96,phase));
+    float nearT=1.e6;
+    float3 hit=0.,info=0.;
+    optics.Body(ray,World0.rgb-eye,Prop0.rgb,nearT,hit,info);
+    optics.Body(ray,World1.rgb-eye,Prop1.rgb,nearT,hit,info);
+    optics.Body(ray,World2.rgb-eye,Prop2.rgb,nearT,hit,info);
+    optics.Body(ray,World3.rgb-eye,Prop3.rgb,nearT,hit,info);
+    optics.Body(ray,World4.rgb-eye,Prop4.rgb,nearT,hit,info);
+    float3 sun=normalize(float3(-.5784,.6203,.5299));
+    if(nearT<1.e5)
+    {
+        // Analytical orbital proxies. The five centres, radii, climates and
+        // day/night boundary use the destination definition in the game.
+        float3 up=normalize(hit);
+        float mu=saturate(dot(up,-ray));
+        float day=dot(up,sun);
+        float3 q=up*5.2+info.z;
+        float land=.61*N.Value(q)+.25*N.Value(q*3.8)+.14*N.Value(q*18.);
+        float3 soil=info.y<.5?float3(.065,.109,.036):info.y<1.5?float3(.26,.155,.093):
+                    info.y<2.5?float3(.44,.51,.56):info.y<3.5?float3(.091,.048,.035):float3(.118,.096,.132);
+        if(info.y<.5||info.y>3.5)soil=lerp(float3(.009,.031,.054),soil,smoothstep(.46,.48,land));
+        float3 wind=cross(float3(.17,.08,1.),up);
+        q+=wind*1.6*(N.Value(q*1.3)-.5);
+        float weather=.46*N.Value(q*1.6)+.31*N.Value(q*5.1)+.15*N.Value(q*15.)+.08*N.Value(q*52.);
+        float clouds=smoothstep(.395,.685,weather);
+        float3 albedo=lerp(soil*(.5+land),float3(.51,.56,.61),clouds);
+        float sunset=exp(-abs(day)*12.);
+        float exposure=lerp(.26,.90,smoothstep(.21,.75,phase));
+        light=exposure*albedo*(.009+1.16*max(0.,day))+.014*sunset*float3(1.,.55,.24);
+        light+=float3(.065,.16,.37)*pow(1.-mu,3.)*smoothstep(-.22,.52,day);
+        light+=float3(.045,.136,.37)*exp(-mu*18.)*smoothstep(-.17,.36,day);
+        light+=float3(.025,.047,.094)*max(day,0.)*(1.-mu);
+    }
+    else
+    {
+        float d=length(ray-sun);
+        light+=float3(1.,.91,.76)*(.00023/(d*d+.00007)+3.*exp(-d*235.));
+    }
+}
+// A narrow, filtered critical curve, with light concentrated at grazing
+// incidence. Its screen radius changes with proper distance, not a texture.
+float edge=abs(b-1.);
+float rim=(.00018/(edge+.0005+foot)+.014*exp(-edge*74.))*smoothstep(.025,.15,along);
+rim*=.42+.58*pow(abs(dot(tangent,eUp)),3.);
+light+=float3(.97,.955,.93)*rim*(1.-smoothstep(.27,.55,phase));
+return float4(max(light,0.),Resolve>0.?saturate(Resolve):saturate(alpha));

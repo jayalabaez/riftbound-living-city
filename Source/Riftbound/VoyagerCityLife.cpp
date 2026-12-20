@@ -709,7 +709,7 @@ void AVoyagerCityLife::Tick(float D)
         if(State->bWormholeTransit)
         {
             if(Host&&!Host->PublishArchive(Archives,false))return;
-            const int32 Next=VoyagerCosmos::Destination(State->SystemSeed);
+            const int32 Next=State->bReturnTransit?VoyagerCosmos::Source(State->SystemSeed):VoyagerCosmos::Destination(State->SystemSeed);
             if(ArrivalSeed!=Next||!PreparedHost){ArrivalSeed=Next;PreparedHost.Reset(new FVoyagerCityLifeHost());}
             // One district per city-service update. No active residents are
             // moved until the authoritative system change, even on early quit.

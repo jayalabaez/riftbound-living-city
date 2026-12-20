@@ -2,16 +2,20 @@
 [CmdletBinding()]
 param([switch]$Render,[switch]$Packaged,[switch]$Diagnostic,[ValidateRange(60,300)][int]$TimeoutSeconds=240,
     [switch]$WormholeOnly,[switch]$FromOrbit,[switch]$Network,[ValidateRange(1024,65535)][int]$Port=7797,[ValidateRange(1,2147483647)][int]$Seed=1,
-    [switch]$NoCapture,[ValidateRange(1,500)][int]$MaxFrameMs=50)
+    [switch]$NoCapture,[ValidateRange(1,500)][int]$MaxFrameMs=50,[switch]$RoundTrip,[switch]$GuideReturn)
+if($GuideReturn){$RoundTrip=$true}
 $ErrorActionPreference='Stop'
 if($Network -and ($Diagnostic -or ($Render -and !$NoCapture))){throw 'Use -Network -Render -NoCapture for a rendered host with a headless client.'}
 if($WormholeOnly -and $Diagnostic){throw 'Choose a wormhole run or a cloud diagnostic.'}
 if($NoCapture -and $Diagnostic){throw 'Diagnostic mode requires screenshots.'}
+if($RoundTrip -and $Diagnostic){throw 'The return trip and cloud diagnostic are separate runs.'}
 $projectRoot=[IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
 $variant=$(if($Packaged){'Packaged'}else{'Editor'})+$(if($Render){'Rendered'}else{'Headless'})
 if($Network){$variant+='Network'}
 if($Diagnostic){$variant+='Diagnostic'}
 if($WormholeOnly){$variant+='WormholeOnly'}
+if($RoundTrip){$variant+='RoundTrip'}
+if($GuideReturn){$variant+='Guided'}
 if($NoCapture){$variant+='Timing'}
 $runDirectory=Join-Path $projectRoot ('Saved\VoyagerCosmosAudit\'+$variant+'-'+$Seed+'-'+[DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss-fff'))
 [IO.Directory]::CreateDirectory($runDirectory)|Out-Null
@@ -48,6 +52,8 @@ $arguments+="-VoyagerAuditSeed=$Seed"
 if($Diagnostic){$arguments+='-VoyagerCloudDiagnostic'}
 if($WormholeOnly){$arguments+='-VoyagerWormholeOnly'}
 if($FromOrbit){$arguments+='-VoyagerWormholeOrbit'}
+if($RoundTrip){$arguments+='-VoyagerWormholeRoundTrip'}
+if($GuideReturn){$arguments+='-VoyagerGuideReturn'}
 if($Render){
     $arguments+=@('-windowed','-ResX=1920','-ResY=1080')
     if(!$NoCapture){$arguments+='-VoyagerCosmosCapture'}
@@ -101,21 +107,36 @@ try{
         $checks['PEER_NO_ERRORS']=$peerLog -notmatch $pattern
         $matchesArrival=[regex]::Matches($log,'VOYAGER COSMOS ARRIVAL system=(\d+)')
         $checks['PEER_ARRIVALS']=$matchesArrival.Count -eq 2
+        # Match in order. On a return the initial system log precedes the first
+        # departure and cannot satisfy the second crossing.
+        $peerArrivalLog=$peerLog
         foreach($visit in $matchesArrival){
             $target=$visit.Groups[1].Value
-            $checks["PEER_SYSTEM_$target"]=$peerLog -match "VOYAGER COSMOS READY system=$target\b"
+            $ready=[regex]::Match($peerArrivalLog,"VOYAGER COSMOS READY system=$target\b")
+            $checks["PEER_SYSTEM_$target"]=$ready.Success
+            if($ready.Success){$peerArrivalLog=$peerArrivalLog.Substring($ready.Index+$ready.Length)}
         }
     }
     if(-not $Diagnostic){
         $required=@('SEEDED_WORMHOLE_VISUALS','DISTANT_SEEDED_DESTINATION','SURVEY_CRUISE_STARTS_WITHOUT_TELEPORT',
             'CANCEL_AND_REENGAGE','SURVEY_CONTINUOUS_CRUISE_ARRIVAL','WORMHOLE_OBSERVATION','AUTOPILOT_MOUTH_CROSSING',
-            'OTHER_STAR_SYSTEM_REBUILDS_SEEDED_COSMOS','AUTOPILOT_ARRIVAL_SAVED','MANUAL_MOUTH_CROSSING',
-            'MANUAL_ARRIVAL_SAVED','SHIP_AND_CARGO_PRESERVED','DEPARTURE_CITIES_RESTORED')
+            'OTHER_STAR_SYSTEM_REBUILDS_SEEDED_COSMOS','AUTOPILOT_ARRIVAL_SAVED',
+            'SHIP_AND_CARGO_PRESERVED','DEPARTURE_CITIES_RESTORED')
+        if($GuideReturn){$required+=@('GUIDED_RETURN_COURSE','GUIDED_RETURN_MOUTH_CROSSING','GUIDED_RETURN_SAVED')}
+        else{
+            $required+=@('MANUAL_MOUTH_CROSSING','MANUAL_ARRIVAL_SAVED')
+            if($RoundTrip){$required+='TURN_IN_PLACE_FOR_RETURN'}
+        }
+        if($RoundTrip){$required+='PAIRED_RETURN_TO_ORIGINAL_SYSTEM'}
         if(-not $WormholeOnly){$required+=@('NATIVE_ATMOSPHERE_AND_VOLUMETRIC_CLOUDS','MATCHED_PLANET_SKY_CENTER_AND_RADIUS',
             'ORBIT_USES_SAME_PLANET_TERRAIN','ATMOSPHERE_DESCENT_RETAINS_COORDINATES')}
         foreach($name in $required){$checks[$name]=$log -match ("VOYAGER COSMOS AUDIT PASS $name\b")}
         $checks['REQUESTED_SEED']=$log -match ("VOYAGER COSMOS ROUTE source=$Seed\b")
-        $checks['TWO_ARRIVALS']=[regex]::Matches($log,'VOYAGER COSMOS ARRIVAL system=').Count -eq 2
+        $arrivals=[regex]::Matches($log,'VOYAGER COSMOS ARRIVAL system=(\d+)')
+        $checks['TWO_ARRIVALS']=$arrivals.Count -eq 2
+        if($RoundTrip){
+            $checks['RETURNED_TO_START']=$arrivals.Count -eq 2 -and [int]$arrivals[0].Groups[1].Value -ne $Seed -and [int]$arrivals[1].Groups[1].Value -eq $Seed
+        }
         $checks['COMPLETE']=$log -match 'VOYAGER COSMOS AUDIT COMPLETE PASS'
         # After CityLife's final save an actor can still be found by Logout.
         # Restarting the service here would replace the saved city with a fresh one.
@@ -148,7 +169,7 @@ try{
         $checks['STAGED_ORBITS']=[regex]::Matches($log,'VOYAGER ORBIT BUILD system=\d+ roots=30 staged=30\b').Count -eq 2
         $timings | Format-Table hop,phase,frames,fps,p95_ms,worst_ms,over_33ms,handoff_ms | Out-Host
     }
-    $captureNames=if($Diagnostic){@('DenseWeather','DirectVolume','EngineCloud')}else{@('OpenSpace','Route','Wormhole','Approach','Transit','Arrival')}
+    $captureNames=if($Diagnostic){@('DenseWeather','DirectVolume','EngineCloud')}else{@('OpenSpace','Route','Wormhole','Approach','EarlyTransit','Transit','Exit','Arrival','ReturnMouth')}
     if(-not $Diagnostic -and -not $WormholeOnly){$captureNames+=@('NaturalSky','PlanetOrbit','CloudFlight')}
     if($Render -and !$NoCapture){foreach($name in $captureNames){
         $path=Join-Path $runDirectory ($name+'.png');$checks["CAPTURE_$name"]=(Test-Path -LiteralPath $path) -and (Get-Item -LiteralPath $path).Length -gt 10000
@@ -158,6 +179,8 @@ try{
     }
     if(-not $failure -and @($checks.Values|Where-Object{-not $_}).Count){$failure='Required checks failed: '+(($checks.Keys|Where-Object{-not $checks[$_]}) -join ', ')}
     $report=[ordered]@{status=$(if($failure){'failed'}else{'passed'});variant=$variant;seed=$Seed;elapsed_seconds=[Math]::Round($clock.Elapsed.TotalSeconds,2);checks=$checks;failure=$failure;log=$logPath;normal_saves_before=$before;normal_saves_after=$after;evidence=@([regex]::Matches($log,'VOYAGER COSMOS (?:AUDIT PASS|ROUTE|ARRIVAL|APPROACH|CRUISE)[^\r\n]*')|ForEach-Object{$_.Value})}
+    $report['round_trip']=[bool]$RoundTrip
+    $report['guided_return']=[bool]$GuideReturn
     if($NoCapture){
         $report['timings']=$timings
         $report['max_frame_ms']=$MaxFrameMs

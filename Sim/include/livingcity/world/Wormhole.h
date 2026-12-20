@@ -5,10 +5,13 @@
 namespace lc {
 // The 2^31-1 valid system IDs form one cycle. The stride is coprime to
 // that prime, so following mouths alone never enters a short loop.
+constexpr std::int64_t WormholeSystems=2147483647;
+constexpr std::int64_t WormholeStride=104729;
 constexpr std::int32_t WormholeDestination(std::int32_t system) {
-    constexpr std::int64_t count=2147483647;
-    constexpr std::int64_t stride=104729;
-    return static_cast<std::int32_t>((std::int64_t(system)-1+stride)%count+1);
+    return static_cast<std::int32_t>((std::int64_t(system)-1+WormholeStride)%WormholeSystems+1);
+}
+constexpr std::int32_t WormholeSource(std::int32_t system) {
+    return static_cast<std::int32_t>((std::int64_t(system)-1+WormholeSystems-WormholeStride)%WormholeSystems+1);
 }
 
 // One authoritative movement segment in mouth-local metres. Outside-to-

@@ -29,6 +29,7 @@ public:
     UPROPERTY(Replicated) int32 Revision=0;
     UPROPERTY(Replicated) bool bTransitioning=false;
     UPROPERTY(Replicated) bool bWormholeTransit=false;
+    UPROPERTY(Replicated) bool bReturnTransit=false;
     UPROPERTY(Replicated) float TransitionTime=0;
     UPROPERTY(Replicated) FString TransitionLabel;
 };

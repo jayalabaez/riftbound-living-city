@@ -13,6 +13,16 @@ LC_TEST(wormhole_links_are_positive_distant_and_reproducible) {
     }
 }
 
+LC_TEST(wormhole_both_ends_lead_back_across_seed_wrap) {
+    for(int seed:{1,42,104729,104730,700001,804730,2147483646,2147483647}) {
+        const auto source=lc::WormholeSource(seed);
+        LC_CHECK(source>0 && source!=seed);
+        LC_CHECK_EQ(lc::WormholeDestination(source),seed);
+        LC_CHECK_EQ(lc::WormholeSource(lc::WormholeDestination(seed)),seed);
+    }
+    LC_CHECK_EQ(lc::WormholeSource(804730),700001);
+}
+
 LC_TEST(wormhole_requires_fresh_inward_segment_even_at_grazing_incidence) {
     using lc::EntersWormhole;
     LC_CHECK(EntersWormhole({90001,0,0},{90000,0,0},90000));
