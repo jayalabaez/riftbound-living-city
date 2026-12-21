@@ -1,0 +1,149 @@
+{
+  "SM_Hazel": {
+    "path": "/Game/Nature/Understory/SM_Hazel",
+    "slots": [
+      "M_NatureBark",
+      "M_NatureLeaves"
+    ],
+    "lods": [
+      {
+        "file": "Art/Nature/Understory/SM_Hazel_LOD0.obj",
+        "triangles": 2940,
+        "vertices": 3136,
+        "bounds_cm": [
+          [
+            -103.96629770123212,
+            101.80927406199162
+          ],
+          [
+            -108.07066347376448,
+            88.29161452319127
+          ],
+          [
+            0.0,
+            130.0
+          ]
+        ],
+        "sha256": "853308dec91154d4efe802dc40c5d6d40a5f6c84d88d2c6be2e931271a7f6081"
+      },
+      {
+        "file": "Art/Nature/Understory/SM_Hazel_LOD1.obj",
+        "triangles": 726,
+        "vertices": 946,
+        "bounds_cm": [
+          [
+            -97.3193234501716,
+            109.08664737109991
+          ],
+          [
+            -117.83130518425196,
+            95.88973723357293
+          ],
+          [
+            0.0,
+            130.0
+          ]
+        ],
+        "sha256": "4345a3b070406e8a7153af2034346a27522e4bdbee03951ce05785c9af831a0b"
+      },
+      {
+        "file": "Art/Nature/Understory/SM_Hazel_LOD2.obj",
+        "triangles": 168,
+        "vertices": 238,
+        "bounds_cm": [
+          [
+            -84.98224381589313,
+            117.70983621606999
+          ],
+          [
+            -112.55631317031454,
+            88.56720442624119
+          ],
+          [
+            0.0,
+            130.0
+          ]
+        ],
+        "sha256": "ba3020f5921243c19bea3af718f616ab5162cd6a10964c0e4b9c107af4911fb2"
+      }
+    ],
+    "screen": [
+      1.0,
+      0.29,
+      0.107
+    ]
+  },
+  "SM_Meadow": {
+    "path": "/Game/Nature/Understory/SM_Meadow",
+    "slots": [
+      "M_NatureGrass"
+    ],
+    "lods": [
+      {
+        "file": "Art/Nature/Understory/SM_Meadow_LOD0.obj",
+        "triangles": 112,
+        "vertices": 186,
+        "bounds_cm": [
+          [
+            -36.63893354124912,
+            42.51846855893392
+          ],
+          [
+            -44.523498728366775,
+            41.79452886356578
+          ],
+          [
+            0.0,
+            75.0
+          ]
+        ],
+        "sha256": "5834d97f372a82b9a9dd39b542628562e2169bf745a33916b4b8079d369438da"
+      },
+      {
+        "file": "Art/Nature/Understory/SM_Meadow_LOD1.obj",
+        "triangles": 52,
+        "vertices": 86,
+        "bounds_cm": [
+          [
+            -37.54409053555957,
+            41.68542287763117
+          ],
+          [
+            -39.0,
+            39.0
+          ],
+          [
+            0.0,
+            75.0
+          ]
+        ],
+        "sha256": "a1bef573364a7744d4274c2b291be13bba0133fbf94eba4384979c84b14c2fdc"
+      },
+      {
+        "file": "Art/Nature/Understory/SM_Meadow_LOD2.obj",
+        "triangles": 14,
+        "vertices": 28,
+        "bounds_cm": [
+          [
+            -40.71214001564611,
+            29.872652646914162
+          ],
+          [
+            -44.25,
+            44.25
+          ],
+          [
+            0.0,
+            75.0
+          ]
+        ],
+        "sha256": "5b5059bafb699e344c7b2b156a08c5ea83108ec9257748b5eff0a594976a7c80"
+      }
+    ],
+    "screen": [
+      1.0,
+      0.195,
+      0.073
+    ]
+  }
+}

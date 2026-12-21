@@ -55,7 +55,7 @@ public static class CanopyBake
             if (z <= depth[p]) continue;
             int u = Texel(i * a.U + j * b.U + k * c.U, map.Width);
             int v = Texel(1 - i * a.V - j * b.V - k * c.V, map.Height);
-            if (mask != null && mask.GetPixel(u, v).R < 82) continue;
+            if (mask != null && (mask == map ? mask.GetPixel(u, v).A : mask.GetPixel(u, v).R) < 82) continue;
             depth[p] = z;
             pixels[p] = map.GetPixel(u, v);
         }
@@ -110,17 +110,21 @@ public static class CanopyBake
 
     public static void Render(string species, double width, double height)
     {
-        bool broad = species == "Broadleaf";
-        var lines = File.ReadAllLines("Meshes/SM_" + species + "_LOD2.obj");
+        bool broad = species == "Broadleaf" || species == "WoodOak";
+        bool fir = species == "WoodFir";
+        bool woodland = fir || species == "WoodOak";
+        string directory = woodland ? "Woodland/" : "Meshes/";
+        var lines = File.ReadAllLines(directory + "SM_" + species + "_LOD2.obj");
         using (var bark = new Bitmap("Textures/pine_bark_diff_2k.jpg"))
-        using (var leaves = new Bitmap(broad ? "Textures/tree_small_02_leaves_diff_2k.jpg"
+        using (var leaves = new Bitmap(fir ? "Woodland/T_FirSpray.png"
+                                             : broad ? "Textures/tree_small_02_leaves_diff_2k.jpg"
                                              : "Textures/pine_sapling_small_twig_diff_2k.jpg"))
         using (var mask = broad ? new Bitmap("Textures/tree_small_02_leaves_alpha_2k.png") : null)
         using (var atlas = new Bitmap(Tile * 2, Tile * 2))
         {
             for (int i = 0; i < 4; ++i)
-                View(atlas, i, lines, width, height, bark, leaves, mask);
-            atlas.Save("Textures/T_Canopy" + species + ".png", ImageFormat.Png);
+                View(atlas, i, lines, width, height, bark, leaves, fir ? leaves : mask);
+            atlas.Save((woodland ? directory : "Textures/") + "T_Canopy" + species + ".png", ImageFormat.Png);
         }
     }
 }

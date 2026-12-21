@@ -1,0 +1,189 @@
+{
+  "meshes": {
+    "SM_WoodOak": {
+      "slots": [
+        "M_NatureBark",
+        "M_NatureLeaves",
+        "M_NatureCanopyWoodOak"
+      ],
+      "lods": [
+        {
+          "file": "Art/Nature/Woodland/SM_WoodOak_LOD0.obj",
+          "triangles": 5878,
+          "vertices": 5571,
+          "bounds_cm": [
+            [
+              -544.331030761447,
+              504.9749455688527
+            ],
+            [
+              -487.0798588896018,
+              445.39404100172146
+            ],
+            [
+              0.0,
+              1050.0
+            ]
+          ],
+          "sha256": "708350322b62f0c8f22984cc9a6c83c441e5020c6e13136b75912f36513baa33"
+        },
+        {
+          "file": "Art/Nature/Woodland/SM_WoodOak_LOD1.obj",
+          "triangles": 2718,
+          "vertices": 2785,
+          "bounds_cm": [
+            [
+              -564.5665900101071,
+              522.9002933675571
+            ],
+            [
+              -505.93315580970875,
+              439.2527420638781
+            ],
+            [
+              0.0,
+              1050.0
+            ]
+          ],
+          "sha256": "8a2ba076de95fc35ad11b3db5d85f09488a1f7f7e4f9fa876ecc83e2599cc723"
+        },
+        {
+          "file": "Art/Nature/Woodland/SM_WoodOak_LOD2.obj",
+          "triangles": 794,
+          "vertices": 1082,
+          "bounds_cm": [
+            [
+              -511.5107797623891,
+              539.0471267856003
+            ],
+            [
+              -522.801895159278,
+              439.5035054914757
+            ],
+            [
+              0.0,
+              1050.0
+            ]
+          ],
+          "sha256": "1e10b7fbacc87830f724e0234ba63e6bb0b54d095fc6991b9e36d4e92d15b670"
+        },
+        {
+          "file": "Art/Nature/Woodland/SM_WoodOak_LOD3.obj",
+          "triangles": 8,
+          "vertices": 16,
+          "bounds_cm": [
+            [
+              -590.0,
+              590.0
+            ],
+            [
+              -590.0,
+              590.0
+            ],
+            [
+              0.0,
+              1050.0
+            ]
+          ],
+          "sha256": "d7843f4184e6fb6a92771555b04898de0d226afde9b077525d4b31dfc93c7fa4"
+        }
+      ],
+      "path": "/Game/Nature/Woodland/SM_WoodOak"
+    },
+    "SM_WoodFir": {
+      "slots": [
+        "M_NatureBark",
+        "M_NatureFir",
+        "M_NatureCanopyWoodFir"
+      ],
+      "lods": [
+        {
+          "file": "Art/Nature/Woodland/SM_WoodFir_LOD0.obj",
+          "triangles": 5212,
+          "vertices": 5166,
+          "bounds_cm": [
+            [
+              -414.32973259582303,
+              414.4802320099446
+            ],
+            [
+              -335.3793687564794,
+              394.70832884798483
+            ],
+            [
+              0.0,
+              1380.0
+            ]
+          ],
+          "sha256": "759603bc1b6a6655d059f3b85c4589716d31f6663dfbed69adc5cc9d7f7c84af"
+        },
+        {
+          "file": "Art/Nature/Woodland/SM_WoodFir_LOD1.obj",
+          "triangles": 1888,
+          "vertices": 2245,
+          "bounds_cm": [
+            [
+              -436.4246163938399,
+              434.36235299956667
+            ],
+            [
+              -352.8206077122902,
+              416.7967945590525
+            ],
+            [
+              0.0,
+              1380.0
+            ]
+          ],
+          "sha256": "ff4f83215196f9c07f12da769d35d5dff345cffb1f130f58098730ed50b6600d"
+        },
+        {
+          "file": "Art/Nature/Woodland/SM_WoodFir_LOD2.obj",
+          "triangles": 750,
+          "vertices": 1182,
+          "bounds_cm": [
+            [
+              -417.1083820530982,
+              389.8202011790976
+            ],
+            [
+              -328.852782213865,
+              413.1787994601795
+            ],
+            [
+              0.0,
+              1380.0
+            ]
+          ],
+          "sha256": "3de05d1fe8388aee862343404ede8f8b8f0768bd2ae535898cbb5081efbb8165"
+        },
+        {
+          "file": "Art/Nature/Woodland/SM_WoodFir_LOD3.obj",
+          "triangles": 8,
+          "vertices": 16,
+          "bounds_cm": [
+            [
+              -430.0,
+              430.0
+            ],
+            [
+              -430.0,
+              430.0
+            ],
+            [
+              0.0,
+              1380.0
+            ]
+          ],
+          "sha256": "f64f346354eeec92d7bf4357538055c8032390d7a793ffb189ffefc353c1b63e"
+        }
+      ],
+      "path": "/Game/Nature/Woodland/SM_WoodFir"
+    }
+  },
+  "textures": {
+    "T_CanopyWoodFir": "5b33e940b3a0bd958449b37e482ad339295ac5c019590b1d00a5ba4331b3aed8",
+    "T_CanopyWoodOak": "739360376c87125e3d4f8bbe9789792e6a0afb2be3fa7e16ebc54862ecd9d426",
+    "T_FirSpray": "6cef68b3f287e2c3b99eea53c86cc3c85ea4a7d6ea0af3d845ba62400191bcf4"
+  }
+}
