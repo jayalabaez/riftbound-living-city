@@ -10,7 +10,8 @@ namespace lc {
 constexpr u32 kPlanetaryInvalidBuilding = 0xffffffffu;
 constexpr u32 kPlanetaryGoodCount = 8;
 constexpr u32 kPlanetaryNeedCount = 9;
-constexpr u32 kPlanetaryHomeCapacity = 18 * 8 * 4;
+constexpr u32 kPlanetarySlotsPerFloor = 8 * 4;
+constexpr u32 kPlanetaryHomeCapacity = 18 * kPlanetarySlotsPerFloor;
 enum class PlanetaryBuildingKind : u8 { Home, Work, Shop, Clinic, Civic };
 enum class PlanetaryGood : u8 { Food, Water, Fuel, RawMaterials, BuildingMaterials, ConsumerGoods, Electronics, Medicine };
 // All nine values are pressures: zero satisfied/healthy, 1000 critical/dead.
@@ -24,6 +25,8 @@ enum class PlanetaryOffense : u8 { Assault, Homicide, PropertyDamage, PatrolAtta
 struct PlanetaryBuilding {
     u32 index = kPlanetaryInvalidBuilding;
     PlanetaryBuildingKind kind = PlanetaryBuildingKind::Home;
+    // Occupied storeys above the public lobby. Zero retains legacy addresses.
+    u32 residentialFloors = 0;
 };
 struct PlanetaryCityConfig {
     bool furnishedHomes = false; // Runtime travel policy, no change to archived identities.
@@ -151,6 +154,9 @@ private:
     std::vector<Firm> firms_;
     std::vector<u32> homes_, workplaces_, shops_;
     std::vector<u32> initialHomeSlots_;
+    // Explicit floor limits may redirect an initial tenant to a vacant tower.
+    // Legacy layouts still derive the building from the seed alone.
+    std::vector<u32> initialHomeBuildings_;
     i64 wagesPaidMinor_ = 0, retailSalesMinor_ = 0, taxesCollectedMinor_ = 0, finesCollectedMinor_ = 0;
     u32 recycledUnits_ = 0;
     const Firm* FindFirm(u32 building) const;

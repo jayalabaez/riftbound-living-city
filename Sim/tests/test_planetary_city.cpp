@@ -225,6 +225,135 @@ LC_TEST(planetary_housing_assignments_are_unique_and_renting_preserves_other_ten
         for(u32 j=0;j<i;++j){const auto* b=city.Citizen(j);LC_CHECK(a->home!=b->home||a->homeSlot!=b->homeSlot);}}
     auto restored=TestPlanetaryCity(555,3600);LC_CHECK(restored.LoadDelta(city.SaveDelta()));LC_CHECK_EQ(city.Hash(),restored.Hash());
 }
+LC_TEST(planetary_housing_vesper_distributes_households_across_every_residential_floor) {
+    // Lumen Reach, excluding the public lobbies. Keep the regression independent
+    // of the Unreal generator so this same scenario runs in the standalone suite.
+    constexpr u64 seed = 3006485681594568ull;
+    constexpr std::array<u32,44> floors = {
+        12,17,23,6,10,19,25,8,12,19,25,8,12,20,9,9,13,19,8,9,25,17,
+        12,17,11,18,25,11,18,17,21,9,14,25,25,14,19,11,19,18,12,19,21,9
+    };
+    std::vector<PlanetaryBuilding> layout;
+    std::array<std::vector<u32>,floors.size()> occupancy;
+    std::array<std::vector<u8>,floors.size()> slots;
+    for (u32 i = 0; i < floors.size(); ++i) {
+        layout.push_back({i, i == 21 || i == 34 ? PlanetaryBuildingKind::Civic :
+            i % 3 == 1 ? PlanetaryBuildingKind::Work : PlanetaryBuildingKind::Shop});
+        layout.push_back({100 + i, PlanetaryBuildingKind::Home, floors[i]});
+        occupancy[i].resize(floors[i]);
+        slots[i].resize(floors[i] * kPlanetarySlotsPerFloor);
+    }
+    PlanetaryCity city, restored;
+    LC_CHECK(city.Generate(seed, layout));
+    LC_CHECK_EQ(city.CitizenCount(), 3600u);
+    for (u32 i = 0; i < city.CitizenCount(); ++i) {
+        const auto& c = *city.Citizen(i);
+        const u32 tower = c.home - 100;
+        if (tower >= floors.size() || c.homeSlot >= slots[tower].size()) { LC_CHECK(false); return; }
+        LC_CHECK_EQ(slots[tower][c.homeSlot], 0u);
+        ++slots[tower][c.homeSlot];
+        ++occupancy[tower][c.homeSlot / kPlanetarySlotsPerFloor];
+    }
+    for (const auto& levels : occupancy) {
+        u32 low = kPlanetarySlotsPerFloor, high = 0;
+        for (u32 count : levels) { if (count < low) low = count; if (count > high) high = count; }
+        LC_CHECK(low > 0 && high - low <= 1);
+    }
+    LC_CHECK(restored.Generate(seed, layout));
+    LC_CHECK_EQ(restored.Hash(), city.Hash());
+    CityMinutes(city, 90);
+    const auto day = city.Stats();
+    LC_CHECK(day.wagesPaidMinor > 0 && city.ConservationHolds());
+    std::vector<PlanetaryCitizen> staff;
+    bool varied = false;
+    for (u32 i = 0; i < city.CitizenCount(); ++i) {
+        const auto& c = *city.Citizen(i);
+        if (c.work != 18 || c.activity != PlanetaryActivity::Working) continue;
+        LC_CHECK_EQ(c.presence, c.work);
+        if (!staff.empty() && c.shiftStartMinute != staff.front().shiftStartMinute) varied = true;
+        staff.push_back(c);
+    }
+    LC_CHECK(varied);
+    LC_CHECK(restored.LoadDelta(city.SaveDelta()));
+    LC_CHECK_EQ(restored.Hash(), city.Hash());
+    CityMinutes(restored, 13 * 60);
+    u32 sleeping = 0;
+    for (const auto& employee : staff) {
+        const auto& c = *restored.Citizen(employee.ordinal);
+        LC_CHECK_EQ(c.identity, employee.identity);
+        LC_CHECK_EQ(c.homeSlot, employee.homeSlot);
+        if (c.activity == PlanetaryActivity::Resting && c.presence == employee.home) ++sleeping;
+    }
+    LC_CHECK(sleeping > 0 && restored.ConservationHolds());
+    ++layout[1].residentialFloors;
+    LC_CHECK(restored.Generate(seed, layout));
+    const u64 incompatible = restored.Hash();
+    LC_CHECK_FALSE(restored.LoadDelta(city.SaveDelta()));
+    LC_CHECK_EQ(restored.Hash(), incompatible);
+}
+
+LC_TEST(planetary_housing_explicit_capacity_and_rent_are_transactional) {
+    std::vector<PlanetaryBuilding> layout = {
+        {1, PlanetaryBuildingKind::Home, 1}, {2, PlanetaryBuildingKind::Home, 1},
+        {3, PlanetaryBuildingKind::Shop}
+    };
+    PlanetaryCity city;
+    PlanetaryCityConfig config;
+    config.population = 64;
+    LC_CHECK(city.Generate(91, layout, config));
+    const u64 full = city.Hash();
+    ++config.population;
+    LC_CHECK_FALSE(city.Generate(91, layout, config));
+    LC_CHECK_EQ(city.Hash(), full);
+    config.population = 33;
+    LC_CHECK(city.Generate(91, layout, config));
+    u32 rejected = 0;
+    for (u32 i = 0; i < city.CitizenCount(); ++i) {
+        if (city.Citizen(i)->home == 1) continue;
+        LC_CHECK(city.SetPresence(i, 1));
+        const u64 before = city.Hash();
+        const auto result = city.Apply(CityCommand(city, i, PlanetaryCommandType::RentHome, 1));
+        if (result == PlanetaryResult::NoHousing) {
+            ++rejected;
+            LC_CHECK_EQ(city.Hash(), before);
+        } else {
+            LC_CHECK(result == PlanetaryResult::Accepted);
+            LC_CHECK_EQ(city.Citizen(i)->home, 1u);
+            LC_CHECK(city.Citizen(i)->homeSlot < kPlanetarySlotsPerFloor);
+        }
+    }
+    LC_CHECK_EQ(rejected, 1u);
+    LC_CHECK(city.ConservationHolds());
+    PlanetaryCity restored;
+    LC_CHECK(restored.Generate(91, layout, config));
+    LC_CHECK(restored.LoadDelta(city.SaveDelta()));
+    LC_CHECK_EQ(restored.Hash(), city.Hash());
+    layout[2].residentialFloors = 2;
+    LC_CHECK_FALSE(city.Generate(91, layout, config));
+    layout[2].residentialFloors = 0;
+    layout[0].residentialFloors = 0xffffffffu;
+    LC_CHECK_FALSE(city.Generate(91, layout, config));
+    LC_CHECK_EQ(restored.Hash(), city.Hash());
+}
+
+LC_TEST(planetary_housing_sparse_tall_towers_can_restore_slots_above_the_population) {
+    const std::vector<PlanetaryBuilding> layout = {
+        {1, PlanetaryBuildingKind::Home, 25}, {2, PlanetaryBuildingKind::Shop}
+    };
+    PlanetaryCity city, copy;
+    PlanetaryCityConfig config;
+    config.population = 25;
+    LC_CHECK(city.Generate(91, layout, config));
+    LC_CHECK(copy.Generate(91, layout, config));
+    bool top = false;
+    for (u32 i = 0; i < city.CitizenCount(); ++i)
+        if (city.Citizen(i)->homeSlot / kPlanetarySlotsPerFloor == 24) top = true;
+    LC_CHECK(top);
+    CityMinutes(city, 1);
+    LC_CHECK(copy.LoadDelta(city.SaveDelta()));
+    LC_CHECK_EQ(city.Hash(), copy.Hash());
+}
+
 LC_TEST(planetary_venue_service_spends_stock_and_money_once_and_requires_arrival) {
     auto city=TestPlanetaryCity();city.SetControlled(1,true);city.SetPresence(1,kPlanetaryInvalidBuilding);
     const auto request=CityCommand(city,1,PlanetaryCommandType::Leisure,106);

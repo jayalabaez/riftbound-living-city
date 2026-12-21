@@ -1,5 +1,7 @@
 #include "livingcity/sim/PlanetaryCity.h"
+#include "livingcity/destruct/BuildingStructure.h"
 #include <algorithm>
+#include <bitset>
 #include <limits>
 #include <utility>
 
@@ -12,6 +14,28 @@ u64 Mix(u64 v) {
     v = (v ^ (v >> 30)) * 0xbf58476d1ce4e5b9ull;
     v = (v ^ (v >> 27)) * 0x94d049bb133111ebull;
     return v ^ (v >> 31);
+}
+constexpr u32 FloorLimit = static_cast<u32>(StructureMaxFloors);
+u32 Capacity(const PlanetaryBuilding& home) {
+    return home.residentialFloors ? home.residentialFloors * kPlanetarySlotsPerFloor : kPlanetaryHomeCapacity;
+}
+// Visit each floor once before assigning another neighbour there. Vary the
+// first apartment on each landing and keep households together in groups of four.
+u32 TenancySlot(const PlanetaryBuilding& home, u64 seed, u32 rank) {
+    const u32 floors = home.residentialFloors;
+    if (!floors) return rank;
+    const u64 tower = Mix(seed ^ home.index);
+    const u32 floor = (rank + static_cast<u32>(tower % floors)) % floors;
+    const u32 local = rank / floors;
+    const u32 first = static_cast<u32>(Mix(tower + floor)) % 8;
+    return floor * kPlanetarySlotsPerFloor + (first * 4 + local) % kPlanetarySlotsPerFloor;
+}
+void HashBuilding(Hasher& h, const PlanetaryBuilding& b) {
+    h.U32(b.index);
+    // Mark the extension in the kind byte so legacy layouts hash byte-for-byte.
+    const u8 kind = static_cast<u8>(b.kind);
+    h.U8(b.residentialFloors ? static_cast<u8>(kind | 0x80u) : kind);
+    if (b.residentialFloors) h.U32(b.residentialFloors);
 }
 u16 Raise(u16 v, u32 d) { return static_cast<u16>(std::min<u32>(1000, v + d)); }
 u16 Lower(u16 v, u32 d) { return static_cast<u16>(v > d ? v - d : 0); }
@@ -76,8 +100,13 @@ bool PlanetaryCity::Generate(u64 seed, std::span<const PlanetaryBuilding> buildi
     if (!planetary_detail::ValidConfig(config) || buildings.empty() || buildings.size() > 4096) return false;
     PlanetaryCity next;
     next.seed_ = seed; next.config_ = config;
+    bool explicitFloors = false;
     for (const auto& b : buildings) {
         if (b.index == kPlanetaryInvalidBuilding || static_cast<u8>(b.kind) > static_cast<u8>(PlanetaryBuildingKind::Civic)) return false;
+        if (b.residentialFloors) {
+            if (b.kind != PlanetaryBuildingKind::Home || b.residentialFloors > planetary_detail::FloorLimit) return false;
+            explicitFloors = true;
+        }
         Firm f; f.building = b; next.firms_.push_back(f);
     }
     std::sort(next.firms_.begin(), next.firms_.end(), [](const Firm& a, const Firm& b) { return a.building.index < b.building.index; });
@@ -101,8 +130,29 @@ bool PlanetaryCity::Generate(u64 seed, std::span<const PlanetaryBuilding> buildi
     next.citizens_.reserve(config.population); next.accounts_.reserve(config.population);
     next.initialHomeSlots_.resize(config.population);
     std::vector<u32> homeCounts(next.homes_.size(), 0);
-    for (u32 i = 0; i < config.population; ++i)
-        next.initialHomeSlots_[i] = homeCounts[static_cast<std::size_t>(planetary_detail::Mix(seed + i)) % next.homes_.size()]++;
+    if (explicitFloors) next.initialHomeBuildings_.resize(config.population);
+    std::size_t vacancy = 0;
+    for (u32 i = 0; i < config.population; ++i) {
+        std::size_t home = static_cast<std::size_t>(planetary_detail::Mix(seed + i)) % next.homes_.size();
+        if (!explicitFloors) {
+            next.initialHomeSlots_[i] = homeCounts[home]++;
+            continue;
+        }
+        // Counts only rise during generation. Advance a single cursor through
+        // the sorted addresses when the preferred building has filled up.
+        const auto full = [&](std::size_t index) {
+            const auto& b = next.FindFirm(next.homes_[index])->building;
+            return b.residentialFloors && homeCounts[index] >= planetary_detail::Capacity(b);
+        };
+        if (full(home)) {
+            while (vacancy < next.homes_.size() && full(vacancy)) ++vacancy;
+            if (vacancy == next.homes_.size()) return false;
+            home = vacancy;
+        }
+        const auto& b = next.FindFirm(next.homes_[home])->building;
+        next.initialHomeBuildings_[i] = b.index;
+        next.initialHomeSlots_[i] = planetary_detail::TenancySlot(b, seed, homeCounts[home]++);
+    }
     for (u32 i = 0; i < config.population; ++i) {
         next.citizens_.push_back(next.InitialCitizen(i));
         next.accounts_.push_back(next.ledger_.OpenAccount(Money(config.initialCitizenCashMinor)));
@@ -115,10 +165,16 @@ PlanetaryCitizen PlanetaryCity::InitialCitizen(u32 ordinal) const {
     c.homeSlot = initialHomeSlots_[ordinal];
     c.ordinal = ordinal; c.identity = planetary_detail::Mix(seed_ ^ (static_cast<u64>(ordinal) << 32));
     if (c.identity == 0) c.identity = 1;
-    c.home = homes_[static_cast<std::size_t>(planetary_detail::Mix(seed_ + ordinal)) % homes_.size()];
+    c.home = initialHomeBuildings_.empty() ? homes_[static_cast<std::size_t>(planetary_detail::Mix(seed_ + ordinal)) % homes_.size()]
+                                           : initialHomeBuildings_[ordinal];
     c.work = ordinal % 10 == 0 ? kPlanetaryInvalidBuilding : workplaces_[ordinal % workplaces_.size()];
     c.presence = c.home; c.goalBuilding = c.home;
-    c.shiftStartMinute = static_cast<u16>(6 * 60 + (ordinal % 4) * 60); c.shiftEndMinute = static_cast<u16>(c.shiftStartMinute + 9 * 60);
+    // Workers assigned round-robin to a multiple of four workplaces would
+    // otherwise all share one shift per shop. Preserve legacy city schedules.
+    const u32 startHour = initialHomeBuildings_.empty() ? 6 + ordinal % 4
+        : 6 + static_cast<u32>(planetary_detail::Mix(c.identity ^ seed_) % 8);
+    c.shiftStartMinute = static_cast<u16>(startHour * 60);
+    c.shiftEndMinute = static_cast<u16>(c.shiftStartMinute + 9 * 60);
     for (u32 i = 0; i < kPlanetaryNeedCount; ++i) c.needs[i] = static_cast<u16>(planetary_detail::Mix(c.identity + i) % 120);
     c.needs[planetary_detail::N(PlanetaryNeed::Health)] = 0;
     c.inventory[0] = 1; c.inventory[1] = 2;
@@ -359,10 +415,16 @@ PlanetaryResult PlanetaryCity::Apply(const PlanetaryCommand& command) {
         if (!located || f->building.kind != PlanetaryBuildingKind::Home) return PlanetaryResult::WrongLocation;
         u32 slot = c.homeSlot;
         if (c.home != command.building) {
-            std::array<bool, kPlanetaryHomeCapacity> occupied{};
-            for (const auto& resident : citizens_) if (resident.home == command.building && resident.homeSlot < occupied.size()) occupied[resident.homeSlot] = true;
-            slot = 0; while (slot < occupied.size() && occupied[slot]) ++slot;
-            if (slot == occupied.size()) return PlanetaryResult::NoHousing;
+            std::bitset<FloorLimit * kPlanetarySlotsPerFloor> occupied;
+            const u32 capacity = Capacity(f->building);
+            for (const auto& resident : citizens_)
+                if (resident.home == command.building && resident.homeSlot < capacity) occupied[resident.homeSlot] = true;
+            u32 rank = 0;
+            for (; rank < capacity; ++rank) {
+                slot = TenancySlot(f->building, seed_, rank);
+                if (!occupied[slot]) break;
+            }
+            if (rank == capacity) return PlanetaryResult::NoHousing;
         }
         if (!ledger_.Transfer(accounts_[command.citizen], f->account, Money(config_.dailyRentMinor))) return PlanetaryResult::InsufficientFunds;
         c.home = command.building; c.homeSlot = slot; c.needs[N(PlanetaryNeed::Comfort)] = Lower(c.needs[N(PlanetaryNeed::Comfort)], 400); break;
@@ -544,7 +606,7 @@ void PlanetaryCity::HashInto(Hasher& h, bool housing) const {
     h.U64(seed_); h.U64(tick_); planetary_detail::HashConfig(h, config_); ledger_.HashInto(h);
     for (const auto& c : citizens_) planetary_detail::HashCitizen(h, c, housing);
     for (const auto& f : firms_) {
-        h.U32(f.building.index); h.U8(static_cast<u8>(f.building.kind));
+        planetary_detail::HashBuilding(h, f.building);
         for (u32 s : f.stock) h.U32(s);
         for (i64 p : f.price) h.I64(p);
     }
@@ -558,7 +620,7 @@ std::vector<u8> PlanetaryCity::SaveDelta() const {
     w.bytes.reserve(citizens_.size() * 128 + firms_.size() * 128 + 256);
     w.U(0x5043495459444c54ull); w.U(3, 4); w.U(seed_); w.U(tick_); w.U(static_cast<u64>(ledger_.TotalIssued().Raw()));
     Hasher layout; HashConfig(layout, config_);
-    for (const auto& f : firms_) { layout.U32(f.building.index); layout.U8(static_cast<u8>(f.building.kind)); }
+    for (const auto& f : firms_) HashBuilding(layout, f.building);
     w.U(layout.Value()); w.U(Hash());
     w.U(static_cast<u64>(wagesPaidMinor_)); w.U(static_cast<u64>(retailSalesMinor_)); w.U(static_cast<u64>(taxesCollectedMinor_)); w.U(static_cast<u64>(finesCollectedMinor_)); w.U(recycledUnits_, 4);
     u32 changed = 0; for (u32 i = 0; i < citizens_.size(); ++i) if (!SameCitizen(citizens_[i], InitialCitizen(i))) ++changed;
@@ -599,7 +661,7 @@ bool PlanetaryCity::LoadDelta(std::span<const u8> bytes) {
     const u64 tick = r.U();
     const i64 issued = static_cast<i64>(r.U()); if (issued < 0) return false;
     Hasher layout; HashConfig(layout, config_);
-    for (const auto& f : firms_) { layout.U32(f.building.index); layout.U8(static_cast<u8>(f.building.kind)); }
+    for (const auto& f : firms_) HashBuilding(layout, f.building);
     if (r.U() != layout.Value()) return false;
     const u64 expectedHash = r.U();
     PlanetaryCity next;
@@ -663,7 +725,11 @@ bool PlanetaryCity::LoadDelta(std::span<const u8> bytes) {
     }
     // Persisted tenancy slots are unique within a building, including deceased residents.
     std::vector<std::pair<u32,u32>> slots; slots.reserve(next.citizens_.size());
-    for (const auto& c : next.citizens_) { if (c.homeSlot >= config_.population) return false; slots.emplace_back(c.home,c.homeSlot); }
+    for (const auto& c : next.citizens_) {
+        const auto& home = next.FindFirm(c.home)->building;
+        if (c.homeSlot >= (home.residentialFloors ? Capacity(home) : config_.population)) return false;
+        slots.emplace_back(c.home,c.homeSlot);
+    }
     std::sort(slots.begin(),slots.end());
     if (std::adjacent_find(slots.begin(),slots.end()) != slots.end()) return false;
     *this = std::move(next); return true;
