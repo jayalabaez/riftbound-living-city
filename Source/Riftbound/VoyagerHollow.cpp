@@ -1,5 +1,9 @@
 #include "VoyagerHollow.h"
-#include "VoyagerHollowSite.h"
+#include "VoyagerHollowLayout.h"
+#include "VoyagerCharacter.h"
+#include "VoyagerLifts.h"
+#include "VoyagerResidential.h"
+#include "Components/TextRenderComponent.h"
 #include "VoyagerGameMode.h"
 #include "RiftVisual.h"
 #include "Components/InstancedStaticMeshComponent.h"
@@ -7,10 +11,32 @@
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 
+// One disposable component batch per occupied storey. Components are held
+// by the owning actor until eviction. Shared lobby shells never enter this set.
+struct FHollowInterior
+{
+    TMap<FName,TObjectPtr<UInstancedStaticMeshComponent>> Groups;
+    TArray<TWeakObjectPtr<UActorComponent>> Extras;
+    void Evict()
+    {
+        for(auto& Pair:Groups)if(IsValid(Pair.Value))Pair.Value->DestroyComponent();
+        for(auto& Item:Extras)if(Item.IsValid())Item->DestroyComponent();
+    }
+};
+
 namespace
 {
     FLinearColor FinishColor(FName Id)
     {
+        if(Id=="Walnut"||Id=="Wood")return {.34f,.145f,.059f};
+        if(Id=="Linen")return {.62f,.56f,.44f};
+        if(Id=="Clay")return {.53f,.157f,.064f};
+        if(Id=="Leather")return {.12f,.21f,.196f};
+        if(Id=="Rug")return {.052f,.14f,.185f};
+        if(Id=="Porcelain")return {.79f,.76f,.65f};
+        if(Id=="Ink")return {.035f,.047f,.065f};
+        if(Id=="Brass")return {.55f,.315f,.112f};
+        if(Id=="Leaf")return {.053f,.23f,.075f};
         if(Id=="Glass")return {.012f,.066f,.094f};
         if(Id=="Pearl")return {.64f,.62f,.52f};
         if(Id=="Gold")return {.48f,.201f,.067f};
@@ -38,13 +64,13 @@ void AVoyagerHollow::Part(FName Finish,FVector Local,FVector SizeCm,FRotator Rot
 {
     if(!Solid&&GetNetMode()==NM_DedicatedServer)return;
     const FName Key(*FString::Printf(TEXT("%s_%s_%d"),*Shape.ToString(),*Finish.ToString(),int32(Solid)));
-    auto& Mesh=Groups.FindOrAdd(Key);
+    auto& Mesh=(Staging?Staging->Groups:Groups).FindOrAdd(Key);
     if(!Mesh)
     {
         const FString Asset=FString::Printf(TEXT("/Engine/BasicShapes/%s.%s"),*Shape.ToString(),*Shape.ToString());
         UStaticMesh* Model=LoadObject<UStaticMesh>(nullptr,*Asset);
         if(!Model)return;
-        Mesh=NewObject<UInstancedStaticMeshComponent>(this,Key);
+        Mesh=NewObject<UInstancedStaticMeshComponent>(this,Staging?NAME_None:Key);
         Mesh->SetupAttachment(GetRootComponent());
         Mesh->SetMobility(EComponentMobility::Static);
         Mesh->SetStaticMesh(Model);
@@ -57,6 +83,24 @@ void AVoyagerHollow::Part(FName Finish,FVector Local,FVector SizeCm,FRotator Rot
         Mesh->SetCastShadow(Solid);
         const FLinearColor Tint=FinishColor(Finish);
         UMaterialInstanceDynamic* Mat=nullptr;
+        if(Finish=="Barrier")
+        {
+            Mesh->SetHiddenInGame(true);
+            Mesh->SetCastShadow(false);
+            Mesh->SetCollisionResponseToChannel(ECC_Visibility,ECR_Ignore);
+        }
+        if(Staging&&!Glow&&Finish!="Barrier"&&Finish!="Paving"&&Finish!="Pearl"&&Finish!="Basalt")
+        {
+            const float Type=Finish=="Walnut"||Finish=="Wood"?1.f:Finish=="Brass"||Finish=="Alloy"?2.f:
+                Finish=="Linen"||Finish=="Rug"||Finish=="Leather"?3.f:4.f;
+            if(auto* Base=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Materials/M_VoyagerInterior.M_VoyagerInterior")))
+            {
+                Mat=UMaterialInstanceDynamic::Create(Base,this);
+                Mat->SetVectorParameterValue(TEXT("Tint"),Tint);
+                Mat->SetScalarParameterValue(TEXT("SurfaceType"),Type);
+                Mat->SetScalarParameterValue(TEXT("BumpStrength"),.07f);
+            }
+        }
         if(Finish=="Paving"||Finish=="Pearl"||Finish=="Basalt")
             if(auto* Base=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Materials/M_AsterionConcrete.M_AsterionConcrete")))
             {
@@ -84,7 +128,7 @@ void AVoyagerHollow::Flush()
 {
     for(auto& Batch:Pending)
     {
-        auto* Mesh=Groups.FindChecked(Batch.Key).Get();
+        auto* Mesh=(Staging?Staging->Groups:Groups).FindChecked(Batch.Key).Get();
         Mesh->AddInstances(Batch.Value,false,false,false);
         if(!Mesh->IsRegistered())Mesh->RegisterComponent();
     }
@@ -96,7 +140,7 @@ void AVoyagerHollow::Stream(double Distance)
     const double Begin=FPlatformTime::Seconds();
     if(!bRock){BuildRock();bRock=true;}
     else if(!bPort&&Distance<4200000.){BuildPort();bPort=true;}
-    else if(!bCity&&Distance<2700000.){BuildCity();bCity=true;SetActorTickEnabled(GetNetMode()!=NM_DedicatedServer);}
+    else if(!bCity&&Distance<2700000.){BuildCity();bCity=true;SetActorTickEnabled(true);}
     else return;
     Flush();
     int32 Count=0;
@@ -108,6 +152,13 @@ void AVoyagerHollow::Stream(double Distance)
 void AVoyagerHollow::Tick(float Delta)
 {
     Super::Tick(Delta);
+    InteriorCooldown-=Delta;
+    if(InteriorCooldown<=0)
+    {
+        UpdateInteriors();
+        InteriorCooldown=.15f;
+    }
+    if(GetNetMode()==NM_DedicatedServer)return;
     FVector Local(1.e8,0.,0.);
     for(auto It=GetWorld()->GetPlayerControllerIterator();It;++It)
         if(const auto* PC=It->Get();PC&&PC->IsLocalController()&&PC->GetPawn())
@@ -209,4 +260,108 @@ void AVoyagerHollow::BuildPort()
     }
     Lamp({7800,0,34400},{.18f,.69f,1.f},92500,1.66f);
     Lamp({-24600,0,5800},{.42f,.72f,1.f},23500,.74f);
+}
+
+void AVoyagerHollow::Sign(const TCHAR* Text,FVector Local,FRotator Rotation,float Size)
+{
+    if(GetNetMode()==NM_DedicatedServer)return;
+    auto* Label=NewObject<UTextRenderComponent>(this);
+    Label->SetupAttachment(GetRootComponent());
+    Label->SetRelativeLocationAndRotation(Local,Rotation);
+    Label->SetWorldSize(Size);
+    Label->SetHorizontalAlignment(EHTA_Center);
+    Label->SetVerticalAlignment(EVRTA_TextCenter);
+    Label->SetCastShadow(false);
+    Label->SetCullDistance(Staging?6500.f:15000.f);
+    Label->SetText(FText::FromString(Text));
+    Label->RegisterComponent();
+    if(Staging)Staging->Extras.Add(Label);
+}
+
+bool AVoyagerHollow::HasRooms(int32 Index,int32 Floor)const
+{
+    return Interiors.Contains(Index*32+Floor);
+}
+int32 AVoyagerHollow::ActiveRooms() const{return Interiors.Num();}
+
+void AVoyagerHollow::UpdateInteriors()
+{
+    using namespace VoyagerHollow;
+    UWorld* World=GetWorld();
+    if(World->GetNetMode()!=NM_Client)StreamLifts(World);
+    TArray<int32,TInlineAllocator<8>> Wanted;
+    for(auto It=World->GetPlayerControllerIterator();It;++It)
+    {
+        const auto* PC=It->Get();
+        const auto* Walker=PC?Cast<AVoyagerCharacter>(PC->GetPawn()):nullptr;
+        if(!Walker)continue;
+        int32 Floor=0;
+        const int32 Index=FindTower(Walker->GetActorLocation(),Floor,1000.);
+        if(Index==INDEX_NONE)continue;
+        if(const auto* Lift=AVoyagerLifts::ForPawn(Walker);Lift&&Lift->City==LiftCity)
+            for(const auto& Car:Lift->Cars)if(Car.Riders.Contains(Walker))Floor=Car.To;
+        // Keep the lobby active while a passenger is upstairs. Load the
+        // destination during travel, without preparing intermediate floors.
+        Wanted.AddUnique(Index*32);
+        if(Floor>0&&Floor<Tower(Index)->FloorCount)Wanted.AddUnique(Index*32+Floor);
+    }
+    for(auto It=Interiors.CreateIterator();It;++It)if(!Wanted.Contains(It.Key()))
+    {
+        It.Value()->Evict();
+        It.RemoveCurrent();
+    }
+    for(int32 Key:Wanted)if(!Interiors.Contains(Key))
+    {
+        const double Start=FPlatformTime::Seconds();
+        const int32 Index=Key/32,Floor=Key%32;
+        auto& Batch=Interiors.Add(Key,MakeShared<FHollowInterior>());
+        Staging=Batch.Get();
+        BuildRooms(Index,Floor);
+        Flush();
+        Staging=nullptr;
+        const auto& B=*Tower(Index);
+        if(GetNetMode()!=NM_DedicatedServer)
+        {
+            auto Light=[&](double X,double Y,double Z,float Radius,float Value,FLinearColor Tint)
+            {
+                auto* Lamp=NewObject<UPointLightComponent>(this);
+                Lamp->SetupAttachment(GetRootComponent());
+                Lamp->SetRelativeLocation(B.Floor-Origin+B.Rotation.RotateVector({X,Y,Z+Floor*B.FloorHeight}));
+                Lamp->SetMobility(EComponentMobility::Movable);
+                Lamp->SetCastShadows(false);
+                Lamp->bUseInverseSquaredFalloff=false;
+                Lamp->SetLightColor(Tint);
+                Lamp->SetIntensity(Value);
+                Lamp->SetAttenuationRadius(Radius);
+                Lamp->SetMaxDrawDistance(5300);
+                Lamp->RegisterComponent();
+                Batch->Extras.Add(Lamp);
+            };
+            const FLinearColor Warm(1.f,.746f,.51f),Cool(.55f,.82f,1.f);
+            Light(0,-B.Depth*.5+405,279,1670,2.8f,Cool);
+            if(!Floor)
+            {
+                Light(0,275,433,2210,4.f,Warm);
+                for(double S:{-1.,1.})Light(S*B.Width*.31,-344,415,1560,2.4f,Cool);
+            }
+            else
+            {
+                Light(0,0,306,2570,2.f,Cool);
+                for(int32 N=0;N<8;++N)
+                {
+                    auto Unit=VoyagerResidential::Unit(B.Width,B.Depth,N);
+                    Light(Unit.X(),Unit.Y(),311,1530,2.35f,Warm);
+                }
+            }
+        }
+        UE_LOG(LogTemp,Verbose,TEXT("VESPER interior tower=%d floor=%d groups=%d ms=%.3f"),
+            Index,Floor,Batch->Groups.Num(),(FPlatformTime::Seconds()-Start)*1000.);
+    }
+}
+
+void AVoyagerHollow::EndPlay(const EEndPlayReason::Type Reason)
+{
+    if(GetWorld()&&Reason==EEndPlayReason::Destroyed)VoyagerHollow::ReleaseLifts(GetWorld());
+    Interiors.Reset();
+    Super::EndPlay(Reason);
 }

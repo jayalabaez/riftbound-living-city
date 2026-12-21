@@ -477,7 +477,7 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
             if(!Life||!Life->IsReady())return;
             auto* Base=NewObject<UVoyagerSave>();
             Life->SaveTo(Base);
-            if(Base->CityArchives.Num()!=15){Fail(TEXT("ARCHIVE_FIXTURE"));return;}
+            if(Base->CityArchives.Num()!=(Run->System==Voyager::HomeSystem?16:15)){Fail(TEXT("ARCHIVE_FIXTURE"));return;}
             Run->Retained.Reset(NewObject<UVoyagerSave>());
             int64 Chars=0;
             for(int32 I=0;Chars<65000000 && I<600;++I)

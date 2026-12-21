@@ -163,6 +163,8 @@ public:
     int32 DirectoryCity=0, DirectoryWaypoint=INDEX_NONE;
     int32 CityGuideTarget=1;
     UPROPERTY() FVoyagerCityLifeView CityLifeView;
+    UPROPERTY(Replicated) TArray<FVoyagerHollowResident> HollowResidents;
+    UFUNCTION(Client,Reliable) void ClientOpenHollowDesk(int32 Page);
     void ToggleCityPhone();
     void ToggleBackpack();
     void SelectQuickSlot(int32 Slot);

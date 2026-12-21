@@ -1,5 +1,8 @@
 #include "VoyagerHUD.h"
-#include "VoyagerHollowSite.h"
+#include "VoyagerHollowLayout.h"
+#include "VoyagerHollowRooms.h"
+#include "VoyagerHollow.h"
+#include "VoyagerResidential.h"
 #include "VoyagerMetro.h"
 #include "VoyagerLifts.h"
 #include "VoyagerExcavation.h"
@@ -169,6 +172,47 @@ void AVoyagerHUD::DrawHUD()
                 break;
             }
             if(Expedition)Text(FString::Printf(TEXT("%d   MINERALS"),Expedition->Minerals),48,115,.52f,Amber);
+            if(InPort)
+            {
+                int32 Level;
+                const int32 TowerId=VoyagerHollow::FindTower(Position,Level);
+                const auto* Address=VoyagerHollow::Tower(TowerId);
+                const auto& View=PC->CityLifeView;
+                if(Address)
+                {
+                    Text(Address->Name+FString::Printf(TEXT("    /    %s"),Level?*FString::Printf(TEXT("APT   %02d"),Level):TEXT("LOBBY")),48,147,.56f,White);
+                    if(Level>0)
+                    {
+                        Hint=Explorer->HomeUsePrompt();
+                        if(Hint.IsEmpty())Hint=TEXT("P   RESIDENCE    /    N   CITY GUIDE    /    TWIN LIFTS BY THE GALLERY");
+                    }
+                    else if(VoyagerHollow::AtCounter(Address->Rotation.UnrotateVector(Position-Address->Floor)))
+                        Hint=Address->Role==5?TEXT("E   CIVIC SERVICES"):Address->Role==3?TEXT("E   EMPLOYMENT DESK"):TEXT("E   SHOP    /    FOOD, WATER AND SUPPLIES");
+                    else Hint=TEXT("VISIT THE COUNTER    /    LIFTS BY ENTRANCE    /    P   PHONE");
+                }
+                if(const auto* Lift=AVoyagerLifts::ForPawn(Explorer))
+                {
+                    const FString LiftHint=Lift->Prompt(Explorer);
+                    if(!LiftHint.IsEmpty())Hint=LiftHint;
+                }
+                if(View.CityKey==VoyagerHollow::CityKey)
+                {
+                    Text(FString::Printf(TEXT("%.2f CR    /    P   PHONE    /    N   GUIDE"),double(View.CreditsMinor)*.01),48,179,.5f,Mint);
+                    Text(View.ClockText,48,204,.47f,White);
+                    if(!Explorer->InHomeAction())DrawCityGuide(PC);
+                }
+                for(TActorIterator<AVoyagerHollow> It(GetWorld());It;++It)
+                {
+                    int32 Contact;
+                    if(!It->NearbyResident(Position,Contact))continue;
+                    const auto* Person=PC->HollowResidents.FindByPredicate([Contact](const auto& Row){return Row.Ordinal==Contact;});
+                    if(!Person)break;
+                    const int32 NameSeed=int32(Voyager::Hash(uint32(Voyager::PlanetSeed(System,5))^uint32(Contact*104729+5371))&0x7fffffff);
+                    const FString Job=Person->Work>=0?FString::Printf(TEXT("WORK %02d   %02d:00-%02d:00"),Person->Work+1,Person->ShiftStart/60,Person->ShiftEnd/60):TEXT("RESIDENT");
+                    Center(FString::Printf(TEXT("%s    /    HOME %02d   %s    /    %s"),*AVoyagerCitizen::ResidentName(NameSeed),Person->Home+1,*VoyagerResidential::Address(Person->HomeSlot),*Job),VW*.5f,VH-194,.52f,Mint,660);
+                    break;
+                }
+            }
             DrawQuickSlots();
         }
         const float Y=VH-(Explorer?161:68);

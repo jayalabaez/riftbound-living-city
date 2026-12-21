@@ -1,5 +1,9 @@
 #include "VoyagerHollow.h"
-#include "VoyagerHollowSite.h"
+#include "VoyagerHollowLayout.h"
+#include "VoyagerHollowRooms.h"
+#include "VoyagerResidential.h"
+#include "VoyagerCharacter.h"
+#include "livingcity/sim/PlanetaryCity.h"
 #include "Animation/AnimationAsset.h"
 #include "Animation/AnimSingleNodeInstance.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -11,11 +15,12 @@
 #include "GameFramework/GameStateBase.h"
 #include "Materials/MaterialInstanceDynamic.h"
 
-// Local street scenery only. These figures never enter the planetary citizen
-// registry, block a ship, or manufacture jobs, money or legal identities.
+// A bounded visual projection of the server's resident records. The worker
+// owns schedules, income, purchases, needs and housing. Nothing in this pool
+// writes back a transaction or invents a resident when a street is empty.
 struct FHollowFolk
 {
-    enum { Capacity=20, Idle=0, Talk=1, Walk=2 };
+    enum { Capacity=20, Idle=0, Talk=1, Walk=2, Sit=3, Sleep=4, ClipCount=5 };
     struct FPose
     {
         FVector Position;
@@ -73,34 +78,42 @@ struct FHollowFolk
         {1700,10820,23200,1160,540,11,-120},
         {1700,-11980,23200,1160,540,12,114}
     };
-    static inline const FVector2D Pairs[]={
-        {-16900,1900},{-16800,-3100},{-15500,12100},{-15200,-12100},
-        {-9200,10600},{-6700,-10600},{-2100,2200},{2400,-2500},
-        {14500,1880},{20800,-2030},{31400,-3950}
-    };
-    static constexpr auto& Counters=VoyagerHollow::Counters;
-    static constexpr int32 Total=[]
+    // Cache positions and clips per visible person, never per apartment.
+    struct FPlace
     {
-        int32 N=2*(UE_ARRAY_COUNT(Pairs)+UE_ARRAY_COUNT(Counters));
-        for(const auto& Street:Streets)N+=Street.Count;
-        return N;
-    }();
+        FVoyagerHollowResident Row;
+        int32 Rank=0;
+        int32 Floor=0;
+        FPose Anchor{};
+    };
     struct FSlot
     {
         TWeakObjectPtr<USkeletalMeshComponent> Body;
         int32 Id=INDEX_NONE;
         int32 Tier=INDEX_NONE;
+        FPlace Place;
+        float UntilUpdate=0.f;
+        double Heading=0.;
     };
     FSlot Slots[Capacity];
     struct FCostume
     {
         FSoftObjectPath Mesh;
-        FSoftObjectPath Clips[3];
+        FSoftObjectPath Clips[ClipCount];
     };
     FCostume Costumes[2];
     TSharedPtr<FStreamableHandle> Assets;
     float Refresh=0;
     bool bActive=false;
+
+    static int32 VariantFor(int32 Ordinal)
+    {
+        // Use the same identity seed as the contact card. Ordinal parity
+        // alone would give every worker at the same firm the same mesh.
+        const uint32 Seed=Voyager::Hash(uint32(Voyager::PlanetSeed(Voyager::HomeSystem,5))^
+                                       (uint32(Ordinal)*104729u+5371u));
+        return (Seed&1u)?0:1;
+    }
 
     FHollowFolk()
     {
@@ -113,8 +126,8 @@ struct FHollowFolk
             auto& Suit=Costumes[I];
             Suit.Mesh=FSoftObjectPath(Folder+Name+TEXT(".")+Name);
             Paths.Add(Suit.Mesh);
-            const TCHAR* Clips[]={TEXT("Idle"),TEXT("Talk"),TEXT("Walk")};
-            for(int32 J=0;J<3;++J)
+            const TCHAR* Clips[]={TEXT("Idle"),TEXT("Talk"),TEXT("Walk"),TEXT("Sit"),TEXT("Sleep")};
+            for(int32 J=0;J<ClipCount;++J)
             {
                 const FString Clip=Name+TEXT("A_")+Name+TEXT("_")+Clips[J];
                 Suit.Clips[J]=FSoftObjectPath(Folder+Clip+TEXT(".")+Clip);
@@ -124,29 +137,91 @@ struct FHollowFolk
         Assets=UAssetManager::GetStreamableManager().RequestAsyncLoad(MoveTemp(Paths));
     }
 
-    static FPose Sample(int32 Id,double Time)
+    // Bed and seat anchors match the Asterion home animation convention.
+    static bool HomePose(FPlace& Place,const FVoyagerBuildingInfo& Tower)
     {
-        for(const auto& Street:Streets)
+        const auto& R=Place.Row;
+        const int32 Apt=R.HomeSlot/VoyagerResidential::TenanciesPerUnit;
+        const int32 Tenant=R.HomeSlot%VoyagerResidential::TenanciesPerUnit;
+        Place.Floor=1+Apt/VoyagerResidential::UnitsPerFloor;
+        if(Place.Floor>=Tower.FloorCount)return false;
+        const bool Asleep=R.Activity==int32(lc::PlanetaryActivity::Resting);
+        if(Asleep||Tenant<2)
         {
-            if(Id<Street.Count)return Street.At(Time,Id);
-            Id-=Street.Count;
+            FVoyagerHomeMotion Motion;
+            const auto Fixture=Asleep?lc::HomeFixture::Bed:lc::HomeFixture::Seat;
+            if(!Motion.Begin(VoyagerHollow::ApartmentFrame(Tower),Apt,uint8(Fixture),
+                             uint8(Asleep?Tenant:Tenant*4),0.f,10.f))return false;
+            Place.Anchor={Motion.Anchor-VoyagerHollow::Origin,Motion.Facing.Yaw,0.,Asleep?Sleep:Sit};
         }
-        if(Id<int32(2*UE_ARRAY_COUNT(Counters)))
+        else
         {
-            // Face the market from the far side of each stall, outside the
-            // counter mesh and between its two supports.
-            const double Side=(Id&1)?-1.:1.;
-            const double X=Counters[Id/2];
-            const double Turn=FMath::Sin(Time*.5+X);
-            return {{X,Side*13640.,0},-Side*90.+Turn*12.,0.,Turn>.52?Talk:Idle};
+            const auto Unit=VoyagerResidential::Unit(Tower.Width,Tower.Depth,Apt%VoyagerResidential::UnitsPerFloor);
+            const double Side=Unit.Index<4?-1.:1.;
+            const double X=Tenant==2?-99.:99.;
+            const FVector P(Unit.X()+X,Unit.DoorY()+Side*(Tenant==2?435.:565.),Place.Floor*Tower.FloorHeight);
+            Place.Anchor={Tower.Floor-VoyagerHollow::Origin+Tower.Rotation.RotateVector(P),
+                Tower.Rotation.Rotator().Yaw+(Tenant==2?Side*32.:180.+Side*32.),0.,Idle};
         }
-        Id-=int32(2*UE_ARRAY_COUNT(Counters));
-        const FVector2D Centre=Pairs[Id/2];
-        const double Side=(Id&1)?-1.:1.;
-        const double Heading=Id/2*73.+13.+((Id&1)?180.:0.);
-        const FVector P=FVector(Centre,0)-FRotator(0,Heading,0).Vector()*75.;
-        const double Turn=FMath::Sin(Time*.68+Id/2);
-        return {P,Heading+5.*FMath::Sin(Time*.91+Id),0.,Side*Turn>.08?Talk:Idle};
+        return true;
+    }
+
+    static FPose Sample(const FPlace& Place,double Time)
+    {
+        using namespace VoyagerHollow;
+        const auto& R=Place.Row;
+        const uint32 Key=Voyager::Hash(uint32(R.Ordinal)+38771u);
+        const double Clock=Time+double(Key%10000u)*.083;
+        if(R.bAtHome)return Place.Anchor;
+        if(R.Goal==INDEX_NONE)
+        {
+            // Only residents actually on a public walk use this network.
+            // An ordinal always maps to the same lane and stride, even if
+            // another peer is currently showing a different set of people.
+            const int32 Lane=int32(Key%UE_ARRAY_COUNT(Streets));
+            const auto& Street=Streets[Lane];
+            return Street.At(Clock,int32((Key>>12)%uint32(Street.Count)));
+        }
+        const auto& B=*Tower(R.Goal);
+        const int32 Rank=Place.Rank;
+        const double Side=Rank%2?-1.:1.;
+        const double Glance=FMath::Sin(Clock*.81);
+        auto Pose=[&](double X,double Y,double Yaw,int32 Clip,double Travel=0.)
+        {
+            return FPose{B.Floor-Origin+B.Rotation.RotateVector({X,Y,2.}),
+                B.Rotation.Rotator().Yaw+Yaw,Travel,Clip};
+        };
+        if(R.Activity!=int32(lc::PlanetaryActivity::Working))
+        {
+            // Leave the middle register for the player.
+            const double Offset=Rank%4<2?295.:485.;
+            return Pose(Side*Offset,CustomerY-(Rank/4)*161.,90.+Glance*7.,Glance>.45?Talk:Idle);
+        }
+        if(!Rank)return Pose(0,ClerkY,-90.+Glance*11.,Glance>.58?Talk:Idle);
+        if(Rank<3)
+        {
+            // The two assistants face the stock wall for part of their shift.
+            const double Turn=FMath::SmoothStep(-.7,-.34,FMath::Cos(Clock*.27));
+            return Pose(Side*353.,ClerkY,90.-Turn*180.+Glance*9.,Turn>.96&&Glance>.38?Talk:Idle);
+        }
+        // Staff carry out a round from their service bay to the public
+        // entrance and back. Segments skirt the counter and lift wells.
+        const double X=Side*(B.Width*.5-385.);
+        const double Centre=Side*87.;
+        const double Y=-670.;
+        const double Span=FMath::Abs(X-Centre);
+        const double Depth=B.Depth*.5+204.+Y;
+        const double Length=Span+Depth;
+        const double Speed=112.+double(Key%21u);
+        const double Phase=FMath::Fmod(Clock*Speed,2.*Length+1770.);
+        if(Phase>2.*Length+610.)return Pose(X,Y,Side>0?0.:180.,Idle);
+        const bool Return=Phase>Length+610.;
+        const double Distance=Return?2.*Length+610.-Phase:Phase;
+        if(Distance<Span)
+            return Pose(X-Side*Distance,Y,(Side>0)!=Return?180.:0.,Walk,Phase);
+        if(Distance<Length)
+            return Pose(Centre,Y-(Distance-Span),Return?90.:-90.,Walk,Phase);
+        return Pose(Centre,Y-Depth,-90.+Glance*28.,Idle);
     }
 
     void Hide()
@@ -162,23 +237,63 @@ struct FHollowFolk
         Refresh=0;
     }
 
-    void Select(AVoyagerHollow* Owner,const FVector& Eye,double Time)
+    void Select(AVoyagerHollow* Owner,const FVector& Eye,double Time,const TArray<FVoyagerHollowResident>& Rows)
     {
-        struct FPick{double D;int32 Id;};
-        TArray<FPick,TInlineAllocator<Total>> Picks;
-        bool Visible[Total]={};
-        for(const auto& Slot:Slots)if(Slot.Id>=0)Visible[Slot.Id]=true;
-        for(int32 Id=0;Id<Total;++Id)
+        using namespace VoyagerHollow;
+        struct FPick { double D; FPlace Place; };
+        TArray<FPick,TInlineAllocator<72>> Picks;
+        int32 Workers[BuildingCount()]={},Visitors[BuildingCount()]={};
+        int32 Level=0;
+        const int32 Here=FindTower(Eye+Origin,Level);
+        for(const auto& Row:Rows)
         {
-            const double D=FVector::DistSquared(Eye,Sample(Id,Time).Position);
-            if(D<FMath::Square(14500.))Picks.Add({Visible[Id]?D*.8:D,Id});
+            if(Row.Ordinal<0)continue;
+            FPlace Place;
+            Place.Row=Row;
+            if(Row.bAtHome)
+            {
+                const auto* B=Tower(Row.Home);
+                if(!B||Row.Home!=Here||Row.HomeSlot<0||!HomePose(Place,*B)||
+                   Level!=Place.Floor||!Owner->HasRooms(Here,Level))continue;
+            }
+            else if(Row.Goal!=INDEX_NONE)
+            {
+                if(!Tower(Row.Goal)||!Owner->HasRooms(Row.Goal,0))continue;
+                if(Row.Activity==int32(lc::PlanetaryActivity::Working))
+                {
+                    Place.Rank=Workers[Row.Goal]++;
+                    if(Place.Rank>=5)continue;
+                }
+                else
+                {
+                    Place.Rank=Visitors[Row.Goal]++;
+                    if(Place.Rank>=8)continue;
+                }
+            }
+            else if(Row.Activity!=int32(lc::PlanetaryActivity::Socializing))continue;
+            if(!Place.Floor&&Eye.Z>650.)continue;
+            double D=FVector::DistSquared(Eye,Sample(Place,Time).Position);
+            if(D>=FMath::Square(14500.))continue;
+            for(const auto& Slot:Slots)if(Slot.Id==Row.Ordinal){D*=.8;break;}
+            Picks.Add({D,Place});
         }
-        Picks.Sort([](const FPick& A,const FPick& B){return A.D==B.D?A.Id<B.Id:A.D<B.D;});
-        bool Wanted[Total]={};
-        const int32 Count=FMath::Min<int32>(Capacity,Picks.Num());
-        for(int32 I=0;I<Count;++I)Wanted[Picks[I].Id]=true;
-        for(auto& Slot:Slots)if(Slot.Id>=0&&!Wanted[Slot.Id])
+        Picks.Sort([](const FPick& A,const FPick& B)
         {
+            return A.D==B.D?A.Place.Row.Ordinal<B.Place.Row.Ordinal:A.D<B.D;
+        });
+        const int32 Count=FMath::Min<int32>(Capacity,Picks.Num());
+        bool Assigned[Capacity]={};
+        for(auto& Slot:Slots)if(Slot.Id>=0)
+        {
+            bool Keep=false;
+            for(int32 I=0;I<Count;++I)if(Picks[I].Place.Row.Ordinal==Slot.Id)
+            {
+                Slot.Place=Picks[I].Place;
+                Assigned[I]=true;
+                Keep=true;
+                break;
+            }
+            if(Keep)continue;
             if(auto* Body=Slot.Body.Get())
             {
                 Body->SetVisibility(false);
@@ -189,9 +304,9 @@ struct FHollowFolk
         int32 Added=0;
         for(int32 I=0;I<Count;++I)
         {
-            const int32 Id=Picks[I].Id;
-            if(Visible[Id])continue;
-            auto* Mesh=Cast<USkeletalMesh>(Costumes[Id%2].Mesh.ResolveObject());
+            if(Assigned[I])continue;
+            const int32 Id=Picks[I].Place.Row.Ordinal;
+            auto* Mesh=Cast<USkeletalMesh>(Costumes[VariantFor(Id)].Mesh.ResolveObject());
             if(!Mesh)continue;
             FSlot* Slot=nullptr;
             for(auto& Free:Slots)if(Free.Id==INDEX_NONE)
@@ -231,8 +346,10 @@ struct FHollowFolk
                     Fabric->SetVectorParameterValue(TEXT("Tint"),Tints[Id%UE_ARRAY_COUNT(Tints)]);
             }
             Slot->Id=Id;
+            Slot->Place=Picks[I].Place;
+            Slot->Heading=Sample(Slot->Place,Time).Heading;
+            Slot->UntilUpdate=0;
             Slot->Tier=INDEX_NONE;
-            Body->SetRelativeScale3D(FVector(.94+.012*((Id*7)%11)));
             Body->SetVisibility(true);
             Body->SetComponentTickEnabled(true);
             // Spread creation and wardrobe changes over multiple frames.
@@ -241,20 +358,22 @@ struct FHollowFolk
         bActive=true;
     }
 
-    void Update(AVoyagerHollow* Owner,const FVector& Eye,double Time,float Delta)
+    void Update(AVoyagerHollow* Owner,const FVector& Eye,double Time,float Delta,const TArray<FVoyagerHollowResident>& Rows)
     {
         if(!Assets||!Assets->HasLoadCompleted())return;
         Refresh-=Delta;
         if(Refresh<=0)
         {
             Refresh=.27f;
-            Select(Owner,Eye,Time);
+            Select(Owner,Eye,Time,Rows);
         }
         for(auto& Slot:Slots)
         {
             auto* Body=Slot.Body.Get();
             if(!Body||Slot.Id<0)continue;
-            const auto Pose=Sample(Slot.Id,Time);
+            Slot.UntilUpdate-=Delta;
+            if(Slot.UntilUpdate>0.)continue;
+            const auto Pose=Sample(Slot.Place,Time);
             const double D=FVector::DistSquared(Eye,Pose.Position);
             const int32 Tier=D<FMath::Square(2800.)?0:D<FMath::Square(6500.)?1:2;
             if(Tier!=Slot.Tier)
@@ -263,8 +382,15 @@ struct FHollowFolk
                 Body->SetCastShadow(Tier==0);
                 Body->SetComponentTickInterval(Tier==0?0.f:Tier==1?.0667f:.15f);
             }
-            Body->SetRelativeLocationAndRotation(Pose.Position,FRotator(0,Pose.Heading-90.,0));
-            auto* Asset=Cast<UAnimationAsset>(Costumes[Slot.Id%2].Clips[Pose.Clip].ResolveObject());
+            const double Elapsed=FMath::Max(double(Delta),-double(Slot.UntilUpdate)+(Tier==0?0.:Tier==1?.033:.066));
+            Slot.UntilUpdate=Tier==0?0.f:Tier==1?.033f:.066f;
+            // Ease turns at the end of a clerk's round, but never slide a
+            // body across the aisle or rotate it while in a seat or bunk.
+            Slot.Heading=Slot.Place.Row.bAtHome?Pose.Heading:
+                Slot.Heading+FMath::Clamp(FRotator::NormalizeAxis(Pose.Heading-Slot.Heading),-Elapsed*340.,Elapsed*340.);
+            const double Size=Pose.Clip==Sit||Pose.Clip==Sleep?1.:.94+.012*((Slot.Id*7)%11);
+            Body->SetRelativeTransform(FTransform(FRotator(0,Slot.Heading-90.,0),Pose.Position,FVector(Size)));
+            auto* Asset=Cast<UAnimationAsset>(Costumes[VariantFor(Slot.Id)].Clips[Pose.Clip].ResolveObject());
             auto* Node=Body->GetSingleNodeInstance();
             if(!Node||!Asset)continue;
             if(Node->GetAnimationAsset()!=Asset)Node->SetAnimationAsset(Asset,true,0.f);
@@ -273,7 +399,9 @@ struct FHollowFolk
             const double Phase=Slot.Id*.61803399;
             const double Cycle=Pose.Clip==Walk?Pose.Distance/(124.*Body->GetRelativeScale3D().Z):
                 Time*(.89+.016*(Slot.Id%15))/Length;
-            Node->SetPosition(float(FMath::Fmod(Cycle+Phase,1.)*Length),false);
+            const double Moment=Pose.Clip==Sleep?2.+FMath::Fmod(Time+Phase,4.):
+                Pose.Clip==Sit?1.5+FMath::Fmod(Time+Phase,3.5):FMath::Fmod(Cycle+Phase,1.)*Length;
+            Node->SetPosition(float(FMath::Min(Length,Moment)),false);
         }
     }
 };
@@ -281,7 +409,9 @@ struct FHollowFolk
 void AVoyagerHollow::UpdateFolk(float Delta,const FVector& LocalViewer)
 {
     if(GetNetMode()==NM_DedicatedServer)return;
-    if(LocalViewer.SizeSquared()>FMath::Square(72000.)||FMath::Abs(LocalViewer.Z)>23000.)
+    const auto* PC=Cast<AVoyagerController>(GetWorld()->GetFirstPlayerController());
+    if(!PC||!PC->IsLocalController()||PC->HollowResidents.IsEmpty()||
+       LocalViewer.SizeSquared()>FMath::Square(72000.)||FMath::Abs(LocalViewer.Z)>23000.)
     {
         if(Folk)Folk->Hide();
         return;
@@ -289,5 +419,27 @@ void AVoyagerHollow::UpdateFolk(float Delta,const FVector& LocalViewer)
     if(!Folk)Folk=MakeShared<FHollowFolk>();
     const auto* State=GetWorld()->GetGameState();
     const double Time=State?State->GetServerWorldTimeSeconds():GetWorld()->GetTimeSeconds();
-    Folk->Update(this,LocalViewer,Time,Delta);
+    Folk->Update(this,LocalViewer,Time,Delta,PC->HollowResidents);
+}
+
+bool AVoyagerHollow::NearbyResident(const FVector& WorldPosition,int32& Ordinal) const
+{
+    Ordinal=INDEX_NONE;
+    if(!Folk||!Folk->bActive)return false;
+    double Best=FMath::Square(230.);
+    for(const auto& Slot:Folk->Slots)
+    {
+        const auto* Body=Slot.Body.Get();
+        if(!Body||Slot.Id==INDEX_NONE||!Body->IsVisible())continue;
+        const FVector Chest=Body->GetComponentLocation()+FVector(0,0,115);
+        const double D=FVector::DistSquared(Chest,WorldPosition);
+        if(D>=Best)continue;
+        auto* PC=GetWorld()->GetFirstPlayerController();
+        const FVector Eye=WorldPosition+FVector(0,0,51);
+        FCollisionQueryParams Query(SCENE_QUERY_STAT(HollowResidentSight),false,PC?PC->GetPawn():nullptr);
+        if(GetWorld()->LineTraceTestByChannel(Eye,Chest,ECC_Visibility,Query))continue;
+        Ordinal=Slot.Id;
+        Best=D;
+    }
+    return Ordinal!=INDEX_NONE;
 }

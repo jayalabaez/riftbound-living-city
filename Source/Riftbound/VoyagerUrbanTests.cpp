@@ -192,8 +192,13 @@ bool FVoyagerMetropolisRegression::RunTest(const FString&)
     auto* Save=NewObject<UVoyagerSave>();Save->Minerals=713;Save->Upgrades=3;Save->Visited={5,3500005};
     for(int32 S:{1,Voyager::HomeSystem}){FVoyagerCityArchive C;C.System=S;Save->CityArchives.Add(C);
         for(int32 P:{0,1}){FVoyagerBuildingDamage B;B.System=S;B.Planet=P;Save->BuildingDamage.Add(B);FVoyagerBrokenRecord R;R.System=S;R.Planet=P;Save->Broken.Add(R);}}
-    Save->ResetAsterion();TestEqual(TEXT("Cargo survives reset"),Save->Minerals,713);TestEqual(TEXT("Upgrades survive reset"),Save->Upgrades,3);
-    TestEqual(TEXT("Other cities retained"),Save->CityArchives.Num(),1);TestEqual(TEXT("Other worlds damage retained"),Save->BuildingDamage.Num(),3);TestEqual(TEXT("Other worlds breakage retained"),Save->Broken.Num(),3);
+    FVoyagerCityArchive PortArchive;PortArchive.System=Voyager::HomeSystem;PortArchive.Planet=Voyager::PlanetCount;
+    Save->CityArchives.Add(PortArchive);Save->SystemSeed=Voyager::HomeSystem;Save->CityResidentLocations={15,12,2,0};
+    Save->ResetAsterion();
+    TestEqual(TEXT("Orbital tenant survives reset"),Save->CityResidentLocations[0],15);
+    TestEqual(TEXT("Surface tenant returns to capital"),Save->CityResidentLocations[1],0);
+    TestEqual(TEXT("Cargo survives reset"),Save->Minerals,713);TestEqual(TEXT("Upgrades survive reset"),Save->Upgrades,3);
+    TestEqual(TEXT("Other cities retained"),Save->CityArchives.Num(),2);TestEqual(TEXT("Other worlds damage retained"),Save->BuildingDamage.Num(),3);TestEqual(TEXT("Other worlds breakage retained"),Save->Broken.Num(),3);
     TArray<uint8> Bytes;TestTrue(TEXT("Reset saves"),UGameplayStatics::SaveGameToMemory(Save,Bytes));
     const auto* Loaded=Cast<UVoyagerSave>(UGameplayStatics::LoadGameFromMemory(Bytes));
     TestTrue(TEXT("Reset marker round trip"),Loaded&&Loaded->AsterionResetSerial==1&&Loaded->CityArchives.Num()==1&&Loaded->Visited==Save->Visited);

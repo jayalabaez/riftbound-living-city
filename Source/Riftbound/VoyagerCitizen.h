@@ -70,6 +70,7 @@ public:
     UPROPERTY(Replicated) float DeathTime=0.f;
     bool IsAlive() const { return Health>0.f; }
     bool IsSecurityGuard() const { return Identity.Role==4; }
+    static FString ResidentName(int32 Seed);
     FString DisplayName() const;
     FString RoleName() const;
     FString ActivityName() const;

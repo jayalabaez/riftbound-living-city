@@ -181,9 +181,14 @@ double AVoyagerCitizen::SynchronizedTime() const
 
 FString AVoyagerCitizen::DisplayName() const
 {
+    return ResidentName(Identity.Seed);
+}
+
+FString AVoyagerCitizen::ResidentName(int32 NameSeed)
+{
     static const TCHAR* First[]={TEXT("Mara"),TEXT("Elias"),TEXT("Nia"),TEXT("Tomas"),TEXT("Sora"),TEXT("Idris"),TEXT("Lena"),TEXT("Arun"),TEXT("Ada"),TEXT("Noah"),TEXT("Aya"),TEXT("Leon"),TEXT("Imani"),TEXT("Kai"),TEXT("Esme"),TEXT("Ravi")};
     static const TCHAR* Last[]={TEXT("Voss"),TEXT("Okafor"),TEXT("Chen"),TEXT("Navarro"),TEXT("Singh"),TEXT("Vale"),TEXT("Moreau"),TEXT("Sato"),TEXT("Reyes"),TEXT("Hale"),TEXT("Patel"),TEXT("Costa"),TEXT("Kim"),TEXT("Mensah"),TEXT("Park"),TEXT("Aziz")};
-    return FString::Printf(TEXT("%s %s"),First[uint32(Identity.Seed)%16],Last[Voyager::Hash(uint32(Identity.Seed))%16]);
+    return FString::Printf(TEXT("%s %s"),First[uint32(NameSeed)%16],Last[Voyager::Hash(uint32(NameSeed))%16]);
 }
 
 FString AVoyagerCitizen::RoleName() const

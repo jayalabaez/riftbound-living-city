@@ -1,4 +1,5 @@
 #include "VoyagerSettlement.h"
+#include "VoyagerHollowLayout.h"
 #include "VoyagerLifts.h"
 #include "VoyagerResidential.h"
 #include "VoyagerMetropolis.h"
@@ -1566,6 +1567,12 @@ double AVoyagerSettlement::SiteProtectionDistanceCm(int32 System, int32 Planet, 
 }
 bool AVoyagerSettlement::GetBuildingInfo(int32 System, int32 Planet, int32 Site, int32 Index, FVoyagerBuildingInfo& Out)
 {
+    if(Planet==0&&VoyagerHollow::IsDistrict(System,Site))
+    {
+        if(!VoyagerHollow::Building(VoyagerHollow::TowerIndex(Index),Out))return false;
+        if(Index>=VoyagerHollow::ResidenceBase){Out.Index=Index;Out.Role=4;Out.Name+=TEXT(" Residences");}
+        return true;
+    }
     static_assert(VoyagerCityPlan::PlotCount == 60,"BuildingCount() and the city plan must agree");
     if (Planet < 0 || Planet >= Voyager::PlanetCount || Site < 0 || Site >= Voyager::CitySiteCount(System,Planet) || Index < 0 || Index >= BuildingCount()) return false;
     const FCityFrame Frame = CityFrame(System,Planet,Site);

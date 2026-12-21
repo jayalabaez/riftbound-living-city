@@ -5,6 +5,12 @@
 #include "VoyagerLifts.generated.h"
 class AVoyagerCharacter;
 class UInstancedStaticMeshComponent;
+namespace VoyagerHollow
+{
+    // Called by the orbital landmark on the authority, including dedicated servers.
+    void StreamLifts(UWorld* World);
+    void ReleaseLifts(UWorld* World);
+}
 USTRUCT()
 struct FVoyagerLiftCar {
     GENERATED_BODY()
@@ -17,7 +23,7 @@ struct FVoyagerLiftCar {
     UPROPERTY() TArray<TObjectPtr<AVoyagerCharacter>> Riders;
 };
 /** Two passenger lifts on an inhabited tower. At most four pairs, one near each player.
- * The existing settlement streamer owns promotion; no per-floor actors or physics bodies. */
+ * Settlement and orbital streamers promote nearby pairs. No per-floor actors. */
 UCLASS()
 class RIFTBOUND_API AVoyagerLifts : public AActor {
     GENERATED_BODY()
@@ -48,11 +54,13 @@ public:
     int32 ArrivedFloor(int32 Car) const;
 private:
     void Build();
+    void BuildHollowLandings(UStaticMesh* Cube,UMaterialInterface* Frame,UMaterialInterface* Brass,UMaterialInterface* Glow);
+    FString LevelLabel(int32 Floor) const;
     int32 Near(const AVoyagerCharacter* Pawn,int32& Floor) const;
     int32 Rider(const AVoyagerCharacter* Pawn) const;
     int32 Floors() const;
     uint64 Clock() const;
-    void Release(AVoyagerCharacter* Pawn,int32 Car,int32 Floor);
+    bool Release(AVoyagerCharacter* Pawn,int32 Car,int32 Floor);
     FVoyagerBuildingInfo Info;
     bool bBuilt=false;
     int32 OpenFloors[2]={-2,-2};
@@ -64,6 +72,7 @@ private:
     double Aperture[2]={0,0};
     double PresentedHeight[2]={-1.e20,-1.e20};
     TWeakObjectPtr<AVoyagerSettlement> Shell;
+    TWeakObjectPtr<UInstancedStaticMeshComponent> HollowLeaves;
     USceneComponent* Cabs[2]={};
     class UTextRenderComponent* Signs[2]={};
     class UStaticMeshComponent* Panels[2][2]={};

@@ -1,5 +1,7 @@
 #include "VoyagerCharacter.h"
-#include "VoyagerHollowSite.h"
+#include "VoyagerHollowLayout.h"
+#include "VoyagerHollowRooms.h"
+#include "VoyagerHollow.h"
 #include "VoyagerCosmos.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
@@ -465,6 +467,7 @@ void AVoyagerCharacter::PlayHomeAction(uint8 Kind,uint8 Place,int32 Site,int32 B
     if(!HasAuthority()||!State||!CanAct()||!GetCharacterMovement()->IsMovingOnGround())return;
     FVoyagerBuildingInfo Info;
     if(!AVoyagerSettlement::GetBuildingInfo(State->SystemSeed,0,Site,Building,Info))return;
+    if(VoyagerHollow::IsDistrict(State->SystemSeed,Site))Info=VoyagerHollow::ApartmentFrame(Info);
     HomeOrigin=GetActorLocation();
     FVoyagerHomeMotion Motion;
     if(!Motion.Begin(Info,Apartment,Kind,Place,float(State->GetServerWorldTimeSeconds()),120.f)||
@@ -553,16 +556,20 @@ FString AVoyagerCharacter::HomeUsePrompt(bool Execute) const
     }
     const auto* State=GetWorld()->GetGameState<AVoyagerState>();
     auto* PC=Cast<AVoyagerController>(Controller);
-    if(!PC||!State||!Voyager::IsCityPlanet(State->SystemSeed,State->PlanetIndex))return {};
+    if(!PC||!State)return {};
+    const bool Orbital=VoyagerHollow::Near(State->SystemSeed,GetActorLocation());
+    if(!Orbital&&!Voyager::IsCityPlanet(State->SystemSeed,State->PlanetIndex))return {};
     FHitResult Hit;
     const FVector Eye=GetActorLocation()+GetActorUpVector()*64.;
     FCollisionQueryParams Query(SCENE_QUERY_STAT(VoyagerHomeUse),false,this);
     if(!GetWorld()->LineTraceSingleByChannel(Hit,Eye,Eye+GetBaseAimRotation().Vector()*295.,ECC_Visibility,Query))return {};
     const auto* Settlement=Cast<AVoyagerSettlement>(Hit.GetActor());
-    if(!Settlement)return {};
+    if(!Settlement&&!Orbital)return {};
     int32 Site=0,Building=0,Apartment=0;
     uint8 Place=0;
-    const uint8 Kind=Settlement->ResolveHomeUse(Hit,GetActorLocation(),Site,Building,Apartment,Place);
+    const uint8 Kind=Orbital?VoyagerHollow::ResolveHomeUse(Hit,GetActorLocation(),Building,Apartment,Place):
+        Settlement->ResolveHomeUse(Hit,GetActorLocation(),Site,Building,Apartment,Place);
+    if(Orbital){Site=VoyagerHollow::CityKey;Building=VoyagerHollow::Residence(Building);}
     const TCHAR* Prompt=nullptr;
     switch(lc::HomeFixture(Kind))
     {
@@ -604,9 +611,23 @@ void AVoyagerCharacter::ServerInteract_Implementation()
     }
     if(!CanAct())return;
     if(auto* Siege=AVoyagerCityfall::Find(GetWorld()))if(Siege->TryRevive(this)||Siege->TryLoot(this))return;
+    if(auto* Lift=AVoyagerLifts::ForPawn(this);Lift&&Lift->TryInteract(this))return;
     const auto* StationState=GetWorld()->GetGameState<AVoyagerState>();
     if(StationState&&VoyagerHollow::Near(StationState->SystemSeed,GetActorLocation()))
     {
+        int32 Level;
+        if(const auto* B=VoyagerHollow::Tower(VoyagerHollow::FindTower(GetActorLocation(),Level)))
+        {
+            if(Level>0){HomeUsePrompt(true);return;}
+            if(VoyagerHollow::AtCounter(B->Rotation.UnrotateVector(GetActorLocation()-B->Floor)))
+                if(auto* PC=Cast<AVoyagerController>(Controller))
+                {
+                    if(GetWorld()->GetTimeSeconds()-LastTalk<.5f)return;
+                    LastTalk=GetWorld()->GetTimeSeconds();
+                    PC->ClientOpenHollowDesk(B->Role==5?3:B->Role==3?2:1);
+                }
+            return;
+        }
         if(const auto* Offer=VoyagerHollow::CounterAt(GetActorLocation()))
         {
             auto* PS=GetPlayerState<AVoyagerPlayerState>();
@@ -625,7 +646,6 @@ void AVoyagerCharacter::ServerInteract_Implementation()
         if(auto* GM=GetWorld()->GetAuthGameMode<AVoyagerGameMode>())GM->BoardShip(this);
         return;
     }
-    if(auto* Lift=AVoyagerLifts::ForPawn(this);Lift&&Lift->TryInteract(this))return;
     if(auto* Metro=AVoyagerMetro::Find(GetWorld());Metro&&Metro->TryInteract(this))return;
     FHitResult ResourceHit;FCollisionQueryParams ResourceQuery(SCENE_QUERY_STAT(VoyagerCrystalCollect),true,this);
     const FVector ResourceEye=GetActorLocation()+GetActorUpVector()*64.;
@@ -819,7 +839,7 @@ void AVoyagerController::SetupInputComponent()
 }
 void AVoyagerController::Notify_Implementation(const FString& Message){Notice=Message;NoticeTime=8.f;}
 void AVoyagerController::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
-{Super::GetLifetimeReplicatedProps(OutLifetimeProps);DOREPLIFETIME(AVoyagerController,Magazine);DOREPLIFETIME(AVoyagerController,ReloadRemaining);}
+{Super::GetLifetimeReplicatedProps(OutLifetimeProps);DOREPLIFETIME(AVoyagerController,Magazine);DOREPLIFETIME(AVoyagerController,ReloadRemaining);DOREPLIFETIME_CONDITION(AVoyagerController,HollowResidents,COND_OwnerOnly);}
 void AVoyagerController::ServerSurrender_Implementation()
 {if(auto Law=AVoyagerLaw::Find(GetWorld()))Law->Surrender(this);}
 void AVoyagerController::ServerReload_Implementation()

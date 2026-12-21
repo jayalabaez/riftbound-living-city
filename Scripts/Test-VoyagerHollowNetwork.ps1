@@ -30,9 +30,10 @@ try {
   for($i=0;$i -lt 2;$i++){
    $log=Join-Path $evidence "Peer$i.log"
    $text=if(Test-Path $log){Get-Content $log -Raw}else{''}
-   if($text -match 'VOYAGER HOLLOW NETWORK FAIL|Fatal error|Assertion failed|Ensure condition failed'){throw "Peer $i failed; inspect $log"}
+   if($text -match 'VOYAGER HOLLOW NETWORK FAIL|FNetGUIDCache::SupportsObject:.*VoyagerHollow|Fatal error|Assertion failed|Ensure condition failed'){throw "Peer $i failed; inspect $log"}
    $role=if($i -eq 0){'HOST'}else{'CLIENT'}
-   if($text -match "VOYAGER HOLLOW NETWORK $role PASS berth=1 scan=1 reboard=1"){$complete++}
+   if($text -match "VOYAGER HOLLOW NETWORK $role lift ride PASS tower=18 apartment_level=1" -and
+      $text -match "VOYAGER HOLLOW NETWORK $role PASS berth=1 scan=1 reboard=1"){$complete++}
    if($owned[$i].HasExited){throw "Peer $i exited unexpectedly."}
   }
   if($complete -eq 2){$passed=$true;break}

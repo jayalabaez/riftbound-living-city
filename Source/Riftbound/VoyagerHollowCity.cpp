@@ -1,5 +1,5 @@
 #include "VoyagerHollow.h"
-#include "VoyagerHollowSite.h"
+#include "VoyagerHollowLayout.h"
 #include "Components/PointLightComponent.h"
 #include "Components/TextRenderComponent.h"
 
@@ -12,7 +12,7 @@ void AVoyagerHollow::BuildCity()
     const FName Jade(TEXT("Jade")),Paving(TEXT("Paving")),Violet(TEXT("Violet"));
     const FName Drum(TEXT("Cylinder")),Orb(TEXT("Sphere")),Box(TEXT("Cube"));
     const FRotator Flat=FRotator::ZeroRotator;
-    auto Sign=[&](const TCHAR* Caption,FVector At,double Yaw,float Size)
+    auto DistrictSign=[&](const TCHAR* Caption,FVector At,double Yaw,float Size)
     {
         if(GetNetMode()==NM_DedicatedServer)return;
         auto* Text=NewObject<UTextRenderComponent>(this);
@@ -34,9 +34,12 @@ void AVoyagerHollow::BuildCity()
 
     // Stepped observatories alternate with round habitats. Continuous bands
     // wrap the drums, while the angular fronts have broken, recessed lights.
-    auto Tower=[&](double X,double Y,double Width,double H,int32 Id,double Yaw)
+    auto Tower=[&](const FVoyagerBuildingInfo& B)
     {
-        const FRotator Facing(0,Yaw,0);
+        const int32 Id=B.Index+1;
+        const FVector Location=B.Floor-VoyagerHollow::Origin;
+        const double X=Location.X,Y=Location.Y,H=B.Height,Width=B.Width;
+        const FRotator Facing=B.Rotation.Rotator();
         const bool Round=Id%3==0;
         const FName Profile=Round?Drum:Box;
         const FName Trim=Id%4==0?Pearl:Gold;
@@ -49,17 +52,24 @@ void AVoyagerHollow::BuildCity()
         {
             Part(Finish,{X,Y,Z},{W,W,Height},Facing,Solid,Profile);
         };
-        Layer(Slate,420,Width,840,true);
-        Layer(Trim,760,Width*1.035,68);
-        Layer(Lamp,700,Width*1.012,28);
-        const double Break=H*(.52+.06*(Id%4));
+        BuildLobby(B.Index);
+        const double Break=B.FloorHeight*B.FloorCount;
         for(int Tier=0;Tier<2;++Tier)
         {
-            const double Low=Tier?Break:840.;
+            const double Low=Tier?Break:B.FloorHeight;
             const double High=Tier?H:Break;
-            const double W=Width*(Tier?.71:.94);
+            const double W=Tier?Width*.71:Width+20.;
             const double Tall=High-Low;
-            Layer(Tier||Id%2?Glass:FName("Facade"),Low+Tall*.5,W,Tall,true);
+            // The stepped crown is mechanical space. The inhabited tier has
+            // four full-height exterior walls, never a solid building proxy.
+            const FName Finish=Tier||Id%2?Glass:FName("Facade");
+            if(Tier)Layer(Finish,Low+Tall*.5,W,Tall,true);
+            else for(double Side:{-1.,1.})
+            {
+                const double Edge=Side*(Width*.5+5.);
+                Part(Finish,Location+Facing.RotateVector({Edge,0,Low+Tall*.5}),{10,W,Tall},Facing,true);
+                Part(Finish,Location+Facing.RotateVector({0,Edge,Low+Tall*.5}),{Width,10,Tall},Facing,true);
+            }
             Layer(Slate,High-135,W*1.045,270);
             Layer(Trim,High-40,W*1.06,86);
             Layer(Lamp,High-310,W*1.02,48);
@@ -69,21 +79,24 @@ void AVoyagerHollow::BuildCity()
                 const double Z=Low+Tall*(N+.45)/Count;
                 const int Pattern=(Id*7+N*13+Tier)%11;
                 const FName Light=Pattern<2?Lamp:Pattern<5?Amber:Pattern<8?White:Slate;
-                if(Round)Layer(Light,Z,W*1.006,Pattern<6?87:146);
+                if(Round&&Tier)Layer(Light,Z,W*1.006,Pattern<6?87:146);
                 else
                 {
                     const double Span=W*(.24+.06*Pattern);
-                    Put(Light,{-W*.5,(Pattern%2?1:-1)*(W-Span)*.37,Z},{36,Span,113});
-                    Put(Pattern%2?Light:Slate,{0,(Y<0?1:-1)*W*.5,Z},{W*.76,36,92});
-                    if(Pattern<8)Put(Light,{W*.5,(W-Span)*.31,Z},{36,Span,87});
+                    const double Face=W*.5+(Tier?0.:12.);
+                    Put(Light,{-Face,(Pattern%2?1:-1)*(W-Span)*.37,Z},{36,Span,113});
+                    Put(Pattern%2?Light:Slate,{0,(Y<0?1:-1)*Face,Z},{W*.76,36,92});
+                    if(Pattern<8)Put(Light,{Face,(W-Span)*.31,Z},{36,Span,87});
                 }
             }
             // Continuous piers rise out of the street plinth.
             for(int J=0;J<4;++J)
             {
                 const double A=(J+.5)*UE_PI*.5;
-                const double R=W*(Round?.485:.669);
-                Put(J%2?Trim:Slate,{R*FMath::Cos(A),R*FMath::Sin(A),Low+Tall*.5},{W*.092,W*.092,Tall});
+                // Keep the occupied tier's corner piers outside the wall.
+                const double Pier=Tier?W*.092:W*.038;
+                const double R=Tier?W*(Round?.485:.669):FMath::Sqrt(2.)*(Width*.5+Pier*.5-5.);
+                Put(J%2?Trim:Slate,{R*FMath::Cos(A),R*FMath::Sin(A),Low+Tall*.5},{Pier,Pier,Tall});
             }
         }
         Layer(Slate,H+245,Width*.53,490,true);
@@ -103,7 +116,7 @@ void AVoyagerHollow::BuildCity()
 
     // The outer district sits beyond the 295–323 m promenade, with clear
     // gaps along both axes. All tower heights include setbacks below the roof.
-    int Serial=0;
+    for(int32 Index=0;Index<VoyagerHollow::BuildingCount();++Index)Tower(*VoyagerHollow::Tower(Index));
     for(int I=0;I<128;++I)
     {
         const FRotator Pose(0,I*360./128.,0);
@@ -116,33 +129,8 @@ void AVoyagerHollow::BuildCity()
             Part(I%4?Gold:Amber,Along*Edge+FVector(0,0,1.7),{29,1140,1.5},Pose);
         }
     }
-    for(int I=0;I<28;++I)
-    {
-        const double A=I*2.*UE_PI/28.;
-        const double R=38000.+950.*FMath::Sin(3*A);
-        const double X=R*FMath::Cos(A),Y=R*FMath::Sin(A);
-        if(FMath::Abs(Y)<9600||FMath::Abs(X)<5200||(X<0&&FMath::Abs(Y)<20200))continue;
-        const double Tall=10200.+(I*4717)%21300;
-        Tower(X,Y,4900.+(I*131)%1180,Tall,++Serial,A*180./UE_PI);
-    }
     for(double S:{-1.,1.})
     {
-        for(double X:{-11900.,-5450.,7800.,15800.,23000.})
-        {
-            const double H=X==7800?51600.:X<0?11600.+(S+1)*2400.+(X+11900.)*.9:43500.-X*.97+S*4500.;
-            Tower(X,S*7730,4090.,H,++Serial,0);
-        }
-        for(double X:{-17000.,-10000.,-4600.,4600.,11900.,18600.})
-        {
-            const double H=14600.+(Serial*7741)%20300;
-            Tower(X,S*(X< -16000.?18100.:17200.),4860.,H,++Serial,0);
-        }
-        for(double X:{-5800.,5800.})
-        {
-            ++Serial;
-            Tower(X,S*24900,4950.,17400.+(Serial%4)*3300,Serial,0);
-        }
-
         // Inlaid footpaths to the arcades and along the flight corridor.
         // Keep the actual supporting slab continuous beneath the inlay.
         for(int J=0;J<48;++J)
@@ -169,9 +157,9 @@ void AVoyagerHollow::BuildCity()
             Part(Gold,{X,Y,310},{95,170,620},Flat,true);
             Part(Slate,{X,Y,495},{140,1090,250},Flat,true);
             Part(Amber,{X,Y,629},{149,1100,19});
-            Sign(TEXT("L U M E N   R E A C H"),{X-75,Y,546},180.,67.f);
-            Sign(S>0?TEXT("MARKET   02     >"):TEXT("<     MARKET   01"),{X-75,Y,441},180.,70.f);
-            Sign(TEXT("W E S T   /   D O C K S"),{X+75,Y,493},0.,67.f);
+            DistrictSign(TEXT("L U M E N   R E A C H"),{X-75,Y,546},180.,67.f);
+            DistrictSign(S>0?TEXT("MARKET   02     >"):TEXT("<     MARKET   01"),{X-75,Y,441},180.,70.f);
+            DistrictSign(TEXT("W E S T   /   D O C K S"),{X+75,Y,493},0.,67.f);
         }
 
         // A covered bazaar. Open backs give access to the colonnades beyond.
@@ -201,7 +189,7 @@ void AVoyagerHollow::BuildCity()
             Part(I%2?Gold:Pearl,{X,Y,455},{2220,975,48},Flat,true);
             Part(Slate,{X,Y-S*455,426},{2150,86,131});
             Part(Hue,{X,Y-S*489,496},{2160,38,14});
-            Sign(Names[(I+int(S>0)*3)%6],{X,Y-S*507,426},-S*90.,70.f);
+            DistrictSign(Names[(I+int(S>0)*3)%6],{X,Y-S*507,426},-S*90.,70.f);
             for(int J=0;J<9;++J)Part(Slate,{X+(J-4)*236.,Y,488},{16,907,20});
             if(I%2==0&&GetNetMode()!=NM_DedicatedServer)
             {
@@ -232,8 +220,8 @@ void AVoyagerHollow::BuildCity()
             Part(Gold,Post,{58,58,620},Flat,true);
             Part(Slate,Post+FVector(0,0,250),{1270,85,235},Flat,true);
             Part(S>0?Cyan:Violet,Post+FVector(0,0,378),{1270,90,25});
-            Sign(S>0?TEXT("TIDEGLASS    /    CAVE"):TEXT("AMETHYST    /    CAVE"),Post+FVector(0,-S*45,250),-S*90.,70.f);
-            Sign(TEXT("PORT     /     CITY"),Post+FVector(0,S*45,250),S*90.,71.f);
+            DistrictSign(S>0?TEXT("TIDEGLASS    /    CAVE"):TEXT("AMETHYST    /    CAVE"),Post+FVector(0,-S*45,250),-S*90.,70.f);
+            DistrictSign(TEXT("PORT     /     CITY"),Post+FVector(0,S*45,250),S*90.,71.f);
         }
         for(int Track=0;Track<34;++Track)
             Part(S>0?Cyan:Violet,{0,S*(27200.+Track*660.),2.},{16,492,1.5});
@@ -254,15 +242,32 @@ void AVoyagerHollow::BuildCity()
             Part(White,{X,Y,462},{89,89,95},Flat,false,Orb);
             Part(Gold,{X,Y,511},{103,103,17},Flat,false,Drum);
         }
-        // Radial transit galleries intersect solid towers at both ends.
-        for(double X:{-5800.,6500.})
+        // Two spans per radial line, stopping at each tower's exterior.
+        // One outer tower is already set back to its crown at this height.
+        for(double X:{-5800.,6375.})
         {
-            const double Z=X<0?7900.:12800.;
-            Part(Slate,{X,S*16310,Z},{920,17200,920},Flat,true);
-            Part(Gold,{X,S*16310,Z+490},{1040,17200,80});
-            Part(Cyan,{X-465,S*16310,Z},{24,17200,117});
-            for(int I=0;I<13;++I)
-                Part(Pearl,{X,S*(8000.+I*1400.),Z},{978,73,975});
+            const double Z=X<0?7600.:12800.;
+            double From=0.;
+            for(double Row:{7730.,17200.,24900.})
+            {
+                int32 Level;
+                const int32 Index=VoyagerHollow::FindTower(VoyagerHollow::Origin+FVector(X,S*Row,0),Level);
+                const auto* B=VoyagerHollow::Tower(Index);
+                if(!B)break;
+                const double Half=Z>B->FloorHeight*B->FloorCount?B->Depth*.355:B->Depth*.5;
+                const double To=Row-Half;
+                if(From>0.&&To>From)
+                {
+                    const double Length=To-From,Y=S*(From+To)*.5;
+                    Part(Slate,{X,Y,Z},{920,Length,920},Flat,true);
+                    Part(Gold,{X,Y,Z+490},{1040,Length,80});
+                    Part(Cyan,{X-465,Y,Z},{24,Length,117});
+                    const int32 Ribs=FMath::Max(1,FMath::RoundToInt32(Length/1400.));
+                    for(int I=0;I<Ribs;++I)
+                        Part(Pearl,{X,S*(From+(I+.5)*Length/Ribs),Z},{978,73,975});
+                }
+                From=Row+Half;
+            }
         }
     }
 

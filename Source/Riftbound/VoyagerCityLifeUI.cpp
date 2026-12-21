@@ -1,5 +1,8 @@
 #include "VoyagerCharacter.h"
 #include "VoyagerHUD.h"
+#include "VoyagerHollowLayout.h"
+#include "VoyagerResidential.h"
+#include "VoyagerLifts.h"
 #include "VoyagerCityLife.h"
 #include "VoyagerGameMode.h"
 #include "VoyagerSettlement.h"
@@ -22,6 +25,13 @@ const TCHAR* CityGuideName(int32 Target)
     static const TCHAR* Names[]={TEXT("OFF"),TEXT("HOME"),TEXT("WORK"),TEXT("MARKET"),TEXT("CIVIC SECURITY")};
     return Names[FMath::Clamp(Target,0,4)];
 }
+}
+
+void AVoyagerController::ClientOpenHollowDesk_Implementation(int32 Page)
+{
+    if(bMenuVisible||bCityPhoneVisible||!GetPawn())return;
+    CityPhonePage=FMath::Clamp(Page,1,3);
+    ToggleCityPhone();
 }
 
 void AVoyagerController::ToggleCityPhone()
@@ -338,7 +348,7 @@ void AVoyagerHUD::DrawCityGuide(AVoyagerController* PC)
     auto* Pawn=Cast<AVoyagerCharacter>(PC->GetPawn());
     auto* State=GetWorld()->GetGameState<AVoyagerState>();
     const auto& V=PC->CityLifeView;
-    if(!Pawn||!State||State->bTransitioning||!V.bAvailable||!V.bAtCity||V.CityKey<0||V.CityKey>=15)return;
+    if(!Pawn||!State||State->bTransitioning||!V.bAvailable||!V.bAtCity||V.CityKey<0||(V.CityKey>=15&&!VoyagerHollow::IsDistrict(State->SystemSeed,V.CityKey)))return;
     const FVector Position=Pawn->GetActorLocation();
     const float Scale=FMath::Max(.1f,FMath::Min(Canvas->SizeX/1600.f,Canvas->SizeY/900.f));
     const float W=Canvas->SizeX/Scale,H=Canvas->SizeY/Scale;
@@ -351,16 +361,19 @@ void AVoyagerHUD::DrawCityGuide(AVoyagerController* PC)
         GuideBuilding=INDEX_NONE;GuideBuildingName.Empty();
         const int32 Requested=GuideMode==1?V.HomeBuilding:GuideMode==2?V.WorkplaceBuilding:INDEX_NONE;
         double Best=DBL_MAX;
-        for(int32 Index=0;Index<AVoyagerSettlement::BuildingCount();++Index)
+        const bool Port=VoyagerHollow::IsDistrict(GuideSystem,GuideCity);
+        const int32 Count=Port?VoyagerHollow::BuildingCount():AVoyagerSettlement::BuildingCount();
+        for(int32 I=0;I<Count;++I)
         {
+            const int32 Index=Port&&GuideMode==1?VoyagerHollow::Residence(I):I;
             if(GuideMode<=2&&Index!=Requested)continue;
             FVoyagerBuildingInfo Info;
             if(!AVoyagerSettlement::GetBuildingInfo(GuideSystem,Voyager::CityPlanet(GuideSystem,GuideCity),Voyager::CitySite(GuideSystem,GuideCity),Index,Info))continue;
-            if(GuideMode==3&&Info.Role!=2)continue;
+            if(GuideMode==3&&Info.Role!=2&&!(Port&&Info.Role==0))continue;
             if(GuideMode==4&&Info.Role!=5)continue;
             const double Distance=FVector::DistSquared(Position,Info.DoorOutside);
             if(Distance>=Best)continue;
-            Best=Distance;GuideBuilding=Index;GuideDoor=Info.DoorOutside;GuideUp=Info.Up;GuideBuildingName=Info.Name;
+            Best=Distance;GuideBuilding=Index;GuideDoor=Info.DoorOutside;GuideUp=Info.Up;GuideBuildingName=Port&&GuideMode==1?V.HomeName:Info.Name;
         }
     }
     auto Text=[&](const FString& Value,float X,float Y,float Size,FLinearColor C,float MaxWidth=0.f)
@@ -378,19 +391,63 @@ void AVoyagerHUD::DrawCityGuide(AVoyagerController* PC)
     auto Line=[&](float X1,float Y1,float X2,float Y2){DrawLine(X1*Scale,Y1*Scale,X2*Scale,Y2*Scale,Color,1.6f*Scale);};
     DrawRect(FLinearColor(.008f,.018f,.033f,.88f),16*Scale,296*Scale,420*Scale,86*Scale);
     DrawRect(Color,16*Scale,296*Scale,2*Scale,86*Scale);
-    const bool bArrived=GuideBuilding!=INDEX_NONE&&V.CurrentBuilding==GuideBuilding;
+    bool bArrived=GuideBuilding!=INDEX_NONE&&V.CurrentBuilding==GuideBuilding;
+    FVector Destination=GuideDoor;
+    FString Leg;
+    const bool Orbital=VoyagerHollow::IsDistrict(GuideSystem,GuideCity);
+    if(Orbital&&GuideBuilding>=0)
+    {
+        int32 Level;
+        const int32 Current=VoyagerHollow::FindTower(Position,Level);
+        if(const auto* Tower=VoyagerHollow::Tower(Current))
+        {
+            const bool InTarget=Current==VoyagerHollow::TowerIndex(GuideBuilding);
+            const int32 Apartment=V.HomeSlot/VoyagerResidential::TenanciesPerUnit;
+            const int32 GoalFloor=InTarget&&GuideMode==1?1+Apartment/VoyagerResidential::UnitsPerFloor:0;
+            const FVector Local=Tower->Rotation.UnrotateVector(Position-Tower->Floor);
+            const auto Point=[&](double X,double Y){return Tower->Floor+Tower->Rotation.RotateVector({X,Y,Level*Tower->FloorHeight});};
+            if(Level!=GoalFloor)
+            {
+                bArrived=false;
+                Leg=GoalFloor?FString::Printf(TEXT("Lift to level %02d"),GoalFloor):TEXT("Lift to lobby");
+                if(Level>0&&Local.Y> -Tower->Depth*.5+385.)
+                    Destination=Point(VoyagerResidential::Spine(Tower->Width),0);
+                else Destination=Point(Local.X<0?-AVoyagerLifts::Axis:AVoyagerLifts::Axis,-Tower->Depth*.5+300.);
+            }
+            else if(InTarget&&GoalFloor>0)
+            {
+                const int32 Number=Apartment%VoyagerResidential::UnitsPerFloor;
+                const auto Unit=VoyagerResidential::Unit(Tower->Width,Tower->Depth,Number);
+                bArrived=VoyagerResidential::UnitAt(Tower->Width,Tower->Depth,Local)==Number;
+                Leg=TEXT("Door ")+VoyagerResidential::Address(V.HomeSlot);
+                Destination=Point(Unit.X(),Unit.DoorY());
+                const double Spine=VoyagerResidential::Spine(Tower->Width);
+                if(Local.Y< -Tower->Depth*.5+400.&&FMath::Abs(Local.X-Spine)>115.)
+                    Destination=Point(Spine,-Tower->Depth*.5+305.);
+                else if(Local.Y< -145.&&FMath::Abs(Local.X-Spine)<=150.)Destination=Point(Spine,0);
+            }
+            else if(!InTarget)
+            {
+                Destination=Tower->DoorOutside;
+                Leg=TEXT("Leave through the main entrance");
+            }
+        }
+    }
     Text(FString(TEXT("CITY GUIDE / "))+CityGuideName(PC->CityGuideTarget)+(bArrived?TEXT(" / ARRIVED"):TEXT("")),32,308,.49f,Color,387);
     if(GuideBuilding==INDEX_NONE)
     {
         Text(TEXT("No assigned destination"),32,331,.65f,White,387);
         Text(TEXT("P phone to find work / N next destination"),32,359,.47f,Muted,387);return;
     }
-    const double Meters=FVector::Dist(Position,GuideDoor)/100.0;
+    const double Meters=FVector::Dist(Position,Destination)/100.0;
     Text(GuideBuildingName,32,331,.65f,White,387);
-    Text(bArrived?TEXT("P phone for services / N next destination"):FString::Printf(TEXT("%.0f m to entrance / N next destination"),Meters),32,359,.47f,Muted,387);
+    const FString Next=Leg.IsEmpty()?FString::Printf(TEXT("%.0f m to entrance / N next destination"),Meters):Leg;
+    Text(bArrived?TEXT("P phone for services / N next destination"):Next,32,359,.47f,Muted,387);
+    if(Orbital)
+        if(const auto* Lift=AVoyagerLifts::ForPawn(Pawn);Lift&&Lift->HasPassenger(Pawn))return;
     if(bArrived||PC->ConversationTime>0)return;
     FVector2D Projected;
-    const bool bAhead=PC->ProjectWorldLocationToScreen(GuideDoor+GuideUp*230,Projected,true);
+    const bool bAhead=PC->ProjectWorldLocationToScreen(Destination+GuideUp*(Orbital?155.:230.),Projected,true);
     const float XMin=585,XMax=W-470,YMin=390,YMax=H-310;
     float X=Projected.X/Scale,Y=Projected.Y/Scale;
     const bool bVisible=bAhead&&X>XMin&&X<XMax&&Y>YMin&&Y<YMax;
@@ -402,7 +459,7 @@ void AVoyagerHUD::DrawCityGuide(AVoyagerController* PC)
         else
         {
             FVector View;FRotator Rotation;PC->GetPlayerViewPoint(View,Rotation);
-            const FVector Direction=(GuideDoor-View).GetSafeNormal();
+            const FVector Direction=(Destination-View).GetSafeNormal();
             DX=FVector::DotProduct(Direction,FRotationMatrix(Rotation).GetUnitAxis(EAxis::Y));
             DY=-FVector::DotProduct(Direction,FRotationMatrix(Rotation).GetUnitAxis(EAxis::Z));
         }
@@ -415,5 +472,5 @@ void AVoyagerHUD::DrawCityGuide(AVoyagerController* PC)
     }
     else{Line(X,Y-11,X+10,Y);Line(X+10,Y,X,Y+11);Line(X,Y+11,X-10,Y);Line(X-10,Y,X,Y-11);}
     Center(FString::Printf(TEXT("%s / %.0f m"),CityGuideName(PC->CityGuideTarget),Meters),X,Y+19,.57f,Color,276);
-    Center(GuideBuildingName,X,Y+44,.47f,White,276);
+    Center(Leg.IsEmpty()?GuideBuildingName:Leg,X,Y+44,.47f,White,276);
 }

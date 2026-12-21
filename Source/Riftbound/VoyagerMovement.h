@@ -29,6 +29,8 @@ public:
     float GetJetpackFuel() const { return JetpackFuel; }
     /** Thrust was applied during the most recent move. */
     bool IsJetpackThrusting() const { return bThrustedLastMove; }
+    using UCharacterMovementComponent::SetBase;
+    virtual void SetBase(FMovementBaseInterfaceData* BaseData, FName BoneName = NAME_None, bool bNotifyActor = true) override;
     virtual void UpdateFromCompressedFlags(uint8 Flags) override;
     virtual FNetworkPredictionData_Client* GetPredictionData_Client() const override;
     virtual void PhysFalling(float DeltaTime, int32 Iterations) override;

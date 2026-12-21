@@ -12,7 +12,8 @@ this milestone.
 
 - Pure C++ `PlanetaryCity` core, shared by the standalone MSVC tests and Unreal module.
   `Scripts/Build-Sim.ps1` invokes `cl.exe`; no CMake project is required or present.
-- Fifteen planetary cities with 3,600 persistent residents each: 54,000 simulated records.
+- Fifteen planetary districts have 3,600 persistent residents each. In Asterion, Lumen Reach adds another 3,600 for a system total of 57,600.
+- Lumen Reach uses district key 15. Its 44 lobbies and 44 residential addresses share one city ledger. Tenancy slots use each tower's physical floor count. The host simulates jobs, wages, breaks, shopping, needs and sleep, including residents without a visible body. Clients receive a bounded list and draw up to 20 people. Long travel and floor changes are abstract. See D-089 and the packaged Hollow tests in [VOYAGER.md](../../VOYAGER.md).
 - Existing 36 embodied residents per nearby city, 72 globally; utility goals drive actual
   street and doorway routes. Homes, jobs, names, balances, needs and deaths persist in core rows.
 - Eight goods: food, water, fuel, raw materials, building materials, consumer goods,
@@ -145,3 +146,27 @@ mode's editable heightfield remains separate from Voyager's planet terrain.
 Unreal 5.8.2's installed native components and existing project assets provide presentation.
 No paid plugin or cloud service is required. Larger original phase targets stay in the
 roadmap and require their own implementation, profiling and validation.
+
+## Lumen Reach verification, 2026-12-21
+
+The packaged Vesper flight audit used Asterion seed 700001, 1920 × 1080,
+a 60 FPS cap, a Ryzen 7 7800X3D and an RX 7900 XT. The baseline is df8e2aa.
+The figures describe sampled gameplay on this PC. The flight sample covers
+the gate passage and exit, excluding initial asset loading. The interior
+sample includes floor changes, visiting a different tower and using a fridge.
+
+| Sample | Previous FPS | Updated FPS | Frames | 95th percentile | Slowest frame |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Flight | 58.69 | 58.75 | 2,895 | 17.264 ms | 19.739 ms |
+| Market | 58.70 | 58.76 | 246 | 17.285 ms | 17.499 ms |
+| Interiors | unavailable | 58.76 | 1,235 | 17.295 ms | 28.547 ms |
+
+At the population check 1,735 residents were working and 802 had home as
+their destination. The test checked 3,596 unique NPC tenancies, every tower
+entrance, both lift approaches and all eight doors on a sample landing.
+It purchased food, started and ended a shift, rode the lift, verified that
+an upstairs purchase failed, ate at home and read back the saved job and
+address. The two-player packaged test used a listen server and a remote
+pilot on loopback. Both observed the same lift ride and exit. The network
+test used NullRHI and contributes no rendering measurements. Both tests
+checked that normal expedition saves remained unchanged.

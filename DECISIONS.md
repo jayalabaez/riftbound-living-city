@@ -2780,3 +2780,52 @@ inventory. Reserve discovery IDs -700001 through -700003 for the station and
 two grottoes. The expedition retains those deltas without changing its schema.
 The visit launcher places the player outside the gate on each visit. Normal
 planet starts and other systems do not need the landmark loaded.
+
+## D-089 - Give Lumen Reach its own addresses in the existing city simulation (2026-12-21)
+
+**Problem.** The 44 towers in D-088 were solid scenery. The market figures
+had no jobs, inventories or homes. A second city worker would split player
+accounts, while copying the capital's full actor set into the cavern would
+pay for residents and rooms the player cannot see.
+
+**Decision.** Append district 15 to the Asterion system only. The archive
+stores it at (5, 0) using the existing three-site stride. This is a save
+address, never a sixth terrain planet. Old saves generate the missing district
+from the system seed. The surface reset retains the orbital archive. A launch
+shortcut that changes systems restores the departure ledger before transferring
+visitors. Other star systems keep 15 districts.
+
+A single tower plan supplies the shell, lift stops, dwelling addresses, guide,
+furniture and simulation layout. Each lobby has an employer address from 0
+through 43. The corresponding residence is 100 plus that index. Going upstairs
+ends work and prevents purchases from the apartment. The simulation owns
+household positions, wages, stock, spending, needs and sleep. Explicit home
+floor counts participate in generation and save validation. Unspecified counts
+preserve earlier hashes, schedules and assignments. The core distributes
+tenancies across real floors, keeping four tenant slots per apartment. It rejects
+a full building before charging rent. Staggered shifts prevent all staff at a
+single counter arriving or leaving together.
+
+**Costs and limits.** The host adds 3,600 records, four reserved for visitors.
+The local crowd uses at most 20 skeletal mesh components. At most 64 selected
+records are sent to a visitor's controller twice per second. Jobs and household
+assignments come from the simulation. Local movement, service rounds and
+furniture poses are presentation. Long commutes, floor changes and offscreen
+transactions remain abstract. The orbital figures do not have the planetary
+actor conversation or combat interfaces.
+
+The skyline and entrances stay in the station batch. A nearby player requests
+one pair of lifts, a lobby and at most one apartment floor. Players sharing a
+floor share its instanced furniture. During a trip, stream the selected
+destination and skip intermediate floors. Only the server confirms arrival
+before offering exit. Local static floors contribute collision but do not
+become replicated moving bases. An obstructed landing leaves the passenger
+in the car for a retry. The simulation and save data survive eviction.
+
+**Checks.** The simulation suite covers all 690 residential floors, sparse
+assignments, payroll, sleep, replay and failed leases. The packaged Hollow
+audits check entrances, apartment access, a real counter purchase, a rejected
+upstairs purchase, a shift, home use, paired lift travel, bounded streaming,
+the orbital archive and two-player boarding and exit. See VOYAGER.md for
+controls, test commands and the distinction between the outdoor mineral stalls
+and the indoor city economy.

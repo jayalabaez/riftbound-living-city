@@ -25,6 +25,24 @@ struct FVoyagerCityGoodView
     UPROPERTY() int32 Owned=0;
 };
 
+// Owner-only presentation of a bounded set of real colony residents.
+// Commercial and residential ledger addresses map to the same physical tower.
+USTRUCT()
+struct FVoyagerHollowResident
+{
+    GENERATED_BODY()
+    UPROPERTY() int32 Ordinal=0;
+    UPROPERTY() int32 Home=0;
+    UPROPERTY() int32 HomeSlot=0;
+    UPROPERTY() int32 Goal=INDEX_NONE;
+    UPROPERTY() int32 Work=INDEX_NONE;
+    UPROPERTY() int32 Activity=0;
+    UPROPERTY() int32 ShiftStart=0;
+    UPROPERTY() int32 ShiftEnd=0;
+    UPROPERTY() int32 Minute=0;
+    UPROPERTY() bool bAtHome=false;
+};
+
 USTRUCT()
 struct FVoyagerCitizenLifeView
 {

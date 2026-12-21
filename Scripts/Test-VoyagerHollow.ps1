@@ -32,10 +32,10 @@ try {
     foreach($row in [regex]::Matches($text,'VOYAGER HOLLOW TIMING (\{[^\r\n]+\})')){
         $timing+=($row.Groups[1].Value|ConvertFrom-Json)
     }
-    if($timing.Count -ne 2 -or $timing[0].scene -ne 'flight' -or $timing[1].scene -ne 'market'){throw 'Missing frame samples.'}
+    if($timing.Count -ne 3 -or $timing[0].scene -ne 'flight' -or $timing[1].scene -ne 'market' -or $timing[2].scene -ne 'interiors'){throw 'Missing frame samples.'}
     if($text -notmatch 'VOYAGER HOLLOW MARKET pedestrians=(\d+)'){throw 'Missing crowd check.'}
     $pedestrians=[int]$Matches[1]
-    if($Render){foreach($name in @('Outside','Cavern','Port','Market','Tideglass','Amethyst','Exit')){
+    if($Render){foreach($name in @('Outside','Cavern','Port','Market','Tideglass','Amethyst','Lobby','Lift','Apartment','Exit')){
         $file=Get-Item -LiteralPath (Join-Path $captureRoot "$name.png")
         if($file.LastWriteTimeUtc -lt $started -or $file.Length -lt 10000){throw "Missing fresh capture $name"}
         Copy-Item -LiteralPath $file.FullName -Destination $evidence

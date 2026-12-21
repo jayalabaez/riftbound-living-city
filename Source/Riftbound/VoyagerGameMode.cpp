@@ -130,10 +130,14 @@ void UVoyagerSave::Serialize(FArchive& Ar)
 
 void UVoyagerSave::ResetAsterion()
 {
-    CityArchives.RemoveAll([](const auto& A){return A.System==Voyager::HomeSystem;});
+    CityArchives.RemoveAll([](const auto& A){return A.System==Voyager::HomeSystem&&A.Planet<Voyager::PlanetCount;});
     BuildingDamage.RemoveAll([](const auto& A){return A.System==Voyager::HomeSystem&&A.Planet==Voyager::HomePlanet;});
     Broken.RemoveAll([](const auto& A){return A.System==Voyager::HomeSystem&&A.Planet==Voyager::HomePlanet;});
-    CityResidentLocations.Reset();SystemSeed=Voyager::HomeSystem;PlanetIndex=Voyager::HomePlanet;
+    // A surface reset preserves orbital tenants and their accounts until
+    // the normal district transfer brings them back to the capital.
+    for(int32& Key:CityResidentLocations)
+        if(SystemSeed!=Voyager::HomeSystem||Key!=Voyager::SystemCityCount)Key=0;
+    SystemSeed=Voyager::HomeSystem;PlanetIndex=Voyager::HomePlanet;
     ++AsterionResetSerial;
 }
 void AVoyagerGameMode::InitGame(const FString& MapName,const FString& Options,FString& ErrorMessage)

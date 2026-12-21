@@ -137,7 +137,7 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
     {
         if(Run->Stage==0)
         {
-            if(V.SystemPopulation!=54000||V.ResidentId<3596){Fail(TEXT("REMOTE_SNAPSHOT_INVALID"));return;}
+            if(V.SystemPopulation!=(State->SystemSeed==Voyager::HomeSystem?57600:54000)||V.ResidentId<3596){Fail(TEXT("REMOTE_SNAPSHOT_INVALID"));return;}
             Pass(TEXT("REMOTE_CITY_SNAPSHOT"));Remember(V);
             if(!PressKey(PC,EKeys::P)||!PC->bCityPhoneVisible){Fail(TEXT("REMOTE_PHONE_INPUT"));return;}
             Pass(TEXT("REMOTE_PHONE_OPENS"));PressKey(PC,EKeys::P);Advance(Now);return;
@@ -164,7 +164,7 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
     case 0:
     {
         if(!V.bAtCity)return;
-        if(V.SystemPopulation!=54000||V.Population!=3600||V.CityKey<0||V.CityKey>=15||V.HomeName.IsEmpty()||V.WorkName.IsEmpty())
+        if(V.SystemPopulation!=(State->SystemSeed==Voyager::HomeSystem?57600:54000)||V.Population!=3600||V.CityKey<0||V.CityKey>=15||V.HomeName.IsEmpty()||V.WorkName.IsEmpty())
         {Fail(TEXT("CITY_SNAPSHOT_INVALID"));return;}
         Run->InitialSystem=State->SystemSeed;Run->Planet=Voyager::CityPlanet(State->SystemSeed,V.CityKey);Run->Site=Voyager::CitySite(State->SystemSeed,V.CityKey);
         // District zoning changes plot roles. Resolve actual services instead of
@@ -398,12 +398,12 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
         if(Elapsed<2)return;
         if(Run->bNetwork&&Now-Run->Started<110)return;
         auto Save=Cast<UVoyagerSave>(UGameplayStatics::LoadGameFromSlot(TEXT("Voyager-Automation-CityLife"),0));
-        if(!Save||Save->CityArchives.Num()!=15||Save->CityResidentLocations.Num()!=4||Save->Minerals!=PS->Minerals)
+        if(!Save||Save->CityArchives.Num()!=(State->SystemSeed==Voyager::HomeSystem?16:15)||Save->CityResidentLocations.Num()!=4||Save->Minerals!=PS->Minerals)
         {Fail(TEXT("CITY_ARCHIVES_NOT_SAVED"));return;}
         TSet<int32> Keys;int64 Bytes=0,ReadBackTotal=0,ReadBackIssued=0;bool bPlayerRestored=false,bDeadResidentRestored=false;
         for(const auto& Archive:Save->CityArchives)
         {
-            if(Archive.System!=State->SystemSeed||Archive.Planet<0||Archive.Planet>=5||Archive.Site<0||Archive.Site>=3||(Archive.State.IsEmpty()&&Archive.PackedState.IsEmpty()))
+            if(Archive.System!=State->SystemSeed||Archive.Planet<0||Archive.Planet>=(State->SystemSeed==Voyager::HomeSystem?6:5)||Archive.Site<0||Archive.Site>=3||(Archive.State.IsEmpty()&&Archive.PackedState.IsEmpty()))
             {Fail(TEXT("INVALID_CITY_ARCHIVE"));return;}
             const int32 Key=Archive.Planet*3+Archive.Site;
             Keys.Add(Key);Bytes+=Archive.State.Num()+Archive.PackedState.Len();
@@ -427,7 +427,7 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
                 bDeadResidentRestored=true;
             }
         }
-        if(Keys.Num()!=15){Fail(TEXT("DUPLICATE_CITY_ARCHIVES"));return;}
+        if(Keys.Num()!=(State->SystemSeed==Voyager::HomeSystem?16:15)){Fail(TEXT("DUPLICATE_CITY_ARCHIVES"));return;}
         Pass(TEXT("FIFTEEN_CITY_ARCHIVES_ON_DISK"));
         if(!bPlayerRestored||!bDeadResidentRestored||ReadBackTotal!=ReadBackIssued||ReadBackIssued!=Run->IssuedMoney)
         {Fail(TEXT("SAVED_CORE_STATE_INCOMPLETE"));return;}
@@ -450,7 +450,7 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
         if(!GM->SaveExpedition(true,City)){Fail(TEXT("CONTROLLER_TEARDOWN_SAVE_FAILED"));return;}
         auto TeardownSave=Cast<UVoyagerSave>(UGameplayStatics::LoadGameFromSlot(TEXT("Voyager-Automation-CityLife"),0));
         if(!TeardownSave||TeardownSave->Minerals!=ExpectedMinerals||TeardownSave->Upgrades!=ExpectedUpgrades||
-            TeardownSave->PirateKills!=ExpectedKills||TeardownSave->Visited!=ExpectedVisited||TeardownSave->CityArchives.Num()!=15)
+            TeardownSave->PirateKills!=ExpectedKills||TeardownSave->Visited!=ExpectedVisited||TeardownSave->CityArchives.Num()!=(State->SystemSeed==Voyager::HomeSystem?16:15))
         {Fail(TEXT("CONTROLLER_TEARDOWN_LOST_CARGO"));return;}
         Pass(TEXT("CONTROLLER_TEARDOWN_PRESERVES_CARGO"));
         UE_LOG(LogTemp,Display,TEXT("VOYAGER CITY LIFE AUDIT METRICS cities=%d residents=%d archive_bytes=%lld peak_worker_ms=%.3f avg_fps=%.2f worst_frame_ms=%.3f frames=%llu total_seconds=%.2f"),Keys.Num(),V.SystemPopulation,Bytes,Run->PeakTickMs,Run->FrameSeconds>0?double(Run->FrameCount)/Run->FrameSeconds:0.0,Run->WorstFrameMs,Run->FrameCount,Now-Run->Started);

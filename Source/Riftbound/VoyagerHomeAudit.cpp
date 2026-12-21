@@ -48,7 +48,7 @@ void Tick(UWorld* W,ELevelTick,float)
         UE_LOG(LogTemp,Display,TEXT("VOYAGER HOME COUNTS districts=%d buildings=%d road_parts=%d"),Settlement->ActiveCityCount(),Settlement->ActiveBuildingCount(),City->InstanceCount());
         Pass(TEXT("CAPITAL_BUDGET"));
         auto* Life=AVoyagerCityLife::Find(W);
-        if(!Life||Life->BuildView(PC).SystemPopulation!=54000){Fail(TEXT("CONSOLIDATED_POPULATION"));return;}
+        if(!Life||Life->BuildView(PC).SystemPopulation!=57600){Fail(TEXT("CONSOLIDATED_POPULATION"));return;}
         for(int32 Key=0;Key<15;++Key)
         {
             FVoyagerCitizenLifeView Resident;

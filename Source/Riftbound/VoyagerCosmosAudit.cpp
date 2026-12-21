@@ -511,7 +511,12 @@ namespace VoyagerCosmosAudit
             {return A.System==Run->Seed&&A.Planet==0&&A.Site==0;});
             FVoyagerCitizenLifeView Resident;
             int64 Total=0,Issued=0;
-            if(Save->CityArchives.Num()!=((Run->Stage==11||Returning)?30:45)||!Old||
+            const bool WithPort=Run->Origin==Voyager::HomeSystem||Run->Seed==Voyager::HomeSystem||Run->Destination==Voyager::HomeSystem;
+            const auto* Port=Save->CityArchives.FindByPredicate([](const FVoyagerCityArchive& A)
+            {return A.System==Voyager::HomeSystem&&A.Planet==Voyager::PlanetCount&&A.Site==0;});
+            if(WithPort&&(!Port||!AVoyagerCityLife::ValidateArchive(*Port,0,Resident,Total,Issued)))
+            {Fail(TEXT("ORBITAL_CITY_ARCHIVE"));return;}
+            if(Save->CityArchives.Num()!=((Run->Stage==11||Returning)?30:45)+int32(WithPort)||!Old||
                !AVoyagerCityLife::ValidateArchive(*Old,0,Resident,Total,Issued))
             {Fail(TEXT("DEPARTURE_CITY_ARCHIVE"));return;}
             UE_LOG(LogTemp,Display,TEXT("VOYAGER COSMOS ARRIVAL system=%d revision=%d altitude_km=%.2f hull=%.1f minerals=%d"),

@@ -1,5 +1,7 @@
 #include "VoyagerMovement.h"
 #include "VoyagerWorld.h"
+#include "VoyagerHollow.h"
+#include "Interfaces/MovementBaseInterface.h"
 #include "VoyagerGear.h"
 #include "GameFramework/Character.h"
 
@@ -115,6 +117,19 @@ void UVoyagerMovementComponent::OnClientCorrectionReceived(FNetworkPredictionDat
     MoveResponse.bHasFuel = false;
     JetpackFuel = float(MoveResponse.Fuel) / float(MAX_uint16);
     if (!ClientData.SavedMoves.IsEmpty()) static_cast<FSavedMove_Voyager*>(ClientData.SavedMoves[0].Get())->SavedFuel = JetpackFuel;
+}
+
+void UVoyagerMovementComponent::SetBase(FMovementBaseInterfaceData* BaseData, FName BoneName, bool bNotifyActor)
+{
+    // Station slabs are static world geometry, generated independently per
+    // viewer. Keep the walkable floor hit, but never send the local instance
+    // component as a moving base. The lift owns passengers during travel.
+    if (BaseData && BaseData->IsValid() && Cast<AVoyagerHollow>(BaseData->GetMovementBaseObjectOwner()))
+    {
+        Super::SetBase(static_cast<FMovementBaseInterfaceData*>(nullptr), NAME_None, bNotifyActor);
+        return;
+    }
+    Super::SetBase(BaseData, BoneName, bNotifyActor);
 }
 
 void UVoyagerMovementComponent::UpdateFromCompressedFlags(uint8 Flags)

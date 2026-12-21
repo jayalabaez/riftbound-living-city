@@ -1,4 +1,7 @@
 #include "VoyagerCityLife.h"
+#include "VoyagerHollowLayout.h"
+#include "VoyagerHollowRooms.h"
+#include "VoyagerLifts.h"
 #include "VoyagerResidential.h"
 #include "VoyagerGameMode.h"
 #include "VoyagerCosmos.h"
@@ -27,6 +30,8 @@
 namespace
 {
     constexpr int32 CityCount=Voyager::PlanetCount*AVoyagerSettlement::SitesPerPlanet;
+    static_assert(CityCount==VoyagerHollow::CityKey);
+    constexpr int32 Districts(int32 System){return CityCount+int32(System==Voyager::HomeSystem);}
     constexpr int32 FirstVisitor=3596;
     constexpr int32 MaxCityArchiveBytes=4*1024*1024;
     constexpr int32 CityCompressionHeaderBytes=8;
@@ -125,14 +130,17 @@ namespace
     }
     TUniquePtr<lc::PlanetaryCity> GenerateArchiveCity(int32 System,int32 Planet,int32 Site,const lc::PlanetaryCityConfig& Config)
     {
-        if(System<1||Planet<0||Planet>=Voyager::PlanetCount||Site<0||Site>=Voyager::CitySiteCount(System,Planet))return nullptr;
-        std::vector<lc::PlanetaryBuilding> Layout;Layout.reserve(AVoyagerSettlement::BuildingCount());
-        for(int32 Index=0;Index<AVoyagerSettlement::BuildingCount();++Index)
+        const bool Orbital=VoyagerHollow::IsDistrict(System,Site)&&Planet==0;
+        if(!Orbital&&(System<1||Planet<0||Planet>=Voyager::PlanetCount||Site<0||Site>=Voyager::CitySiteCount(System,Planet)))return nullptr;
+        const int32 Count=Orbital?VoyagerHollow::BuildingCount():AVoyagerSettlement::BuildingCount();
+        std::vector<lc::PlanetaryBuilding> Layout;Layout.reserve(Orbital?Count*2:Count);
+        for(int32 Index=0;Index<Count;++Index)
         {
             FVoyagerBuildingInfo B;if(!AVoyagerSettlement::GetBuildingInfo(System,Planet,Site,Index,B))continue;
             lc::PlanetaryBuildingKind Kind=lc::PlanetaryBuildingKind::Work;
             switch(B.Role){case 0:case 2:Kind=lc::PlanetaryBuildingKind::Shop;break;case 1:Kind=lc::PlanetaryBuildingKind::Clinic;break;case 4:Kind=lc::PlanetaryBuildingKind::Home;break;case 5:Kind=lc::PlanetaryBuildingKind::Civic;break;default:break;}
             Layout.push_back({uint32(Index),Kind});
+            if(Orbital)Layout.push_back({uint32(VoyagerHollow::Residence(Index)),lc::PlanetaryBuildingKind::Home,uint32(B.FloorCount-1)});
         }
         auto City=MakeUnique<lc::PlanetaryCity>();
         const uint64 Seed=(uint64(uint32(System))<<32)|Voyager::CitySeed(System,Planet,Site);
@@ -171,11 +179,11 @@ public:
     const lc::PlanetaryCityConfig Config=ReadConfig();
     FVoyagerCityLifeHost()
     {
-        Cities.Reserve(CityCount);Inputs.Reserve(512);Results.Reserve(32);
+        Cities.Reserve(CityCount+1);Inputs.Reserve(512);Results.Reserve(32);
     }
     void Prepare(int32 System,const TArray<FVoyagerCityArchive>& Saved,int32 Count)
     {
-        const int32 StopAt=FMath::Min(CityCount,Cities.Num()+Count);
+        const int32 StopAt=FMath::Min(Districts(System),Cities.Num()+Count);
         for(int32 Key=Cities.Num();Key<StopAt;++Key)
         {
             auto City=GenerateArchiveCity(System,Voyager::CityPlanet(System,Key),Voyager::CitySite(System,Key),Config);
@@ -299,7 +307,19 @@ void AVoyagerCityLife::EndPlay(const EEndPlayReason::Type Reason)
 }
 bool AVoyagerCityLife::IsReady() const{return Host.IsValid();}
 void AVoyagerCityLife::RestoreFrom(const UVoyagerSave* Save)
-{if(Save){Archives=MakeShared<TArray<FVoyagerCityArchive>,ESPMode::ThreadSafe>(Save->CityArchives);ResidentLocations=Save->CityResidentLocations;}ResidentLocations.SetNum(4);}
+{
+    if(Save)
+    {
+        Archives=MakeShared<TArray<FVoyagerCityArchive>,ESPMode::ThreadSafe>(Save->CityArchives);
+        ResidentLocations=Save->CityResidentLocations;
+    }
+    ResidentLocations.SetNum(4);
+    // A direct-launch shortcut can override the saved star. Load the source
+    // district first so RefreshSystem can carry the visitor's actual ledger.
+    const auto* State=GetWorld()->GetGameState<AVoyagerState>();
+    if(!Host&&Save&&State&&Save->SystemSeed>0&&Save->SystemSeed!=State->SystemSeed&&!Save->CityArchives.IsEmpty())
+        RefreshSystem(Save->SystemSeed);
+}
 void AVoyagerCityLife::SaveTo(UVoyagerSave* Save)
 {
     TUniqueFunction<TArray<FVoyagerCityArchive>()> Encode;
@@ -374,15 +394,17 @@ void AVoyagerCityLife::RefreshSystem(int32 System)
     ArrivalSeed=INDEX_NONE;
     auto NextHost=MoveTemp(PreparedHost);
     const int32 Prepared=NextHost->Cities.Num();
-    NextHost->Prepare(System,*Archives,CityCount);
+    NextHost->Prepare(System,*Archives,Districts(System));
     if(Host)
     {
         const auto State=GetWorld()->GetGameState<AVoyagerState>();const int32 Arrival=State?State->PlanetIndex*3:0;
         for(int32 Slot=0;Slot<ResidentLocations.Num();++Slot)
         {
-            const int32 Source=FMath::Clamp(ResidentLocations[Slot],0,CityCount-1);
+            const int32 Source=FMath::Clamp(ResidentLocations[Slot],0,Host->Cities.Num()-1);
             if(const auto* Resident=Host->Cities[Source]->Citizen(FirstVisitor+Slot);Resident&&!Resident->alive)
                 Host->Cities[Source]->EmergencyRecovery(FirstVisitor+Slot);
+            if(const auto* Visitor=NextHost->Cities[Arrival]->Citizen(FirstVisitor+Slot);Visitor&&!Visitor->alive)
+                NextHost->Cities[Arrival]->EmergencyRecovery(FirstVisitor+Slot);
             if(Host->Cities[Source]->SwapResident(*NextHost->Cities[Arrival],FirstVisitor+Slot,FirstVisitor+Slot))ResidentLocations[Slot]=Arrival;
         }
         // Transfer visitors before freezing the departure record. No worker
@@ -412,10 +434,10 @@ void AVoyagerCityLife::RefreshSystem(int32 System)
     PendingPlayerHealth.Reset();PendingRecovery.Reset();LastCoreHealth.Reset();LastCorePawn.Reset();
     ActiveSystem=System;Host=MoveTemp(NextHost);Host->Start();
     if(ResidentLocations.Num()!=4)ResidentLocations.SetNumZeroed(4);
-    for(int32& Key:ResidentLocations)Key=FMath::Clamp(Key,0,CityCount-1);
-    ReplicatedPopulation=CityCount*3600;
+    for(int32& Key:ResidentLocations)Key=FMath::Clamp(Key,0,Host->Cities.Num()-1);
+    ReplicatedPopulation=Host->Cities.Num()*int32(Host->Config.population);
     UE_LOG(LogTemp,Display,TEXT("VOYAGER CITY LIFE READY system=%d cities=%d residents=%d thread=worker fixed_hz=20 prepared=%d install_ms=%.2f"),
-        System,CityCount,ReplicatedPopulation,Prepared,(FPlatformTime::Seconds()-Started)*1000.);
+        System,Host->Cities.Num(),ReplicatedPopulation,Prepared,(FPlatformTime::Seconds()-Started)*1000.);
 }
 int32 AVoyagerCityLife::PlayerOrdinal(AController* Controller) const
 {const int32* Slot=PlayerSlots.Find(Controller);return Slot?FirstVisitor+*Slot:FirstVisitor;}
@@ -425,13 +447,17 @@ int32 AVoyagerCityLife::PlayerCityKey(AController* Controller) const
 }
 bool AVoyagerCityLife::GetCitizen(int32 System,int32 Planet,int32 Site,int32 Ordinal,FVoyagerCitizenLifeView& Out) const
 {
-    Out={};if(!Host||System!=ActiveSystem||Planet<0||Planet>=5||Site<0||Site>=Voyager::CitySiteCount(System,Planet))return false;
+    Out={};
+    if(!Host||System!=ActiveSystem||Planet<0||Planet>=5||Site<0||
+       (Site>=Voyager::CitySiteCount(System,Planet)&&!(Planet==0&&VoyagerHollow::IsDistrict(System,Site))))return false;
     FScopeLock Lock(&Host->Mutex);return FillResidentView(*Host->Cities[Planet*3+Site],Ordinal,Out);
 }
 bool AVoyagerCityLife::ValidateArchive(const FVoyagerCityArchive& Archive,int32 Ordinal,FVoyagerCitizenLifeView& OutResident,int64& TotalMinor,int64& IssuedMinor)
 {
     OutResident={};TotalMinor=0;IssuedMinor=0;
-    if(Archive.Planet<0||Archive.Planet>=5||Archive.Site<0||Archive.Site>=3)return false;
+    // The sixth archive page is reserved for orbital sites, never radial terrain.
+    if(Archive.Planet<0||Archive.Planet>5||Archive.Site<0||Archive.Site>=3||
+       (Archive.Planet==5&&(Archive.System!=Voyager::HomeSystem||Archive.Site!=0)))return false;
     const int32 Key=Archive.Planet*3+Archive.Site;
     auto City=GenerateArchiveCity(Archive.System,Voyager::CityPlanet(Archive.System,Key),Voyager::CitySite(Archive.System,Key),ReadConfig());
     if(!City)return false;
@@ -502,10 +528,12 @@ FVoyagerCityLifeView AVoyagerCityLife::BuildView(AController* Controller) const
     FVoyagerCityLifeView V;if(!Host||!Controller||!Controller->GetPawn())return V;
     const int32 Key=PlayerCityKey(Controller),Ordinal=PlayerOrdinal(Controller);const FVector Position=Controller->GetPawn()->GetActorLocation();
     V.bAvailable=true;V.CityKey=Key;V.ResidentId=Ordinal;V.bOnFoot=Cast<AVoyagerCharacter>(Controller->GetPawn())!=nullptr;
-    const FVector Center=Voyager::SurfacePoint(ActiveSystem,Voyager::CityPlanet(ActiveSystem,Key),AVoyagerSettlement::SiteDirection(ActiveSystem,Voyager::CityPlanet(ActiveSystem,Key),Voyager::CitySite(ActiveSystem,Key)));
+    const bool Orbital=VoyagerHollow::IsDistrict(ActiveSystem,Key);
+    const FVector Center=Orbital?VoyagerHollow::Origin:Voyager::SurfacePoint(ActiveSystem,Voyager::CityPlanet(ActiveSystem,Key),AVoyagerSettlement::SiteDirection(ActiveSystem,Voyager::CityPlanet(ActiveSystem,Key),Voyager::CitySite(ActiveSystem,Key)));
     V.bAtCity=FVector::DistSquared(Position,Center)<FMath::Square(85000.);
-    V.CurrentBuilding=V.bAtCity?AVoyagerSettlement::FindBuildingAt(ActiveSystem,Voyager::CityPlanet(ActiveSystem,Key),Voyager::CitySite(ActiveSystem,Key),Position):INDEX_NONE;
-    V.CurrentBuildingName=BuildingTitle(ActiveSystem,Voyager::CityPlanet(ActiveSystem,Key),Voyager::CitySite(ActiveSystem,Key),V.CurrentBuilding);V.CityName=AVoyagerSettlement::SiteName(ActiveSystem,Voyager::CityPlanet(ActiveSystem,Key),Voyager::CitySite(ActiveSystem,Key));
+    V.CurrentBuilding=Orbital?(V.bAtCity&&V.bOnFoot?VoyagerHollow::AddressAt(Position):INDEX_NONE):
+        V.bAtCity?AVoyagerSettlement::FindBuildingAt(ActiveSystem,Voyager::CityPlanet(ActiveSystem,Key),Voyager::CitySite(ActiveSystem,Key),Position):INDEX_NONE;
+    V.CurrentBuildingName=BuildingTitle(ActiveSystem,Voyager::CityPlanet(ActiveSystem,Key),Voyager::CitySite(ActiveSystem,Key),V.CurrentBuilding);V.CityName=Orbital?TEXT("Lumen Reach"):AVoyagerSettlement::SiteName(ActiveSystem,Voyager::CityPlanet(ActiveSystem,Key),Voyager::CitySite(ActiveSystem,Key));
     FScopeLock Lock(&Host->Mutex);const auto& City=*Host->Cities[Key];const auto C=City.Citizen(Ordinal);if(!C)return {};
     const auto Stats=City.Stats();V.Tick=int64(Stats.tick);V.ProcessedInput=Host->ProcessedInput;V.Population=int32(Stats.living);V.SystemPopulation=ReplicatedPopulation;
     V.CreditsMinor=City.Balance(Ordinal);V.GovernmentMinor=Stats.governmentMinor;V.WageMinor=City.Config().hourlyWageMinor;
@@ -603,7 +631,15 @@ void AVoyagerCityLife::HandleAction(AController* Controller,uint8 Action,int32 A
     const auto Type=EVoyagerCityAction(Action);
     const bool Remote=Type==EVoyagerCityAction::ConsumeGood;
     if(!Remote&&(!View.bAtCity||!View.bOnFoot)){PC->Notify(TEXT("Land and enter a city building to use this service."));return;}
-    if(!Remote&&View.CurrentBuilding>=0)
+    const bool Orbital=VoyagerHollow::IsDistrict(ActiveSystem,View.CityKey);
+    if(Orbital&&!Remote)
+    {
+        const auto* Walker=Cast<AVoyagerCharacter>(PC->GetPawn());
+        const auto* Lift=AVoyagerLifts::ForPawn(Walker);
+        if(!Walker||(Lift&&Lift->HasPassenger(Walker)))
+        {PC->Notify(TEXT("Exit the elevator to use a building service."));return;}
+    }
+    if(!Remote&&!Orbital&&View.CurrentBuilding>=0)
         if(auto Destruction=AVoyagerDestruction::Find(GetWorld()))
             if(const auto Damage=Destruction->FindDamage(State->SystemSeed,Voyager::CityPlanet(State->SystemSeed,View.CityKey),Voyager::CitySite(State->SystemSeed,View.CityKey),View.CurrentBuilding))
             {
@@ -701,6 +737,45 @@ bool AVoyagerCityLife::SettleAction(uint64 Id,uint8 RawResult)
     PendingActions.Remove(Id);
     return bAccepted;
 }
+namespace
+{
+    // One small, stable set per viewer. Virtual residents retain their simulation
+    // schedules while local meshes are recycled independently by the renderer.
+    void GatherHollowResidents(const lc::PlanetaryCity& City,const FVector& Position,TArray<FVoyagerHollowResident>& Out)
+    {
+        int32 Level=0;
+        const int32 Here=VoyagerHollow::FindTower(Position,Level,1000.);
+        const int32 Minute=City.MinuteOfDay();
+        int32 Street=0,Staff=0,Customers=0;
+        constexpr int32 PerLevel=VoyagerResidential::TenanciesPerUnit*VoyagerResidential::UnitsPerFloor;
+        for(int32 I=0;I<FirstVisitor&&Out.Num()<64;++I)
+        {
+            const auto* Row=City.Citizen(I);
+            if(!Row||!Row->alive||Row->controlled)continue;
+            const bool AtHome=Row->goalBuilding==Row->home;
+            const int32 Goal=VoyagerHollow::TowerIndex(int32(Row->goalBuilding));
+            if(AtHome)
+            {
+                if(Here!=Goal||Level!=1+int32(Row->homeSlot)/PerLevel)continue;
+            }
+            else if(Goal==INDEX_NONE)
+            {
+                if(Level>0||Row->activity!=lc::PlanetaryActivity::Socializing||Street++>=48)continue;
+            }
+            else
+            {
+                if(Here!=Goal||Level>0)continue;
+                if(Row->activity==lc::PlanetaryActivity::Working){if(Staff++>=5)continue;}
+                else if(Customers++>=8)continue;
+            }
+            auto& R=Out.AddDefaulted_GetRef();
+            R.Ordinal=I;R.Home=VoyagerHollow::TowerIndex(int32(Row->home));R.HomeSlot=int32(Row->homeSlot);
+            R.Goal=Goal;R.Work=int32(Row->work);R.bAtHome=AtHome;R.Activity=int32(Row->activity);
+            R.ShiftStart=Row->shiftStartMinute;R.ShiftEnd=Row->shiftEndMinute;R.Minute=Minute;
+        }
+    }
+}
+
 void AVoyagerCityLife::Tick(float D)
 {
     Super::Tick(D);if(!HasAuthority())return;auto State=GetWorld()->GetGameState<AVoyagerState>();if(!State)return;
@@ -713,7 +788,7 @@ void AVoyagerCityLife::Tick(float D)
             if(ArrivalSeed!=Next||!PreparedHost){ArrivalSeed=Next;PreparedHost.Reset(new FVoyagerCityLifeHost());}
             // One district per city-service update. No active residents are
             // moved until the authoritative system change, even on early quit.
-            if(PreparedHost->Cities.Num()<CityCount)PreparedHost->Prepare(Next,*Archives,1);
+            if(PreparedHost->Cities.Num()<Districts(Next))PreparedHost->Prepare(Next,*Archives,1);
         }
         return;
     }
@@ -741,13 +816,18 @@ void AVoyagerCityLife::Tick(float D)
         if(Cast<AVoyagerCharacter>(C->GetPawn()))
         {
             const FVector Position=C->GetPawn()->GetActorLocation();const int32 Planet=Voyager::NearestPlanet(ActiveSystem,Position);
-            for(int32 Site=0;Site<Voyager::CitySiteCount(ActiveSystem,Planet);++Site)
+            const bool AtPort=VoyagerHollow::Near(ActiveSystem,Position,81000.);
+            const int32 Count=AtPort?1:Voyager::CitySiteCount(ActiveSystem,Planet);
+            for(int32 Site=0;Site<Count;++Site)
             {
-                const int32 Destination=Planet*3+Site;if(Destination==Key)continue;
-                const FVector Center=Voyager::SurfacePoint(ActiveSystem,Planet,AVoyagerSettlement::SiteDirection(ActiveSystem,Planet,Site));
+                const int32 Destination=AtPort?VoyagerHollow::CityKey:Planet*3+Site;
+                if(Destination==Key)continue;
+                const FVector Center=AtPort?VoyagerHollow::Origin:Voyager::SurfacePoint(ActiveSystem,Planet,AVoyagerSettlement::SiteDirection(ActiveSystem,Planet,Site));
                 if(FVector::DistSquared(Position,Center)>FMath::Square(70000.))continue;
                 Host->Flush();bSave=SettleActions()||bSave;
                 FScopeLock Lock(&Host->Mutex);
+                if(const auto* Visitor=Host->Cities[Destination]->Citizen(Ordinal);Visitor&&!Visitor->alive)
+                    Host->Cities[Destination]->EmergencyRecovery(Ordinal);
                 if(Host->Cities[Key]->SwapResident(*Host->Cities[Destination],Ordinal,Ordinal))
                 {
                     ResidentLocations[PlayerSlots.FindChecked(C)]=Destination;Key=Destination;
@@ -785,7 +865,17 @@ void AVoyagerCityLife::Tick(float D)
                 }
             }
         }
-        if(auto PC=Cast<AVoyagerController>(C))PC->ClientReceiveCityLife(View);
+        if(auto PC=Cast<AVoyagerController>(C))
+        {
+            PC->HollowResidents.Reset();
+            if(VoyagerHollow::IsDistrict(ActiveSystem,Key)&&Cast<AVoyagerCharacter>(C->GetPawn())&&
+               VoyagerHollow::Near(ActiveSystem,C->GetPawn()->GetActorLocation(),81000.))
+            {
+                FScopeLock Lock(&Host->Mutex);
+                GatherHollowResidents(*Host->Cities[Key],C->GetPawn()->GetActorLocation(),PC->HollowResidents);
+            }
+            PC->ClientReceiveCityLife(View);
+        }
     }
     {FScopeLock Lock(&Host->Mutex);ReplicatedHour=float(Host->Cities[0]->MinuteOfDay())/60.f;}
     ForceNetUpdate();if(bSave)if(auto GM=GetWorld()->GetAuthGameMode<AVoyagerGameMode>())GM->SaveExpedition();
