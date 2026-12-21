@@ -365,7 +365,7 @@ void AVoyagerGameMode::LeaveShip(AVoyagerShip* Ship)
     const FVector Up=InHollow?FVector::UpVector:Voyager::SurfaceNormal(State->SystemSeed,Planet,Position);
     FActorSpawnParameters Params;Params.SpawnCollisionHandlingOverride=ESpawnActorCollisionHandlingMethod::DontSpawnIfColliding;
     auto Explorer=GetWorld()->SpawnActor<AVoyagerCharacter>(Position,Voyager::TangentRotation(Up,Ship->GetActorForwardVector()),Params);
-    if(Explorer){Pilot->Possess(Explorer);Ship->SetOwner(Pilot);Tell(Pilot,InHollow?TEXT("Lumen Reach   /   F scan the asteroid   /   E board your ship"):TEXT("F scan the planet  /  left click mine crystals  /  E return to your ship."));UE_LOG(LogTemp,Display,TEXT("VOYAGER DISEMBARKED"));}
+    if(Explorer){Pilot->Possess(Explorer);Ship->SetOwner(Pilot);Tell(Pilot,InHollow?TEXT("Lumen Reach   /   F scan the asteroid   /   E board your ship"):TEXT("F scan the planet  /  hold left click on veined rocks  /  E return to your ship."));UE_LOG(LogTemp,Display,TEXT("VOYAGER DISEMBARKED"));}
     else Tell(Pilot,TEXT("Exit clearance changed. Wait or choose another landing area."));
 }
 void AVoyagerGameMode::BeginTravel(int32 Mode,int32 System,int32 Planet,const FString& Label,float Duration,bool WarpOnly)
@@ -544,7 +544,7 @@ void AVoyagerGameMode::UpgradeShip(AController* Pilot)
 {
     if(!Pilot||InCustody(Pilot))return;auto PS=Pilot->GetPlayerState<AVoyagerPlayerState>();if(!PS)return;
     if(PS->Upgrades>=5){Tell(Pilot,TEXT("Your ship is fully upgraded."));return;}
-    if(PS->Minerals<75){Tell(Pilot,TEXT("Upgrade requires 75 minerals. Scan planets and mine crystals to earn more."));return;}
+    if(PS->Minerals<75){Tell(Pilot,TEXT("Upgrade requires 75 minerals. Scan planets and mine ore to earn more."));return;}
     auto Ship=ShipFor(Pilot);if(!Ship)return;
     if(Pilot->GetPawn()!=Ship&&(!Pilot->GetPawn()||FVector::Dist(Pilot->GetPawn()->GetActorLocation(),Ship->GetActorLocation())>1300)){Tell(Pilot,TEXT("Return to your ship to install an upgrade."));return;}
     PS->Minerals-=75;++PS->Upgrades;Ship->Hull=100;Ship->Shield=100;PS->ForceNetUpdate();Tell(Pilot,TEXT("Laser array upgraded. Hull and shields restored."));SaveExpedition();

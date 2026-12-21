@@ -43,7 +43,7 @@ Walk the outer edge of the landing plaza to find four striped market stalls. Dur
 
 Double-click **[Play Voyager.cmd](Play%20Voyager.cmd)**, **[Play Riftbound.cmd](Play%20Riftbound.cmd)**, or the **VOYAGER** desktop shortcut. The launcher uses the standalone Windows build when present, otherwise the compiled game through the installed Unreal executable. The previous forest horde game is still available through **[Play Survival.cmd](Play%20Survival.cmd)**; see the [survival guide](SURVIVAL.md).
 
-Your first planet has two glowing crystal deposits near the landing area. **F** records the planet as a discovery and earns 30 minerals. Hold **left mouse** on crystals to extract more. Your ship starts nearby; **E** boards it when you are close enough.
+Look for veins in the exposed faces of rocks. Azurite runs blue-green, Solarite gold and Void Quartz violet. Aim at any part of the ore-bearing rock and hold **left mouse** with the extraction tool. **F** records a new planet for 30 minerals. Near your ship, **E** boards it.
 
 The settlement marker leads to a city about **320 metres** from the landing site. Follow a signed entrance ramp to walk directly into a cafe, clinic, market, workshop, residence or security office. Approach a resident and look at them to talk. Watch for roaming animals outside the city; the HUD identifies a nearby species.
 
@@ -55,7 +55,7 @@ These settings change rendering quality, not simulation populations or collision
 
 - **WASD** walk; **mouse** look; **Shift** sprint; **Space** jump. Hold **Space** after jumping to fly with the jetpack: it climbs at up to 9.5 m/s for four seconds of thrust, steers well in the air, and refills in five seconds on the ground. The HUD shows the remaining fuel.
 - **F** scan and record this planet. A first discovery earns 30 minerals.
-- **Left mouse** mines a targeted crystal within 18 metres. **V** switches to the pulse sidearm; left mouse then fires out to 1,200 metres. Both tools can hurt residents, so aim carefully.
+- **Left mouse** mines an ore-bearing rock within 18 metres. **V** switches to the pulse sidearm; left mouse then fires out to 1,200 metres. Both tools can hurt residents, so aim carefully.
 - **E** talks to the resident you are looking toward within 4 metres, or boards your own ship within 11.9 metres. **G** enters the cabin by the aft hatch.
 - During a conversation, **1** greets, **2** asks about daily life, **3** asks for local advice, and **Backspace** ends the conversation. Walking away also ends it.
 - On foot, **C** switches between the bodycam-style walking view and a steady camera. The bodycam view uses a wider field of view, restrained movement and subtle grain; the mining tool appears while used.
@@ -457,8 +457,10 @@ phase notes for current validation and limitations.
 
 - **1–8 / mouse wheel:** select extraction tool, sidearm, cooked food, raw meat, medicine,
   demolition charge, ammunition or hide. **LMB** uses the selection; **I** opens recipes.
-- **F:** briefly mark nearby buried crystals. Dig down with the extraction tool; **E** collects
-  an exposed crystal within reach. Surface deposits remain alongside deeper deposits.
+- **F** briefly marks nearby buried ore. Dig with the extraction tool until
+  the veined rock is exposed. Aim at it and press **E** within 4.5 metres
+  to collect it. Buried deposits reward three times their base value.
+  Asterion reserves its underground for transit. Search other planets for deep ore.
 - In Asterion high-rises with twin lifts, go through the main entrance and turn left or right.
   Both brass doors face into the lobby. Press **E** to call an absent car and **E** to board
   when it arrives. The first passenger selects a floor with the **wheel** (**Shift** for ten

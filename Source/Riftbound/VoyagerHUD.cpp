@@ -665,17 +665,20 @@ void AVoyagerHUD::DrawHUD()
         if (Explorer->Camera)
         {
             FHitResult Hit;
-            FCollisionQueryParams Params;
-            Params.AddIgnoredActor(Explorer);
+            FCollisionQueryParams Params(SCENE_QUERY_STAT(VoyagerToolPrompt),true,Explorer);
             const FVector Start = Explorer->Camera->GetComponentLocation();
             if (GetWorld()->LineTraceSingleByChannel(Hit, Start, Start + Explorer->Camera->GetForwardVector() * 1800.f, ECC_Visibility, Params))
             {
                 if (auto* Resource = Cast<AVoyagerResource>(Hit.GetActor()))
                 {
-                    if (!Resource->bHarvested)
+                    if (Resource->CanCollect())
                     {
-                        Center(Resource->ResourceName().ToUpper(), CX, CY + 42, .74f, Mint);
-                        Center(TEXT("E COLLECT NEARBY / HOLD LMB EXTRACT"), CX, CY + 69, .53f, White);
+                        Center(Resource->ResourceName(), CX, CY + 42, .74f, Mint);
+                        const bool Near = Hit.Distance <= 450.f;
+                        const bool Tool = !Explorer->bWeaponMode && !Held;
+                        const TCHAR* Hint = Tool ? (Near ? TEXT("E COLLECT  /  HOLD LMB EXTRACT") : TEXT("HOLD LMB EXTRACT"))
+                            : (Near ? TEXT("E COLLECT") : TEXT("1  EXTRACTION TOOL"));
+                        Center(Hint, CX, CY + 69, .53f, White);
                     }
                 }
                 else if (!Explorer->bWeaponMode && Cast<AVoyagerWorld>(Hit.GetActor()) && Hit.Distance <= 450.f)
@@ -699,11 +702,11 @@ void AVoyagerHUD::DrawHUD()
             }
             Center(TEXT("PLANETARY SURVEY ACTIVE"), CX, CY - 125, .67f, Mint);
             TArray<AVoyagerResource*> Deposits;
-            for(TActorIterator<AVoyagerResource> It(GetWorld());It;++It)if(It->bBuried&&!It->bHarvested&&FVector::DistSquared(Position,It->GetActorLocation())<FMath::Square(120000.))Deposits.Add(*It);
+            for(TActorIterator<AVoyagerResource> It(GetWorld());It;++It)if(It->bBuried&&!It->bExposed&&!It->bHarvested&&FVector::DistSquared(Position,It->GetActorLocation())<FMath::Square(120000.))Deposits.Add(*It);
             Deposits.Sort([&](const AVoyagerResource& A,const AVoyagerResource& B){return FVector::DistSquared(Position,A.GetActorLocation())<FVector::DistSquared(Position,B.GetActorLocation());});
             for(int32 I=0;I<FMath::Min(4,Deposits.Num());++I){auto* Deposit=Deposits[I];FVector2D P;if(!PC->ProjectWorldLocationToScreen(Deposit->GetActorLocation(),P,true))continue;
                 const float X=P.X/S,Y=P.Y/S;const double Depth=FMath::Max(0.,-Voyager::SurfaceAltitude(State->SystemSeed,NearestPlanet,Deposit->GetActorLocation())/100.);
-                if(X>60&&X<VW-60&&Y>120&&Y<VH-250){Stroke(X-7,Y,X,Y-7,Amber);Stroke(X,Y-7,X+7,Y,Amber);Stroke(X+7,Y,X,Y+7,Amber);Stroke(X,Y+7,X-7,Y,Amber);Center(FString::Printf(TEXT("BURIED CRYSTAL / %.0f m / DEPTH %.0f m"),FVector::Dist(Position,Deposit->GetActorLocation())/100.,Depth),X,Y+15,.47f,Amber);}}
+                if(X>60&&X<VW-60&&Y>120&&Y<VH-250){Stroke(X-7,Y,X,Y-7,Amber);Stroke(X,Y-7,X+7,Y,Amber);Stroke(X+7,Y,X,Y+7,Amber);Stroke(X,Y+7,X-7,Y,Amber);Center(FString::Printf(TEXT("BURIED ORE / %.0f m / DEPTH %.0f m"),FVector::Dist(Position,Deposit->GetActorLocation())/100.,Depth),X,Y+15,.47f,Amber);}}
 
         }
     }

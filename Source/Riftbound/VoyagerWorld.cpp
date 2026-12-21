@@ -29,6 +29,7 @@
 #include "Components/SkyLightComponent.h"
 #include "Components/VolumetricCloudComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/Pawn.h"
@@ -261,9 +262,41 @@ AVoyagerWorld::AVoyagerWorld()
     SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("VoyagerWorldRoot")));
     GetRootComponent()->SetMobility(EComponentMobility::Static);
 }
+namespace
+{
+    constexpr const TCHAR* OrePaths[] = {
+        TEXT("/Game/Nature/Ore/SM_OreSkerry.SM_OreSkerry"),
+        TEXT("/Game/Nature/Ore/SM_OreFlint.SM_OreFlint"),
+        TEXT("/Game/Nature/Ore/SM_OreBasalt.SM_OreBasalt"),
+        TEXT("/Game/Nature/Ore/SM_OreRidge.SM_OreRidge")
+    };
+}
+
+void AVoyagerWorld::LoadOreShapes()
+{
+    // Load once per world. Constructor references would root the assets
+    // during offline material edits and allocate a mesh array per deposit.
+    if(OreShapes.IsEmpty())
+    {
+        for(const TCHAR* Path:OrePaths)
+            OreShapes.Add(LoadObject<UStaticMesh>(nullptr,Path));
+    }
+}
+
+UStaticMesh* AVoyagerWorld::OreShape(int32 Index)
+{
+    LoadOreShapes();
+    if(OreShapes.IsValidIndex(Index) && OreShapes[Index]) return OreShapes[Index];
+    for(UStaticMesh* Candidate:OreShapes)
+        if(Candidate) return Candidate;
+    return nullptr;
+}
+
 void AVoyagerWorld::BeginPlay()
 {
-    Super::BeginPlay(); RebuildNow();
+    Super::BeginPlay();
+    LoadOreShapes();
+    RebuildNow();
     Vegetation=GetWorld()->SpawnActor<AVoyagerVegetation>(FVector::ZeroVector,FRotator::ZeroRotator);
     Cosmos=GetWorld()->SpawnActor<AVoyagerCosmos>(FVector::ZeroVector,FRotator::ZeroRotator);
     GetWorld()->SpawnActor<AVoyagerEcumenopolis>();
@@ -1506,6 +1539,9 @@ void AVoyagerWorld::BuildDetailCell(uint64 K)
             Transform, this, nullptr, ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
         if (!Resource) continue;
         Resource->Kind = (B + I) % 3;
+        // Keep the existing location/value stream and resource keys intact.
+        const uint32 Style = Voyager::Hash(Seed ^ 0xb8c63e51u);
+        Resource->RockSeed = uint16((Voyager::Hash(Style + I) & 0xfffcu) | ((Style + I) & 3u));
         Resource->bBuried=Buried;
         Resource->Value = ResourceValue*(Buried?3:1);
         Resource->ResourceKey = ResourceID;
@@ -1668,65 +1704,117 @@ bool AVoyagerWorld::IsLandmarkCollisionEnabled(uint64 Key) const
 
 AVoyagerResource::AVoyagerResource()
 {
-    PrimaryActorTick.bCanEverTick=true;PrimaryActorTick.TickInterval=.25f;
+    PrimaryActorTick.bCanEverTick=true;
+    PrimaryActorTick.TickInterval=.25f;
     bReplicates = true;
     SetReplicateMovement(false);
     SetNetCullDistanceSquared(FMath::Square(35000.f));
-    Crystal = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("MineralCrystal"));
-    SetRootComponent(Crystal);
-    Crystal->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cone.Cone")));
-    Crystal->SetRelativeScale3D(FVector(1.35f, 1.35f, 2.4f));
-    Crystal->SetCollisionProfileName(TEXT("BlockAll"));
-    Crystal->SetCollisionObjectType(ECC_WorldStatic);
-    Crystal->SetCanEverAffectNavigation(false);
-    for (int32 I = 0; I < 3; ++I)
-    {
-        auto* Shard = CreateDefaultSubobject<UStaticMeshComponent>(*FString::Printf(TEXT("MineralShard%d"), I));
-        Shard->SetupAttachment(Crystal);
-        Shard->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cone.Cone")));
-        Shard->SetRelativeLocation(FVector(FMath::Cos(I * UE_TWO_PI / 3.f) * 31.f, FMath::Sin(I * UE_TWO_PI / 3.f) * 31.f, -19.f));
-        Shard->SetRelativeScale3D(FVector(.62f, .62f, .64f));
-        Shard->SetRelativeRotation(FRotator(12.f, I * 120.f, 0));
-        Shard->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-        Shards.Add(Shard);
-    }
+    // The resource anchor is part of the excavation contract. Keep the varied
+    // height, heading and embedded portion on the collision mesh below it.
+    SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("DepositAnchor")));
+    Stone = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("OreOutcrop"));
+    Stone->SetupAttachment(RootComponent);
+    Stone->SetCollisionProfileName(TEXT("BlockAll"));
+    Stone->SetCollisionObjectType(ECC_WorldStatic);
+    Stone->SetCanEverAffectNavigation(false);
 }
-void AVoyagerResource::BeginPlay() { Super::BeginPlay(); RefreshExposure();OnRep_State(); }
+
+bool AVoyagerResource::IsNetRelevantFor(const AActor* RealViewer,const AActor* ViewTarget,const FVector& SrcLocation) const
+{
+    // Hidden, collisionless actors normally drop out of replication. A nearby
+    // scanner still needs a buried deposit's survey point before the first dig.
+    if(bBuried && !bHarvested) return IsWithinNetRelevancyDistance(SrcLocation);
+    return Super::IsNetRelevantFor(RealViewer,ViewTarget,SrcLocation);
+}
+
+void AVoyagerResource::BeginPlay()
+{
+    Super::BeginPlay();
+    SurveyPoint = GetActorLocation();
+    SetActorTickEnabled(bBuried);
+    RefreshExposure();
+    OnRep_State();
+}
+
 void AVoyagerResource::RefreshExposure()
 {
-    if(!HasAuthority()||!bBuried||bHarvested)return;
-    const auto* State=GetWorld()->GetGameState<AVoyagerState>();const auto* Store=UVoyagerExcavationSubsystem::Find(GetWorld());if(!State||!Store)return;
-    const int32 Planet=Voyager::NearestPlanet(State->SystemSeed,GetActorLocation());
-    const bool Exposed=Store->IsCarvedAuthoritative(State->SystemSeed,Planet,GetActorLocation()-Voyager::PlanetCenter(State->SystemSeed,Planet));
-    if(bExposed!=Exposed){bExposed=Exposed;OnRep_State();ForceNetUpdate();}
+    if(!HasAuthority() || !bBuried || bHarvested) return;
+    const auto* State = GetWorld()->GetGameState<AVoyagerState>();
+    const auto* Store = UVoyagerExcavationSubsystem::Find(GetWorld());
+    if(!State || !Store) return;
+    const int32 System = State->SystemSeed;
+    const int32 Planet = Voyager::NearestPlanet(System,SurveyPoint);
+    const FVector Local = SurveyPoint - Voyager::PlanetCenter(System,Planet);
+    const bool Exposed = Store->IsCarvedAuthoritative(System,Planet,Local);
+    if(bExposed == Exposed) return;
+    // The survey point stays fixed even after the outcrop falls into a cut.
+    // Replaying the same cuts on a reloaded cell therefore finds the same floor.
+    FVector Rest = SurveyPoint;
+    if(Exposed && !RestingLocation(GetWorld(),System,Planet,SurveyPoint+Local.GetSafeNormal()*StandHeightCm,Rest)) return;
+    RestLocation = Rest;
+    OnRep_Rest();
+    bExposed = Exposed;
+    OnRep_State();
+    ForceNetUpdate();
 }
+
 void AVoyagerResource::Tick(float DeltaSeconds)
 {
-    Super::Tick(DeltaSeconds);if(!bBuried)return;RefreshExposure();
-    // Replication can precede the local terrain cook. Do not draw crystals through rock.
-    bool Visible=CanCollect();
-    if(Visible)if(auto* Terrain=AVoyagerWorld::Find(GetWorld()))if(auto* State=GetWorld()->GetGameState<AVoyagerState>())
-        Visible=Terrain->ExcavationSolidDepth(Voyager::NearestPlanet(State->SystemSeed,GetActorLocation()),GetActorLocation())<=0;
-    SetActorHiddenInGame(!Visible);SetActorEnableCollision(Visible);
+    Super::Tick(DeltaSeconds);
+    RefreshExposure();
+    UpdateVisibility();
 }
+
+void AVoyagerResource::UpdateVisibility()
+{
+    bool Visible = CanCollect();
+    if(bBuried && Visible)
+    {
+        // Do not show a replicated deposit through intact local terrain while
+        // the excavation presenter catches up. Probe inside the exposed stone.
+        auto* Terrain = AVoyagerWorld::Find(GetWorld());
+        auto* State = GetWorld()->GetGameState<AVoyagerState>();
+        const FVector Probe = GetActorLocation() - GetActorUpVector()*(StandHeightCm-20.);
+        Visible = Terrain && State && Terrain->ExcavationSolidDepth(Voyager::NearestPlanet(State->SystemSeed,Probe),Probe)<=0;
+    }
+    if(IsHidden()==Visible) SetActorHiddenInGame(!Visible);
+    if(GetActorEnableCollision()!=Visible) SetActorEnableCollision(Visible);
+}
+
+FVector AVoyagerResource::OreAimPoint() const
+{
+    return GetActorLocation()+GetActorUpVector()*(50.*Stone->GetRelativeScale3D().Z-StandHeightCm);
+}
+
 void AVoyagerResource::OnRep_State()
 {
-    // Keep a readable seam of colour in a weathered mineral host. The same
-    // cone remains the hit target and retains the existing excavation depth.
-    if(DisplayKind!=Kind)
+    if(DisplayKind!=Kind || DisplaySeed!=RockSeed)
     {
-        static const FLinearColor Colors[]={{.049f,.38f,.46f},{.53f,.219f,.059f},{.29f,.115f,.39f}};
-        const FLinearColor Hue=Colors[FMath::Clamp(Kind,0,2)];
-        Crystal->SetMaterial(0,RiftVisual::Material(this,Hue*.65f));
-        auto* Seam=RiftVisual::Material(this,Hue,true);
-        if(Seam)Seam->SetScalarParameterValue(TEXT("Glow"),.92f);
-        for(UStaticMeshComponent* Shard:Shards)Shard->SetMaterial(0,Seam);
+        const int32 Shape = RockSeed & 3;
+        AVoyagerWorld* Terrain = Cast<AVoyagerWorld>(GetOwner());
+        if(!Terrain) Terrain=AVoyagerWorld::Find(GetWorld());
+        // A remote actor channel can open before the replicated world owner.
+        UStaticMesh* Host = Terrain ? Terrain->OreShape(Shape) : LoadObject<UStaticMesh>(nullptr,OrePaths[Shape]);
+        if(!Host) UE_LOG(LogTemp,Error,TEXT("VOYAGER missing ore shape=%d seed=%u"),Shape,uint32(RockSeed));
+        Stone->SetStaticMesh(Host);
+        FRandomStream R(RockSeed ^ 0x174b91);
+        const double Width = R.FRandRange(.64f,1.16f);
+        const double Depth = Width*R.FRandRange(.84f,1.12f);
+        constexpr double Heights[] = {.68,1.13,.93,1.05};
+        const double Height = Heights[Shape]*R.FRandRange(.72f,1.23f);
+        Stone->SetRelativeTransform(FTransform(FRotator(0.,R.FRandRange(0.f,360.f),0.),
+            FVector(0.,0.,-StandHeightCm),FVector(Width,Depth,Height)));
+        static const FLinearColor Minerals[] = {{.026f,.48f,.57f},{.91f,.39f,.073f},{.49f,.213f,.71f}};
+        static const FLinearColor Hosts[] = {{.72f,.62f,.51f},{.55f,.62f,.68f},{.34f,.38f,.44f},{.72f,.53f,.40f}};
+        if(UMaterialInstanceDynamic* Surface=Stone->CreateDynamicMaterialInstance(0))
+        {
+            Surface->SetVectorParameterValue(TEXT("StoneTint"),Hosts[Shape]*R.FRandRange(.7f,1.24f));
+            Surface->SetVectorParameterValue(TEXT("Vein"),Minerals[FMath::Clamp(Kind,0,2)]);
+        }
         DisplayKind=Kind;
+        DisplaySeed=RockSeed;
     }
-    bool Visible=CanCollect();
-    if(bBuried&&Visible)if(auto* Terrain=AVoyagerWorld::Find(GetWorld()))if(auto* State=GetWorld()->GetGameState<AVoyagerState>())
-        Visible=Terrain->ExcavationSolidDepth(Voyager::NearestPlanet(State->SystemSeed,GetActorLocation()),GetActorLocation())<=0;
-    SetActorHiddenInGame(!Visible);SetActorEnableCollision(Visible);
+    UpdateVisibility();
 }
 FString AVoyagerResource::ResourceName() const
 {
@@ -1772,7 +1860,7 @@ void AVoyagerResource::OnRep_Rest()
 void AVoyagerResource::Undermine()
 {
     if (!HasAuthority() || bHarvested) return;
-    if(bBuried){RefreshExposure();return;}
+    if(bBuried && !bExposed){RefreshExposure();return;}
     const auto* State=GetWorld()->GetGameState<AVoyagerState>();if(!State)return;
     const int32 Planet=Voyager::NearestPlanet(State->SystemSeed,GetActorLocation());
     FVector Rest;
@@ -1818,6 +1906,7 @@ void AVoyagerResource::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out
     DOREPLIFETIME(AVoyagerResource, bExposed);
     DOREPLIFETIME(AVoyagerResource, Value);
     DOREPLIFETIME(AVoyagerResource, Kind);
+    DOREPLIFETIME_CONDITION(AVoyagerResource, RockSeed, COND_InitialOnly);
     DOREPLIFETIME(AVoyagerResource, bHarvested);
     DOREPLIFETIME(AVoyagerResource, Health);
     DOREPLIFETIME(AVoyagerResource, RestLocation);

@@ -2914,3 +2914,33 @@ not establish uncapped GPU cost or performance on other PCs.
 On hangar seed 700001 Kestrel, Odyssey, Swift and Peregrine have 4,966,
 7,216, 4,282 and 3,638 cabin triangles respectively, in 9, 10, 9 and 8
 material sections. These counts exclude the single instrument section.
+
+## D-092 - Use the mineral host rock as the mining target (2026-12-21)
+
+The old decorative cones extended beyond the only collider. Changing a
+deposit's visible height also changed where a miner would aim relative to the
+fixed excavation anchor. We kept the D-067 anchor at 120 cm and offset a
+single collision mesh to the footing. A separate cosmetic stream seeded from
+the cell and slot selects a shape, size, heading and tint. The host sends
+the 16-bit seed with initial replication. Mining, save keys, reward amounts
+and the placement stream are unchanged.
+
+The world loads the four meshes once during play. Keeping references off
+the class default object also lets the offline editor rebuild the material
+without trying to delete rooted expression objects. The meshes share a
+lit material. Fault masks and normal detail give
+mineral seams relief without spawning shards or running a geological noise
+shader per pixel. Each rock uses one section with 1,848, 440 or 120 triangles.
+The custom shapes share the same set of faults, so repetitions can still be
+seen. If a shape fails to load, reuse the first valid host.
+[Ore source and rebuild](Art/Nature/Ore/PROVENANCE.md).
+
+Buried ore retains its original survey location on the server. Once that
+point has been excavated, the existing vertical probe settles the deposit
+onto solid ground. Further cuts use its new footing. The client waits for a
+clear probe 20 cm above that footing before showing the mesh. Rebuilding a
+cell needs only the existing seed, excavation records and harvested keys.
+Surface nodes do not poll. Hidden deposits use the existing 350 m network
+radius so nearby clients can scan them before they have collision. The UX
+test checks contact against the presented pit floor and exercises both
+extraction and close collection.

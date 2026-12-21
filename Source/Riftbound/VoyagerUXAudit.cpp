@@ -6,7 +6,14 @@
 #include "VoyagerVegetation.h"
 #include "VoyagerData.h"
 #include "Engine/DamageEvents.h"
+#include "Engine/StaticMesh.h"
+#include "Materials/Material.h"
+#include "Camera/CameraActor.h"
+#include "Camera/CameraComponent.h"
+#include "GameFramework/HUD.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "Components/DirectionalLightComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "EngineUtils.h"
 #include "Engine/World.h"
@@ -22,6 +29,113 @@ bool Done=false;FVector Ground,Up,Ore;TWeakObjectPtr<AVoyagerResource> Deposit;
 void Fail(const TCHAR* Why){Done=true;UE_LOG(LogTemp,Error,TEXT("VOYAGER UX FAIL %s stage=%d"),Why,Stage);FPlatformMisc::RequestExit(false);}
 void Pass(const TCHAR* What){UE_LOG(LogTemp,Display,TEXT("VOYAGER UX PASS %s"),What);}
 void Capture(const TCHAR* Name){if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerCapture")))FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/TEXT("UXAudit")/(FString(Name)+TEXT(".png")),true,false);}
+// The legacy actor origin is a survey/settling reference, not the centre of
+// a small stone. Aim at the middle of the part above its nominal footing.
+FVector AimPoint(const AVoyagerResource& Node,const UStaticMeshComponent& Body)
+{
+    const FVector Normal=Node.GetActorUpVector();
+    const FVector Base=Node.GetActorLocation()-Normal*AVoyagerResource::StandHeightCm;
+    const double Top=(Body.Bounds.Origin-Base).Dot(Normal)+Body.Bounds.BoxExtent.Dot(Normal.GetAbs());
+    return Base+Normal*Top*.5;
+}
+
+// -VoyagerSurfaceOres visits the two streamed deposits at the landing site.
+// Keep the test camera and the player's tool trace at the same eye position.
+void SurfaceOres(UWorld* W,AVoyagerController* PC,AVoyagerCharacter* Pawn,AVoyagerPlayerState* PS,const AVoyagerState* State,AVoyagerWorld* Terrain)
+{
+    static TWeakObjectPtr<ACameraActor> Camera;
+    static int32 Index=0,FirstKind=INDEX_NONE;
+    const double Now=W->TimeSeconds;
+    if(Now<10.||FScreenshotRequest::IsScreenshotRequested())return;
+    if(Stage==0)
+    {
+        const int32 System=State->SystemSeed;
+        Planet=State->PlanetIndex;
+        const FVector Pole=Voyager::SurfacePoint(System,Planet,FVector::UpVector);
+        AVoyagerResource* Best=nullptr;
+        double Range2=FMath::Square(1800.);
+        for(TActorIterator<AVoyagerResource> It(W);It;++It)
+        {
+            if(It->bBuried||It->bHarvested||It->Kind==FirstKind)continue;
+            const double D=FVector::DistSquared(It->GetActorLocation(),Pole);
+            if(D<Range2){Best=*It;Range2=D;}
+        }
+        if(!Best){if(Now>20.)Fail(TEXT("NO_SURFACE_PAIR"));return;}
+        auto* Body=Best->FindComponentByClass<UStaticMeshComponent>();
+        if(!Body||!Body->IsVisible()||!Body->GetStaticMesh()||!Body->GetStaticMesh()->GetPathName().StartsWith(TEXT("/Game/Nature/Ore/SM_Ore"))||
+           !Body->GetMaterial(0)||GetNameSafe(Body->GetMaterial(0)->GetMaterial())!=TEXT("M_OreVeins"))
+        {Fail(TEXT("MISSING_ORE_ROCK_OR_MATERIAL"));return;}
+        Up=Voyager::SurfaceNormal(System,Planet,Best->GetActorLocation());
+        Ground=Voyager::SurfacePoint(System,Planet,Up);
+        const FVector Extent=Body->Bounds.BoxExtent;
+        const double Mid=(Body->Bounds.Origin-Ground).Dot(Up),Half=Extent.Dot(Up.GetAbs());
+        TInlineComponentArray<UDirectionalLightComponent*> Lights(Terrain);
+        bool Daylight=false;
+        for(const auto* Light:Lights)
+            if(Light->IsUsedAsAtmosphereSunLight()&&Light->IsVisible()&&Light->Intensity>0.f&&Up.Dot(-Light->GetForwardVector())>.3)
+                Daylight=true;
+        if(!Best->CanCollect()||Best->IsHidden()||!Best->GetActorEnableCollision()||Best->Value<=0||
+           Mid-Half>1.||Mid+Half<10.||!Daylight)
+        {Fail(TEXT("SURFACE_FOOTING_OR_VISIBILITY"));return;}
+        Deposit=Best;
+        if(!Index)FirstKind=Best->Kind;
+        Ore=AimPoint(*Best,*Body);
+        const FVector Side=Voyager::TangentRotation(Up,Index?FVector::RightVector:-FVector::ForwardVector).Vector();
+        const double Distance=FMath::Clamp(FMath::Max(2.4*(Mid+Half),2.7*FMath::Max(Extent.X,Extent.Y)),205.,420.);
+        const FVector Eye=Ore+Side*Distance+Up*FMath::Max(115.,Distance*.4);
+        Pawn->GetCharacterMovement()->StopMovementImmediately();
+        Pawn->GetCharacterMovement()->DisableMovement();
+        Pawn->SetActorLocationAndRotation(Eye-Up*64.,Voyager::TangentRotation(Up,-Side));
+        Pawn->ServerSelectQuickSlot(0);
+        Pawn->SetActorHiddenInGame(true);
+        if(!Camera.IsValid())Camera=W->SpawnActor<ACameraActor>();
+        if(!Camera.IsValid()){Fail(TEXT("SURVEY_CAMERA"));return;}
+        const FRotator Aim=(Ore-Eye).Rotation();
+        Camera->SetActorLocationAndRotation(Eye,Aim);
+        Camera->GetCameraComponent()->SetFieldOfView(62.f);
+        PC->SetControlRotation(Aim);
+        PC->SetViewTarget(Camera.Get());
+        if(PC->GetHUD())PC->GetHUD()->bShowHUD=false;
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER UX OUTCROP seed=%d kind=%d stone=%s above_cm=%.1f buried_cm=%.1f distance_cm=%.1f"),
+            System,Best->Kind,*Body->GetStaticMesh()->GetName(),Mid+Half,Half-Mid,Distance);
+        At=Now;Stage=1;return;
+    }
+    if(Stage==3)
+    {
+        if(Now-At<.5)return;
+        if(++Index<2){Stage=0;return;}
+        Done=true;UE_LOG(LogTemp,Display,TEXT("VOYAGER UX COMPLETE surface=2"));FPlatformMisc::RequestExit(false);return;
+    }
+    if(Now-At<(Stage==1?1.5:.35))return;
+    auto* Node=Deposit.Get();
+    if(!Node||!Node->CanCollect()){Fail(TEXT("SURFACE_NODE_LOST"));return;}
+    const FVector Eye=Pawn->GetPawnViewLocation();
+    const FVector Dir=(Ore-Eye).GetSafeNormal();
+    FHitResult Hit;
+    if(!W->LineTraceSingleByChannel(Hit,Eye,Eye+Dir*1800.,ECC_Visibility,
+        FCollisionQueryParams(SCENE_QUERY_STAT(VoyagerSurfaceOreTrace),true,Pawn))||Hit.GetActor()!=Node)
+    {Fail(TEXT("SURFACE_ORE_TRACE"));return;}
+    if(Stage==1)
+    {
+        Capture(Index?TEXT("SurfaceOre2"):TEXT("SurfaceOre1"));
+        Value=Node->Value;Minerals=PS->Minerals;
+        At=Now;Stage=2;return;
+    }
+    const float Before=Node->Health;
+    Pawn->ServerMine(Dir);
+    if(Node->Health>=Before){Fail(TEXT("SURFACE_TOOL_DAMAGE"));return;}
+    At=Now;
+    if(!Node->bHarvested)
+    {
+        if(PS->Minerals!=Minerals)Fail(TEXT("EARLY_TOOL_REWARD"));
+        return;
+    }
+    Node->TakeDamage(999.f,FDamageEvent(),PC,Pawn);
+    if(Node->CanCollect()||!Node->IsHidden()||Node->GetActorEnableCollision()||PS->Minerals!=Minerals+Value)
+    {Fail(TEXT("SURFACE_HARVEST_STATE_OR_REWARD"));return;}
+    Pass(TEXT("SURFACE_MINE_EXACTLY_ONCE"));
+    Stage=3;
+}
 bool ScorchesClear(UWorld* W,int32 System){
     const auto* Store=UVoyagerExcavationSubsystem::Find(W);const FVector Centre=Voyager::PlanetCenter(System,Planet);
     for(TActorIterator<AVoyagerVegetation> It(W);It;++It){TArray<UInstancedStaticMeshComponent*> Parts;It->GetComponents(Parts);
@@ -35,6 +149,7 @@ void Tick(UWorld* W,ELevelTick,float){
     auto* PC=Cast<AVoyagerController>(W->GetFirstPlayerController());auto* Pawn=PC?Cast<AVoyagerCharacter>(PC->GetPawn()):nullptr;auto* State=W->GetGameState<AVoyagerState>();
     auto* Terrain=AVoyagerWorld::Find(W);auto* Store=UVoyagerExcavationSubsystem::Find(W);auto* Breakage=AVoyagerBreakage::Find(W);auto* PS=PC?PC->GetPlayerState<AVoyagerPlayerState>():nullptr;
     if(!Pawn||!State||!Terrain||!Store||!Breakage||!PS)return;const double Now=W->TimeSeconds;if(Start==0)Start=Now;if(Now-Start>180){Fail(TEXT("TIMEOUT"));return;}
+    if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerSurfaceOres"))){SurfaceOres(W,PC,Pawn,PS,State,Terrain);return;}
     auto Place=[&](FVector P,FVector Look){Pawn->GetCharacterMovement()->StopMovementImmediately();Pawn->GetCharacterMovement()->SetMovementMode(MOVE_None);Pawn->GetCharacterMovement()->SetGravityDirection(-Up);Pawn->SetActorLocationAndRotation(P,Voyager::TangentRotation(Up));PC->SetControlRotation((Look-Pawn->GetPawnViewLocation()).Rotation());};
     if(Stage==0){if(Now<12)return;double Nearest=1e30;
         for(TActorIterator<AVoyagerResource> It(W);It;++It)if(It->bBuried&&!It->bHarvested){const int32 P=Voyager::NearestPlanet(State->SystemSeed,It->GetActorLocation());const auto C=Voyager::PlanetCenter(State->SystemSeed,P);
@@ -61,9 +176,25 @@ void Tick(UWorld* W,ELevelTick,float){
     if(Stage==4){if(Now-At<3)return;auto* Save=NewObject<UVoyagerSave>();Breakage->SaveTo(Save);Breakage->RestoreFrom(Save);At=Now;Stage=5;return;}
     if(Stage==5){if(Now-At<5)return;if(!ScorchesClear(W,State->SystemSeed)){Fail(TEXT("RESTORED_SCORCH_LID"));return;}Pass(TEXT("RESTORED_SCORCH_REMAINS_CLEAR"));
         Capture(TEXT("RestoredExcavationFromAbove"));At=Now;Stage=6;return;}
-    if(Stage==6){if(Now-At<3)return;Place(Ore+Up*180+Voyager::TangentRotation(Up).Vector()*130,Ore);At=Now;Stage=7;return;}
+    if(Stage==6)
+    {
+        if(Now-At<3)return;
+        const auto* Body=Deposit.IsValid()?Deposit->FindComponentByClass<UStaticMeshComponent>():nullptr;
+        if(!Body||!Body->IsVisible()||Deposit->IsHidden()){Fail(TEXT("MISSING_EXPOSED_STONE"));return;}
+        // The final cut surrounds the original position. Compare against the
+        // presented pit floor, independently of the authority's settling code.
+        FVector Floor;
+        if(!Terrain->ExcavationTopSurface(Planet,Up,Floor)){Fail(TEXT("NO_PIT_FLOOR"));return;}
+        const double Mid=(Body->Bounds.Origin-Floor).Dot(Up),Half=Body->Bounds.BoxExtent.Dot(Up.GetAbs());
+        if(Mid-Half>1.||Mid+Half<10.){Fail(TEXT("FLOATING_OR_SUBMERGED_STONE"));return;}
+        Pass(TEXT("EXPOSED_STONE_TOUCHES_PIT_FLOOR"));
+        const FVector Target=AimPoint(*Deposit.Get(),*Body);
+        Place(Target+Up*160+Voyager::TangentRotation(Up).Vector()*175,Target);
+        At=Now;Stage=7;return;
+    }
     if(Stage==7){if(Now-At<3)return;Capture(TEXT("ExposedCrystalAndHotbar"));At=Now;Stage=70;return;}
-    if(Stage==70){if(Now-At<2)return;Value=Deposit->Value;Minerals=PS->Minerals;Pawn->ServerInteract();
+    if(Stage==70){if(Now-At<2)return;if(!Deposit.IsValid()){Fail(TEXT("LOST_EXPOSED_STONE"));return;}
+        Value=Deposit->Value;Minerals=PS->Minerals;Pawn->ServerInteract();
         if(!Deposit->bHarvested||PS->Minerals!=Minerals+Value){Fail(TEXT("E_COLLECT_REVEALED_CRYSTAL"));return;}
         Deposit->TakeDamage(999,FDamageEvent(),PC,Pawn);if(PS->Minerals!=Minerals+Value){Fail(TEXT("DOUBLE_REWARD"));return;}Pass(TEXT("DIG_REVEAL_E_COLLECT_EXACTLY_ONCE"));At=Now;Stage=8;return;}
     if(Stage==8){if(Now-At<2)return;Done=true;UE_LOG(LogTemp,Display,TEXT("VOYAGER UX COMPLETE"));FPlatformMisc::RequestExit(false);}

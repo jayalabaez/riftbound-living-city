@@ -1,4 +1,4 @@
-param([switch]$Packaged,[switch]$Render)
+param([switch]$Packaged,[switch]$Render,[switch]$SurfaceOres,[ValidateRange(1,2147483647)][int]$Seed=1)
 $ErrorActionPreference='Stop'
 $root=[IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
 $stamp=Get-Date -Format 'yyyyMMdd-HHmmss'
@@ -11,7 +11,15 @@ function Hashes { @($savePaths|ForEach-Object{if(Test-Path -LiteralPath $_){(Get
 $before=Hashes
 $log=Join-Path $evidence 'UX.log'
 $captureRoot=if($Packaged){Join-Path $root 'Packaged/Riftbound/Windows/Riftbound/Saved/UXAudit'}else{Join-Path $root 'Saved/UXAudit'}
-$args=@('/Game/Maps/Forest','-game','-unattended','-nosound','-NoSplash','-NoScreenMessages','-NoVoyagerLocalAI','-VoyagerUXAudit','-VoyagerNatureVisit','-ExecCmds="t.MaxFPS 60"','-VoyagerAuditSeed=1',('-abslog="'+$log+'"'))
+$args=@('/Game/Maps/Forest','-game','-unattended','-nosound','-NoSplash','-NoScreenMessages','-NoVoyagerLocalAI','-VoyagerUXAudit','-ExecCmds="t.MaxFPS 60"',"-VoyagerAuditSeed=$Seed",('-abslog="'+$log+'"'))
+if($SurfaceOres){
+    if($Seed -eq 700001){throw 'Asterion has no deposits at its landing site. Use seeds 1 and 3 to cover all three ores.'}
+    $args+='-VoyagerSurfaceOres'
+    $captures=@('SurfaceOre1','SurfaceOre2')
+}else{
+    $args+='-VoyagerNatureVisit'
+    $captures=@('BeforeExcavation','ExcavationFromAbove','RestoredExcavationFromAbove','ExposedCrystalAndHotbar')
+}
 if(!$Packaged){$args=@(('"'+(Join-Path $root 'Riftbound.uproject')+'"'))+$args}
 if($Render){$args+=@('-windowed','-ResX=1600','-ResY=900','-VoyagerCapture')}else{$args+='-NullRHI'}
 $started=[DateTime]::UtcNow;$timer=[Diagnostics.Stopwatch]::StartNew();$failure=$null;$process=$null;$text=''
@@ -21,7 +29,10 @@ try {
     if(!$process.HasExited){throw 'UX audit timed out.'}
     $text=Get-Content -LiteralPath $log -Raw
     if($process.ExitCode -ne 0 -or $text -notmatch 'VOYAGER UX COMPLETE' -or $text -match 'VOYAGER UX FAIL|Fatal error|Assertion failed|Failed to compile Material|Ensure condition failed|missing usage flag InstancedStaticMeshes'){throw 'UX audit failed; inspect UX.log.'}
-    if($Render){foreach($name in @('BeforeExcavation','ExcavationFromAbove','RestoredExcavationFromAbove','ExposedCrystalAndHotbar')){
+    if($SurfaceOres -and ($text -notmatch 'VOYAGER UX COMPLETE surface=2' -or [regex]::Matches($text,'VOYAGER UX PASS SURFACE_MINE_EXACTLY_ONCE').Count -ne 2)){
+        throw 'Both surface deposits must pass the mining and reward checks.'
+    }
+    if($Render){foreach($name in $captures){
         $file=Get-Item -LiteralPath (Join-Path $captureRoot "$name.png")
         if($file.LastWriteTimeUtc -lt $started -or $file.Length -lt 10000){throw "Missing fresh capture: $name"}
         Copy-Item -LiteralPath $file.FullName -Destination $evidence
@@ -31,7 +42,7 @@ finally {
     if($process -and !$process.HasExited){Stop-Process -Id $process.Id -Force}
     $after=Hashes
     if(($before -join ';') -ne ($after -join ';')){$failure='Normal expedition save changed during isolated audit.'}
-    [pscustomobject]@{passed=($null -eq $failure);failure=$failure;packaged=[bool]$Packaged;rendered=[bool]$Render;seconds=$timer.Elapsed.TotalSeconds;saveHashesBefore=$before;saveHashesAfter=$after;log=$log}|ConvertTo-Json -Depth 4|Set-Content -LiteralPath (Join-Path $evidence 'Report.json')
+    [pscustomobject]@{passed=($null -eq $failure);failure=$failure;packaged=[bool]$Packaged;rendered=[bool]$Render;surfaceOres=[bool]$SurfaceOres;seed=$Seed;seconds=$timer.Elapsed.TotalSeconds;saveHashesBefore=$before;saveHashesAfter=$after;log=$log}|ConvertTo-Json -Depth 4|Set-Content -LiteralPath (Join-Path $evidence 'Report.json')
 }
 if($failure){throw "$failure Evidence: $evidence"}
 Write-Output "UX AUDIT PASS: $evidence ($($timer.Elapsed.TotalSeconds.ToString('F2')) s)"

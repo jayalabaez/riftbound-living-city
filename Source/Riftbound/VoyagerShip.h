@@ -134,6 +134,8 @@ public:
     double GetSimulatedFlightSeconds() const { return SimulatedFlightSeconds; }
     void SetFlightTestInput(float Throttle,float Lift,bool bBoost);
     void ClearFlightTestInput();
+    /** Automation needs the last server location, before client prediction. */
+    FVector ConfirmedFlightLocation() const { return HasAuthority() ? GetActorLocation() : FlightState.Location; }
     UFUNCTION(Server,Unreliable) void ServerFlightInputs(const TArray<FVoyagerFlightMove>& Moves);
     UFUNCTION(Server,Reliable) void ServerInteract();
     UFUNCTION(Server,Reliable) void ServerSelectTarget();

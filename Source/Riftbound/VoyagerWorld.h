@@ -8,6 +8,7 @@
 
 class UActorComponent;
 class UMaterialInstanceDynamic;
+class UStaticMesh;
 class UStaticMeshComponent;
 class UProceduralMeshComponent;
 class USkyAtmosphereComponent;
@@ -145,6 +146,7 @@ public:
     const USkyAtmosphereComponent* PhysicalAtmosphere() const { return Atmosphere; }
     bool HasPlanetaryWeather() const { return Clouds && CloudMaterial; }
     void MarkResourceHarvested(uint64 Key);
+    UStaticMesh* OreShape(int32 Index);
     // IVoyagerBreakableSource: landmarks.
     virtual void CollectBreakables(int32 Planet,const FVector& Centre,double Reach,TArray<FVoyagerBreakTarget>& Out) override;
     virtual bool ResolveBreakableHit(const FHitResult& Hit,FVoyagerBreakTarget& Out) override;
@@ -161,6 +163,8 @@ private:
     void HideLandmark(FVoyagerLandmark& Landmark);
     bool LandmarkTarget(const FVoyagerLandmark& Landmark,FVoyagerBreakTarget& Out) const;
     TArray<FVoyagerLandmark> Landmarks;
+    void LoadOreShapes();
+    UPROPERTY(Transient) TArray<TObjectPtr<UStaticMesh>> OreShapes;
     void ClearScene(bool bKeepSky=false);
     void PrepareOrbit(int32 System);
     void ReleaseStagedOrbit();
@@ -271,6 +275,7 @@ class RIFTBOUND_API AVoyagerResource : public AActor
     GENERATED_BODY()
 public:
     AVoyagerResource();
+    virtual bool IsNetRelevantFor(const AActor* RealViewer,const AActor* ViewTarget,const FVector& SrcLocation) const override;
     virtual void BeginPlay() override;
     virtual float TakeDamage(float DamageAmount, const FDamageEvent& DamageEvent,
         AController* EventInstigator, AActor* DamageCauser) override;
@@ -278,6 +283,8 @@ public:
     FString ResourceName() const;
     virtual void Tick(float DeltaSeconds) override;
     void RefreshExposure();
+    FVector OreAimPoint() const;
+    UPROPERTY(ReplicatedUsing=OnRep_State) uint16 RockSeed=0;
     bool CanCollect() const { return !bHarvested && (!bBuried || bExposed); }
     UPROPERTY(ReplicatedUsing=OnRep_State) bool bBuried=false;
     UPROPERTY(ReplicatedUsing=OnRep_State) bool bExposed=false;
@@ -285,7 +292,7 @@ public:
      * away drops onto the ground left under it and stays collectable; one with nothing under it
      * within the depth limit is gone and credits nothing. A buried one re-checks its exposure. */
     void Undermine();
-    /** A surface crystal's centre stands this far over its footing. */
+    /** Stable excavation anchor above the footing, independent of the stone's visible height. */
     static constexpr double StandHeightCm=120.0;
     /** D-067: where a surface crystal centred at Location rests. In place while the ground just
      * under its footing holds; else on the first solid ground the records leave below it, found
@@ -303,6 +310,8 @@ private:
     UFUNCTION() void OnRep_State();
     UFUNCTION() void OnRep_Rest();
     int32 DisplayKind=INDEX_NONE;
-    UPROPERTY() TObjectPtr<UStaticMeshComponent> Crystal;
-    UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> Shards;
+    void UpdateVisibility();
+    int32 DisplaySeed=INDEX_NONE;
+    FVector SurveyPoint=FVector::ZeroVector;
+    UPROPERTY() TObjectPtr<UStaticMeshComponent> Stone;
 };

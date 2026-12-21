@@ -687,7 +687,7 @@ void AVoyagerCharacter::ServerScan_Implementation()
     }
     const int32 Planet=Voyager::NearestPlanet(State->SystemSeed,GetActorLocation());
     const bool New=PS->DiscoverPlanet(State->SystemSeed,Planet);
-    PC->Notify(New?FString::Printf(TEXT("DISCOVERY RECORDED: %s  /  +30 minerals"),*Voyager::PlanetName(State->SystemSeed,Planet)):FString::Printf(TEXT("%s  /  %s  /  Mine glowing crystals. Your ship waits at the landing site."),*Voyager::PlanetName(State->SystemSeed,Planet),Voyager::BiomeName(Voyager::Biome(State->SystemSeed,Planet))));
+    PC->Notify(New?FString::Printf(TEXT("DISCOVERY RECORDED: %s  /  +30 minerals"),*Voyager::PlanetName(State->SystemSeed,Planet)):FString::Printf(TEXT("%s  /  %s  /  Look for coloured veins in rocks. Hold LMB to extract ore."),*Voyager::PlanetName(State->SystemSeed,Planet),Voyager::BiomeName(Voyager::Biome(State->SystemSeed,Planet))));
 }
 void AVoyagerCharacter::ServerMine_Implementation(FVector_NetQuantizeNormal Direction)
 {
@@ -1012,9 +1012,26 @@ void AVoyagerController::RunProbe(float D)
     }
     else if(TestStage==2&&Explorer)
     {
-        AVoyagerResource* Best=nullptr;double Distance=1700;
-        for(TActorIterator<AVoyagerResource> It(GetWorld());It;++It){const double Dist=FVector::Dist(It->GetActorLocation(),Explorer->GetActorLocation());if(!It->bHarvested&&Dist<Distance){Distance=Dist;Best=*It;}}
-        if(Best){const FVector Direction=(Best->GetActorLocation()-Explorer->Camera->GetComponentLocation()).GetSafeNormal();SetControlRotation(Direction.Rotation());Explorer->ServerMine(Direction);}
+        AVoyagerResource* Best=nullptr;
+        double Distance=1700;
+        bool HasSurveyPoint=false;
+        for(TActorIterator<AVoyagerResource> It(GetWorld());It;++It)
+        {
+            const double Dist=FVector::Dist(It->GetActorLocation(),Explorer->GetActorLocation());
+            if(It->bBuried && !It->bExposed && !It->bHarvested && Dist<35000.)
+            {
+                if(!It->IsHidden() || It->GetActorEnableCollision() || It->CanCollect()){Fail(TEXT("BURIED_ORE_VISIBLE"));return;}
+                HasSurveyPoint=true;
+            }
+            if(It->CanCollect() && Dist<Distance){Distance=Dist;Best=*It;}
+        }
+        // The isolated test starts on the wild polar landing site in system 1.
+        if(!HasSurveyPoint && !Voyager::IsCityPlanet(State->SystemSeed,PhysicalPlanet))
+        {
+            if(Elapsed>10.f) Fail(TEXT("NO_BURIED_ORE_FOR_SCANNER"));
+            return;
+        }
+        if(Best){const FVector Direction=(Best->OreAimPoint()-Explorer->Camera->GetComponentLocation()).GetSafeNormal();SetControlRotation(Direction.Rotation());Explorer->ServerMine(Direction);}
         if(PS->Minerals>30){Pass(TEXT("MINING"));Explorer->ServerInteract();Advance();}
     }
     else if(TestStage==3&&Ship&&Ship->GetFlightEpoch()>0)
@@ -1085,7 +1102,15 @@ void AVoyagerController::RunProbe(float D)
         }
     }
     else if(TestStage==10&&Ship){Ship->SetFlightTestInput(0,1,true);Advance();}
-    else if(TestStage==11&&Ship&&Altitude>Voyager::AtmosphereHeight+500000){Ship->ClearFlightTestInput();Ship->ServerNextSystem();Advance();}
+    else if(TestStage==11&&Ship&&Altitude>Voyager::AtmosphereHeight+500000)
+    {
+        // A reliable jump can overtake the last batch of unreliable lift inputs.
+        // Keep climbing until the host has confirmed that we are in space too.
+        const FVector Confirmed=Ship->ConfirmedFlightLocation();
+        if(Voyager::NearestPlanet(State->SystemSeed,Confirmed)!=PhysicalPlanet ||
+           Voyager::FlightAltitude(State->SystemSeed,PhysicalPlanet,Confirmed)<Voyager::AtmosphereHeight) return;
+        Ship->ClearFlightTestInput();Ship->ServerNextSystem();Advance();
+    }
     else if(TestStage==12&&Ship&&State->SystemSeed==2&&!State->bTransitioning)
     {Pass(TEXT("NEXT_SYSTEM"));ServerSave();Advance();}
     else if(TestStage==13&&Elapsed>1)
