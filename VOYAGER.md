@@ -110,8 +110,13 @@ At your parked ship, press **G** for the deck or **E** for direct piloting.
 - Walk with **WASD**, look around with the mouse, and hold **Shift** to move faster.
   Walk through the lit arch to the seat and press **E** to fly in first person.
 - **V** switches between the cockpit and chase camera. In the cockpit hold **Left Alt**
-  to look freely. Aim at **TARGET**, **CRUISE** or **CHASE** and click with the left
-  mouse button. Release **Left Alt** to center the view and steer again.
+  and look down. The key under the crosshair lights up. Left-click or press **E**.
+  Release **Left Alt** to center the view and steer again.
+  **MAP** opens navigation. **TARGET** selects the next planet. **CRUISE** engages
+  above 60 km and becomes **CANCEL** during travel. **CHASE** returns to the external
+  camera. **SYS / FLIGHT** switches pages and **DIM / BRT** changes screen brightness.
+  During cruise, **AUTO** replaces **TARGET**. Cancel cruise before selecting
+  a new planet from the panel or with **Tab**.
   Moving the mouse up looks up in the cabin and raises the nose while piloting.
   Turning follows the ship's axes in both views, even upside down or climbing
   straight up. Horizon assist fades out as you leave the atmosphere.
@@ -120,6 +125,20 @@ At your parked ship, press **G** for the deck or **E** for direct piloting.
   Press **G** again to return to the helm. Walking does not steer or shoot.
 - Return to the aft hatch and press **E** while parked to step outside.
   Each pilot explores their own ship. The cabin is a local first-person experience.
+
+### Reading the flight instruments
+
+| Bridge | Flight page | Systems page |
+| --- | --- | --- |
+| Kestrel | Horizon and altitude, destination bearing and range, speed and climb | Hull and shield, approach data, mineral and energy-cell counts and discoveries |
+| Odyssey | Speed and climb, destination bearing and range, hull and shield | Integrity, approach data, food and medical supplies |
+| Swift | Integrity, speed and target, horizon and altitude | Integrity, navigation and cargo |
+| Peregrine | Incoming threats and flares, horizon and missile lock, weapon and roll cooldowns | Integrity, navigation, horizon and altitude |
+
+The bearing dial points toward the target relative to the nose. EL is elevation
+in degrees. Paired chevrons mean the target is almost directly overhead
+or below. Planet range uses the reference sphere. The horizon, altitude and
+climb indicators use the nearest planet. Negative climb means descent.
 
 ## Flying Peregrine in combat
 
@@ -339,6 +358,11 @@ These new audits use distinct `Voyager-Automation-Police`, `-Hunt`, `-Survival`,
 - `Scripts/Test-VoyagerHollowNetwork.ps1 -Packaged` checks a remote pilot approaching from the west entrance. Both peers must observe docking, disembarkation, a single scan reward, lift boarding, travel, exit at an apartment level and reboarding. The client must receive the lobby workers.
 - `Scripts/Test-VoyagerDogfight.ps1 -Packaged -Render` checks airborne lock, occlusion, impact, reload, both roll paths, loop closure, evasion and combat throttle, then samples three attacking corsairs. It compares a direct hit with flares, a roll and a flight reset, and checks blocked locks and flare cooldowns. Add `-Audio` to run with the sound mixer enabled. Frame measurements skip screenshot readback.
 - `Scripts/Test-VoyagerDogfightNetwork.ps1 -Packaged` runs a listen host and one remote pilot on loopback. Both check the roll, single outgoing hit, incoming warning, flare diversion and cooldown.
+- `Scripts/Test-VoyagerHangar.ps1 -Packaged -Render -HelmOnly` boards all four ships,
+  tests all six switches and checks both pages, brightness and cabin texture bindings.
+  Add `-Render` to the deck test below to verify the speed readout changes after takeoff.
+  Use `-BaselineLog <earlier Deck.log>` with the same seed and 1080p/60 cap to
+  compare elapsed time and frame count over the same ascent.
 - `Scripts/Test-VoyagerHangar.ps1 -Packaged -Render` checks all four berths, the roof, Peregrine boarding, cockpit flight, paired guns, docking, saved selection, Odyssey amenities and landing. It writes screenshots and a report under `Saved/HangarValidation` and checks that the regular expedition save is unchanged.
 - `Scripts/Test-VoyagerDeck.ps1 -Packaged -Render -Seed 700001` checks the cabin, console, flight, walking during cruise and mouse directions after changing views while banked, inverted and vertical.
 - `Scripts/Test-Voyager.ps1 -Network`: separate listen host and client, including client-driven boarding, flight, travel, mining, and discovery.

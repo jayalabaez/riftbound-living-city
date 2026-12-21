@@ -2,7 +2,7 @@
 #include "CoreMinimal.h"
 
 class UMaterialInstanceDynamic;
-class UTextRenderComponent;
+class UTextureRenderTarget2D;
 class UProceduralMeshComponent;
 class UStaticMeshComponent;
 class AVoyagerShip;
@@ -13,7 +13,6 @@ namespace VoyagerDeck
     constexpr double Length=1680., Width=1560., Floor=-70.;
     constexpr double BoardRange=1190.;
     inline FVector Eye(){return {355,0,60};}
-    inline FVector KeyCentre(int32 I){return {451.,(I-1)*33.,20.};}
     enum class EMode:uint8 { Chase, Cockpit, Walk };
 
     struct FDeck
@@ -29,7 +28,16 @@ namespace VoyagerDeck
         double Stride=0, Bob=0;
         float NextRefresh=0;
         TWeakObjectPtr<UProceduralMeshComponent> Interior;
-        TWeakObjectPtr<UTextRenderComponent> Speed,Destination,Health;
+        // Local instruments have no gameplay or replication ownership.
+        uint8 Model=0,Page=0;
+        bool bDim=false,bDisplayFailed=false;
+        int32 Hover=INDEX_NONE,Pressed=INDEX_NONE;
+        float FeedbackUntil=0;
+        TWeakObjectPtr<UProceduralMeshComponent> Screen;
+        TWeakObjectPtr<UTextureRenderTarget2D> Display;
+        TWeakObjectPtr<UMaterialInstanceDynamic> DisplayMaterial;
+        FVector KeyCentre(int32 I)const;
+        void UpdatePanel(AVoyagerShip* Owner);
         TWeakObjectPtr<USceneComponent> Gear,Instruments;
         TWeakObjectPtr<UStaticMeshComponent> Jets[2];
         TWeakObjectPtr<UMaterialInstanceDynamic> Drive;

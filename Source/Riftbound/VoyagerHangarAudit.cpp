@@ -1,6 +1,7 @@
 #include "VoyagerHangar.h"
 #include "VoyagerShip.h"
 #include "VoyagerAirframe.h"
+#include "VoyagerCockpit.h"
 #include "VoyagerGameMode.h"
 #include "VoyagerCharacter.h"
 #include "VoyagerData.h"
@@ -12,11 +13,14 @@
 #include "GameFramework/HUD.h"
 #include "Engine/World.h"
 #include "Engine/Texture.h"
+#include "Engine/TextureRenderTarget2D.h"
 #include "Materials/Material.h"
 #include "EngineUtils.h"
 #include "Misc/CommandLine.h"
+#include "Misc/Crc.h"
 #include "Misc/Paths.h"
 #include "Kismet/GameplayStatics.h"
+#include "Kismet/KismetRenderingLibrary.h"
 #include "Engine/DamageEvents.h"
 #include "UnrealClient.h"
 
@@ -26,10 +30,16 @@ struct FHangarAudit
     static_assert(UE_ARRAY_COUNT(Models)==AVoyagerShip::ModelCount);
     int Step=0,Meals=0;
     double At=0;
-    bool Done=false,MenuShot=false;
+    bool Done=false,MenuShot=false,GalleyShot=false;
     TWeakObjectPtr<ACameraActor> Showcase;
     int32 HullView=0;
     double ViewAt=0;
+    enum class EHelmStage : uint8 { Board, Forward, Panel, Systems, Exit };
+    EHelmStage HelmStage=EHelmStage::Board;
+    int32 HelmModel=0;
+    double HelmAt=0;
+    uint32 PanelCRC=0;
+    float FullBrightness=0;
     FVector HullEyes[AVoyagerShip::ModelCount];
     static constexpr float HullFov=44.f;
     static FRotator HullAngle(int32 Model)
@@ -128,6 +138,159 @@ struct FHangarAudit
     {
         if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerCapture")))
             FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/TEXT("HangarAudit")/(FString(Name)+TEXT(".png")),true,false);
+    }
+    bool CabinFinish(AVoyagerShip* Ship)
+    {
+        using namespace VoyagerDeck::Geometry;
+        auto* Cabin=Ship->Deck.Interior.Get();
+        if(!Cabin||!Cabin->IsVisible())return false;
+        int32 Triangles=0,Sections=0;
+        for(int32 I=0;I<Cabin->GetNumSections();++I)
+        {
+            auto* Part=Cabin->GetProcMeshSection(I);
+            if(!Part||Part->ProcVertexBuffer.IsEmpty())continue;
+            ++Sections;Triangles+=Part->ProcIndexBuffer.Num()/3;
+            const TCHAR* Tile=(I==Ivory||I==Teal)?TEXT("Ceramic"):I==Charcoal?TEXT("Graphite"):
+                I==Seat?TEXT("Leather"):(I==Alloy||I==Brass)?TEXT("Metal"):nullptr;
+            if(!Tile)continue;
+            auto* Mat=Cabin->GetMaterial(I);
+            if(!Mat||GetNameSafe(Mat->GetMaterial())!=TEXT("M_CabinFinish"))return false;
+            for(const TCHAR* Name:{TEXT("Surface"),TEXT("NormalMap")})
+            {
+                UTexture* Tex=nullptr;
+                if(!Mat->GetTextureParameterValue(Name,Tex)||GetNameSafe(Tex)!=FString::Printf(TEXT("T_Cabin%s%s"),Tile,Name))
+                    return false;
+            }
+        }
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER HANGAR CABIN %s sections=%d triangles=%d"),Models[Ship->Model],Sections,Triangles);
+        return Sections>0&&Triangles>0;
+    }
+    bool DisplayPixels(AVoyagerShip* Ship,bool Alternate)
+    {
+        // Slow GPU readback is confined to these two shots in the explicit
+        // rendered audit. Never sample the RHI in the normal game or benchmark.
+        if(!FParse::Param(FCommandLine::Get(),TEXT("VoyagerCapture")))return true;
+        auto* Display=Ship->Deck.Display.Get();
+        auto* Screen=Ship->Deck.Screen.Get();
+        if(!Display||!Screen||!Screen->IsVisible()||Display->SizeX!=VoyagerDeck::Helm::Width||
+            Display->SizeY!=VoyagerDeck::Helm::Height)return false;
+        bool Bound=false;
+        for(int32 I=0;I<Screen->GetNumSections();++I)
+        {
+            auto* Part=Screen->GetProcMeshSection(I);
+            if(!Part||Part->ProcIndexBuffer.IsEmpty())continue;
+            auto* Mat=Screen->GetMaterial(I);
+            UTexture* Tex=nullptr;
+            float Brightness=0;
+            if(!Part->bSectionVisible||!Mat||GetNameSafe(Mat->GetMaterial())!=TEXT("M_CockpitDisplay")||
+               !Mat->GetScalarParameterValue(TEXT("Brightness"),Brightness)||Brightness<=0||
+               (Alternate&&Brightness>=FullBrightness)||
+               !Mat->GetTextureParameterValue(TEXT("PanelTex"),Tex)||Tex!=Display)return false;
+            if(!Alternate)FullBrightness=Brightness;
+            Bound=true;
+        }
+        TArray<FColor> Pixels;
+        if(!Bound||!UKismetRenderingLibrary::ReadRenderTarget(Ship,Display,Pixels)||Pixels.IsEmpty())return false;
+        int32 MinValue=255,MaxValue=0;
+        for(FColor Color:Pixels)
+        {
+            const int32 Value=FMath::Max3(Color.R,Color.G,Color.B);
+            MinValue=FMath::Min(MinValue,Value);MaxValue=FMath::Max(MaxValue,Value);
+        }
+        // Ignore the keys, whose legends also change with page and dimmer.
+        const int32 Rows=VoyagerDeck::Helm::Instrument(Ship->Model,1).Pixels.Max.Y;
+        if(Pixels.Num()!=Display->SizeY*Display->SizeX)return false;
+        // A page can change shapes even if a font failed to render.
+        // Each key must have contrasting lettering inside the solid fill,
+        // away from the bright strip along its top edge.
+        for(int32 Key=0;Key<VoyagerDeck::Helm::Keys;++Key)
+        {
+            const auto Box=VoyagerDeck::Helm::Switch(Ship->Model,Key).Pixels;
+            int32 Contrast=0;
+            const auto Back=Pixels[Box.Min.X+(Box.Min.Y+12)*Display->SizeX];
+            for(int32 Y=Box.Min.Y+16;Y<Box.Max.Y-16;++Y)
+                for(int32 X=Box.Min.X+8;X<Box.Max.X-8;++X)
+                {
+                    const auto Ink=Pixels[X+Y*Display->SizeX];
+                    if(FMath::Abs(int32(Ink.G)-int32(Back.G))>30)++Contrast;
+                }
+            if(Contrast<64)
+            {
+                UE_LOG(LogTemp,Error,TEXT("VOYAGER HANGAR FAIL missing legend on key %d"),Key);
+                return false;
+            }
+        }
+        const uint32 CRC=FCrc::MemCrc32(Pixels.GetData(),Rows*Display->SizeX*int32(sizeof(FColor)));
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER HANGAR DISPLAY %s page=%d pixels=%dx%d range=%d crc=%08x"),
+            Models[Ship->Model],int32(Ship->Deck.Page),Display->SizeX,Display->SizeY,MaxValue-MinValue,CRC);
+        if(MaxValue-MinValue<8||(Alternate&&CRC==PanelCRC))return false;
+        PanelCRC=CRC;
+        return true;
+    }
+    void TestHelm(AVoyagerController* PC,AVoyagerShip* Ship,double Now)
+    {
+        auto& D=Ship->Deck;
+        const double Elapsed=Now-HelmAt;
+        const TCHAR* Name=Models[HelmModel];
+        auto Advance=[&](EHelmStage Stage){HelmAt=Now;HelmStage=Stage;};
+        auto Press=[&](int32 Key,bool Interact=false)
+        {
+            Ship->FreeLook();
+            D.Look=(D.KeyCentre(Key)-VoyagerDeck::Eye()).Rotation();
+            if(!Ship->InFreeLook()||D.Button()!=Key)return false;
+            if(Interact)Ship->Interact();else Ship->StartFire();
+            return !Ship->bFiring;
+        };
+        if(PC->GetPawn()!=Ship||Ship->Model!=HelmModel||!Ship->bLanded)
+        {Fail(TEXT("parked cockpit possession"));return;}
+        if(HelmStage==EHelmStage::Forward)
+        {
+            if(Elapsed<1.2)return;
+            if(!Ship->bPilotSight||D.Mode!=VoyagerDeck::EMode::Cockpit||D.Button()!=INDEX_NONE||
+               !D.Instruments.IsValid()||!D.Instruments->IsVisible()||!CabinFinish(Ship))
+            {Fail(TEXT("pilot view, controls or cabin finish"));return;}
+            Capture(*FString::Printf(TEXT("Helm%s"),Name));
+            Advance(EHelmStage::Panel);return;
+        }
+        if(HelmStage==EHelmStage::Panel)
+        {
+            if(!Ship->InFreeLook())
+            {
+                Ship->FreeLook();
+                D.Look=FRotator(50,0,0);
+                if(D.Button()!=INDEX_NONE||Ship->UseConsole()){Fail(TEXT("windscreen accepted a click"));return;}
+                D.Look=FRotator(-21,0,0);HelmAt=Now;return;
+            }
+            if(Elapsed<.75)return;
+            if(D.Page!=0||D.bDim||!DisplayPixels(Ship,false)){Fail(TEXT("primary display"));return;}
+            Capture(*FString::Printf(TEXT("Panel%s"),Name));
+            Advance(EHelmStage::Systems);return;
+        }
+        if(HelmStage==EHelmStage::Systems)
+        {
+            if(!D.bDim)
+            {
+                if(!Press(4)||D.Page==0||!Press(5,true)||!D.bDim){Fail(TEXT("page or dim input"));return;}
+                D.Look=FRotator(-21,0,0);HelmAt=Now;return;
+            }
+            if(Elapsed<.75)return;
+            if(!DisplayPixels(Ship,true)){Fail(TEXT("alternate display"));return;}
+            Capture(*FString::Printf(TEXT("Systems%s"),Name));
+            Advance(EHelmStage::Exit);return;
+        }
+        if(Elapsed<.25)return;
+        if(!Press(5)||D.bDim||!Press(4,true)||D.Page!=0){Fail(TEXT("restore display"));return;}
+        const int32 OldTarget=Ship->TargetPlanet;
+        if(!Press(0)||Ship->TargetPlanet!=(OldTarget+1)%Voyager::PlanetCount){Fail(TEXT("select planet"));return;}
+        if(!Press(1)||Ship->bCruising||!Ship->bLanded){Fail(TEXT("grounded cruise interlock"));return;}
+        if(!Press(3)||!PC->bNavigationOpen||PC->MapTarget!=Ship->TargetPlanet){Fail(TEXT("cockpit map"));return;}
+        PC->CloseNavigation();
+        if(!Press(2)||Ship->Inside()||Ship->InFreeLook()||Ship->bPilotSight){Fail(TEXT("cockpit chase"));return;}
+        Ship->ServerInteract();
+        if(!Cast<AVoyagerCharacter>(PC->GetPawn())){Fail(TEXT("cockpit exit"));return;}
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER HANGAR HELM PASS %s buttons=6"),Name);
+        ++HelmModel;
+        Advance(EHelmStage::Board);
     }
     void Tick(UWorld* W,ELevelTick,float Delta)
     {
@@ -273,6 +436,30 @@ struct FHangarAudit
                 Done=true;UE_LOG(LogTemp,Display,TEXT("VOYAGER HANGAR FLEET COMPLETE"));FPlatformMisc::RequestExit(false);
                 return;
             }
+            // Drive the same hatch and seat transitions as a local player. Do
+            // not make parked ships active simultaneously for a camera sweep.
+            if(HelmModel<AVoyagerShip::ModelCount)
+            {
+                if(HelmStage==EHelmStage::Board)
+                {
+                    if(!P){Fail(TEXT("walker missing before helm check"));return;}
+                    Approach(HelmModel);
+                    P->ServerEnterDeck();
+                    S=GM->ShipFor(PC);
+                    if(!S||S!=PC->GetPawn()||S->Model!=HelmModel||!S->WalkingDeck())
+                    {Fail(TEXT("helm boarding"));return;}
+                    S->ToggleDeck();
+                    HelmStage=EHelmStage::Forward;HelmAt=Now;At=Now;
+                    return;
+                }
+                TestHelm(PC,S,Now);
+                return;
+            }
+            if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerHelmOnly")))
+            {
+                Done=true;UE_LOG(LogTemp,Display,TEXT("VOYAGER HANGAR HELM COMPLETE"));FPlatformMisc::RequestExit(false);
+                return;
+            }
             Approach(3);
             auto* Fighter=Port->Closest(P);
             if(!Fighter||!Fighter->IsInterceptor()){Fail(TEXT("interceptor hatch"));return;}
@@ -377,6 +564,11 @@ struct FHangarAudit
         if(Step==19)
         {
             if(T<1.4)return;
+            if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerCapture")))
+            {
+                if(!GalleyShot){Capture(TEXT("Galley"));GalleyShot=true;return;}
+                if(T<1.8||FScreenshotRequest::IsScreenshotRequested())return;
+            }
             D.Feet={-852,-35};D.Look=FRotator(-20,-90,0);Next();return;
         }
         if(Step==20)

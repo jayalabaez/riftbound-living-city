@@ -25,6 +25,8 @@ void AVoyagerShip::SetView(EMode Mode,bool Entry)
     // autopilot when the pilot sits down.
     Deck.bWaitForNeutral=WalkingDeck()&&Mode!=EMode::Walk;
     Deck.Mode=Mode;
+    Deck.Pressed=Deck.Hover=INDEX_NONE;
+    Deck.NextRefresh=0;
     Deck.Using=0;
     Deck.bFreeLook=false;
     Deck.Look=FRotator::ZeroRotator;
@@ -132,28 +134,30 @@ void VoyagerDeck::FDeck::Move(float Forward,float Right,float Delta,bool Run)
     Bob=FMath::FInterpTo(Bob,Distance>.01?FMath::Sin(Stride)*1.4:0.,double(Delta),14.);
 }
 
-int32 VoyagerDeck::FDeck::Button()const
-{
-    if(!bFreeLook||Mode!=EMode::Cockpit)return INDEX_NONE;
-    const FVector Dir=Look.Vector();
-    if(Dir.X<.4)return INDEX_NONE;
-    const FVector At=Eye()+Dir*((KeyCentre(0).X-Eye().X)/Dir.X);
-    for(int32 I=0;I<3;++I)
-    {
-        const FVector Offset=At-KeyCentre(I);
-        if(FMath::Abs(Offset.Y)<=15&&FMath::Abs(Offset.Z)<=7)return I;
-    }
-    return INDEX_NONE;
-}
 bool AVoyagerShip::UseConsole()
 {
-    switch(Deck.Button())
+    const int32 Key=Deck.Button();
+    if(Key==INDEX_NONE||!CanAct())return false;
+    Deck.Pressed=Key;
+    Deck.FeedbackUntil=Age+.20f;
+    Deck.NextRefresh=0;
+    switch(Key)
     {
-        case 0:SelectTarget();return true;
-        case 1:Warp();return true;
-        case 2:ToggleView();return true;
+        case 0:SelectTarget();break;
+        case 1:Warp();break;
+        case 2:ToggleView();break;
+        case 3:
+            if(auto* PC=Cast<AVoyagerController>(GetController()))
+            {
+                CentreView();
+                PC->ToggleNavigation();
+            }
+            break;
+        case 4:Deck.Page^=1;break;
+        case 5:Deck.bDim=!Deck.bDim;break;
         default:return false;
     }
+    return true;
 }
 int32 VoyagerDeck::FDeck::Fixture()const
 {
@@ -195,15 +199,21 @@ FString AVoyagerShip::InteriorPrompt()const
     {
         switch(Deck.Button())
         {
-            case 0:return TEXT("CLICK   NEXT PLANET");
-            case 1:return bCruising?TEXT("CLICK   CANCEL CRUISE"):TEXT("CLICK   ENGAGE CRUISE");
+            case 0:return bCruising?TEXT("CANCEL CRUISE TO CHANGE DESTINATION"):TEXT("CLICK   NEXT PLANET");
+            case 1:
+                if(bCruising)return TEXT("CLICK   CANCEL CRUISE");
+                return SurfaceAltitude()<Voyager::AtmosphereHeight?TEXT("ASCEND ABOVE 60 KM TO CRUISE"):TEXT("CLICK   ENGAGE CRUISE");
             case 2:return TEXT("CLICK   EXTERNAL VIEW");
+            case 3:return TEXT("CLICK   OPEN NAVIGATION MAP");
+            case 4:return Deck.Page?TEXT("CLICK   FLIGHT INSTRUMENTS"):TEXT("CLICK   SHIP SYSTEMS");
+            case 5:return Deck.bDim?TEXT("CLICK   BRIGHTEN DISPLAYS"):TEXT("CLICK   DIM DISPLAYS");
             default:return TEXT("LOOK AT A CONSOLE KEY AND CLICK     /     RELEASE ALT TO STEER");
         }
     }
     if(bLanded&&AVoyagerHangar::Berth(this)!=INDEX_NONE)
         return TEXT("HOLD SPACE   OPEN & LAUNCH     /     O   ROOF     /     E   EXIT");
     if(bLanded)return TEXT("SPACE   LAUNCH     /     E   EXIT     /     G   WALK     /     V   CHASE");
+    if(bCruising)return TEXT("ALT   LOOK & CLICK     /     G   WALK     /     V   CHASE     /     J   CANCEL CRUISE");
     if(SurfaceAltitude()<1000)return TEXT("E   LAND & EXIT     /     G   WALK     /     V   CHASE");
     return TEXT("ALT   LOOK & CLICK     /     G   WALK     /     V   CHASE     /     TAB   TARGET     /     J   CRUISE");
 }
@@ -258,171 +268,6 @@ void FinishHull(AVoyagerShip* Owner,USceneComponent* Root,FBuilder& Hull,UMateri
     Hull.Finish(Owner,Root,Exterior);
 }
 
-void BuildCabin(FBuilder& C,bool Long)
-{
-    C.Block(Charcoal,{0,0,-69},{1128,448,2});
-    // Cargo rails frame a walk-through arch and a clear viewing gallery.
-    for(double S:{-1.,1.})
-    {
-        C.Block(Alloy,{-47,S*79,-67},{1028,5,2});
-        C.Block(Ice,{-31,S*83,-66},{997,2,1});
-        C.Block(Charcoal,{-31,S*173,182},{1035,57,28});
-        C.Block(Strip,{-28,S*159,166},{991,9,3});
-        C.Block(Teal,{-28,S*192,165},{991,8,4});
-        C.Block(Alloy,{112,S*165,60},{35,137,260});
-        C.Block(Charcoal,{91,S*162,60},{10,130,243});
-        C.Block(Ice,{84,S*109,64},{5,4,190});
-        C.Block(Brass,{135,S*108,62},{12,9,201});
-        C.Block(Charcoal,{-421,S*183,52},{272,76,239});
-        for(int32 Rack=0;Rack<3;++Rack)
-        {
-            const double X=-505+Rack*85;
-            C.Block(Ivory,{X,S*142,59},{78,6,207});
-            C.Block(Alloy,{X,S*136,93},{61,7,91});
-            C.Block(Charcoal,{X,S*130,91},{52,6,74});
-            C.Block(Amber,{X,S*126,113},{34,3,4});
-            C.Block(Teal,{X,S*133,10},{44,12,7});
-            for(int32 Vent=0;Vent<4;++Vent)C.Block(Charcoal,{X,S*136,-28.+Vent*6},{43,8,2});
-        }
-        C.Block(Alloy,{31,S*215,-5},{608,18,14});
-        C.Block(Brass,{14,S*207,29},{593,5,5});
-        for(double X:{-266.,-95.,108.,310.})C.Block(Charcoal,{X,S*208,10},{6,6,38});
-        C.Block(Charcoal,{370,S*201,-28},{351,44,73});
-        C.Block(Teal,{390,S*200,11},{287,44,5});
-        for(int I=0;I<6;++I)C.Block(Strip,{-222.+I*98,S*114,-66},{69,3,1});
-        // Pedestal seat and padded arm rests, shoulders clear of the sight line.
-        C.Block(Seat,{349,S*43,-1},{72,13,13});
-        C.Block(Alloy,{325,S*42,-18},{14,9,33});
-        C.Beam(Seat,{313,S*32,-20},{299,S*32,83},17,17);
-        C.Block(Charcoal,{387,S*46,9},{29,18,8});
-        C.Block(Amber,{378,S*46,14},{8,10,3});
-    }
-    for(int I=0;I<14;++I)C.Block(Alloy,{-526.+I*64,0,-67},{61,143,2});
-    C.Block(Teal,{112,0,169},{41,224,50});
-    C.Block(Strip,{88,0,157},{9,147,4});
-    if(Long)
-    {
-        C.Block(Charcoal,{-875,0,-69},{642,445,2});
-        for(int I=0;I<10;++I)C.Block(Alloy,{-1166.+I*64,0,-67},{61,143,2});
-        for(double S:{-1.,1.})
-        {
-            C.Block(Ice,{-879,S*74,-66},{630,3,2});
-            C.Block(Charcoal,{-867,S*142,173},{622,139,45});
-            C.Block(Strip,{-870,S*87,148},{580,13,4});
-            C.Block(Teal,{-597,S*154,51},{16,108,238});
-            C.Block(Brass,{-607,S*98,40},{7,6,216});
-        }
-        // Port bunk, reading sconce and two under-bed drawers.
-        C.Block(Seat,{-861,-160,-38},{229,109,54});
-        C.Cushion(Linen,{-861,-160,-6},{218,99,15});
-        C.Cushion(Quilt,{-833,-161,5},{148,98,15});
-        C.Cushion(Linen,{-943,-161,9},{44,84,18});
-        C.Cushion(Linen,{-894,-161,12},{22,97,5});
-        for(int J=0;J<5;++J)C.Cushion(Quilt,{-870.+J*24,-161,11},{25,93,6});
-        C.Block(Charcoal,{-861,-163,112},{241,120,12});
-        C.Block(Strip,{-932,-176,104},{70,17,5});
-        for(int J=0;J<2;++J)
-        {
-            C.Block(Alloy,{-915.+J*110,-103,-38},{103,7,42});
-            C.Block(Brass,{-915.+J*110,-98,-32},{39,4,6});
-        }
-        for(double X:{-983.,-739.})C.Block(Ivory,{X,-160,45},{9,117,221});
-        C.Block(Teal,{-675,-162,40},{113,114,216});
-        C.Block(Alloy,{-674,-100,55},{84,8,157});
-        C.Block(Charcoal,{-705,-93,52},{6,7,60});
-        // Starboard galley, two induction rings, pot, backsplash, cupboards.
-        C.Block(Teal,{-735,164,-25},{225,92,86});
-        C.Block(Ivory,{-735,160,21},{236,106,7});
-        C.Block(Charcoal,{-735,202,67},{239,8,88});
-        C.Block(Brass,{-735,191,60},{226,5,6});
-        for(int J=0;J<3;++J)
-        {
-            const double X=-811+J*76.;
-            C.Block(Ivory,{X,165,119},{71,83,57});
-            C.Block(Brass,{X,121,104},{47,5,4});
-            C.Block(Alloy,{X,115,-24},{68,6,69});
-            C.Block(Charcoal,{X,110,1},{48,4,5});
-        }
-        C.Block(Strip,{-735,140,88},{210,11,5});
-        C.Block(Charcoal,{-786,151,26},{118,68,3});
-        for(double X:{-814.,-760.})
-        {
-            for(int J=0;J<16;++J)
-            {
-                const double A=J*UE_PI/8.;
-                C.Block(Amber,{X+18*FMath::Cos(A),151+18*FMath::Sin(A),28},{2,7,1},FQuat(FVector::UpVector,A));
-            }
-        }
-        C.Block(Alloy,{-673,155,26},{80,65,4});
-        C.Block(Charcoal,{-673,155,29},{68,53,3});
-        C.Block(Alloy,{-673,188,43},{6,6,30});
-        C.Block(Alloy,{-673,173,58},{6,36,6});
-        // Enclosed wet head with privacy returns, basin, toilet and shower rail.
-        for(double X:{-1100.,-858.})C.Block(Ivory,{X,155,47},{10,119,234});
-        for(double X:{-1070.,-888.})C.Block(Teal,{X,99,47},{64,9,234});
-        C.Block(Teal,{-979,99,139},{119,9,46});
-        C.Block(Alloy,{-979,158,-64},{229,104,5});
-        C.Block(Ivory,{-1034,169,-39},{48,60,52});
-        C.Block(Ivory,{-1034,161,-10},{63,73,10});
-        C.Block(Charcoal,{-1034,161,-3},{45,53,4});
-        C.Block(Ivory,{-1034,195,12},{62,14,59});
-        C.Block(Teal,{-912,177,-25},{78,58,83});
-        C.Block(Ivory,{-912,173,18},{85,67,11});
-        C.Block(Alloy,{-912,173,24},{60,46,4});
-        C.Block(Charcoal,{-912,173,26},{48,33,2});
-        C.Block(Alloy,{-912,198,37},{6,6,24});
-        C.Block(Alloy,{-912,188,49},{6,25,5});
-        C.Block(Alloy,{-912,176,46},{6,5,7});
-        for(double X:{-931.,-893.})C.Block(Brass,{X,197,29},{8,7,9});
-        C.Block(Alloy,{-912,204,78},{83,5,82});
-        C.Block(Strip,{-912,200,123},{84,5,4});
-        C.Block(Alloy,{-980,198,58},{5,5,178});
-        C.Block(Alloy,{-980,176,139},{7,49,7});
-        C.Block(Ivory,{-980,153,133},{31,24,5});
-        C.Shift=-640;
-    }
-    C.Block(Charcoal,{-550,0,53},{24,196,244});
-    for(double S:{-1.,1.})
-    {
-        C.Block(Alloy,{-536,S*40,45},{8,78,206});
-        C.Block(Teal,{-531,S*40,88},{4,72,33});
-        C.Block(Amber,{-534,S*91,60},{9,4,188});
-        C.Block(Charcoal,{-525,S*12,27},{12,8,34});
-    }
-    C.Shift=0;
-}
-
-void BuildHelm(FBuilder& C,bool Fighter)
-{
-    const double ConsoleWidth=Fighter?244.:380.;
-    C.Block(Alloy,{342,0,-45},{45,51,45});
-    C.Block(Seat,{348,0,-23},{80,78,15});
-    C.Block(Seat,{310,0,22},{17,76,99});
-    C.Block(Charcoal,{301,0,74},{19,64,35});
-    C.Block(Teal,{292,0,72},{4,53,10});
-    // Flight console. Separate emissive keys are reachable by the cockpit sight ray.
-    C.Block(Charcoal,{502,0,-22},{80,ConsoleWidth,91});
-    C.Block(Alloy,{482,0,23},{42,ConsoleWidth-4,9});
-    C.Block(Charcoal,{469,0,11},{30,117,39});
-    for(int I=0;I<3;++I)
-    {
-        C.Block(Brass,KeyCentre(I)+FVector(4,0,0),{6,32,14});
-        C.Block(I==1?Teal:Charcoal,KeyCentre(I),{4,30,12});
-        C.Block(I==1?Ice:Amber,KeyCentre(I)+FVector(-2,0,-5),{2,24,1});
-        C.Block(Seat,{455.,(I-1)*33.,5},{5,30,12});
-    }
-    for(double S:{-1.,1.})
-    {
-        C.Block(Alloy,{463,S*85,14},{17,56,41});
-        C.Block(Charcoal,{453,S*85,14},{6,53,38});
-        C.Block(Ice,{449,S*85,30},{3,50,1});
-        if(Fighter)continue;
-        C.Block(Charcoal,{451,S*139,7},{36,31,32});
-        for(int Row=0;Row<3;++Row)for(int Col=0;Col<3;++Col)
-            C.Block(Row==0?Amber:Ice,{431.,S*(130+Col*9),-2.+Row*9},{4,5,4});
-    }
-    C.Block(Charcoal,{469,0,35},{27,108,13});
-}
 UTextRenderComponent* Label(AVoyagerShip* Owner,USceneComponent* Parent,FVector At,const FString& Text,float Size,double Yaw=180)
 {
     auto* T=NewObject<UTextRenderComponent>(Owner);
@@ -480,6 +325,7 @@ void FDeck::Build(AVoyagerShip* Owner,USceneComponent* Root)
     }
     Drive=Mats[DriveBlue];
     Glass=Mats[Window];
+    Model=Owner->Model;
     FBuilder Hull,Legs,Cabin;
     Hull.HullAtlas=true;
     if(Interceptor)
@@ -505,11 +351,12 @@ void FDeck::Build(AVoyagerShip* Owner,USceneComponent* Root)
     else
     {
         Geometry::BuildSurveyHull(Hull,Legs,Long,Owner->Model==2);
-        BuildCabin(Cabin,Long);
     }
-    BuildHelm(Cabin,Interceptor);
+    Geometry::BuildCabin(Cabin,Model);
+    Geometry::BuildHelm(Cabin,Model);
     FinishHull(Owner,Root,Hull,Mats);
     Gear=Legs.Finish(Owner,Root,Mats);
+    Geometry::DressCabin(Owner,Mats);
     auto* Room=Cabin.Finish(Owner,Root,Mats);
     Room->SetCastShadow(false);
     Interior=Room;
@@ -519,8 +366,6 @@ void FDeck::Build(AVoyagerShip* Owner,USceneComponent* Root)
     Controls->SetupAttachment(Room);
     Controls->RegisterComponent();
     Instruments=Controls;
-    static const TCHAR* Keys[]={TEXT("TARGET"),TEXT("CRUISE"),TEXT("CHASE")};
-    for(int32 I=0;I<3;++I)Label(Owner,Controls,KeyCentre(I)+FVector(-2.5,0,.8),Keys[I],5.3f);
     if(Interceptor)
     {
         Label(Owner,Controls,{129,0,158},TEXT("AFT    /    04"),8,0);
@@ -528,7 +373,7 @@ void FDeck::Build(AVoyagerShip* Owner,USceneComponent* Root)
     }
     else
     {
-        Label(Owner,Controls,{133,0,170},TEXT("02    /    OBSERVATION"),10,0);
+        Label(Owner,Controls,{133,0,170},Long?TEXT("02    /    CREW"):Model==2?TEXT("02    /    FREIGHT"):TEXT("02    /    SURVEY"),10,0);
         Label(Owner,Controls,{87,0,174},TEXT("01    /    FLIGHT DECK"),10);
     }
     if(Long)
@@ -537,10 +382,7 @@ void FDeck::Build(AVoyagerShip* Owner,USceneComponent* Root)
         Label(Owner,Controls,{-861,-99,114},TEXT("BERTH"),10,90);
         Label(Owner,Controls,{-735,118,124},TEXT("GALLEY"),11,-90);
     }
-    Label(Owner,Controls,{Long?-1163.:-523.,0,89},Interceptor?TEXT("AIRLOCK     04"):TEXT("AIRLOCK     03"),12,0);
-    Speed=Label(Owner,Controls,{448,-84,18},TEXT(""),5.8f);
-    Health=Label(Owner,Controls,{448,84,18},TEXT(""),5.8f);
-    Destination=Label(Owner,Controls,{454,0,35},TEXT(""),6);
+    Label(Owner,Controls,{Long?-1163.:-523.,0,89},FString::Printf(TEXT("AIRLOCK    %02d"),Model+1),12,0);
     for(double X:{-210.,341.,-872.})
     {
         if(!Long&&X<-500)continue;
@@ -587,23 +429,13 @@ void FDeck::Update(AVoyagerShip* Owner,float Delta,float Age)
             Jet->SetRelativeScale3D({(.39+1.63*Power)*Pulse,1.82,1.82});
         }
     }
+    // A change of focus needs immediate feedback even between data samples.
+    const int32 Aim=Active?Button():INDEX_NONE;
+    if(Aim!=Hover){Hover=Aim;NextRefresh=0;}
+    if(Pressed!=INDEX_NONE&&Age>=FeedbackUntil){Pressed=INDEX_NONE;NextRefresh=0;}
     if(Age<NextRefresh)return;
-    NextRefresh=Age+.14f;
+    NextRefresh=Age+(Owner->bLanded?.35f:.14f);
     if(Drive.IsValid())Drive->SetScalarParameterValue(TEXT("Glow"),Owner->bLanded?.3f:FMath::Clamp(2.f+Owner->Speed/6000.f,2.f,7.f));
-    if(!Active)return;
-    const auto* State=Owner->GetWorld()->GetGameState<AVoyagerState>();
-    if(!State)return;
-    auto Set=[](UTextRenderComponent* T,const FString& Value)
-    {
-        if(T&&T->Text.ToString()!=Value)T->SetText(FText::FromString(Value));
-    };
-    const double Metres=Owner->GetVelocity().Size()/100.;
-    Set(Speed.Get(),Metres>=1000.?FString::Printf(TEXT("%.1f KM/S"),Metres/1000.):FString::Printf(TEXT("%.0f M/S"),Metres));
-    Set(Health.Get(),FString::Printf(TEXT("SHD  %.0f"),Owner->Shield));
-    const FString DestinationName=Owner->HollowCourse()?TEXT("VESPER"):
-        Owner->ReturnCourse(State->SystemSeed)?TEXT("RETURN"):
-        Owner->WormholeCourse(State->SystemSeed)?TEXT("OUTBOUND"):
-        Voyager::PlanetName(State->SystemSeed,Owner->TargetPlanet).ToUpper();
-    Set(Destination.Get(),(Owner->bCruising?TEXT("AUTO   "):TEXT("NAV   "))+DestinationName);
+    if(Active&&FApp::CanEverRender())UpdatePanel(Owner);
 }
 }

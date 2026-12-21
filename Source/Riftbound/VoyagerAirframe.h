@@ -197,6 +197,9 @@ public:
     }
 };
 
+void BuildCabin(FBuilder& C,uint8 Model);
+void DressCabin(AVoyagerShip* Owner,UMaterialInstanceDynamic** Mats);
+void BuildHelm(FBuilder& C,uint8 Model);
 void BuildSurveyHull(FBuilder& H,FBuilder& Feet,bool Long,bool Swift);
 void BuildPeregrine(FBuilder& Hull,FBuilder& Legs,FBuilder& Cabin);
 }

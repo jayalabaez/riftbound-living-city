@@ -1035,7 +1035,11 @@ void AVoyagerShip::ServerInteract_Implementation()
 
 void AVoyagerShip::ServerSelectTarget_Implementation()
 {
-    if(!CanAct())return;TargetPlanet=(TargetPlanet+1)%Voyager::PlanetCount;ForceNetUpdate();
+    // The autopilot flies a fixed set of waypoints. Keep its destination
+    // and the course shown by both instruments and HUD in agreement.
+    if(!CanAct()||bCruising)return;
+    TargetPlanet=(TargetPlanet+1)%Voyager::PlanetCount;
+    ForceNetUpdate();
 }
 void AVoyagerShip::ServerWarp_Implementation(){if(CanAct())if(auto GM=GetWorld()->GetAuthGameMode<AVoyagerGameMode>())GM->WarpToPlanet(GetController(),TargetPlanet);}
 void AVoyagerShip::ServerNextSystem_Implementation(){if(CanAct())if(auto GM=GetWorld()->GetAuthGameMode<AVoyagerGameMode>())GM->NextSystem(GetController());}

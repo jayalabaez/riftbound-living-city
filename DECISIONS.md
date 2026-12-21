@@ -2870,3 +2870,47 @@ sampled 370 frames per run. The previous build averaged 58.75 FPS with 17.332 ms
 p95 and the revised build averaged 58.77 FPS with 17.295 ms p95. This checks for
 a regression in one encounter. It does not establish uncapped GPU cost or
 performance on other hardware.
+
+## D-091 - Share an instrument atlas across each pilot station (2026-12-21)
+
+The four aircraft shared a console with independent world text components.
+Angling the panels for each seat would have broken the old fixed click regions.
+Each screen and key now has one ship-local plane for drawing, hit testing and
+atlas coordinates. The pilot ray must intersect the front of the actual key.
+Each airframe has a separate layout. The panel displays read the same local
+flight state, missile rack and replicated inventory used by the HUD.
+
+A single 1536 × 384 RGBA8 render target serves all nine faces in one mesh
+section (18 triangles). It costs 2.25 MiB of raw color storage per visited
+ship before RHI overhead. A scene capture for each gauge would repeat world
+rendering. Separate widget components would multiply targets and input paths.
+Only entering a local interior allocates this target. Updates run at most
+every 0.14 s in flight and 0.35 s when parked, with immediate redraws for
+control feedback. Leaving the deck hides and pauses the panel. Retaining it
+until the ship is destroyed avoids repeated allocations on camera changes.
+The HUD and keyboard bindings still work if the material is unavailable.
+
+The ship mesh batches include the cabin fittings. Four shared pairs of
+512-square surface and normal maps use different tints for each model.
+The original materials remain available if the cabin pack is incomplete.
+No extra simulated actors, replicated display state or save fields are
+needed. Page and brightness are local preferences. Map, chase, target and
+cruise reuse the existing commands. The server rejects target changes
+during cruise because the route has already been computed.
+
+`Test-VoyagerHangar.ps1 -Packaged -Render -HelmOnly` exercises every model,
+including misses, click and interact paths, brightness and page pixels.
+`Test-VoyagerDeck.ps1 -Packaged -Render` checks that the speed digits change
+from parked to cruise. GPU readbacks occur outside the timed ascent.
+
+The Win64 Development test on the RX 7900 XT at 1080p with a 60 FPS cap
+measured the same 745-frame ascent on seed 1. Elapsed time between the same
+log markers was 12.682 s on 57e90cf (58.745 FPS) and 12.685 s with the live
+instruments (58.731 FPS). The latter run measured 17.891 ms p95 and 21.227 ms
+maximum between frames. There are no per-frame samples from the old build.
+This capped run checks for a substantial slowdown on the test PC. It does
+not establish uncapped GPU cost or performance on other PCs.
+
+On hangar seed 700001 Kestrel, Odyssey, Swift and Peregrine have 4,966,
+7,216, 4,282 and 3,638 cabin triangles respectively, in 9, 10, 9 and 8
+material sections. These counts exclude the single instrument section.

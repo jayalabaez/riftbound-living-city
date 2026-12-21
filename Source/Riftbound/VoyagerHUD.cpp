@@ -92,6 +92,13 @@ void AVoyagerHUD::DrawHUD()
     auto Bar = [&](float X, float Y, float Width, float Value, FLinearColor C)
     { Rect(X, Y, Width, 4, Track); Rect(X, Y, Width * FMath::Clamp(Value, 0.f, 1.f), 4, C); };
 
+    auto DrawPilotSight=[&]()
+    {
+        const float X=VW*.5f,Y=VH*.5f;
+        Stroke(X-11,Y,X-4,Y,Mint,1.5f);
+        Stroke(X+4,Y,X+11,Y,Mint,1.5f);
+        Rect(X-1,Y-1,2,2,White);
+    };
     auto DrawQuickSlots=[&]()
     {
         const float SlotW=76,Gap=6,Left=VW*.5f-(VoyagerHotbar::Count*(SlotW+Gap)-Gap)*.5f,Top=VH-78;
@@ -131,7 +138,7 @@ void AVoyagerHUD::DrawHUD()
                 Guided?TEXT("GUIDANCE"):TEXT("MANUAL")),VW-270,39,.59f,White);
             Text(InPort?FString::Printf(TEXT("DECK    %+.0f m"),Here.Z*.01):
                 FString::Printf(TEXT("PORT    %.2f km"),Here.Size()*.00001),VW-270,73,.52f,Mint);
-            if(Ship->WalkingDeck())Hint=Ship->InteriorPrompt();
+            if(Ship->WalkingDeck()||Ship->InFreeLook())Hint=Ship->InteriorPrompt();
             else if(Ship->bLanded)Hint=TEXT("SPACE   LAUNCH     /     E   DISEMBARK");
             else if(Guided)Hint=Ship->HollowDocking()?TEXT("INBOUND    /    LUMEN REACH       T   CANCEL"):
                 TEXT("VESPER APPROACH       T   CANCEL");
@@ -142,7 +149,8 @@ void AVoyagerHUD::DrawHUD()
             else if(Here.SizeSquared()>FMath::Square(VoyagerHollow::HullRadius))
                 Hint=TEXT("T   VESPER APPROACH     /     J   CRUISE TO PLANET");
             else Hint=TEXT("FOLLOW BLUE LAMPS AT 135 m     /     LAND AT THE WEST APRON");
-            if(!Guided&&!Ship->bLanded&&!Ship->WalkingDeck())
+            if(Ship->InFreeLook())DrawPilotSight();
+            else if(!Guided&&!Ship->bLanded&&!Ship->WalkingDeck())
             {
                 Stroke(VW*.5f-7,VH*.5f,VW*.5f+7,VH*.5f,White,1.35f);
                 Stroke(VW*.5f,VH*.5f-7,VW*.5f,VH*.5f+7,White,1.35f);
@@ -264,7 +272,8 @@ void AVoyagerHUD::DrawHUD()
             Text(Enter?TEXT("AUTO ENTRY"):Course?TEXT("APPROACH"):TEXT("MANUAL FLIGHT"),VW-234,36,.59f,Enter?Amber:Mint);
             Text(FString::Printf(TEXT("SHIELD %03d    HULL %03d"),FMath::CeilToInt(Ship->Shield),FMath::CeilToInt(Ship->Hull)),VW-234,64,.49f,White);
             FlareStatus(VW-234,106);
-            const FString Hint=Ship->WalkingDeck()?Ship->InteriorPrompt():
+            if(Ship->InFreeLook())DrawPilotSight();
+            const FString Hint=(Ship->WalkingDeck()||Ship->InFreeLook())?Ship->InteriorPrompt():
                 Enter?Key+TEXT("   CANCEL ENTRY      /      CROSSING TAKES THE WHOLE CREW"):
                 Course?Key+TEXT("   CANCEL APPROACH      /      STOPPING OUTSIDE THE RIM"):
                 Ready?Key+TEXT("   ENTER WORMHOLE     /     W + SHIFT   FLY IN     /     J   LEAVE"):
@@ -285,16 +294,13 @@ void AVoyagerHUD::DrawHUD()
         Text(FString::Printf(TEXT("%.2f KM     /     %.0f M/S"),AltitudeKm,DisplayedSpeedCm*.01),39,54,.52f,White);
         Panel(VW-300,22,276,58);
         Text(FString::Printf(TEXT("HULL  %.0f    /    SHIELD  %.0f"),Ship->Hull,Ship->Shield),VW-285,31,.55f,Ship->Hull<35?Red:White);
-        const FString DeckTitle=Ship->IsInterceptor()?Ship->ShipName():
-            Walk?(Ship->LongShip()?TEXT("ODYSSEY    /    CREW DECK"):TEXT("02    OBSERVATION DECK")):TEXT("01    FLIGHT DECK");
+        const FString DeckTitle=Ship->ShipName();
         Text(DeckTitle,VW-285,54,.48f,Muted);
         if(!Walk)
         {
-            Stroke(Mid-11,VH*.5f,Mid-4,VH*.5f,Mint,1.5f);
-            Stroke(Mid+4,VH*.5f,Mid+11,VH*.5f,Mint,1.5f);
-            Rect(Mid-1,VH*.5f-1,2,2,White);
+            DrawPilotSight();
             FVector2D Screen;
-            if(!MissileThreat&&PC->ProjectWorldLocationToScreen(Voyager::PlanetCenter(State->SystemSeed,Ship->TargetPlanet),Screen,true))
+            if(!Ship->InFreeLook()&&!MissileThreat&&PC->ProjectWorldLocationToScreen(Voyager::PlanetCenter(State->SystemSeed,Ship->TargetPlanet),Screen,true))
                 if(Screen.Y/S>106&&Screen.Y/S<VH-135&&Screen.X/S>130&&Screen.X/S<VW-130)
                     Center(Nav,Screen.X/S,Screen.Y/S-39,.52f,Mint);
         }

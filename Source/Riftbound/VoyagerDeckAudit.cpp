@@ -1,4 +1,8 @@
 #include "VoyagerShip.h"
+#include "VoyagerCockpit.h"
+#include "Engine/TextureRenderTarget2D.h"
+#include "Kismet/KismetRenderingLibrary.h"
+#include "Misc/Crc.h"
 #include "VoyagerCharacter.h"
 #include "VoyagerGameMode.h"
 #include "VoyagerData.h"
@@ -21,6 +25,30 @@ struct FVoyagerDeckAudit
     float TurnScale=0,PitchScale=0;
     FQuat Before=FQuat::Identity;
     double InputTime=0;
+    TArray<double> AscentMs;
+    double AscentStart=0,LastSample=0;
+
+    uint32 ParkedSpeed=0;
+
+    // Read the Kestrel velocity digits only, excluding buttons, title and
+    // vertical speed. Keep all GPU synchronization outside the timed ascent.
+    bool CheckSpeed(AVoyagerShip* Ship,bool Cruise)
+    {
+        if(!FParse::Param(FCommandLine::Get(),TEXT("VoyagerCapture")))return true;
+        const auto* RT=Ship->Deck.Display.Get();
+        TArray<FColor> Pixels;
+        if(!RT||!UKismetRenderingLibrary::ReadRenderTarget(Ship,Ship->Deck.Display.Get(),Pixels)||
+           Pixels.Num()!=RT->SizeX*RT->SizeY)return false;
+        const auto Area=VoyagerDeck::Helm::Instrument(Ship->Model,2).Pixels;
+        if(Area.Max.X>RT->SizeX||Area.Max.Y>RT->SizeY)return false;
+        uint32 CRC=0;
+        for(int32 Y=Area.Min.Y+66;Y<Area.Min.Y+149;++Y)
+            CRC=FCrc::MemCrc32(Pixels.GetData()+Y*RT->SizeX+Area.Min.X,Area.Width()*sizeof(FColor),CRC);
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER DECK SPEED cruise=%d mps=%.2f pixels=%08x"),
+            int32(Cruise),Ship->GetVelocity().Size()*.01,CRC);
+        if(!Cruise)ParkedSpeed=CRC;
+        return !Cruise||(Ship->bCruising&&Ship->GetVelocity().Size()>100&&ParkedSpeed!=CRC);
+    }
 
     void Fail(const TCHAR* Reason)
     {
@@ -76,20 +104,35 @@ struct FVoyagerDeckAudit
         if(Step==3)
         {
             if(Elapsed<2)return;
+            if(!CheckSpeed(Ship,false)){Fail(TEXT("parked speed readback"));return;}
             Capture(TEXT("Bridge"));Next();return;
         }
         if(Step==4)
         {
             if(Elapsed<.8)return;
+            // Keep the existing step 4 -> 5 interval. No screenshots or
+            // extra scene changes between lift-off and the orbital threshold.
+            AscentMs.Reserve(1024);
+            AscentStart=LastSample=FPlatformTime::Seconds();
             Ship->SetFlightTestInput(0,1,true);Next();return;
         }
         if(Step==5)
         {
+            const double Clock=FPlatformTime::Seconds();
+            AscentMs.Add((Clock-LastSample)*1000.);
+            LastSample=Clock;
             if(Ship->SurfaceAltitude()<Voyager::AtmosphereHeight*1.25)return;
+            const int32 Count=AscentMs.Num();
+            if(Count<2||Clock<=AscentStart||D.Mode!=VoyagerDeck::EMode::Cockpit)
+            {Fail(TEXT("cockpit ascent samples"));return;}
             Ship->ClearFlightTestInput();
             Ship->FreeLook();
-            D.Look=(VoyagerDeck::KeyCentre(0)-VoyagerDeck::Eye()).Rotation();
-            Next();return;
+            D.Look=(D.KeyCentre(0)-VoyagerDeck::Eye()).Rotation();
+            Next();
+            AscentMs.Sort();
+            UE_LOG(LogTemp,Display,TEXT("VOYAGER DECK ASCENT {\"frames\":%d,\"fps\":%.3f,\"p95_ms\":%.3f,\"worst_ms\":%.3f}"),
+                Count,Count/(Clock-AscentStart),AscentMs[FMath::CeilToInt(.95*Count)-1],AscentMs.Last());
+            return;
         }
         if(Step==6)
         {
@@ -101,8 +144,11 @@ struct FVoyagerDeckAudit
         {
             if(Elapsed<.6)return;
             if(!Ship->UseConsole()||Ship->TargetPlanet!=1){Fail(TEXT("target button"));return;}
-            D.Look=(VoyagerDeck::KeyCentre(1)-VoyagerDeck::Eye()).Rotation();
+            D.Look=(D.KeyCentre(1)-VoyagerDeck::Eye()).Rotation();
             if(!Ship->UseConsole()||!Ship->bCruising){Fail(TEXT("cruise button"));return;}
+            D.Look=(D.KeyCentre(0)-VoyagerDeck::Eye()).Rotation();
+            if(!Ship->UseConsole()||Ship->TargetPlanet!=1||!Ship->bCruising)
+            {Fail(TEXT("target changed during cruise"));return;}
             Ship->CentreView();
             Epoch=Ship->GetFlightEpoch();
             Start=Ship->GetActorLocation();
@@ -112,6 +158,7 @@ struct FVoyagerDeckAudit
         if(Step==8)
         {
             if(Elapsed<3.15)return;
+            if(!CheckSpeed(Ship,true)){Fail(TEXT("velocity unchanged in cruise"));return;}
             Capture(TEXT("Underway"));Next();return;
         }
         if(Step==9)
@@ -162,7 +209,11 @@ struct FVoyagerDeckAudit
             if(Elapsed<1)return;
             Ship->ToggleDeck();
             if(!Ship->Inside()||Ship->WalkingDeck()||!Ship->bCruising){Fail(TEXT("resume helm"));return;}
-            Ship->ServerWarp();
+            Ship->FreeLook();
+            D.Look=(D.KeyCentre(1)-VoyagerDeck::Eye()).Rotation();
+            Ship->StartFire();
+            if(Ship->bFiring){Fail(TEXT("cruise key fired weapon"));return;}
+            Ship->CentreView();
             if(Ship->bCruising){Fail(TEXT("cancel cruise"));return;}
             // Feed bound axis values at the same point as the game input
             // callbacks. Unreal's viewport reports physical up as +MouseY.
