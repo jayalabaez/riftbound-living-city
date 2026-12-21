@@ -1,4 +1,5 @@
 #include "VoyagerHUD.h"
+#include "VoyagerHollowSite.h"
 #include "VoyagerCharacter.h"
 #include "VoyagerShip.h"
 #include "VoyagerHangar.h"
@@ -210,7 +211,15 @@ void AVoyagerHUD::DrawNavigation(AVoyagerController* PC)
         const FVector2D BackGate=Project(VoyagerCosmos::ReturnCenter(System));
         const auto* Ship=Cast<AVoyagerShip>(Pawn);
         const bool ToGate=Ship&&Ship->WormholeCourse(System);
-        const FVector2D Course=ToGate?(Ship->ReturnCourse(System)?BackGate:Gate):Project(Voyager::PlanetCenter(System,PC->MapTarget));
+        const FVector2D HollowPoint=Project(VoyagerHollow::Origin);
+        if(Full&&System==Voyager::HomeSystem&&Inside(HollowPoint))
+        {
+            const FVector2D Lead=HollowPoint+FVector2D(83,-88)*Scale;
+            Line(HollowPoint,Lead,Gold,1.5f);
+            Disc(HollowPoint,5*Scale,Gold);
+            Label(TEXT("[T] VESPER HOLLOW"),Lead.X,Lead.Y-15*Scale,1.1f,Gold);
+        }
+        const FVector2D Course=Ship&&Ship->HollowCourse()?HollowPoint:ToGate?(Ship->ReturnCourse(System)?BackGate:Gate):Project(Voyager::PlanetCenter(System,PC->MapTarget));
         Line(Player,Course,FLinearColor(.2f,.7f,.85f,.45f),1);
         // The return mouth projects almost on top of world 1. A leader
         // separates its label from both the planet and the ship at low zoom.

@@ -1,4 +1,5 @@
 #include "VoyagerCharacter.h"
+#include "VoyagerHollowSite.h"
 #include "VoyagerCosmos.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
@@ -85,7 +86,7 @@ void AVoyagerCharacter::BeginPlay()
     if(auto State=GetWorld()->GetGameState<AVoyagerState>())
     {
         const int32 Planet=Voyager::NearestPlanet(State->SystemSeed,GetActorLocation());
-        const FVector Up=Voyager::SurfaceNormal(State->SystemSeed,Planet,GetActorLocation());
+        const FVector Up=(VoyagerHollow::Near(State->SystemSeed,GetActorLocation())?FVector::UpVector:Voyager::SurfaceNormal(State->SystemSeed,Planet,GetActorLocation()));
         GetCharacterMovement()->SetGravityDirection(-Up);
         SetActorRotation(Voyager::TangentRotation(Up,GetActorForwardVector()));
     }
@@ -287,10 +288,17 @@ void AVoyagerCharacter::Tick(float D)
     if(PlanetState)
     {
         const int32 Planet=Voyager::NearestPlanet(PlanetState->SystemSeed,GetActorLocation());
-        const FVector Up=Voyager::SurfaceNormal(PlanetState->SystemSeed,Planet,GetActorLocation());
+        const FVector Up=(VoyagerHollow::Near(PlanetState->SystemSeed,GetActorLocation())?FVector::UpVector:Voyager::SurfaceNormal(PlanetState->SystemSeed,Planet,GetActorLocation()));
         GetCharacterMovement()->SetGravityDirection(-Up);
         if(IsLocallyControlled()||HasAuthority())SetActorRotation(Voyager::TangentRotation(Up,GetActorForwardVector()));
         if(IsLocallyControlled())Tool->SetVisibility(HeldSupply<0&&(bMining||MiningFeedback>.05f),true);
+    }
+    if(HasAuthority()&&PlanetState&&VoyagerHollow::Near(PlanetState->SystemSeed,GetActorLocation())&&
+        GetActorLocation().Z<VoyagerHollow::Origin.Z-2500.)
+    {
+        // Return a jetpack user who fell past the undercroft to the promenade.
+        GetCharacterMovement()->StopMovementImmediately();
+        SetActorLocation(VoyagerHollow::Origin+FVector(-15700,0,200));
     }
     if(HomeMotion.Active()||HomeVisual.LastKind)UpdateHomeAction();
     Super::Tick(D);ScanPulse=FMath::Max(0.f,ScanPulse-D*.42f);MiningFeedback=FMath::Max(0.f,MiningFeedback-D);
@@ -414,7 +422,7 @@ void AVoyagerCharacter::FaceRotation(FRotator NewControlRotation,float DeltaTime
 {
     auto State=GetWorld()->GetGameState<AVoyagerState>();if(!State)return;
     const int32 Planet=Voyager::NearestPlanet(State->SystemSeed,GetActorLocation());
-    SetActorRotation(Voyager::TangentRotation(Voyager::SurfaceNormal(State->SystemSeed,Planet,GetActorLocation()),NewControlRotation.Vector()));
+    SetActorRotation(Voyager::TangentRotation((VoyagerHollow::Near(State->SystemSeed,GetActorLocation())?FVector::UpVector:Voyager::SurfaceNormal(State->SystemSeed,Planet,GetActorLocation())),NewControlRotation.Vector()));
 }
 FVector AVoyagerCharacter::GetPawnViewLocation() const
 {return GetActorLocation()+GetActorUpVector()*64;}
@@ -596,6 +604,27 @@ void AVoyagerCharacter::ServerInteract_Implementation()
     }
     if(!CanAct())return;
     if(auto* Siege=AVoyagerCityfall::Find(GetWorld()))if(Siege->TryRevive(this)||Siege->TryLoot(this))return;
+    const auto* StationState=GetWorld()->GetGameState<AVoyagerState>();
+    if(StationState&&VoyagerHollow::Near(StationState->SystemSeed,GetActorLocation()))
+    {
+        if(const auto* Offer=VoyagerHollow::CounterAt(GetActorLocation()))
+        {
+            auto* PS=GetPlayerState<AVoyagerPlayerState>();
+            auto* PC=Cast<AVoyagerController>(Controller);
+            const float Now=GetWorld()->GetTimeSeconds();
+            if(!PS||!PC||Now-LastTalk<.5f)return;
+            LastTalk=Now;
+            if(PS->Minerals<Offer->Price){PC->Notify(TEXT("Not enough minerals."));return;}
+            // AddItem snapshots the character, so debit before the grant.
+            PS->Minerals-=Offer->Price;
+            if(!PS->AddItem(Offer->Item,Offer->Amount))
+            {PS->Minerals+=Offer->Price;PC->Notify(TEXT("No room in your pack."));return;}
+            PC->Notify(FString::Printf(TEXT("%s    /    %d minerals paid"),Offer->Name,Offer->Price));
+            return;
+        }
+        if(auto* GM=GetWorld()->GetAuthGameMode<AVoyagerGameMode>())GM->BoardShip(this);
+        return;
+    }
     if(auto* Lift=AVoyagerLifts::ForPawn(this);Lift&&Lift->TryInteract(this))return;
     if(auto* Metro=AVoyagerMetro::Find(GetWorld());Metro&&Metro->TryInteract(this))return;
     FHitResult ResourceHit;FCollisionQueryParams ResourceQuery(SCENE_QUERY_STAT(VoyagerCrystalCollect),true,this);
@@ -628,6 +657,14 @@ void AVoyagerCharacter::ServerScan_Implementation()
 {
     if(!CanAct()||GetWorld()->TimeSeconds-LastScan<2)return;LastScan=GetWorld()->TimeSeconds;
     auto State=GetWorld()->GetGameState<AVoyagerState>();auto PS=GetPlayerState<AVoyagerPlayerState>();auto PC=Cast<AVoyagerController>(Controller);if(!State||!PS||!PC)return;
+    if(VoyagerHollow::Near(State->SystemSeed,GetActorLocation(),72000.))
+    {
+        const int64 Site=VoyagerHollow::Site(GetActorLocation());
+        if(PS->RecordDiscovery(Site))
+            PC->Notify(FString::Printf(TEXT("%s catalogued   /   +30 minerals"),VoyagerHollow::SiteName(Site)));
+        else PC->Notify(FString::Printf(TEXT("%s    /    Survey complete"),VoyagerHollow::SiteName(Site)));
+        return;
+    }
     const int32 Planet=Voyager::NearestPlanet(State->SystemSeed,GetActorLocation());
     const bool New=PS->DiscoverPlanet(State->SystemSeed,Planet);
     PC->Notify(New?FString::Printf(TEXT("DISCOVERY RECORDED: %s  /  +30 minerals"),*Voyager::PlanetName(State->SystemSeed,Planet)):FString::Printf(TEXT("%s  /  %s  /  Mine glowing crystals. Your ship waits at the landing site."),*Voyager::PlanetName(State->SystemSeed,Planet),Voyager::BiomeName(Voyager::Biome(State->SystemSeed,Planet))));
@@ -733,7 +770,7 @@ void AVoyagerController::UpdateRotation(float D)
     auto Explorer=Cast<AVoyagerCharacter>(GetPawn());auto State=GetWorld()->GetGameState<AVoyagerState>();
     if(!Explorer||!State){Super::UpdateRotation(D);return;}
     const int32 Planet=Voyager::NearestPlanet(State->SystemSeed,Explorer->GetActorLocation());
-    const FVector Up=Voyager::SurfaceNormal(State->SystemSeed,Planet,Explorer->GetActorLocation());
+    const FVector Up=VoyagerHollow::Near(State->SystemSeed,Explorer->GetActorLocation())?FVector::UpVector:Voyager::SurfaceNormal(State->SystemSeed,Planet,Explorer->GetActorLocation());
     FVector Forward=GetControlRotation().Vector();
     Forward=FQuat(Up,FMath::DegreesToRadians(RotationInput.Yaw)).RotateVector(Forward);
     FVector Right=FVector::CrossProduct(Up,Forward).GetSafeNormal();

@@ -138,6 +138,9 @@ public:
     UFUNCTION(Server,Reliable) void ServerInteract();
     UFUNCTION(Server,Reliable) void ServerSelectTarget();
     UFUNCTION(Server,Reliable) void ServerWarp();
+    UFUNCTION(Server,Reliable) void ServerHollow();
+    bool HollowCourse()const;
+    bool HollowDocking()const;
     UFUNCTION(Server,Reliable) void ServerNextSystem();
     UFUNCTION(Server,Reliable) void ServerSurveyAnomaly(bool bReturn=false);
     UFUNCTION(Server,Unreliable) void ServerShoot();
@@ -192,6 +195,8 @@ private:
     void BuildVisuals();
     void SimulateMove(const FVoyagerFlightMove& Move,bool bPermitTravel);
     void SimulateCruise(float DeltaSeconds,bool bAuthorityEffects);
+    void SimulateDocking(float D,bool bAuthorityEffects);
+    void PlotHollow();
     void PublishFlightState();
     bool CanAct() const;
     void Forward(float Value);

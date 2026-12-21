@@ -1,4 +1,5 @@
 #include "VoyagerHangar.h"
+#include "VoyagerHollowSite.h"
 #include "VoyagerGameMode.h"
 #include "VoyagerShip.h"
 #include "VoyagerCharacter.h"
@@ -392,6 +393,8 @@ void AVoyagerController::ServerFleet_Implementation(uint8 Action)
     if(Home&&AVoyagerHangar::Inside(At)){Notify(TEXT("Choose a ship in the bay, or press K to return to the plaza."));return;}
     auto* Own=GM->ShipFor(this);
     if(!Own||!Own->bLanded||Own->GetController()){Notify(TEXT("Your ship is unavailable for recall."));return;}
+    if(VoyagerHollow::Near(State->SystemSeed,At))
+    {Notify(TEXT("Your ship is on the west apron. Follow the ship bearing."));return;}
     if(Own->BoardingDistance(At)<Own->Reach()){Notify(TEXT("Ship within reach. E pilot   /   G cabin"));return;}
     FVector Where;FRotator Facing;
     if(!VoyagerLanding::Recall(Own,Walker,Where,Facing))

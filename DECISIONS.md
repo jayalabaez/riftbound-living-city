@@ -2752,3 +2752,31 @@ on client and host. Gravity and lift retain the planet normal. Horizon assist
 fades to zero at orbital altitude. The ship converts the project's LookUp
 axis once, including for walking and free look, and clears queued deltas
 when changing views. The deck audit checks both directions after each switch.
+
+## D-088 - Excavate a continuous flight corridor through Vesper Hollow (2026-12-20)
+
+An asteroid with a vaulted interior and open ends cannot be expressed by a
+single height per surface normal. Adding a sixth planet would also change
+existing planet, terrain and archive addressing. A separate interior level
+would interrupt the player's flight and remove the view through the far gate.
+
+Use one fixed, roughly 3.2 km landmark in the Asterion system. The existing
+world streams its procedural crust, 1 km port and skyline in successive
+updates at 110, 42 and 27 km, releasing them beyond 135 km. The host uses the
+nearest pilot or explorer. The shell and crystal caves cook their collision
+asynchronously. The player has kilometres of approach time before the surface.
+Reuse the cruise planner to reach the west approach, then sweep the actual hull
+under guidance or manual control. An obstruction hands control back to the
+pilot. Local up and a level landing apron apply only near the station.
+Prediction holds the last guidance waypoint until the host releases the helm.
+A loopback client offered landing 1.35 m before the host had finished the
+descent. Requiring host confirmation avoids losing the first interaction.
+
+The city shares instanced geometry by mesh, finish and collision. Twenty
+nearby pedestrian slots provide ambient street life. Towers have exterior
+geometry only. No planetary homes, payroll or police records are allocated.
+Market purchases and scan rewards go through the server and existing player
+inventory. Reserve discovery IDs -700001 through -700003 for the station and
+two grottoes. The expedition retains those deltas without changing its schema.
+The visit launcher places the player outside the gate on each visit. Normal
+planet starts and other systems do not need the landmark loaded.

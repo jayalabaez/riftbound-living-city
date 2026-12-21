@@ -6,6 +6,13 @@ An original procedural space-adventure prototype made in Unreal Engine 5.8.2. Be
 
 **[Play Voyager Home.cmd](Play%20Voyager%20Home.cmd)** takes you to Asterion Prime. **[Play Voyager City.cmd](Play%20Voyager%20City.cmd)** visits a settlement on your saved planet when one is available. Your ship waits on the central plaza.
 
+**Fly into Vesper Hollow.** [Play Vesper Hollow.cmd](Play%20Vesper%20Hollow.cmd) starts your current expedition at the west entrance in the Asterion system. It changes your starting location and uses the normal save. To fly there from Asterion Prime instead, climb above 60 km, press **T** and wait for the ship to face the illuminated aperture.
+
+* At the entrance, press **T** for a guided flight to the pad or fly manually between the cyan lights. **T** cancels guidance. Keep the deck reading near **+135 m** in the passage.
+* When the ship hovers over the circle, press **E** to land and step out in Lumen Reach. **F** records the asteroid. At the covered market counters, use **E** to spend minerals on meals, medkits or energy cells.
+* From the central crossing walk out along either side bridge. Look for the cyan lights of Tideglass Grotto and the violet lights of Amethyst Vault. Each cave has its own **F** discovery. The first scan of each site earns 30 minerals.
+* Follow the ship bearing back to the pad. Press **E** to board, hold **Space** to rise to +135 m, then fly forward through the opposite gate with **W** and **Shift**. **J** resumes planetary cruise once clear.
+
 **Explore the capital.** Press **M** to see the three curved streets around the market. The east ridge rises above the west gardens. Four avenues lead to the arch bridges and the outer boulevard. The streets appear on your next launch without a reset.
 
 Look for the zigzag braces and staggered ledges on residential towers. The first two digits of an apartment address give the floor and the last two give the door. Each floor has eight homes. A galley, private washroom and four berths fit around a clear central aisle. Some residents have a computer desk, others a breakfast bench. Use **P** to find your building and apartment. Inside your own unit, aim at a fixture from within 2.95 metres and press **E** when the prompt appears.
@@ -321,6 +328,8 @@ These new audits use distinct `Voyager-Automation-Police`, `-Hunt`, `-Survival`,
 - `Scripts/Test-VoyagerCityLife.ps1`: city phone input, real purchases/consumption, a full paid shift, mining-cargo trades, observed citations and city saves. Add `-Network` for distinct co-op accounts, `-Render` for the five phone pages, or `-Packaged` for the standalone build. A shift takes 60 real seconds at the shipped clock rate; the script uses its own `Voyager-Automation-CityLife` save slot.
 - `Scripts/Package.ps1`: build/cook the standalone Windows game.
 - `Scripts/Test-Voyager.ps1`: automated solo exploration test.
+- `Scripts/Test-VoyagerHollow.ps1 -Packaged -Render` checks a continuous orbital approach, collision, landing, walking, trading, the ground along both cave routes, three discoveries, reboarding, the east exit and saved inventory. The audit repositions the explorer at market and cave inspection points. It writes seven screenshots and frame timing to `Saved/HollowValidation` using a separate save slot.
+- `Scripts/Test-VoyagerHollowNetwork.ps1 -Packaged` checks a remote pilot approaching from the west entrance. Both peers must observe docking, disembarkation, a single scan reward and reboarding.
 - `Scripts/Test-VoyagerDogfight.ps1 -Packaged -Render` checks airborne lock, occlusion, impact, reload, both roll paths, loop closure, evasion and combat throttle, then samples three attacking corsairs. It compares a direct hit with flares, a roll and a flight reset, and checks blocked locks and flare cooldowns. Add `-Audio` to run with the sound mixer enabled. Frame measurements skip screenshot readback.
 - `Scripts/Test-VoyagerDogfightNetwork.ps1 -Packaged` runs a listen host and one remote pilot on loopback. Both check the roll, single outgoing hit, incoming warning, flare diversion and cooldown.
 - `Scripts/Test-VoyagerHangar.ps1 -Packaged -Render` checks all four berths, the roof, Peregrine boarding, cockpit flight, paired guns, docking, saved selection, Odyssey amenities and landing. It writes screenshots and a report under `Saved/HangarValidation` and checks that the regular expedition save is unchanged.

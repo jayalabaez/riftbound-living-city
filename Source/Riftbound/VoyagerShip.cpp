@@ -3,6 +3,8 @@
 #include "VoyagerLaw.h"
 #include "VoyagerLanding.h"
 #include "VoyagerHangar.h"
+#include "VoyagerHollow.h"
+#include "VoyagerHollowSite.h"
 #include "VoyagerCosmos.h"
 #include "VoyagerDestruction.h"
 #include "VoyagerCharacter.h"
@@ -144,6 +146,21 @@ namespace
         return Start+Delta*FMath::Clamp(double(Hit.Time)-2.0/Distance,0.0,1.0);
     }
 
+    FVector ConstrainHollow(const AVoyagerShip* Ship,FVector Start,FVector End,bool& Contact,FVector& Normal,bool Roll=false)
+    {
+        const double Length=(End-Start).Size();
+        if(Length<.001||FVector::DistSquared(Start,VoyagerHollow::Origin)>FMath::Square(VoyagerHollow::HullRadius+Length))return End;
+        FHitResult Hit;
+        const FVector Offset=Roll?FVector::ZeroVector:Ship->GetActorUpVector()*49.+Ship->GetActorForwardVector()*Ship->HullShift();
+        const auto Hull=Roll?FCollisionShape::MakeSphere(1170.f):FCollisionShape::MakeBox(FVector(Ship->HalfLength(),790.,155.));
+        FCollisionQueryParams Query(SCENE_QUERY_STAT(VesperCorridor),false,Ship);
+        if(!Ship->GetWorld()->SweepSingleByChannel(Hit,Start+Offset,End+Offset,Ship->GetActorQuat(),ECC_Pawn,Hull,Query))return End;
+        Normal=Hit.Normal.GetSafeNormal();
+        if(Hit.bStartPenetrating&&!Roll&&(End-Start).Dot(Normal)>=-.001)return End;
+        Contact=true;
+        return Start+(End-Start)*FMath::Max(0.,Hit.Time-3./Length);
+    }
+
     // Ordinary cruises and observation approaches avoid both mouths. Only
     // the explicit final crossing and manual flight can enter a portal.
     bool CruiseSegmentBlocked(int32 System,const FVector& Start,const FVector& End,FVector& Detour)
@@ -176,6 +193,8 @@ namespace
         };
         for(int32 Planet=0;Planet<Voyager::PlanetCount;++Planet)
             Check(Voyager::PlanetCenter(System,Planet),Voyager::PlanetRadius(System,Planet)+Voyager::AtmosphereHeight*1.17,false);
+        if(System==Voyager::HomeSystem)
+            Check(VoyagerHollow::Origin,VoyagerHollow::HullRadius,false);
         Check(VoyagerCosmos::AnomalyCenter(System),VoyagerCosmos::MouthRadius(System)*1.02,true);
         Check(VoyagerCosmos::ReturnCenter(System),VoyagerCosmos::ReturnRadius(System)*1.02,true);
         return Earliest<2.;
@@ -331,6 +350,7 @@ void AVoyagerShip::SetupPlayerInputComponent(UInputComponent* Input)
 {
     Super::SetupPlayerInputComponent(Input);
     Input->BindKey(EKeys::V,IE_Pressed,this,&AVoyagerShip::ToggleView);
+    Input->BindKey(EKeys::T,IE_Pressed,this,&AVoyagerShip::PlotHollow);
     if(IsInterceptor())
     {
         Input->BindKey(EKeys::Z,IE_Pressed,this,&AVoyagerShip::RollLeft);
@@ -493,7 +513,8 @@ void AVoyagerShip::SimulateMove(const FVoyagerFlightMove& Move,bool bPermitTrave
         return;
     }
     const int32 Planet=Voyager::NearestPlanet(State->SystemSeed,Start);
-    const FVector Up=Voyager::SurfaceNormal(State->SystemSeed,Planet,Start);
+    const bool PortFlight=VoyagerHollow::Near(State->SystemSeed,Start);
+    const FVector Up=PortFlight?FVector::UpVector:Voyager::SurfaceNormal(State->SystemSeed,Planet,Start);
     const double Altitude=FMath::Max(0.0,Voyager::FlightAltitude(State->SystemSeed,Planet,Start));
     if(bLanded)
     {
@@ -535,7 +556,7 @@ void AVoyagerShip::SimulateMove(const FVoyagerFlightMove& Move,bool bPermitTrave
         const FVector Forward=Orientation.GetForwardVector();
         // Release the horizon assist before entering orbit. Changing which
         // planet is nearest must never roll a free-flight camera.
-        const double HorizonStrength=1.-FMath::SmoothStep(Voyager::AtmosphereHeight*.2,Voyager::AtmosphereHeight,Altitude);
+        const double HorizonStrength=PortFlight?1.:1.-FMath::SmoothStep(Voyager::AtmosphereHeight*.2,Voyager::AtmosphereHeight,Altitude);
         if(HorizonStrength>0&&FMath::Abs(FVector::DotProduct(Forward,Up))<.995)
         {
             const FQuat Level=FRotationMatrix::MakeFromXZ(Forward,Up).ToQuat();
@@ -543,7 +564,7 @@ void AVoyagerShip::SimulateMove(const FVoyagerFlightMove& Move,bool bPermitTrave
         }
         SetActorRotation(Orientation);
         const float Blend=float(1.0-FMath::Exp(-Altitude/500000.0));
-        const float Maximum=CombatGear?VoyagerAerobatics::Settings().CombatSpeed:
+        const float Maximum=PortFlight?(Move.bBoost?21500.f:9700.f):CombatGear?VoyagerAerobatics::Settings().CombatSpeed:
             Move.bBoost?FMath::Lerp(20000.f,2000000.f,Blend):FMath::Lerp(6000.f,800000.f,Blend);
         const float Acceleration=(Maximum*.65f+10000.f)*(IsInterceptor()?1.18f:Model==2?1.32f:LongShip()?.88f:1.f);
         if(CombatGear&&Speed>Maximum)
@@ -556,12 +577,13 @@ void AVoyagerShip::SimulateMove(const FVoyagerFlightMove& Move,bool bPermitTrave
         {
             if(Move.Throttle>.02f)Speed+=Move.Throttle*Acceleration*D;
             else if(Move.Throttle<-.02f)Speed+=Move.Throttle*Acceleration*1.4f*D;
+            else if(PortFlight)Speed=FMath::Max(0.f,Speed-16500.f*D);
             else Speed=FMath::Max(0.f,Speed-(35.f+Voyager::AtmosphereDensity(Altitude)*350.f)*D);
             Speed=FMath::Clamp(Speed,0.f,Maximum);
         }
-        const float LiftMaximum=CombatGear?VoyagerAerobatics::Settings().CombatLateral:
+        const float LiftMaximum=PortFlight?(Move.bBoost?6500.f:2650.f):CombatGear?VoyagerAerobatics::Settings().CombatLateral:
             Move.bBoost?FMath::Lerp(4000.f,800000.f,Blend):FMath::Lerp(1800.f,120000.f,Blend);
-        const float StrafeMaximum=CombatGear?VoyagerAerobatics::Settings().CombatLateral:FMath::Lerp(2500.f,90000.f,Blend)*(IsInterceptor()?1.4f:1.f);
+        const float StrafeMaximum=PortFlight?3050.f:CombatGear?VoyagerAerobatics::Settings().CombatLateral:FMath::Lerp(2500.f,90000.f,Blend)*(IsInterceptor()?1.4f:1.f);
         Velocity=Orientation.GetForwardVector()*Speed+Orientation.GetRightVector()*Move.Strafe*StrafeMaximum+Up*Move.Lift*LiftMaximum;
         // Automatic reentry braking is an altitude envelope, not a collision trigger
         // or scene switch. It limits the radial descent to50m/s near the surface.
@@ -585,7 +607,9 @@ void AVoyagerShip::SimulateMove(const FVoyagerFlightMove& Move,bool bPermitTrave
         }
     }
     bool bCityContact=false;FVector CityNormal;
-    if(Altitude<60000.0||Voyager::FlightAltitude(State->SystemSeed,Planet,Position)<60000.0)
+    if(PortFlight)
+        Position=ConstrainHollow(this,Start,Position,bCityContact,CityNormal,bAerobatic);
+    else if(Altitude<60000.0||Voyager::FlightAltitude(State->SystemSeed,Planet,Position)<60000.0)
         Position=ConstrainSettlementSegment(GetWorld(),this,Start,Position,bCityContact,CityNormal,bAerobatic);
     if(bAerobatic&&(bCityContact||bContact))
     {
@@ -612,6 +636,90 @@ void AVoyagerShip::SimulateMove(const FVoyagerFlightMove& Move,bool bPermitTrave
     }
 }
 
+bool AVoyagerShip::HollowCourse()const
+{
+    return bCruising&&!CruiseWaypoints.IsEmpty()&&
+        (CruiseWaypoints.Last().Equals(VoyagerHollow::Approach,1.)||HollowDocking());
+}
+
+bool AVoyagerShip::HollowDocking()const
+{
+    return bCruising&&!CruiseWaypoints.IsEmpty()&&CruiseWaypoints.Last().Equals(VoyagerHollow::Berth,1.);
+}
+
+void AVoyagerShip::PlotHollow()
+{
+    if(CanAct()&&!WalkingDeck())ServerHollow();
+}
+
+void AVoyagerShip::ServerHollow_Implementation()
+{
+    const auto* State=GetWorld()->GetGameState<AVoyagerState>();
+    auto* PC=Cast<AVoyagerController>(GetController());
+    if(!State||!PC||!CanAct()||Maneuver.Kind||bCrewDeck)return;
+    if(State->SystemSeed!=Voyager::HomeSystem)
+    {PC->Notify(TEXT("Vesper Hollow orbits Asterion Prime. Press HOME in orbit to return."));return;}
+    if(bCruising){CancelCruise();return;}
+    if(bLanded||SurfaceAltitude()<Voyager::AtmosphereHeight)
+    {PC->Notify(TEXT("Lift off and climb above 60 km to plot Vesper Hollow."));return;}
+    const FVector P=GetActorLocation();
+    const FVector Local=P-VoyagerHollow::Origin;
+    if(VoyagerHollow::Near(State->SystemSeed,P)&&Local.X<-28500.&&VoyagerHollow::InLane(P))
+    {
+        CruiseWaypoints.Reset();
+        if(Local.X<-62500.)CruiseWaypoints.Add(VoyagerHollow::Origin+FVector(-62500.,0,13500.));
+        CruiseWaypoints.Add(VoyagerHollow::Origin+FVector(-23500.,0,13500.));
+        CruiseWaypoints.Add(VoyagerHollow::Berth);
+        PC->Notify(TEXT("Lumen Reach   /   inbound guidance engaged. T cancels."));
+    }
+    else
+    {
+        if(Local.SizeSquared()<FMath::Square(VoyagerHollow::HullRadius))
+        {PC->Notify(TEXT("Follow the blue lamps to either exit. Land at the circular pad."));return;}
+        if(!BuildCruiseRoute(State->SystemSeed,P,0,CruiseWaypoints,&VoyagerHollow::Approach))
+        {PC->Notify(TEXT("Vesper approach obstructed. Move into open space."));return;}
+        PC->Notify(TEXT("Course set for Vesper Hollow   /   T to cancel"));
+    }
+    Speed=0;FlightVelocity=FVector::ZeroVector;
+    bCruising=true;CruiseLeg=0;PublishFlightState();ForceNetUpdate();
+}
+
+void AVoyagerShip::SimulateDocking(float D,bool bAuthorityEffects)
+{
+    const bool Lower=CruiseLeg==CruiseWaypoints.Num()-1;
+    const FVector P=GetActorLocation();
+    const FVector To=CruiseWaypoints[CruiseLeg]-P;
+    const double Distance=To.Size();
+    const bool Stop=Lower||CruiseLeg==CruiseWaypoints.Num()-2;
+    const double Accel=Lower?2200.:9600.;
+    const double Limit=Lower?3350.:P.X<VoyagerHollow::Origin.X-130000.?21200.:9750.;
+    const double Desired=Stop?FMath::Min(Limit,FMath::Sqrt(2.*Accel*Distance)):Limit;
+    Speed=float(FMath::FInterpConstantTo(double(Speed),Desired,double(D),Accel));
+    SetActorRotation(FQuat::Slerp(GetActorQuat(),FQuat::Identity,1.-FMath::Exp(-5.*D)));
+    bool Blocked=false;
+    FVector Normal;
+    const FVector Next=P+To.GetSafeNormal()*FMath::Min(Distance,Speed*double(D));
+    const FVector End=ConstrainHollow(this,P,Next,Blocked,Normal);
+    SetActorLocation(End,false);
+    FlightVelocity=(End-P)/D;
+    if(!Blocked&&(End-CruiseWaypoints[CruiseLeg]).SizeSquared()>1.)return;
+    if(!Blocked&&CruiseLeg+1<CruiseWaypoints.Num())
+    {
+        ++CruiseLeg;
+        if(Stop)Speed=0;
+        return;
+    }
+    Speed=0;FlightVelocity=FVector::ZeroVector;
+    // Client prediction can finish the descent one input window ahead of
+    // the host. Keep the last waypoint and guidance prompt until the server
+    // confirms arrival. Otherwise E can be offered while the host rejects it.
+    if(!bAuthorityEffects)return;
+    bCruising=false;CruiseWaypoints.Reset();CruiseLeg=0;
+    PublishFlightState();ForceNetUpdate();
+    if(auto* PC=Cast<AVoyagerController>(GetController()))
+        PC->Notify(Blocked?TEXT("Approach blocked. Manual control."):TEXT("Pad in reach   /   E land and disembark"));
+}
+
 void AVoyagerShip::StartCruise(int32 Planet)
 {
     if(!HasAuthority()||!CanAct()||Maneuver.Kind||Planet<0||Planet>=Voyager::PlanetCount)return;
@@ -622,6 +730,8 @@ void AVoyagerShip::StartCruise(int32 Planet)
         if(PC)PC->Notify(TEXT("Climb above 60 km to engage interplanetary cruise. SPACE + SHIFT ascends."));return;
     }
     const auto State=GetWorld()->GetGameState<AVoyagerState>();if(!State)return;
+    if(VoyagerHollow::Near(State->SystemSeed,GetActorLocation(),VoyagerHollow::HullRadius))
+    {if(PC)PC->Notify(TEXT("Fly past the illuminated gate before engaging cruise."));return;}
     if(!BuildCruiseRoute(State->SystemSeed,GetActorLocation(),Planet,CruiseWaypoints))
     {if(PC)PC->Notify(TEXT("Cruise route obstructed. Fly farther from this world and try again."));return;}
     TargetPlanet=Planet;bCruising=true;CruiseLeg=0;PublishFlightState();ForceNetUpdate();
@@ -645,8 +755,10 @@ void AVoyagerShip::SimulateCruise(float D,bool bAuthorityEffects)
     const FVector Delta=CruiseWaypoints[CruiseLeg]-Start;
     const double Distance=Delta.Size();
     const FVector Direction=Delta.GetSafeNormal();
+    if(HollowDocking()){SimulateDocking(D,bAuthorityEffects);return;}
+    const bool Vesper=HollowCourse();
     const bool Inbound=EnteringMouth(State->SystemSeed);
-    const bool Approach=!Inbound&&WormholeCourse(State->SystemSeed);
+    const bool Approach=Vesper||(!Inbound&&WormholeCourse(State->SystemSeed));
     const bool FinalApproach=Approach&&CruiseLeg==CruiseWaypoints.Num()-1;
     const bool BackingOut=FinalApproach&&ReturnCourse(State->SystemSeed);
     // Accelerate on long legs, but reserve the final 1,400 km for a
@@ -662,6 +774,12 @@ void AVoyagerShip::SimulateCruise(float D,bool bAuthorityEffects)
     {
         Acceleration=80.*Km;
         DesiredSpeed=FMath::Min(700.*Km,FMath::Sqrt(FMath::Square(250.*Km)+2.*Acceleration*(Distance-1400.*Km)));
+    }
+    if(Vesper&&FinalApproach)
+    {
+        // Reserve the final few kilometres for a gradual reveal of the cavern.
+        DesiredSpeed=FMath::Min(DesiredSpeed,1.8*Distance+52000.);
+        Speed=float(FMath::Min(double(Speed),DesiredSpeed));
     }
     Speed=float(FMath::FInterpConstantTo(double(Speed),DesiredSpeed,double(D),Acceleration));
     const double Travel=FMath::Min(Distance,double(Speed)*D);
@@ -679,12 +797,23 @@ void AVoyagerShip::SimulateCruise(float D,bool bAuthorityEffects)
         const FVector Facing=BackingOut?(VoyagerCosmos::ReturnCenter(State->SystemSeed)-Position).GetSafeNormal():Direction;
         FVector CameraUp=FVector::VectorPlaneProject(Up,Facing).GetSafeNormal();
         if(CameraUp.IsNearlyZero())CameraUp=GetActorUpVector();
-        const FQuat Aim=FRotationMatrix::MakeFromXZ(Facing,CameraUp).ToQuat();
+        FQuat Aim=FRotationMatrix::MakeFromXZ(Facing,CameraUp).ToQuat();
+        if(Vesper&&FinalApproach)
+            Aim=FQuat::Slerp(Aim,FQuat::Identity,1.-FMath::SmoothStep(1.*Km,10.*Km,Distance));
         SetActorRotation(FQuat::Slerp(GetActorQuat(),Aim,1.0-FMath::Exp(-D*3.0)).GetNormalized());
     }
     if(bContact){CancelCruise();Speed=0;return;}
     if(Distance-Travel<1.0)
     {
+        // Keep T in cancel mode until the server has also reached the gate.
+        // Otherwise a pilot asking to dock can cancel the preceding cruise.
+        if(Vesper&&FinalApproach&&!bAuthorityEffects)
+        {
+            Speed=0;
+            FlightVelocity=FVector::ZeroVector;
+            SetActorRotation(FQuat::Identity);
+            return;
+        }
         ++CruiseLeg;
         if(CruiseLeg>=CruiseWaypoints.Num())
         {
@@ -701,10 +830,12 @@ void AVoyagerShip::SimulateCruise(float D,bool bAuthorityEffects)
                 const FVector Center=Return?VoyagerCosmos::ReturnCenter(State->SystemSeed):VoyagerCosmos::AnomalyCenter(State->SystemSeed);
                 SetActorRotation(FRotationMatrix::MakeFromXZ((Center-GetActorLocation()).GetSafeNormal(),FVector::UpVector).Rotator());
             }
+            if(Vesper)SetActorRotation(FQuat::Identity);
             if(bAuthorityEffects)
             {
                 if(auto PC=Cast<AVoyagerController>(GetController()))
-                    PC->Notify(Return?TEXT("Return mouth in sight. Press Y to cross or fly into the sphere."):
+                    PC->Notify(Vesper?TEXT("Vesper Hollow   /   T guide to port or fly through the blue ring."):
+                        Return?TEXT("Return mouth in sight. Press Y to cross or fly into the sphere."):
                         Survey?TEXT("Outbound mouth in sight. Press B to cross or fly into the sphere."):
                         TEXT("Cruise complete: 90 km orbit. Hold CTRL to descend toward the surface."));
                 UE_LOG(LogTemp,Display,TEXT("VOYAGER CRUISE COMPLETE planet=%d altitude=%.2f epoch=%d"),Planet,SurfaceAltitude(),FlightEpoch);
@@ -888,6 +1019,7 @@ void AVoyagerShip::ServerInteract_Implementation()
 {
     if(!CanAct())return;
     auto State=GetWorld()->GetGameState<AVoyagerState>();auto GM=GetWorld()->GetAuthGameMode<AVoyagerGameMode>();if(!State||!GM)return;
+    if(bCruising)return;
     if(bLanded){GM->LeaveShip(this);return;}
     if(State->SystemSeed==Voyager::HomeSystem&&AVoyagerHangar::OverPad(GetActorLocation()))
     {if(auto* PC=Cast<AVoyagerController>(GetController()))PC->ServerFleet(1);return;}
@@ -941,6 +1073,8 @@ void AVoyagerShip::ServerSurveyAnomaly_Implementation(bool bReturn)
     }
     if(bLanded||SurfaceAltitude()<Voyager::AtmosphereHeight)
     {PC->Notify(TEXT("Climb above 60 km to approach the wormhole. Hold SPACE + SHIFT."));return;}
+    if(VoyagerHollow::Near(State->SystemSeed,GetActorLocation(),VoyagerHollow::HullRadius))
+    {PC->Notify(TEXT("Clear the asteroid before transferring."));return;}
     const int32 Seed=State->SystemSeed;
     const FVector Center=bReturn?VoyagerCosmos::ReturnCenter(Seed):VoyagerCosmos::AnomalyCenter(Seed);
     const double Radius=bReturn?VoyagerCosmos::ReturnRadius(Seed):VoyagerCosmos::MouthRadius(Seed);
@@ -1101,6 +1235,7 @@ AVoyagerShip* AVoyagerPirate::FindTarget() const
     for(TActorIterator<AVoyagerShip> It(GetWorld());It;++It)
     {
         if(!It->GetController()||It->Hull<=0||It->bLanded||It->bCruising||It->SurfaceAltitude()<Voyager::AtmosphereHeight)continue;
+        if(const auto* State=GetWorld()->GetGameState<AVoyagerState>();State&&VoyagerHollow::Near(State->SystemSeed,It->GetActorLocation()))continue;
         const double Candidate=FVector::DistSquared(It->GetActorLocation(),GetActorLocation());
         if(Candidate<Distance){Distance=Candidate;Best=*It;}
     }

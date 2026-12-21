@@ -1,4 +1,6 @@
 #include "VoyagerWorld.h"
+#include "VoyagerHollow.h"
+#include "VoyagerHollowSite.h"
 #include "VoyagerData.h"
 #include "VoyagerGameMode.h"
 #include "VoyagerSettlement.h"
@@ -279,6 +281,7 @@ void AVoyagerWorld::EndPlay(const EEndPlayReason::Type Reason)
 {
     if(IsValid(Vegetation))Vegetation->Destroy();
     Vegetation=nullptr;
+    if(IsValid(Hollow))Hollow->Destroy();
     if(IsValid(Cosmos))Cosmos->Destroy();
     Cosmos=nullptr;
     ReleaseStagedOrbit();
@@ -291,6 +294,17 @@ void AVoyagerWorld::Tick(float DeltaSeconds)
     const AVoyagerState* State = GetWorld()->GetGameState<AVoyagerState>();
     if (!State) return;
     if (BuiltSystem != State->SystemSeed || BuiltRevision != State->Revision) RebuildNow();
+    double HollowRange=1.e16;
+    if(State->SystemSeed==Voyager::HomeSystem)
+        for(auto It=GetWorld()->GetPlayerControllerIterator();It;++It)
+            if(const auto* PC=It->Get();PC&&PC->GetPawn()&&(HasAuthority()||PC->IsLocalController()))
+                HollowRange=FMath::Min(HollowRange,FVector::Dist(PC->GetPawn()->GetActorLocation(),VoyagerHollow::Origin));
+    if(HollowRange<11000000.)
+    {
+        if(!IsValid(Hollow))Hollow=GetWorld()->SpawnActor<AVoyagerHollow>(VoyagerHollow::Origin,FRotator::ZeroRotator);
+        if(Hollow)Hollow->Stream(HollowRange);
+    }
+    else if(HollowRange>13500000.&&IsValid(Hollow)){Hollow->Destroy();Hollow=nullptr;}
     // During a committed crossing, stop requesting surface cells from old
     // pawn positions. The collision-free roots continue to draw the old sky.
     if(State->bTransitioning&&State->bWormholeTransit)
@@ -1098,8 +1112,14 @@ void AVoyagerWorld::UpdateAtmosphere(bool bArrival)
                 Target = FMath::Clamp(((Top - Centre).Size() - Length - 100.0) / 300.0, 0.0, 1.0);
         }
         Enclosure += (Target - Enclosure) * FMath::Clamp(double(GetWorld()->GetDeltaSeconds()) / .4, 0.0, 1.0);
-        if (Skylight) Skylight->SetIntensity(float((1.0 - .92 * Enclosure) * (1.0 - .78 * SkyDimming)));
-        if (Ambient) Ambient->SetIntensity(float(.12 * (1.0 - Enclosure) * (1.0 - .6 * SkyDimming)));
+        // A local blend prevents unshadowed sunlight from flooding the cavity.
+        // Keep the sky and planet visible through the two openings.
+        const FVector VesperEye=Eye-VoyagerHollow::Origin;
+        const double Vault=BuiltSystem==Voyager::HomeSystem?
+            (1.-FMath::SmoothStep(111000.,165000.,FMath::Abs(VesperEye.X)))*
+            (1.-FMath::SmoothStep(70000.,102000.,FVector2D(VesperEye.Y,VesperEye.Z-13500.).Size())):0.;
+        if (Skylight) Skylight->SetIntensity(float((1.-.8*Vault)*(1.0 - .92 * Enclosure) * (1.0 - .78 * SkyDimming)));
+        if (Ambient) Ambient->SetIntensity(float(.12 * (1.-.74*Vault)*(1.0 - Enclosure) * (1.0 - .6 * SkyDimming)));
         // Runtime cavity meshes have no distance fields; cascaded shadows can leak
         // through thin roofs at planetary coordinates. Like the local skylight
         // fallback above, this affects presentation only and never simulation.
@@ -1119,7 +1139,7 @@ void AVoyagerWorld::UpdateAtmosphere(bool bArrival)
         // Reduce solar glare on the ship and bright ice when most of the
         // camera frame is dark space. No change to surface lighting.
         const float SpaceLight=float(FMath::Lerp(1.,.47,FMath::SmoothStep(2100000.,8200000.,Altitude)));
-        const float SunTransmission = float((1.0 - .88 * SkyDimming) * (1.0 - UndergroundSunOcclusion))*SpaceLight;
+        const float SunTransmission = float((1.0 - .88 * SkyDimming) * (1.0 - UndergroundSunOcclusion)*(1.-.96*Vault))*SpaceLight;
         if (SunLight && !FMath::IsNearlyEqual(SunDimmingApplied, SunTransmission, .0001f))
         { SunDimmingApplied = SunTransmission; SunLight->SetIntensity(9.f * SunTransmission); }
         if (OceanShells.IsValidIndex(Nearest)) if (UProceduralMeshComponent* Ocean = OceanShells[Nearest])

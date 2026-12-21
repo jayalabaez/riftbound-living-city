@@ -216,6 +216,7 @@ private:
     UPROPERTY() TObjectPtr<USkyLightComponent> Skylight;
     UPROPERTY() TObjectPtr<class AVoyagerVegetation> Vegetation;
     UPROPERTY() TObjectPtr<class AVoyagerCosmos> Cosmos;
+    UPROPERTY() TObjectPtr<class AVoyagerHollow> Hollow;
     UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> AtmosphereShells;
     UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> CloudShells;
     UPROPERTY() TObjectPtr<UStaticMeshComponent> DeepSky;

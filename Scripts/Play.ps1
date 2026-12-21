@@ -5,6 +5,7 @@ param(
     [switch]$CityVisit,
     [switch]$NatureVisit,
     [switch]$HomeBase,
+    [switch]$HollowVisit,
     [switch]$ResetAsterion,
     [switch]$Cityfall,
     [ValidateSet('Saved','Low','Medium','High')][string]$Quality='Saved'
@@ -41,6 +42,7 @@ if ($useStandalone) {
     if ($CityVisit -and $Game -eq 'Voyager' -and $Mode -ne 'Join') { $launchArgs += '-VoyagerCityVisit' }
     if ($NatureVisit -and $Game -eq 'Voyager' -and $Mode -ne 'Join') { $launchArgs += '-VoyagerNatureVisit' }
     if($ResetAsterion){$launchArgs+='-VoyagerResetAsterion'}
+    if($HollowVisit -and $Game -eq 'Voyager' -and $Mode -ne 'Join'){$launchArgs+='-VoyagerHollowVisit'}
     Start-Process -FilePath $standalone -ArgumentList $launchArgs -WorkingDirectory (Split-Path -Parent $standalone) -WindowStyle Normal
 } else {
     if(($HomeBase -or $Cityfall) -and $Mode -ne 'Join'){$launchArgs += '-VoyagerHomeBase'}
@@ -49,5 +51,6 @@ if ($useStandalone) {
     if ($CityVisit -and $Game -eq 'Voyager' -and $Mode -ne 'Join') { $launchArgs += '-VoyagerCityVisit' }
     if ($NatureVisit -and $Game -eq 'Voyager' -and $Mode -ne 'Join') { $launchArgs += '-VoyagerNatureVisit' }
     if($ResetAsterion){$launchArgs+='-VoyagerResetAsterion'}
+    if($HollowVisit -and $Game -eq 'Voyager' -and $Mode -ne 'Join'){$launchArgs+='-VoyagerHollowVisit'}
     Start-Process -FilePath $editor -ArgumentList $launchArgs -WorkingDirectory $projectRoot -WindowStyle Normal
 }

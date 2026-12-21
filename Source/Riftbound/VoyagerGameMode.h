@@ -56,6 +56,7 @@ public:
     UPROPERTY() TArray<int64> Visited;
     void AddMinerals(int32 Amount);
     bool DiscoverPlanet(int32 System,int32 Planet);
+    bool RecordDiscovery(int64 Key);
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 };
 

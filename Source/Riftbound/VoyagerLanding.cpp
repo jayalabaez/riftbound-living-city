@@ -1,4 +1,5 @@
 #include "VoyagerLanding.h"
+#include "VoyagerHollowSite.h"
 #include "VoyagerExcavationField.h"
 #include "VoyagerShip.h"
 #include "VoyagerGameMode.h"
@@ -29,6 +30,7 @@ const lc::LandingLimits& Limits() {
     }();return Value;
 }
 FVector Ground(int32 System,int32 Planet,const FVector& At) {
+    if(VoyagerHollow::Near(System,At))return FVector(At.X,At.Y,VoyagerHollow::Origin.Z);
     return Voyager::SurfacePoint(System,Planet,Voyager::SurfaceNormal(System,Planet,At));
 }
 int32 Quantize(double Value) {return int32(FMath::Clamp(Value,-2147483647.0,2147483647.0));}
@@ -37,11 +39,14 @@ static bool TestSite(const AVoyagerShip* Ship,FVector At,FVector Ahead,bool Call
     if(!Ship||!Ship->HasAuthority())return false;
     auto W=Ship->GetWorld();auto State=W?W->GetGameState<AVoyagerState>():nullptr;if(!State)return false;
     const int32 System=State->SystemSeed,Planet=Voyager::NearestPlanet(System,At);
-    const FVector Up=Voyager::SurfaceNormal(System,Planet,At);
+    const bool Port=VoyagerHollow::Near(System,At);
+    if(Port&&(!VoyagerHollow::Apron(At)||At.Z<VoyagerHollow::Origin.Z+65.))
+    {Reason=TEXT("Land on the marked apron at Lumen Reach.");return false;}
+    const FVector Up=Port?FVector::UpVector:Voyager::SurfaceNormal(System,Planet,At);
     lc::LandingObservation Observation;
     Observation.finite=!At.ContainsNaN()&&!Ship->GetVelocity().ContainsNaN();
     if(!Observation.finite){Reason=TEXT("Landing unavailable: invalid flight state.");return false;}
-    Observation.altitudeCm=Calling?160:Quantize(Ship->SurfaceAltitude());
+    Observation.altitudeCm=Calling?160:Quantize(Port?At.Z-VoyagerHollow::Origin.Z:Ship->SurfaceAltitude());
     Observation.speedCmPerSecond=Calling?0:Quantize(Ship->GetVelocity().Size());
     Rotation=Voyager::TangentRotation(Up,Ahead);
     const FVector Base=Ground(System,Planet,At);Location=Base+Up*160;
@@ -61,7 +66,7 @@ static bool TestSite(const AVoyagerShip* Ship,FVector At,FVector Ahead,bool Call
         Observation.minimumUpDotMilli=FMath::Min(Observation.minimumUpDotMilli,Quantize(FVector::DotProduct(Normal,Up)*1000));
     }
     // D-048 A1 S6: excavated ground under the footprint (plus 1 m) refuses the landing.
-    if(const AVoyagerWorld* Terrain=AVoyagerWorld::Find(W))
+    if(const AVoyagerWorld* Terrain=AVoyagerWorld::Find(W);!Port&&Terrain)
     {
         const FVector Centre=Voyager::PlanetCenter(System,Planet);
         for(int32 X=-1;X<=1&&Observation.groundIntact;++X)for(int32 Y=-1;Y<=1;++Y)
@@ -123,7 +128,8 @@ bool FindExit(const AVoyagerShip* Ship,const FVector& Location,const FRotator& R
     if(!Ship||!Ship->HasAuthority())return false;
     auto W=Ship->GetWorld();auto State=W?W->GetGameState<AVoyagerState>():nullptr;if(!State)return false;
     const int32 System=State->SystemSeed,Planet=Voyager::NearestPlanet(System,Location);
-    const FVector Up=Voyager::SurfaceNormal(System,Planet,Location);
+    const bool Port=VoyagerHollow::Near(System,Location);
+    const FVector Up=Port?FVector::UpVector:Voyager::SurfaceNormal(System,Planet,Location);
     const double Tail=2*Ship->HullShift()-965.;
     const FVector Offsets[]={FVector(Tail,0,0),FVector(Tail+20,-210,0),FVector(Tail+20,210,0),FVector(955,0,0),
         FVector(0,-910,0),FVector(0,910,0),FVector(510,-640,0),FVector(510,640,0)};
@@ -135,7 +141,7 @@ bool FindExit(const AVoyagerShip* Ship,const FVector& Location,const FRotator& R
         const FVector Normal=Rotation.Quaternion().GetUpVector();
         if(FMath::Abs((Candidate-Location).Dot(Normal)+160.)>130)continue;
         // A covered column must be presented before anyone steps out onto it.
-        if(const AVoyagerWorld* Terrain=AVoyagerWorld::Find(W))
+        if(const AVoyagerWorld* Terrain=AVoyagerWorld::Find(W);!Port&&Terrain)
         {
             const uint64 Column=VoyagerExcavation::ColumnOf(Planet,(Candidate-Voyager::PlanetCenter(System,Planet)).GetSafeNormal());
             if(Terrain->IsColumnCovered(Column)&&!Terrain->IsColumnPresented(Column))continue;

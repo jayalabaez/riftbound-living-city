@@ -1,4 +1,5 @@
 #include "VoyagerHUD.h"
+#include "VoyagerHollowSite.h"
 #include "VoyagerMetro.h"
 #include "VoyagerLifts.h"
 #include "VoyagerExcavation.h"
@@ -88,12 +89,92 @@ void AVoyagerHUD::DrawHUD()
     auto Bar = [&](float X, float Y, float Width, float Value, FLinearColor C)
     { Rect(X, Y, Width, 4, Track); Rect(X, Y, Width * FMath::Clamp(Value, 0.f, 1.f), 4, C); };
 
+    auto DrawQuickSlots=[&]()
+    {
+        const float SlotW=76,Gap=6,Left=VW*.5f-(VoyagerHotbar::Count*(SlotW+Gap)-Gap)*.5f,Top=VH-78;
+        for(int32 I=0;I<VoyagerHotbar::Count;++I)
+        {
+            const float X=Left+I*(SlotW+Gap);const bool Selected=Explorer->QuickSlot()==I;
+            const int32 Item=VoyagerHotbar::Item(I),Count=Item>=0&&Expedition?Expedition->ItemCount(EVoyagerItem(Item)):0;
+            Panel(X,Top,SlotW,49);if(Selected)Rect(X,Top+46,SlotW,3,Mint);
+            Text(FString::FromInt(I+1),X+5,Top+3,.45f,Selected?Mint:Muted);
+            Center(VoyagerHotbar::Label(I),X+SlotW*.5f,Top+18,.43f,(Item<0||Count>0)?White:Muted);
+            if(Item>=0)Text(FString::FromInt(Count),X+SlotW-24,Top+2,.46f,Count>0?Mint:Muted);
+        }
+    };
     // Leave the lens and the flight path clear on both sides of the cockpit glass.
     const int32 System=State->SystemSeed;
     if(State->bTransitioning&&State->bWormholeTransit)
     {
         Center((State->bReturnTransit?TEXT("RETURN    /    "):TEXT("TRANSIT    /    "))+State->TransitionLabel,
             VW*.5f,VH-63,.57f,White);
+        return;
+    }
+    if(!PC->bMenuVisible&&!PC->bCityPhoneVisible&&!State->bTransitioning&&(Explorer||Ship)&&
+       (VoyagerHollow::Near(System,Position)||(Ship&&Ship->HollowCourse())))
+    {
+        const FVector Here=Position-VoyagerHollow::Origin;
+        const bool Guided=Ship&&Ship->HollowCourse();
+        const bool InPort=Here.SizeSquared()<FMath::Square(82000.);
+        const bool Apron=VoyagerHollow::Apron(Position);
+        Panel(32,27,316,78);
+        Text(TEXT("V E S P E R    /    H O L L O W"),48,39,.63f,White);
+        Text(InPort?TEXT("LUMEN REACH   /   PORT"):TEXT("ASTERION   /   ORBITAL COLONY"),48,73,.49f,Mint);
+        FString Hint;
+        if(Ship)
+        {
+            Panel(VW-286,27,254,78);
+            Text(FString::Printf(TEXT("%.0f m/s   /   %s"),Ship->GetVelocity().Size()*.01,
+                Guided?TEXT("GUIDANCE"):TEXT("MANUAL")),VW-270,39,.59f,White);
+            Text(InPort?FString::Printf(TEXT("DECK    %+.0f m"),Here.Z*.01):
+                FString::Printf(TEXT("PORT    %.2f km"),Here.Size()*.00001),VW-270,73,.52f,Mint);
+            if(Ship->WalkingDeck())Hint=Ship->InteriorPrompt();
+            else if(Ship->bLanded)Hint=TEXT("SPACE   LAUNCH     /     E   DISEMBARK");
+            else if(Guided)Hint=Ship->HollowDocking()?TEXT("INBOUND    /    LUMEN REACH       T   CANCEL"):
+                TEXT("VESPER APPROACH       T   CANCEL");
+            else if(Apron&&Here.Z>0&&Here.Z<1000)Hint=Ship->GetVelocity().Size()<500?
+                TEXT("E   LAND & DISEMBARK     /     SPACE   LIFT"):TEXT("S   BRAKE BELOW 5 m/s");
+            else if(Apron)Hint=TEXT("CTRL   DESCEND TO 10 m     /     SPACE   CLIMB TO 135 m FOR EXIT");
+            else if(Here.X<-28500.&&VoyagerHollow::InLane(Position))Hint=TEXT("T   GUIDE TO PORT     /     W   FLY THROUGH THE GATE");
+            else if(Here.SizeSquared()>FMath::Square(VoyagerHollow::HullRadius))
+                Hint=TEXT("T   VESPER APPROACH     /     J   CRUISE TO PLANET");
+            else Hint=TEXT("FOLLOW BLUE LAMPS AT 135 m     /     LAND AT THE WEST APRON");
+            if(!Guided&&!Ship->bLanded&&!Ship->WalkingDeck())
+            {
+                Stroke(VW*.5f-7,VH*.5f,VW*.5f+7,VH*.5f,White,1.35f);
+                Stroke(VW*.5f,VH*.5f-7,VW*.5f,VH*.5f+7,White,1.35f);
+            }
+        }
+        else
+        {
+            const int64 Site=VoyagerHollow::Site(Position);
+            Hint=Site!=VoyagerHollow::Discovery?FString::Printf(TEXT("F   SCAN    /    %s    /    FOLLOW LIGHTS BACK TO PORT"),VoyagerHollow::SiteName(Site)):
+                FMath::Abs(Here.X)<2500.?TEXT("FOLLOW THE LIT PATHS TO THE CRYSTAL CAVES    /    F   SCAN"):
+                FMath::Abs(FMath::Abs(Here.Y)-11400.)<2800.?TEXT("E   TRADE AT COUNTERS    /    CAVES AT THE CENTRAL CROSSING"):
+                TEXT("F   SCAN    /    FOLLOW THE BRASS PATHS TO THE MARKETS");
+            if(const auto* Offer=VoyagerHollow::CounterAt(Position))
+                Hint=FString::Printf(TEXT("E   BUY %s     /     %d MINERALS"),Offer->Name,Offer->Price);
+            for(TActorIterator<AVoyagerShip> It(GetWorld());It;++It)if(It->GetOwner()==PC)
+            {
+                if(It->BoardingDistance(Position)<It->Reach())Hint=TEXT("E   BOARD     /     G   CABIN     /     F   SCAN VESPER HOLLOW");
+                else
+                {
+                    Panel(VW-306,27,274,56);
+                    const FVector Offset=It->GetActorLocation()-Position;
+                    const FVector Relative=PC->GetControlRotation().UnrotateVector(Offset);
+                    const float Angle=FMath::RadiansToDegrees(FMath::Atan2(float(Relative.Y),float(Relative.X)));
+                    Text(FString::Printf(TEXT("SHIP  %.0f m    /    %s %.0f deg"),Offset.Size()*.01,Angle>0?TEXT("R"):TEXT("L"),FMath::Abs(Angle)),
+                        VW-300,44,.55f,Mint);
+                }
+                break;
+            }
+            if(Expedition)Text(FString::Printf(TEXT("%d   MINERALS"),Expedition->Minerals),48,115,.52f,Amber);
+            DrawQuickSlots();
+        }
+        const float Y=VH-(Explorer?161:68);
+        Panel(VW*.5f-337,Y,674,39);
+        Center(Hint,VW*.5f,Y+10,.57f,White,648);
+        if(PC->NoticeTime>0&&!PC->Notice.IsEmpty())Center(PC->Notice,VW*.5f,53,.56f,Amber,760);
         return;
     }
     const bool PilotFighter=Flying&&Ship->IsInterceptor()&&!Ship->WalkingDeck()&&!PC->bMenuVisible&&!PC->bCityPhoneVisible;
@@ -176,7 +257,7 @@ void AVoyagerHUD::DrawHUD()
         Panel(Mid-350,VH-62,700,42);
         Center(Ship->InteriorPrompt(),Mid,VH-50,.55f,Mint,675);
         if(Voyager::IsCityPlanet(State->SystemSeed,NearestPlanet)&&!AVoyagerHangar::Inside(Position))
-            Text(TEXT("K   DOCK AT HANGAR"),VW-274,90,.5f,Mint);
+            Text(bSpace?TEXT("T   VESPER HOLLOW"):TEXT("K   DOCK AT HANGAR"),VW-274,90,.5f,Mint);
         FlareStatus(39,90);
         if(!MissileThreat&&PC->NoticeTime>0&&!PC->Notice.IsEmpty())Center(PC->Notice,Mid,91,.57f,White,800);
         if(Ship->DamageFeedback>0||Ship->Hull<35)Center(TEXT("HULL ALERT"),Mid,124,.65f,Red);
@@ -585,7 +666,7 @@ void AVoyagerHUD::DrawHUD()
 
         const int32 Target = FMath::Clamp(Ship->TargetPlanet, 0, Voyager::PlanetCount - 1);
         Panel(32, VH - 264, 337, 218);
-        Text(TEXT("SYSTEM NAVIGATION"), 49, VH - 249, .57f, Muted);
+        Text(System==Voyager::HomeSystem?TEXT("T   VESPER HOLLOW   /   ORBIT"):TEXT("SYSTEM NAVIGATION"), 49, VH - 249, .57f, Muted);
         Text(TEXT("TAB  SELECT DESTINATION"), 49, VH - 225, .52f, Mint);
         for (int32 I = 0; I < Voyager::PlanetCount; ++I)
         {
@@ -736,16 +817,7 @@ void AVoyagerHUD::DrawHUD()
     }
     if(Explorer&&!PC->bMenuVisible&&PC->ConversationTime<=0)
     {
-        const float SlotW=76,Gap=6,Left=CX-(VoyagerHotbar::Count*(SlotW+Gap)-Gap)*.5f,Top=VH-78;
-        for(int32 I=0;I<VoyagerHotbar::Count;++I)
-        {
-            const float X=Left+I*(SlotW+Gap);const bool Selected=Explorer->QuickSlot()==I;
-            const int32 Item=VoyagerHotbar::Item(I),Count=Item>=0&&Expedition?Expedition->ItemCount(EVoyagerItem(Item)):0;
-            Panel(X,Top,SlotW,49);if(Selected)Rect(X,Top+46,SlotW,3,Mint);
-            Text(FString::FromInt(I+1),X+5,Top+3,.45f,Selected?Mint:Muted);
-            Center(VoyagerHotbar::Label(I),X+SlotW*.5f,Top+18,.43f,(Item<0||Count>0)?White:Muted);
-            if(Item>=0)Text(FString::FromInt(Count),X+SlotW-24,Top+2,.46f,Count>0?Mint:Muted);
-        }
+        DrawQuickSlots();
     }
     const FString Footer = Ship&&Ship->IsInterceptor() ? TEXT("Z / X ROLL     C LOOP     Q GUIDED MISSILE     LMB / RMB FIRE     SHIFT BOOST     V COCKPIT     G CABIN     TAB TARGET     J CRUISE     B OUTBOUND     Y RETURN") : Ship ? TEXT("V COCKPIT   G WALK INSIDE   WASD THRUST   SHIFT BOOST   SPACE / CTRL VERTICAL   LMB / RMB FIRE   TAB TARGET   J CRUISE   B OUTBOUND   Y RETURN   H NEXT STAR") : TEXT("WASD MOVE   SHIFT SPRINT   SPACE JUMP / HOLD JETPACK   E INTERACT   1-8 / WHEEL EQUIP   LMB USE   R RELOAD   I PACK   P PHONE");
     Center((Explorer?TEXT("L RECALL     "):FString())+(AtHome?FString(TEXT("K HANGAR     ")):FString())+Footer, CX, VH - 27, .48f, Muted);
