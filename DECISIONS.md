@@ -2829,3 +2829,44 @@ upstairs purchase, a shift, home use, paired lift travel, bounded streaming,
 the orbital archive and two-player boarding and exit. See VOYAGER.md for
 controls, test commands and the distinction between the outdoor mineral stalls
 and the indoor city economy.
+
+## D-090 - Anchor hull finishes to aircraft coordinates (2026-12-21)
+
+The shared Kestrel panel texture drew regular dark rectangles. The procedural
+decks picked a new UV axis from each quad's first edge, so those lines broke at
+every seam. The main engine cylinders also reflected light as individual facets.
+
+Keep the existing spawn-time procedural mesh batches. Loft the pressure shells
+and wings over shared sections, smooth across those sections and preserve hard
+edges at material lips. Derive normals from the taper of the engine rings,
+including the inward returns. Lay out UVs in local centimetres for the upper
+surface, flanks, unwrapped engines and a denser boarding door. Reserve neutral
+areas for the lining and underside. This keeps the marks fixed when the pilot
+rolls, when the world origin changes and when faces are subdivided.
+
+Each model binds one set of three 1024-square maps to the existing painted
+sections of its hull. Selecting the projections once as the mesh is built keeps
+three samples per lit surface. Per-pixel triplanar projection would multiply
+the texture lookups, and separate decals would add components and submissions.
+The material limits excess exposure gain on the painted layer so a bright
+wing against dark space retains its markings. This is per view and leaves the
+world lighting, cabin instruments and translucent glass alone.
+The tradeoff is that moving a wing or extending a hull requires checking the
+artwork placement against the new dimensions. Missing plates log a warning and
+fall back as a unit to neutral Kestrel finishes. Landing gear, small autonomous
+craft and cabin components use the common 512-square set. No new flight,
+replication, collision or save state is involved.
+
+The packaged hangar test checks the actual bound assets and every exterior
+triangle, then captures all four berths. See `Art/Ships/PROVENANCE.md` for
+reproduction and `Scripts/Test-VoyagerHangar.ps1 -Packaged -Render -FleetOnly`
+for a short visual pass.
+
+In the Win64 Development package the survey hull variants use 3,698 triangles
+each in nine sections (ten for Odyssey). Peregrine uses 3,256 triangles in
+nine sections. These counts exclude the cabin and retractable landing gear.
+On the local RX 7900 XT the 1080p, 60 FPS capped dogfight audit at seed 700001
+sampled 370 frames per run. The previous build averaged 58.75 FPS with 17.332 ms
+p95 and the revised build averaged 58.77 FPS with 17.295 ms p95. This checks for
+a regression in one encounter. It does not establish uncapped GPU cost or
+performance on other hardware.

@@ -3,8 +3,8 @@
 python Scripts/bootstrap_voyager_ships.py --prepare
 UnrealEditor-Cmd Riftbound.uproject -unattended -NullRHI -ExecutePythonScript=<file>
 
-Authored centimetre geometry, material slots, panel maps, and three geometric LODs
-are reproducible without Blender or third-party Python packages. Static meshes
+Use -ShipSurfacesOnly for a materials and maps refresh without a mesh reimport.
+Paint generation requires Windows PowerShell 5.1 and System.Drawing. Static meshes
 are visual only: existing flight collision and movement remain authoritative.
 """
 from pathlib import Path
@@ -282,31 +282,12 @@ def beacon(lod):
     return m
 
 
-def write_tga(path,width,height,pixels):
-    path.write_bytes(struct.pack("<BBBHHBHHHHBB",0,0,2,0,0,0,0,0,width,height,24,32)+pixels)
-
-
 def prepare_textures():
-    size=512;color=bytearray();rough=bytearray();normal=bytearray()
-    def height(x,y):
-        x%=size;y%=size
-        # Alternate 80cm rectangular maintenance panels; shallow stamped seams.
-        seam=min(x%128,127-x%128,y%256,255-y%256)
-        rivet=any((x%128-a)**2+(y%256-b)**2<6 for a in (7,120) for b in (7,248))
-        return 0 if seam<2 else (.38 if seam<3 else (.58 if rivet else 1))
-    for y in range(size):
-        for x in range(size):
-            h=height(x,y);noise=((x*73856093^y*19349663)&255)/255-.5
-            panel=((x//128)*13+(y//256)*7)%9
-            v=int(max(0,min(255,211+panel+noise*6-(1-h)*120)))
-            color.extend((v,v,v))
-            r=int(max(0,min(255,112+noise*15+(1-h)*58)))
-            rough.extend((r,r,r))
-            dx=height(x+1,y)-height(x-1,y);dy=height(x,y+1)-height(x,y-1)
-            nx,ny,nz=norm((-dx*.32,dy*.32,1))
-            normal.extend((int((nz*.5+.5)*255),int((ny*.5+.5)*255),int((nx*.5+.5)*255)))
-    for name,pixels in (("T_KestrelPanels",color),("T_KestrelRoughness",rough),("T_KestrelNormal",normal)):
-        write_tga(TEX/(name+".tga"),size,size,pixels)
+    # Keep the importer's original --prepare entry point. A surfaces-only
+    # refresh can run this PowerShell script separately, without touching OBJ.
+    import subprocess
+    subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
+                    "-File", str(ROOT/"Scripts"/"New-FleetPaint.ps1")], check=True)
 
 
 def prepare():
@@ -320,7 +301,7 @@ def prepare():
         print(name,[len(m.faces) for m in meshes])
     prepare_textures()
     (ART/"meshes.json").write_text(json.dumps(records,indent=2),encoding="utf-8")
-    (ART/"PROVENANCE.md").write_text("# Kestrel spacecraft\n\nOriginal geometry and panel textures authored in `Scripts/bootstrap_voyager_ships.py` for this game. No source meshes, models, scanned surfaces, brand designs, or external textures were downloaded. Source OBJ/MTL files and TGA maps are reproducible with Python's standard library. Units are centimetres, +X forward, +Z up. Three LODs preserve the hull silhouette.\n\nThe explorer, patrol, and raider liveries share the original airframe and use runtime material tint parameters. The geometry is decorative and does not replace gameplay collision.\n",encoding="utf-8")
+    # PROVENANCE.md is maintained by hand across all ships.
     print("VOYAGER SHIPS PREPARE SUCCESS")
 
 
@@ -366,7 +347,7 @@ def preview():
     print("Source mesh preview saved; this image does not validate Unreal materials or lighting.")
 
 
-def build_assets(hull_only=False):
+def build_assets(hull_only=False,surfaces_only=False):
     import unreal
     assets=unreal.get_editor_subsystem(unreal.EditorAssetSubsystem)
     tools=unreal.AssetToolsHelpers.get_asset_tools()
@@ -393,15 +374,71 @@ def build_assets(hull_only=False):
     def vector(mat,name,value):return node(mat,unreal.MaterialExpressionVectorParameter,parameter_name=name,default_value=unreal.LinearColor(*value,1))
     def multiply(mat,a,b):
         n=node(mat,unreal.MaterialExpressionMultiply);link(a,n,"A");link(b,n,"B");return n
-    for name in (() if hull_only else ("T_KestrelPanels","T_KestrelRoughness","T_KestrelNormal")):
+    fleet=["T_Fleet"+model+suffix for model in ("Kestrel","Odyssey","Swift","Peregrine")
+           for suffix in ("Paint","NormalMap","Finish")]
+    for name in ([] if hull_only else ["T_KestrelPanels","T_KestrelRoughness","T_KestrelNormal"]+fleet):
         task=unreal.AssetImportTask()
         for key,value in {"filename":str(TEX/(name+".tga")),"destination_path":DIRECTORY+"/Textures","destination_name":name,
                           "automated":True,"replace_existing":True,"save":False,"factory":unreal.TextureFactory()}.items():task.set_editor_property(key,value)
         tools.import_asset_tasks([task]);tex=assets.load_asset(DIRECTORY+"/Textures/"+name)
         if not isinstance(tex,unreal.Texture2D):raise RuntimeError("Missing texture "+name)
-        tex.set_editor_property("srgb",name=="T_KestrelPanels")
+        tex.set_editor_property("srgb",name.endswith(("Panels","Paint")))
         tex.set_editor_property("compression_settings",unreal.TextureCompressionSettings.TC_NORMALMAP if "Normal" in name else unreal.TextureCompressionSettings.TC_DEFAULT)
-        tex.set_editor_property("max_texture_size",512);save(tex);textures[name]=tex
+        tex.set_editor_property("max_texture_size",1024 if name in fleet else 512)
+        save(tex)
+        textures[name]=tex
+    if not hull_only:
+        name="M_FleetHull"
+        path=DIRECTORY+"/Materials/"+name
+        mat=assets.load_asset(path) if assets.does_asset_exist(path) else tools.create_asset(
+            name,DIRECTORY+"/Materials",unreal.Material,unreal.MaterialFactoryNew())
+        editing.delete_all_material_expressions(mat)
+        def plate(parameter,sampler):
+            return node(mat,unreal.MaterialExpressionTextureSampleParameter2D,
+                        parameter_name=parameter,texture=textures["T_FleetKestrel"+parameter],
+                        sampler_type=sampler)
+        def channel(source,c):
+            mask=node(mat,unreal.MaterialExpressionComponentMask,r=c=="r",g=c=="g",b=c=="b",a=False)
+            link(source,mask)
+            return mask
+        def blend(a,b,t):
+            result=node(mat,unreal.MaterialExpressionLinearInterpolate)
+            link(a,result,"A")
+            link(b,result,"B")
+            link(t,result,"Alpha")
+            return result
+        paint=plate("Paint",unreal.MaterialSamplerType.SAMPLERTYPE_COLOR)
+        normals=plate("NormalMap",unreal.MaterialSamplerType.SAMPLERTYPE_NORMAL)
+        finish=plate("Finish",unreal.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
+        # The paint sits above any underlying material. The other channels
+        # modulate roughness and cavity shading, with no per-pixel projection.
+        ink=channel(finish,"g")
+        paint_base=multiply(mat,paint,vector(mat,"Tint",(.68,.69,.66)))
+        # Space fills the metering histogram with black. Limit the effect of
+        # unusually high camera gain on the sunlit finish. Evaluate the gain
+        # from this view so other players and cameras share no mutable state.
+        exposure=node(mat,unreal.MaterialExpressionViewProperty,
+                      property=unreal.MaterialExposedViewProperty.MEVP_PRE_EXPOSURE)
+        safe=node(mat,unreal.MaterialExpressionMax,const_b=2.25)
+        link(exposure,safe,"A")
+        gain=node(mat,unreal.MaterialExpressionDivide,const_a=2.25)
+        link(safe,gain,"B")
+        coat=blend(paint_base,paint,ink)
+        output(multiply(mat,coat,gain),unreal.MaterialProperty.MP_BASE_COLOR)
+        output(normals,unreal.MaterialProperty.MP_NORMAL)
+        output(blend(scalar(mat,"Metallic",.2),scalar(mat,"EnamelMetallic",.13),ink),
+               unreal.MaterialProperty.MP_METALLIC)
+        rough=multiply(mat,channel(finish,"r"),scalar(mat,"RoughnessScale",2.0))
+        output(multiply(mat,scalar(mat,"Roughness",.38),rough),unreal.MaterialProperty.MP_ROUGHNESS)
+        occlusion=blend(scalar(mat,"Open",1.),scalar(mat,"Cavity",.45),channel(finish,"b"))
+        output(occlusion,unreal.MaterialProperty.MP_AMBIENT_OCCLUSION)
+        editing.layout_material_expressions(mat)
+        errors=editing.recompile_material(mat)
+        if errors:raise RuntimeError("Material compile failed "+name+": "+str(errors))
+        save(mat)
+        if surfaces_only:
+            unreal.log("VOYAGER FLEET SUCCESS: saved 15 textures and M_FleetHull")
+            return
     palettes={"HullPaint":((.56,.60,.59),.25,.42),"DarkPanels":((.036,.049,.055),.65,.38),
               "BrushedMetal":((.32,.36,.39),.88,.25),"Livery":((.012,.12,.20),.20,.36),
               "Interior":((.028,.032,.034),.05,.70),"Instrument":((.025,.27,.38),.1,.3),
@@ -531,6 +568,8 @@ if __name__=="__main__":
         try:
             import unreal
             if "-ShipAssetAudit" in unreal.SystemLibrary.get_command_line():audit_assets()
+            elif "-ShipSurfacesOnly" in unreal.SystemLibrary.get_command_line():
+                build_assets(surfaces_only=True)
             else:
                 build_assets(hull_only="-ShipHullRefresh" in unreal.SystemLibrary.get_command_line())
                 audit_assets()

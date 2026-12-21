@@ -1,5 +1,6 @@
 #include "VoyagerHangar.h"
 #include "VoyagerShip.h"
+#include "VoyagerAirframe.h"
 #include "VoyagerGameMode.h"
 #include "VoyagerCharacter.h"
 #include "VoyagerData.h"
@@ -10,6 +11,8 @@
 #include "Camera/CameraComponent.h"
 #include "GameFramework/HUD.h"
 #include "Engine/World.h"
+#include "Engine/Texture.h"
+#include "Materials/Material.h"
 #include "EngineUtils.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Paths.h"
@@ -19,10 +22,103 @@
 
 struct FHangarAudit
 {
+    static constexpr const TCHAR* Models[]={TEXT("Kestrel"),TEXT("Odyssey"),TEXT("Swift"),TEXT("Peregrine")};
+    static_assert(UE_ARRAY_COUNT(Models)==AVoyagerShip::ModelCount);
     int Step=0,Meals=0;
     double At=0;
     bool Done=false,MenuShot=false;
     TWeakObjectPtr<ACameraActor> Showcase;
+    int32 HullView=0;
+    double ViewAt=0;
+    FVector HullEyes[AVoyagerShip::ModelCount];
+    static constexpr float HullFov=44.f;
+    static FRotator HullAngle(int32 Model)
+    {
+        // Look into the hangar from above the adjoining aisle, clear of its side walls.
+        return FRotator(-29.,Model==0?-57.:57.,0.);
+    }
+    bool CheckHull(AVoyagerShip* Ship)
+    {
+        using namespace VoyagerDeck::Geometry;
+        const int32 Model=Ship->Model;
+        int32 Slot=INDEX_NONE;
+        auto Reject=[&](const TCHAR* Reason,int32 Index=INDEX_NONE)
+        {
+            UE_LOG(LogTemp,Error,TEXT("HULL %s section=%d index=%d %s"),Models[Model],Slot,Index,Reason);
+            return false;
+        };
+        UProceduralMeshComponent* Mesh=nullptr;
+        for(auto* Part:TInlineComponentArray<UProceduralMeshComponent*>(Ship))
+        {
+            if(Part->GetAttachParent()!=Ship->VisualRoot.Get()||Part==Ship->Deck.Interior.Get()||Part==Ship->Deck.Gear.Get())continue;
+            if(Mesh)return Reject(TEXT("duplicate hull mesh"));
+            Mesh=Part;
+        }
+        if(!Mesh||!Mesh->IsRegistered()||!Mesh->IsVisible()||Mesh->GetCollisionEnabled()!=ECollisionEnabled::NoCollision||
+           Mesh->GetNumSections()>Count)return Reject(TEXT("invalid hull mesh"));
+
+        // Fit the same camera angle and margin to each actual silhouette. At depth X
+        // the horizontal and vertical frustum planes expand by X * tan(half FOV).
+        const auto View=HullAngle(Model).Quaternion();
+        const double K=.83*FMath::Tan(FMath::DegreesToRadians(HullFov*.5));
+        const FVector2D Slope(K,K*9./16.);
+        FVector2D Low(UE_DOUBLE_BIG_NUMBER),High(-UE_DOUBLE_BIG_NUMBER);
+        int32 Sections=0,Triangles=0,PaintMask=0;
+        for(Slot=0;Slot<Mesh->GetNumSections();++Slot)
+        {
+            const auto* Part=Mesh->GetProcMeshSection(Slot);
+            if(!Part)return Reject(TEXT("missing section"));
+            const auto& V=Part->ProcVertexBuffer;
+            const auto& I=Part->ProcIndexBuffer;
+            if(V.IsEmpty()&&I.IsEmpty())continue; // Unused finish slot.
+            auto* Mat=Mesh->GetMaterial(Slot);
+            if(!Mat||!Part->bSectionVisible||I.IsEmpty()||I.Num()%3!=0)return Reject(TEXT("invalid section"));
+            const bool Painted=Slot==Ivory||Slot==Charcoal||Slot==Teal||Slot==Alloy||Slot==Brass;
+            if(Painted)
+            {
+                if(GetNameSafe(Mat->GetMaterial())!=TEXT("M_FleetHull"))return Reject(TEXT("missing fleet material"));
+                for(const TCHAR* Parameter:{TEXT("Paint"),TEXT("NormalMap"),TEXT("Finish")})
+                {
+                    UTexture* Texture=nullptr;
+                    const FString Expected=FString::Printf(TEXT("T_Fleet%s%s"),Models[Model],Parameter);
+                    if(!Mat->GetTextureParameterValue(Parameter,Texture)||
+                       GetNameSafe(Texture)!=Expected)return Reject(*FString::Printf(TEXT("expected %s, got %s"),*Expected,*GetNameSafe(Texture)));
+                }
+                PaintMask|=1<<Slot;
+            }
+            for(int32 J=0;J<V.Num();++J)
+            {
+                const auto& Vertex=V[J];
+                if(Vertex.Position.ContainsNaN()||Vertex.UV0.ContainsNaN()||!Vertex.Normal.IsUnit()||
+                   !Vertex.Tangent.TangentX.IsUnit()||FMath::Abs(Vertex.Normal.Dot(Vertex.Tangent.TangentX))>.001)
+                    return Reject(TEXT("invalid position, UV or tangent frame"),J);
+                if(Painted&&(Vertex.UV0.GetMin()<0.||Vertex.UV0.GetMax()>1.))
+                    return Reject(*FString::Printf(TEXT("paint wraps outside atlas at %s"),*Vertex.Position.ToString()),J);
+                const FVector P=View.UnrotateVector(Vertex.Position);
+                const FVector2D Plane(P.Y,P.Z);
+                Low=Low.ComponentMin(Plane+Slope*P.X);
+                High=High.ComponentMax(Plane-Slope*P.X);
+            }
+            for(int32 J=0;J<I.Num();J+=3)
+            {
+                if(!V.IsValidIndex(I[J])||!V.IsValidIndex(I[J+1])||!V.IsValidIndex(I[J+2]))return Reject(TEXT("invalid index"),J);
+                const auto& A=V[I[J]],&B=V[I[J+1]],&C=V[I[J+2]];
+                if(FVector::CrossProduct(B.Position-A.Position,C.Position-A.Position).SizeSquared()<1.e-12)
+                    return Reject(*FString::Printf(TEXT("degenerate triangle at %s"),*A.Position.ToString()),J/3);
+                if(Painted&&FMath::Abs(FVector2D::CrossProduct(B.UV0-A.UV0,C.UV0-A.UV0))<1.e-15)
+                    return Reject(*FString::Printf(TEXT("collapsed texture coordinates at %s"),*A.Position.ToString()),J/3);
+            }
+            ++Sections;
+            Triangles+=I.Num()/3;
+        }
+        constexpr int32 Required=(1<<Ivory)|(1<<Charcoal)|(1<<Alloy)|(1<<Teal);
+        if((PaintMask&Required)!=Required)return Reject(TEXT("missing painted sections"));
+        const FVector2D Centre=(High+Low)*.5;
+        const double Distance=((High-Low)/Slope).GetMax()*.5;
+        HullEyes[Model]=View.RotateVector(FVector(-Distance,Centre.X,Centre.Y));
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER HANGAR HULL PASS %s sections=%d triangles=%d"),Models[Model],Sections,Triangles);
+        return true;
+    }
     void Fail(const TCHAR* Why)
     {
         Done=true;UE_LOG(LogTemp,Error,TEXT("VOYAGER HANGAR FAIL step=%d %s"),Step,Why);
@@ -104,6 +200,7 @@ struct FHangarAudit
                 if(It->Model>=AVoyagerShip::ModelCount||(Mask&(1<<It->Model))||
                     FVector::Dist(It->GetActorLocation(),Port->Bay(It->Model))>=1)
                 {Fail(TEXT("misplaced or duplicate ship"));return;}
+                if(!CheckHull(*It)){Fail(TEXT("hull geometry or finish"));return;}
                 Mask|=1<<It->Model;
             }
             if(Mask!=(1<<AVoyagerShip::ModelCount)-1||!Port->Inside(P->GetActorLocation())||!Trace())
@@ -150,9 +247,31 @@ struct FHangarAudit
             if(T<.8||FScreenshotRequest::IsScreenshotRequested())return;
             if(Showcase.IsValid())
             {
+                if(HullView<AVoyagerShip::ModelCount)
+                {
+                    if(ViewAt==0)
+                    {
+                        const FVector Eye=Port->Bay(HullView)+Frame.TransformVectorNoScale(HullEyes[HullView]);
+                        Showcase->SetActorLocationAndRotation(Eye,Frame.GetRotation()*HullAngle(HullView).Quaternion());
+                        Showcase->GetCameraComponent()->SetFieldOfView(HullFov);
+                        ViewAt=Now;
+                    }
+                    else if(Now-ViewAt>=1.2)
+                    {
+                        Capture(*FString::Printf(TEXT("Hull%s"),Models[HullView]));
+                        ++HullView;
+                        ViewAt=0;
+                    }
+                    return;
+                }
                 PC->SetViewTarget(P);
                 Showcase->Destroy();
                 if(auto* HUD=PC->GetHUD())HUD->bShowHUD=true;
+            }
+            if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerFleetOnly")))
+            {
+                Done=true;UE_LOG(LogTemp,Display,TEXT("VOYAGER HANGAR FLEET COMPLETE"));FPlatformMisc::RequestExit(false);
+                return;
             }
             Approach(3);
             auto* Fighter=Port->Closest(P);

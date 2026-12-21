@@ -4,6 +4,7 @@
 #include "VoyagerAirframe.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/Texture2D.h"
 #include "VoyagerCharacter.h"
 #include "VoyagerGameMode.h"
 #include "VoyagerData.h"
@@ -212,141 +213,49 @@ namespace VoyagerDeck
 namespace
 {
 using namespace Geometry;
-void BuildHull(FBuilder& H,FBuilder& Feet,bool Long)
+// The same ship can be parked, piloted or seen by other clients. Bind the
+// model plate once to the exterior only. Cabin parts and distant traffic keep
+// the small, repeating stock finish. Never put a partial map set on a hull.
+void FinishHull(AVoyagerShip* Owner,USceneComponent* Root,FBuilder& Hull,UMaterialInstanceDynamic** Stock)
 {
-    // Chamfered pressure shell, swept bow and raked panoramic windscreen.
-    H.Block(Charcoal,{0,0,-92},{1272,500,44});
-    H.Block(Ivory,{-12,0,207},{1156,434,22});
-    if(Long)
+    static constexpr const TCHAR* Names[]={TEXT("Kestrel"),TEXT("Odyssey"),TEXT("Swift"),TEXT("Peregrine")};
+    static_assert(UE_ARRAY_COUNT(Names)==AVoyagerShip::ModelCount);
+    const TCHAR* Name=Names[Owner->Model<UE_ARRAY_COUNT(Names)?Owner->Model:0];
+    auto LoadPlate=[Name](const TCHAR* Suffix)
     {
-        H.Block(Charcoal,{-940,0,-92},{665,500,44});
-        H.Block(Ivory,{-873,0,207},{640,439,22});
-        for(double S:{-1.,1.})
-        {
-            H.Block(Ivory,{-891,S*230,63},{646,38,270});
-            H.Block(Teal,{-976,S*251,70},{670,10,66});
-            for(int I=0;I<5;++I)
-                H.Block(Alloy,{-1160.+I*107,S*256,49},{11,14,278});
-            H.Beam(Teal,{-1190,S*209,220},{-628,S*209,220},32,17);
-            H.Beam(Alloy,{-1160,S*240,26},{-664,S*458,-25},63,87);
-            Feet.Beam(Alloy,{-1017,S*181,-92},{-1059,S*229,-147},19,18);
-            Feet.Block(Charcoal,{-1059,S*229,-151},{132,73,18});
-            H.Block(Charcoal,{-940,S*93,220},{420,125,16});
-        }
-        H.Shift=-640;
-    }
-    H.Block(Charcoal,{-581,0,58},{30,480,278});
-    H.Block(Ivory,{-644,0,27},{106,430,226});
-    H.Block(Charcoal,{-701,0,46},{12,226,235});
-    for(double S:{-1.,1.})
+        const FString Asset=FString::Printf(TEXT("T_Fleet%s%s"),Name,Suffix);
+        return LoadObject<UTexture2D>(nullptr,*FString::Printf(TEXT("/Game/Ships/Textures/%s.%s"),*Asset,*Asset));
+    };
+    auto* Base=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Ships/Materials/M_FleetHull.M_FleetHull"));
+    auto* Paint=LoadPlate(TEXT("Paint"));
+    auto* Normal=LoadPlate(TEXT("NormalMap"));
+    auto* Finish=LoadPlate(TEXT("Finish"));
+    if(!Base||!Paint||!Normal||!Finish)
     {
-        H.Block(Alloy,{-711,S*48,37},{12,94,199});
-        H.Block(Teal,{-719,S*48,73},{6,94,56});
-        H.Block(Charcoal,{-724,S*48,73},{4,67,35});
-        H.Block(Brass,{-728,S*48,72},{4,55,24});
-        H.Block(Amber,{-722,S*105,27},{5,5,181});
-        H.Block(Charcoal,{-705,S*166,42},{18,79,183});
-        for(int32 J=0;J<10;++J)H.Block(Alloy,{-719,S*166,-28.+J*15},{13,71,5});
-        H.Block(Teal,{-581,S*237,59},{174,34,154});
-        H.Beam(Alloy,{-698,S*220,123},{-511,S*279,72},23,22);
-        H.Beam(Teal,{-698,S*220,37},{-514,S*279,16},22,22);
+        UE_LOG(LogTemp,Warning,TEXT("Missing fleet maps for %s. Using stock finish."),Name);
+        Hull.Finish(Owner,Root,Stock);
+        return;
     }
-    H.Block(Strip,{-717,0,152},{8,151,5});
-    H.Shift=0;
-    H.Block(Charcoal,{629,0,-43},{110,468,73});
-    H.Face(Window,{680,-230,-8},{680,230,-8},{548,205,197},{548,-205,197},{1,0,1});
-    H.Beam(Alloy,{678,-233,-6},{678,233,-6},10,15);
-    H.Beam(Charcoal,{548,-212,195},{548,212,195},18,18);
-    H.Face(Ivory,{550,-219,196},{550,219,196},{566,219,207},{566,-219,207},{1,0,-1});
-    H.Block(Alloy,{723,0,-55},{107,394,58});
-    H.Block(Teal,{791,0,-61},{91,181,41});
-    H.Block(Charcoal,{837,0,-61},{6,152,29});
-    for(double S:{-1.,1.})
+    UMaterialInstanceDynamic* Exterior[Count];
+    for(int32 I=0;I<Count;++I)Exterior[I]=Stock[I];
+    auto Coat=[&](EFinish Slot,float Metal,float Roughness)
     {
-        H.Beam(Ivory,{681,S*231,-8},{548,S*205,197},24,23);
-        H.Beam(Charcoal,{679,S*182,-8},{548,S*148,197},9,12);
-        H.Face(Window,{535,S*238,-10},{680,S*230,-8},{548,S*205,197},{535,S*213,185},{0,S,0});
-        H.Block(Ivory,{600,S*237,-42},{157,20,71});
-        H.Block(Ivory,{-20,S*239,-42},{1160,31,72});
-        H.Block(Teal,{-20,S*256,-42},{1160,6,20});
-        H.Block(Charcoal,{-20,S*235,-4},{1160,33,10});
-        H.Block(Charcoal,{-14,S*216,187},{1116,48,18});
-        H.Beam(Alloy,{-566,S*190,216},{531,S*190,216},22,11);
-        H.Beam(Teal,{-570,S*147,220},{539,S*147,220},42,4);
-        H.Face(Window,{-298,S*239,0},{542,S*239,0},{542,S*215,184},{-298,S*215,184},{0,S,0});
-        H.Block(Ivory,{-440,S*227,94},{295,39,194});
-        for(double X:{-290.,-95.,113.,321.,535.})
-        {
-            H.Beam(Charcoal,{X,S*239,-5},{X,S*215,186},17,22);
-            H.Beam(Alloy,{X,S*250,-5},{X,S*226,186},12,10);
-        }
-        // Broad angular lifting surfaces with a swept leading edge.
-        const FVector A(-8,S*224,-36),B(-393,S*774,-36),C(-706,S*755,-36),D(-678,S*215,-36);
-        const FVector Drop(0,0,38);
-        H.Face(Ivory,A,B,C,D,{0,0,1});
-        H.Face(Charcoal,A-Drop,B-Drop,C-Drop,D-Drop,{0,0,-1});
-        H.Face(Teal,A,A-Drop,B-Drop,B,{1,S,0});
-        H.Face(Alloy,C,B,B-Drop,C-Drop,{0,S,0});
-        H.Face(Charcoal,C,C-Drop,D-Drop,D,{-1,0,0});
-        H.Beam(Teal,{-439,S*735,-34},{-647,S*726,-34},40,5);
-        H.Beam(Alloy,{-8,S*224,-35},{-396,S*773,-35},15,17);
-        H.Block(S<0?Amber:Ice,{-467,S*775,-40},{78,6,12});
-        // Armoured nacelles, compressor rings and inset luminous drive cores.
-        const double Y=S*381;
-        H.Ring(Charcoal,{-797,Y,6},616,86,99);
-        H.Ring(Ivory,{-698,Y,6},490,106,108);
-        H.Ring(Alloy,{-208,Y,6},42,108,82);
-        H.Ring(Charcoal,{-166,Y,6},96,82,2);
-        H.Ring(Alloy,{-810,Y,6},113,91,108);
-        H.Ring(Charcoal,{-832,Y,6},33,75,96);
-        H.Ring(DriveBlue,{-834,Y,6},13,67,76);
-        H.Ring(Charcoal,{-837,Y,6},13,57,68);
-        H.Ring(DriveBlue,{-825,Y,6},-4,58,1);
-        // A recessed turbine face and radial vanes catch light from the drive.
-        for(int32 Blade=0;Blade<16;++Blade)
-        {
-            const double Angle=Blade*UE_PI/8;
-            const FVector Aft(-836,Y,6);
-            const FVector Dir(0,FMath::Cos(Angle),FMath::Sin(Angle));
-            H.Beam(Alloy,Aft+Dir*63,Aft+Dir*76,3,3);
-        }
-        H.Ring(DriveBlue,{-837,Y,6},1,42,.1);
-        H.Ring(Charcoal,{-837,Y,6},2,56,42);
-        for(int32 J=0;J<4;++J)
-        {
-            H.Ring(J==1?Teal:Charcoal,{-681.+J*109,Y,6},J==1?49:12,110,110);
-            H.Ring(Alloy,{-808.+J*21,Y,6},8,96+J*3,96+J*3);
-        }
-        // Canted twin stabilizers and position lamps.
-        const FVector F0(-642,Y,75),F1(-282,Y,79),F2(-554,Y+S*110,260),F3(-701,Y+S*110,259);
-        const FVector Lip(0,S*17,0);
-        H.Face(Ivory,F0,F1,F2,F3,{0,-S,0});
-        H.Face(Teal,F0+Lip,F1+Lip,F2+Lip,F3+Lip,{0,S,0});
-        H.Face(Alloy,F0,F3,F3+Lip,F0+Lip,{-1,0,0});
-        H.Face(Alloy,F1,F2,F2+Lip,F1+Lip,{1,0,0});
-        H.Face(Charcoal,F2,F3,F3+Lip,F2+Lip,{0,0,1});
-        H.Beam(Ice,F3,F3+FVector(81,0,0),9,6);
-        H.Block(Charcoal,{295,S*278,-41},{393,47,39});
-        H.Ring(Alloy,{430,S*278,-41},166,19,10);
-        H.Ring(Ice,{595,S*278,-41},2,10,.5);
-        for(double X:{-455.,478.})
-        {
-            Feet.Beam(Alloy,{X,S*180,-91},{X-42,S*229,-147},19,18);
-            Feet.Block(Charcoal,{X-42,S*229,-151},{132,73,18});
-        }
-    }
-    H.Block(Alloy,{-95,0,222},{535,148,12});
-    for(int32 I=0;I<13;++I)H.Block(Charcoal,{-314.+I*36,0,230},{19,116,7});
-    if(Long)H.Shift=-640;
-    H.Block(Teal,{-592,0,192},{101,282,41});
-    // Sloped dorsal fairing above the aft hatch.
-    H.Beam(Ivory,{-698,0,153},{-536,0,216},398,15);
-    for(double S:{-1.,1.})
-    {
-        H.Beam(Teal,{-699,S*106,160},{-535,S*106,223},26,6);
-        H.Beam(Alloy,{-707,S*193,153},{-535,S*193,223},15,17);
-        H.Beam(Charcoal,{-707,S*171,153},{-535,S*171,223},15,12);
-    }
+        if(Hull.Parts[Slot].V.IsEmpty()||!Stock[Slot])return;
+        auto* Mat=UMaterialInstanceDynamic::Create(Base,Owner);
+        Mat->SetVectorParameterValue(TEXT("Tint"),Stock[Slot]->K2_GetVectorParameterValue(TEXT("Tint")));
+        Mat->SetScalarParameterValue(TEXT("Metallic"),Metal);
+        Mat->SetScalarParameterValue(TEXT("Roughness"),Roughness);
+        Mat->SetTextureParameterValue(TEXT("Paint"),Paint);
+        Mat->SetTextureParameterValue(TEXT("NormalMap"),Normal);
+        Mat->SetTextureParameterValue(TEXT("Finish"),Finish);
+        Exterior[Slot]=Mat;
+    };
+    Coat(Ivory,.19f,.38f);
+    Coat(Teal,.27f,.31f);
+    Coat(Charcoal,.57f,.47f);
+    Coat(Alloy,.84f,.30f);
+    Coat(Brass,.77f,.33f);
+    Hull.Finish(Owner,Root,Exterior);
 }
 
 void BuildCabin(FBuilder& C,bool Long)
@@ -485,7 +394,7 @@ void BuildCabin(FBuilder& C,bool Long)
 
 void BuildHelm(FBuilder& C,bool Fighter)
 {
-    const double ConsoleWidth=Fighter?257.:380.;
+    const double ConsoleWidth=Fighter?244.:380.;
     C.Block(Alloy,{342,0,-45},{45,51,45});
     C.Block(Seat,{348,0,-23},{80,78,15});
     C.Block(Seat,{310,0,22},{17,76,99});
@@ -540,7 +449,7 @@ void FDeck::Build(AVoyagerShip* Owner,USceneComponent* Root)
         if(!Base)return;
         auto* M=UMaterialInstanceDynamic::Create(Base,Owner);
         M->SetVectorParameterValue(TEXT("Tint"),Color);
-        if(Slot==Window)M->SetScalarParameterValue(TEXT("Opacity"),Interceptor?.39f:.093f);
+        if(Slot==Window)M->SetScalarParameterValue(TEXT("Opacity"),Interceptor?.39f:.34f);
         if(Slot==Ice||Slot==Amber||Slot==Strip||Slot==DriveBlue)M->SetScalarParameterValue(TEXT("Glow"),Glow);
         Mats[Slot]=M;
     };
@@ -570,7 +479,9 @@ void FDeck::Build(AVoyagerShip* Owner,USceneComponent* Root)
         }
     }
     Drive=Mats[DriveBlue];
+    Glass=Mats[Window];
     FBuilder Hull,Legs,Cabin;
+    Hull.HullAtlas=true;
     if(Interceptor)
     {
         Geometry::BuildPeregrine(Hull,Legs,Cabin);
@@ -593,11 +504,11 @@ void FDeck::Build(AVoyagerShip* Owner,USceneComponent* Root)
     }
     else
     {
-        BuildHull(Hull,Legs,Long);
+        Geometry::BuildSurveyHull(Hull,Legs,Long,Owner->Model==2);
         BuildCabin(Cabin,Long);
     }
     BuildHelm(Cabin,Interceptor);
-    Hull.Finish(Owner,Root,Mats);
+    FinishHull(Owner,Root,Hull,Mats);
     Gear=Legs.Finish(Owner,Root,Mats);
     auto* Room=Cabin.Finish(Owner,Root,Mats);
     Room->SetCastShadow(false);
@@ -651,7 +562,11 @@ void FDeck::Update(AVoyagerShip* Owner,float Delta,float Age)
 {
     if(!Interior.IsValid())return;
     const bool Active=Owner->IsLocallyControlled()&&Owner->Inside();
-    if(!Interceptor&&Interior->IsVisible()!=Active)Interior->SetVisibility(Active);
+    if(!Interceptor&&Interior->IsVisible()!=Active)
+    {
+        Interior->SetVisibility(Active);
+        if(Glass.IsValid())Glass->SetScalarParameterValue(TEXT("Opacity"),Active?.093f:.34f);
+    }
     if(Instruments.IsValid()&&Instruments->IsVisible()!=Active)Instruments->SetVisibility(Active,true);
     const float Target=Owner->bLanded?1:0;
     if(Gear.IsValid()&&GearExtension!=Target)

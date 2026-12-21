@@ -33,6 +33,7 @@ namespace VoyagerDeck
         TWeakObjectPtr<USceneComponent> Gear,Instruments;
         TWeakObjectPtr<UStaticMeshComponent> Jets[2];
         TWeakObjectPtr<UMaterialInstanceDynamic> Drive;
+        TWeakObjectPtr<UMaterialInstanceDynamic> Glass;
         float GearExtension=1;
         void Build(AVoyagerShip* Owner,USceneComponent* Root);
         void Update(AVoyagerShip* Owner,float Delta,float Age);

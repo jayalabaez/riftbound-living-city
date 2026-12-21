@@ -80,10 +80,10 @@ takes you to the capital plaza. From another system use **Home** in space first.
 
 | Bay | Ship | Role |
 | --- | --- | --- |
-| 01 | Kestrel | Standard survey ship |
-| 02 | Odyssey | 23.2 m liveaboard with an extended aft cabin |
-| 03 | Swift | Courier with faster acceleration |
-| 04 | Peregrine | Twin-engine interceptor with a narrow cockpit, swept wings and faster steering |
+| 01 | Kestrel | Survey ship with a teal compass and pale ceramic hull |
+| 02 | Odyssey | 23.2 m liveaboard with an extended aft cabin and amber sunrise emblem |
+| 03 | Swift | Fast-accelerating courier with swept blue wings and a slipstream emblem |
+| 04 | Peregrine | Twin-engine interceptor with a narrow cockpit, a falcon emblem and faster steering |
 
 To fly **Peregrine**, follow the chevrons to bay 04 on the far right as you
 face the ships' noses from the rear walkway. Enter between the twin engines.
