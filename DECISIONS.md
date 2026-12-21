@@ -2703,3 +2703,28 @@ new body. Both authority and prediction apply steering gain after clamping.
 A separate pawn type would duplicate boarding and network handling. The
 tradeoff is one additional stocked ship and two exhaust components. Hull,
 cabin and gear are batched once per spawn, with no per-panel physics.
+
+## D-086 - Predict aerobatics and confirm guided weapons on the server (2026-12-20)
+
+Normal cruise speeds cross a close encounter in a fraction of a second. When
+corsairs approach, Peregrine uses a lower thrust envelope until it disengages
+or the pilot boosts. Separate entry and exit distances prevent rapid switching.
+The server selects the envelope and checks movement credit. A client records
+its predicted envelope for replay. The flight snapshot carries the maneuver
+basis, elapsed time, recovery and kind. Rolls and loops advance along an
+analytic path at the existing flight cadence with terrain and city sweeps.
+A camera-only spin would not dodge fixed beams.
+
+The server samples hostile contacts at up to 20 Hz on an airborne interceptor.
+A wider retention cone reduces jitter. Lock, cooldown and combat range are
+owner-only. Launch requests can name the expected contact but the server
+validates it again. A short-lived seeker sweeps the flight segments and replicates
+a double-precision position and normalized heading to nearby clients. A single
+direct hit uses normal damage, reward and law handling. One launcher on a
+five-second cycle bounds active projectiles at the shipped 3.5-second lifetime.
+No inventory or persistent schema change is needed.
+
+The existing flight and weapon tuning loaders use bounded defaults if data
+is unavailable. See `Content/CityData/peregrine_flight.json` and
+`Content/CityData/explorer_gear.json`. Since the movement packet changed, all
+co-op pilots must run the same build.

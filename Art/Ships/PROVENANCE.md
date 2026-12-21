@@ -28,3 +28,10 @@ cockpit are built in centimetres by `VoyagerPeregrine.cpp`. The ship shares the
 project's procedural mesh builder, helm instruments, Kestrel exhaust mesh and
 material library. All panels and livery are defined in source. No third-party
 models, textures, insignia or character assets are used.
+
+## Peregrine dogfighting
+
+Guided projectiles use original geometry assembled from Unreal basic shapes
+and existing project materials and sounds. The corsair variant uses the
+project's Kestrel hull and beacon mesh for its two illuminated weapon ports.
+Target brackets and the lock indicator are drawn with Unreal Canvas.

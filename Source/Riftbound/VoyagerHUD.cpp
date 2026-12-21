@@ -8,6 +8,7 @@
 #include "VoyagerCharacter.h"
 #include "VoyagerGameMode.h"
 #include "VoyagerShip.h"
+#include "VoyagerMissileRack.h"
 #include "VoyagerHangar.h"
 #include "VoyagerCosmos.h"
 #include "VoyagerWorld.h"
@@ -86,6 +87,13 @@ void AVoyagerHUD::DrawHUD()
     {
         Center((State->bReturnTransit?TEXT("RETURN    /    "):TEXT("TRANSIT    /    "))+State->TransitionLabel,
             VW*.5f,VH-63,.57f,White);
+        return;
+    }
+    if(Ship&&Ship->IsInterceptor()&&!Ship->WalkingDeck()&&!Ship->bLanded&&!Ship->bCruising&&
+       !PC->bMenuVisible&&!PC->bCityPhoneVisible&&!State->bTransitioning&&
+       (Ship->InDogfight()||Ship->Missiles->Target()||Ship->Missiles->ReadyIn()>0||Ship->ManeuverKind()||Ship->ManeuverReadyIn()>0))
+    {
+        DrawDogfight(PC,Ship,S,System);
         return;
     }
     if(Ship&&bSpace&&!PC->bMenuVisible&&!PC->bCityPhoneVisible&&!State->bTransitioning)
@@ -717,7 +725,7 @@ void AVoyagerHUD::DrawHUD()
             if(Item>=0)Text(FString::FromInt(Count),X+SlotW-24,Top+2,.46f,Count>0?Mint:Muted);
         }
     }
-    const FString Footer = Ship ? TEXT("V COCKPIT   G WALK INSIDE   WASD THRUST   SHIFT BOOST   SPACE / CTRL VERTICAL   LMB / RMB FIRE   TAB TARGET   J CRUISE   B OUTBOUND   Y RETURN   H NEXT STAR") : TEXT("WASD MOVE   SHIFT SPRINT   SPACE JUMP / HOLD JETPACK   E INTERACT   1-8 / WHEEL EQUIP   LMB USE   R RELOAD   I PACK   P PHONE");
+    const FString Footer = Ship&&Ship->IsInterceptor() ? TEXT("Z / X ROLL     C LOOP     Q GUIDED MISSILE     LMB / RMB FIRE     SHIFT BOOST     V COCKPIT     G CABIN     TAB TARGET     J CRUISE     B OUTBOUND     Y RETURN") : Ship ? TEXT("V COCKPIT   G WALK INSIDE   WASD THRUST   SHIFT BOOST   SPACE / CTRL VERTICAL   LMB / RMB FIRE   TAB TARGET   J CRUISE   B OUTBOUND   Y RETURN   H NEXT STAR") : TEXT("WASD MOVE   SHIFT SPRINT   SPACE JUMP / HOLD JETPACK   E INTERACT   1-8 / WHEEL EQUIP   LMB USE   R RELOAD   I PACK   P PHONE");
     Center((Explorer?TEXT("L RECALL     "):FString())+(AtHome?FString(TEXT("K HANGAR     ")):FString())+Footer, CX, VH - 27, .48f, Muted);
 
     if (Ship && Ship->DamageFeedback > 0)

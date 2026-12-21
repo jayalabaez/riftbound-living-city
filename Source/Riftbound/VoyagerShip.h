@@ -5,6 +5,7 @@
 #include "GameFramework/Pawn.h"
 #include "VoyagerShip.generated.h"
 
+class UVoyagerMissileRack;
 class UCameraComponent;
 class USpringArmComponent;
 class USphereComponent;
@@ -27,6 +28,20 @@ struct FVoyagerFlightMove
     UPROPERTY() bool bBoost=false;
     UPROPERTY() bool bPaused=false;
     UPROPERTY() bool bCruiseObserved=false;
+    UPROPERTY() uint8 Maneuver=0;
+    UPROPERTY() bool bCombatGear=false;
+};
+
+// Only the request byte is accepted from a pilot. The authority supplies the
+// trajectory basis and clock alongside each acknowledged flight snapshot.
+USTRUCT()
+struct FVoyagerManeuver
+{
+    GENERATED_BODY()
+    UPROPERTY() FQuat Basis=FQuat::Identity;
+    UPROPERTY() float Elapsed=0;
+    UPROPERTY() float ReadyIn=0;
+    UPROPERTY() uint8 Kind=0;
 };
 
 USTRUCT()
@@ -43,6 +58,7 @@ struct FVoyagerFlightState
     UPROPERTY() bool bCruising=false;
     UPROPERTY() int32 CruiseLeg=0;
     UPROPERTY() TArray<FVector> CruiseWaypoints;
+    UPROPERTY() FVoyagerManeuver Maneuver;
 };
 
 USTRUCT()
@@ -72,6 +88,11 @@ public:
     static constexpr int32 ModelCount=4;
     bool LongShip()const{return Model==1;}
     bool IsInterceptor()const{return Model==3;}
+    void RollLeft();
+    void RollRight();
+    void LoopUp();
+    uint8 ManeuverKind()const{return Maneuver.Kind;}
+    float ManeuverReadyIn()const{return Maneuver.ReadyIn;}
     double HullShift()const{return LongShip()?-320.:0.;}
     double HalfLength()const{return 840.-HullShift();}
     double Reach()const{return VoyagerDeck::BoardRange-HullShift()*.25;}
@@ -122,6 +143,9 @@ public:
     /** Heavy explosive blaster bolt; ship must be airborne. */
     UFUNCTION(Server,Reliable) void ServerBlast();
     float BlasterReadyIn() const;
+    UPROPERTY(VisibleAnywhere) TObjectPtr<UVoyagerMissileRack> Missiles;
+    bool InDogfight() const;
+    friend class UVoyagerMissileRack;
     UFUNCTION(NetMulticast,Unreliable) void LaserEffect(FVector End,bool bHit);
     UFUNCTION(NetMulticast,Unreliable) void DamageEffect(bool bDestroyed);
     UFUNCTION(Client,Unreliable) void ConfirmHit();
@@ -129,6 +153,7 @@ private:
     UPROPERTY(VisibleAnywhere) TObjectPtr<USphereComponent> Collision;
     friend struct FVoyagerDeckAudit;
     friend struct FHangarAudit;
+    friend struct FVoyagerDogfightAudit;
     VoyagerDeck::FDeck Deck;
     bool bPilotSight=false;
     double LastCabinService=-12;
@@ -145,6 +170,9 @@ private:
     UPROPERTY(ReplicatedUsing=OnRep_FlightState) FVoyagerFlightState FlightState;
     UFUNCTION() void OnRep_FlightState();
     TArray<FVoyagerFlightMove> PendingMoves;
+    FVoyagerManeuver Maneuver;
+    uint8 RequestedManeuver=0;
+    void RequestManeuver(uint8 Kind);
     TArray<FVector> CruiseWaypoints;
     int32 CruiseLeg=0;
     FVector FlightVelocity=FVector::ZeroVector;
@@ -193,6 +221,10 @@ public:
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     virtual float TakeDamage(float Damage,const FDamageEvent& Event,AController* DamageInstigator,AActor* Causer) override;
     UPROPERTY(Replicated) float Hull=60;
+    virtual FVector GetVelocity() const override { return PursuitVelocity; }
+    bool IsPainting(const AVoyagerShip* Ship)const{return Ship&&AttackTarget.Get()==Ship;}
+    void AssignLane(int32 Slot,const FQuat& EncounterFrame);
+    int32 Lane()const{return WingSlot;}
     UFUNCTION(NetMulticast,Unreliable) void BeamEffect(FVector End,bool bWarning);
     UFUNCTION(NetMulticast,Reliable) void DeathEffect();
 private:
@@ -201,10 +233,12 @@ private:
     UPROPERTY() TObjectPtr<USceneComponent> VisualRoot;
     UPROPERTY() TObjectPtr<UStaticMeshComponent> Beam;
     UPROPERTY() TObjectPtr<UStaticMeshComponent> Engine;
-    UPROPERTY() TWeakObjectPtr<AVoyagerShip> AttackTarget;
+    UPROPERTY(Replicated) TObjectPtr<AVoyagerShip> AttackTarget;
     UPROPERTY(ReplicatedUsing=OnRep_Pose) FVoyagerPiratePose Pose;
     UFUNCTION() void OnRep_Pose();
-    float Age=0,FireTime=3,WarningTime=0,EffectRemaining=0,OrbitPhase=0;
-    FVector AimPoint=FVector::ZeroVector;
+    int32 WingSlot=0;
+    float Age=0,FireTime=2.6f,WarningTime=0,EffectRemaining=0,LostTime=0;
+    FVector AimPoint=FVector::ZeroVector,PursuitVelocity=FVector::ZeroVector;
+    FQuat Formation=FQuat::Identity;
     AVoyagerShip* FindTarget() const;
 };

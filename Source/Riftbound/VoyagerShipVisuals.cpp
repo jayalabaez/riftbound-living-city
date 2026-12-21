@@ -72,9 +72,9 @@ namespace VoyagerShipVisuals
         Assembly.Gear = Part(Owner, Parent, TEXT("KestrelLandingGear"), TEXT("SM_KestrelGear"));
         Assembly.bPatrol = Livery == ELivery::Patrol;
         const FLinearColor Paint = Livery == ELivery::Patrol ? FLinearColor(.62f,.66f,.68f) :
-            Livery == ELivery::Raider ? FLinearColor(.095f,.105f,.115f) : FLinearColor(.56f,.60f,.59f);
+            Livery == ELivery::Raider ? FLinearColor(.38f,.39f,.42f) : FLinearColor(.56f,.60f,.59f);
         const FLinearColor Stripe = Livery == ELivery::Patrol ? FLinearColor(.012f,.027f,.048f) :
-            Livery == ELivery::Raider ? FLinearColor(.27f,.046f,.018f) : FLinearColor(.012f,.12f,.20f);
+            Livery == ELivery::Raider ? FLinearColor(.74f,.07f,.019f) : FLinearColor(.012f,.12f,.20f);
         const FLinearColor Engine = Livery == ELivery::Raider ? FLinearColor(1.f,.24f,.055f) : FLinearColor(.10f,.58f,1.f);
         // Slots are authored in the source manifest and verified by the importer.
         TintSlot(Hull, 0, Paint);
@@ -95,6 +95,18 @@ namespace VoyagerShipVisuals
                 Exhaust->SetCastShadow(false);
                 Assembly.Exhausts.Add(Exhaust);
                 Assembly.ExhaustMaterials.Add(TintSlot(Exhaust, 0, Engine));
+            }
+            if (Livery == ELivery::Raider)
+            {
+                auto* Emitter = Part(Owner, Parent, *FString::Printf(TEXT("RaiderEmitter%d"), Side),
+                    TEXT("SM_KestrelBeacon"), FVector(146, Side*192, -9));
+                if (Emitter)
+                {
+                    Emitter->SetCastShadow(false);
+                    Emitter->SetRelativeScale3D(FVector(.65,1.65,1.1));
+                    Assembly.Beacons.Add(Emitter);
+                    Assembly.BeaconMaterials.Add(TintSlot(Emitter,0,FLinearColor(1.f,.055f,.01f)));
+                }
             }
             if (Assembly.bPatrol)
             {
@@ -143,7 +155,8 @@ namespace VoyagerShipVisuals
             if (auto* Material = Assembly.BeaconMaterials[Index].Get())
             {
                 const bool bLit = FMath::Fmod(Age*5.f + Index*.5f,1.f) < .38f;
-                Material->SetScalarParameterValue(TEXT("Glow"), bAlert ? (bLit ? 9.f : .12f) : .35f);
+                const float Glow=Assembly.bPatrol ? (bAlert ? (bLit ? 9.f : .12f) : .35f) : (bAlert ? 14.f : 1.2f);
+                Material->SetScalarParameterValue(TEXT("Glow"), Glow);
             }
     }
 }

@@ -44,6 +44,17 @@ const FSettings& Settings()
             Read(Prefix+TEXT("_crater_radius_cm"),B.Blast.CraterRadius,0.f,2000.f);
         };
         Bolt(TEXT("sidearm_blaster"),S.Sidearm);Bolt(TEXT("ship_blaster"),S.Ship);
+        Read(TEXT("seeker_range_m"),S.Seeker.Range,200.0f,2500.0f,100.0f);
+        Read(TEXT("seeker_minimum_m"),S.Seeker.MinRange,15.0f,100.0f,100.0f);
+        Read(TEXT("seeker_capture_degrees"),S.Seeker.Cone,3.0f,25.0f);
+        Read(TEXT("seeker_track_degrees"),S.Seeker.RetainCone,5.0f,50.0f);
+        Read(TEXT("seeker_lock_seconds"),S.Seeker.LockSeconds,0.25f,3.0f);
+        Read(TEXT("seeker_reload_seconds"),S.Seeker.ReloadSeconds,2.0f,20.0f);
+        Read(TEXT("seeker_speed_m_s"),S.Seeker.Speed,300.0f,1500.0f,100.0f);
+        Read(TEXT("seeker_turn_degrees_s"),S.Seeker.TurnDegrees,30.0f,360.0f);
+        Read(TEXT("seeker_flight_seconds"),S.Seeker.Lifetime,1.0f,7.0f);
+        Read(TEXT("seeker_damage"),S.Seeker.Damage,1.0f,300.0f);
+        S.Seeker.RetainCone=FMath::Max(S.Seeker.Cone,S.Seeker.RetainCone);
         Read(TEXT("jetpack_acceleration_m_s2"),S.Jetpack.Acceleration,10.f,60.f,100.f);
         Read(TEXT("jetpack_max_rise_m_s"),S.Jetpack.MaxRise,2.f,40.f,100.f);
         Read(TEXT("jetpack_thrust_seconds"),S.Jetpack.Seconds,.5f,30.f);

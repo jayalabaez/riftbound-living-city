@@ -104,6 +104,34 @@ At your parked ship, press **G** for the deck or **E** for direct piloting.
 - Return to the aft hatch and press **E** while parked to step outside.
   Each pilot explores their own ship. The cabin is a local first-person experience.
 
+## Flying Peregrine in combat
+
+Board **Peregrine in bay 04** at Asterion Prime. Launch, clear the roof and climb
+above **35 m** in manual flight. Both pilot cameras support these controls.
+
+| Input | Action |
+| --- | --- |
+| **Z** / **X** | Roll left / right over 1.1 seconds, moving 50 m sideways as you advance. |
+| **C** | Fly a full 2.4-second vertical loop, returning to the original course. |
+| **Q** | Fire one guided missile at a confirmed target. Reload takes five seconds. |
+| **Shift + W** | Boost out of a close encounter. Release Shift to resume combat speed. |
+
+Aim the nose at a hostile ship 40–1,400 m away. Keep it near the reticle for
+0.8 seconds. The amber ring fills and turns green when **Q FIRE** appears.
+A missile steers toward that specific ship and deals 65 damage on direct impact.
+A blocking object stops it. There is no splash damage. The rack tracks live
+corsairs and hostile patrol ships actively pursuing this pilot. Friendly ships,
+civilians and other pilots are excluded. Rolls and loops interrupt acquisition.
+The rack reloads automatically and doesn't consume inventory.
+
+Above 60 km the interceptor limits normal thrust to 180 m/s and lateral or
+vertical thrust to 90 m/s when corsairs come within 2.2 km. After the last
+corsair dies or passes 3 km, normal flight resumes. Watch the red charge
+warning. A corsair commits to the predicted line for 0.8 seconds before firing.
+Change course or roll out of that line. The ship stays vulnerable throughout
+the maneuver and needs 1.5 seconds to recover before the next one.
+Loop size depends on entry speed, so brake before attempting one near terrain.
+
 ## Flying
 
 - **Space** lifts off and rises away from the nearest planet. **Left Ctrl** descends toward it. These directions follow local gravity as you move around a spherical world.
@@ -237,7 +265,7 @@ Observed attacks and property damage trigger emergency reports and **one to five
 
 The player flies a larger survey ship with an enclosed flight deck. Corsairs and patrols use the original Kestrel airframe with separate liveries, a framed canopy, recessed engines, retracting landing gear, streamed PBR materials and three mesh detail levels. Patrols have flashing beacons and a search light.
 
-Red corsair ships appear in orbit. Their shots are telegraphed, so move or boost to evade. Your scout has shields and hull integrity; shields start recharging after six seconds without damage. Defeating a corsair awards 25 minerals. Each laser upgrade adds five damage. Emergency recovery repairs your ship if it is destroyed and preserves cargo.
+Up to three corsairs approach in staggered lanes in orbit. Wingmen flank you, damaged fighters pull away and the firing interval shortens as your pirate kill count rises toward ten. Move or boost to evade their telegraphed shots. Your scout has shields and hull integrity; shields start recharging after six seconds without damage. Defeating a corsair awards 25 minerals. Each laser upgrade adds five damage. Emergency recovery repairs your ship if it is destroyed and preserves cargo.
 
 Solo and host progression save automatically on rewards, upgrades, travel and successful city transactions. The save contains the current system and planet, the host's minerals and field item stacks, upgrades, pirate kills, discoveries, building damage and city archives. City archives preserve resident accounts, inventory, needs, employment, citations and deaths as deterministic deltas. **F5**, **Escape → Save Expedition**, and **Save and Quit** also request a save. A resumed expedition starts on foot at the last selected planet's landing site; exact walking and flight positions are not saved. Old jail sentences are ignored and cleared when saving. Legacy saves receive 120 starting energy cells.
 
@@ -277,6 +305,8 @@ These new audits use distinct `Voyager-Automation-Police`, `-Hunt`, `-Survival`,
 - `Scripts/Test-VoyagerCityLife.ps1`: city phone input, real purchases/consumption, a full paid shift, mining-cargo trades, observed citations and city saves. Add `-Network` for distinct co-op accounts, `-Render` for the five phone pages, or `-Packaged` for the standalone build. A shift takes 60 real seconds at the shipped clock rate; the script uses its own `Voyager-Automation-CityLife` save slot.
 - `Scripts/Package.ps1`: build/cook the standalone Windows game.
 - `Scripts/Test-Voyager.ps1`: automated solo exploration test.
+- `Scripts/Test-VoyagerDogfight.ps1 -Packaged -Render` checks airborne lock, occlusion, impact, reload, both roll paths, loop closure, evasion and combat throttle, then samples three attacking corsairs. The short frame sample excludes screenshot readback.
+- `Scripts/Test-VoyagerDogfightNetwork.ps1 -Packaged` runs a listen host and one remote pilot on loopback. Both check the roll, lock, single projectile and damage.
 - `Scripts/Test-VoyagerHangar.ps1 -Packaged -Render` checks all four berths, the roof, Peregrine boarding, cockpit flight, paired guns, docking, saved selection, Odyssey amenities and landing. It writes screenshots and a report under `Saved/HangarValidation` and checks that the regular expedition save is unchanged.
 - `Scripts/Test-VoyagerDeck.ps1 -Packaged -Render -Seed 700001`: cabin, cockpit, console targeting, flight, external view and walking during cruise.
 - `Scripts/Test-Voyager.ps1 -Network`: separate listen host and client, including client-driven boarding, flight, travel, mining, and discovery.

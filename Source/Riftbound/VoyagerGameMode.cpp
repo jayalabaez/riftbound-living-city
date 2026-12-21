@@ -28,7 +28,7 @@ namespace
 {
     bool IsVoyagerTest()
     {
-        static const TCHAR* Flags[]={TEXT("VoyagerWildAudit"),TEXT("VoyagerHangarAudit"),TEXT("VoyagerDeckAudit"),TEXT("VoyagerLiftAudit"),TEXT("VoyagerUXAudit"),TEXT("VoyagerMetroNetAudit"),TEXT("VoyagerMetroAudit"),TEXT("VoyagerCityfallAudit"),TEXT("VoyagerHomeAudit"),TEXT("VoyagerSafetyAudit"),TEXT("VoyagerBenchmark"),TEXT("VoyagerPoliceAudit"),TEXT("VoyagerHuntAudit"),TEXT("VoyagerCosmosAudit"),TEXT("VoyagerDestructionAudit"),TEXT("VoyagerSurvivalAudit"),
+        static const TCHAR* Flags[]={TEXT("VoyagerWildAudit"),TEXT("VoyagerHangarAudit"),TEXT("VoyagerDogfightAudit"),TEXT("VoyagerDeckAudit"),TEXT("VoyagerLiftAudit"),TEXT("VoyagerUXAudit"),TEXT("VoyagerMetroNetAudit"),TEXT("VoyagerMetroAudit"),TEXT("VoyagerCityfallAudit"),TEXT("VoyagerHomeAudit"),TEXT("VoyagerSafetyAudit"),TEXT("VoyagerBenchmark"),TEXT("VoyagerPoliceAudit"),TEXT("VoyagerHuntAudit"),TEXT("VoyagerCosmosAudit"),TEXT("VoyagerDestructionAudit"),TEXT("VoyagerSurvivalAudit"),
             TEXT("VoyagerCityLifeAudit"),TEXT("VoyagerCrimeAudit"),TEXT("VoyagerBuildingAudit"),TEXT("VoyagerRealismAudit"),TEXT("VoyagerAITest"),TEXT("LivingCityIsolationAudit"),
             TEXT("VoyagerCityNetAudit"),TEXT("VoyagerCityAudit"),TEXT("VoyagerLifeAudit"),TEXT("VoyagerTest"),TEXT("VoyagerNetTest"),TEXT("VoyagerSurfaceAudit"),TEXT("VoyagerGearAudit"),TEXT("VoyagerReplicationAudit"),TEXT("VoyagerExcavationAudit"),TEXT("VoyagerBreakageAudit")};
         for(const TCHAR* Flag:Flags)if(FParse::Param(FCommandLine::Get(),Flag))return true;
@@ -50,7 +50,7 @@ namespace
         if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerHomeAudit")))return TEXT("Voyager-Automation-Home");
         if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerSafetyAudit")))return TEXT("Voyager-Automation-Safety");
         if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerBenchmark")))return TEXT("Voyager-Automation-Benchmark");
-        static const TCHAR* NewAudits[]={TEXT("Wild"),TEXT("Hangar"),TEXT("Deck"),TEXT("Lift"),TEXT("UX"),TEXT("Police"),TEXT("Hunt"),TEXT("Cosmos"),TEXT("Destruction"),TEXT("Survival"),TEXT("CityLife"),TEXT("Surface"),TEXT("Gear"),TEXT("Replication"),TEXT("Excavation"),TEXT("Breakage"),TEXT("Cityfall")};
+        static const TCHAR* NewAudits[]={TEXT("Wild"),TEXT("Hangar"),TEXT("Dogfight"),TEXT("Deck"),TEXT("Lift"),TEXT("UX"),TEXT("Police"),TEXT("Hunt"),TEXT("Cosmos"),TEXT("Destruction"),TEXT("Survival"),TEXT("CityLife"),TEXT("Surface"),TEXT("Gear"),TEXT("Replication"),TEXT("Excavation"),TEXT("Breakage"),TEXT("Cityfall")};
         for(const TCHAR* Audit:NewAudits)if(FParse::Param(FCommandLine::Get(),*FString::Printf(TEXT("Voyager%sAudit"),Audit)))return FString::Printf(TEXT("Voyager-Automation-%s"),Audit);
         if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerNetTest")))return TEXT("Voyager-Automation-Network");
         // D-051: a siege run keeps its own slot; the expedition's is never touched by it.
@@ -470,16 +470,28 @@ void AVoyagerGameMode::Tick(float D)
 void AVoyagerGameMode::ClearPirates(){for(TActorIterator<AVoyagerPirate> It(GetWorld());It;++It)It->Destroy();}
 void AVoyagerGameMode::SpawnPirates()
 {
-    int32 Count=0;for(TActorIterator<AVoyagerPirate> It(GetWorld());It;++It)++Count;if(Count>=3)return;
+    int32 Occupied=0,Remaining=3;
+    for(TActorIterator<AVoyagerPirate> It(GetWorld());It;++It)
+    {
+        Occupied|=1<<It->Lane();
+        if(--Remaining==0)return;
+    }
     for(FConstPlayerControllerIterator It=GetWorld()->GetPlayerControllerIterator();It;++It)
     {
         auto Ship=Cast<AVoyagerShip>(It->Get()->GetPawn());if(!Ship||Ship->SurfaceAltitude()<Voyager::AtmosphereHeight||Ship->bCruising)continue;
-        for(int32 I=0;I<3-Count;++I)
+        // One lead, two staggered wingmen. Replace only a missing lane.
+        const FVector Stations[]={{17100,0,1000},{19500,-8500,-3250},{22100,9700,4000}};
+        for(int32 I=0;I<UE_ARRAY_COUNT(Stations)&&Remaining>0;++I)
         {
-            const FVector Offset=Ship->GetActorForwardVector()*(5800+I*2100)+Ship->GetActorRightVector()*(I-1)*1700+FVector(0,0,600);
-            GetWorld()->SpawnActor<AVoyagerPirate>(Ship->GetActorLocation()+Offset,(-Offset).Rotation());
+            if(Occupied&(1<<I))continue;
+            const FVector Offset=Ship->GetActorQuat().RotateVector(Stations[I]);
+            if(auto* Raider=GetWorld()->SpawnActor<AVoyagerPirate>(Ship->GetActorLocation()+Offset,(-Offset).Rotation()))
+            {
+                Raider->AssignLane(I,Ship->GetActorQuat());
+                --Remaining;
+            }
         }
-        Tell(It->Get(),TEXT("HOSTILE SIGNALS  /  red corsairs inbound. Left click fires your ship's lasers."));break;
+        Tell(It->Get(),TEXT("CORSAIRS INBOUND   /   Break away from the red aiming beam."));break;
     }
 }
 void AVoyagerGameMode::RecoverShip(AVoyagerShip* Ship)

@@ -13,6 +13,7 @@ public:
     /** D-048 A1 S6: the on-foot altitude line underground, for the HUD and its audit. */
     static FString DepthReadout(double SurfaceAltitudeCm);
 private:
+    void DrawDogfight(class AVoyagerController* PC,class AVoyagerShip* Ship,float Scale,int32 System);
     void DrawNavigation(class AVoyagerController* Controller);
     bool bMapSpace=false;
     int32 MapModeSystem=INDEX_NONE;

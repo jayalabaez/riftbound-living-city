@@ -26,10 +26,17 @@ namespace VoyagerGear
         float RechargeSeconds=5.f;  // empty to full on the ground
         float AirControl=.85f;
     };
+    struct FSeeker
+    {
+        float Range=140000.f, MinRange=4000.f, Cone=13.f, RetainCone=22.f;
+        float LockSeconds=.8f, ReloadSeconds=5.f;
+        float Speed=65000.f, TurnDegrees=195.f, Lifetime=3.5f, Damage=65.f;
+    };
     struct FSettings
     {
         FBolt Sidearm, Ship;
         FJetpack Jetpack;
+        FSeeker Seeker;
     };
     const FSettings& Settings();
 }

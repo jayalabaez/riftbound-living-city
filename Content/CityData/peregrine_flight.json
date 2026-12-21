@@ -1,0 +1,11 @@
+{
+  "roll_seconds": 1.1,
+  "loop_seconds": 2.4,
+  "recovery_seconds": 1.5,
+  "entry_clearance_m": 35,
+  "roll_offset_m": 50,
+  "maneuver_minimum_m_s": 150,
+  "combat_forward_m_s": 180,
+  "combat_strafe_lift_m_s": 90,
+  "combat_braking_seconds": 0.16
+}
