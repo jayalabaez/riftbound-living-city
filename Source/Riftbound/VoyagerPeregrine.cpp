@@ -29,7 +29,9 @@ constexpr FStation Sections[]={
     {-622,-91,-68,55,128,111,79}, {-539,-108,-78,79,187,148,108},
     {-305,-108,-78,55,200,157,113}, {88,-108,-78,46,194,154,111},
     {157,-108,-78,40,193,153,109}, {330,-105,-75,35,190,146,97},
-    {552,-86,-62,18,33,137,99}, {674,-68,-46,4,14,92,65},
+    // Sweep the canopy down to the low instrument brow. The forward
+    // stations carry the lip into the nose without a step in profile.
+    {552,-86,-62,1,12,137,99}, {674,-68,-46,-5,4,92,65},
     {808,-42,-35,-16,-11,27,16}, {838,-35,-31,-22,-19,9,5}
 };
 
@@ -263,8 +265,17 @@ void Cabin(FBuilder& C)
         C.Block(Ice,{106,S*85,52},{21,3,161});
         C.Block(Charcoal,{-50,S*124,-18},{876,20,109});
         C.Block(Teal,{-28,S*118,33},{756,19,15});
-        C.Beam(Alloy,{323,S*92,167},{532,S*97,29},8,9);
-        C.Beam(Charcoal,{326,S*139,29},{539,S*127,19},16,14);
+        // Close the inside of the nose. The outside shell is one-sided,
+        // and the smaller panels leave the sill visible from the seat.
+        const auto& Bow=Sections[6];
+        const FVector Corner=Bow.At(4,S);
+        C.Beam(Alloy,{323,S*92,167},Corner,8,9);
+        C.Beam(Charcoal,{326,S*139,29},Bow.At(3,S),16,14);
+        const FVector Heel(467,0,-70),Edge(467,S*116,-70);
+        for(int I=3;I<6;++I)
+            C.Face(Charcoal,Bow.At(I,S),Bow.At(I+1,S),Heel,Heel,{-1,0,1});
+        C.Face(Charcoal,Heel,Bow.At(3,S),Edge,Heel,{-1,0,1});
+        C.Face(Charcoal,Bow.At(3,S),Sections[5].At(3,S),{330,S*116,-70},Edge,{0,-S,0});
         C.Block(Alloy,{-417,S*94,45},{173,33,216});
         C.Block(Seat,{-417,S*76,68},{158,5,110});
         C.Block(Amber,{-395,S*72,101},{75,4,4});

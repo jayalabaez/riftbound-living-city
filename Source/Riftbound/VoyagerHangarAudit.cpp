@@ -139,6 +139,31 @@ struct FHangarAudit
         if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerCapture")))
             FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/TEXT("HangarAudit")/(FString(Name)+TEXT(".png")),true,false);
     }
+    // The pilot can read the gauges without moving the camera. The keys
+    // sit lower and must all fit in one downwards glance.
+    bool PanelFraming(uint8 Model)const
+    {
+        using namespace VoyagerDeck;
+        constexpr double Pitch=-21.;
+        const double HalfWidth=FMath::Tan(FMath::DegreesToRadians(49.));
+        const double HalfHeight=HalfWidth*9./16.;
+        const FQuat LookDown=FRotator(Pitch,0,0).Quaternion();
+        for(int32 I=0;I<Helm::Displays+Helm::Keys;++I)
+        {
+            const bool Screen=I<Helm::Displays;
+            const auto P=Screen?Helm::Instrument(Model,I):Helm::Switch(Model,I-Helm::Displays);
+            for(double Side:{-.5,.5})for(double Edge:{-.5,.5})
+            {
+                const FVector V=P.At(Side*P.W,Edge*P.H)-Eye();
+                if(Screen&&(V.X<=0||V.Z>-.33*HalfHeight*V.X||V.Z < -HalfHeight*V.X||
+                            FMath::Abs(V.Y)>HalfWidth*V.X))return false;
+                const FVector Down=LookDown.UnrotateVector(V);
+                if(Down.X<=0||FMath::Abs(Down.Y)>HalfWidth*Down.X||FMath::Abs(Down.Z)>HalfHeight*Down.X)
+                    return false;
+            }
+        }
+        return true;
+    }
     bool CabinFinish(AVoyagerShip* Ship)
     {
         using namespace VoyagerDeck::Geometry;
@@ -249,6 +274,7 @@ struct FHangarAudit
             if(!Ship->bPilotSight||D.Mode!=VoyagerDeck::EMode::Cockpit||D.Button()!=INDEX_NONE||
                !D.Instruments.IsValid()||!D.Instruments->IsVisible()||!CabinFinish(Ship))
             {Fail(TEXT("pilot view, controls or cabin finish"));return;}
+            if(!PanelFraming(Ship->Model)){Fail(TEXT("cockpit sightline or key framing"));return;}
             Capture(*FString::Printf(TEXT("Helm%s"),Name));
             Advance(EHelmStage::Panel);return;
         }

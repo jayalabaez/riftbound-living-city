@@ -7,19 +7,21 @@ namespace VoyagerDeck::Helm
 {
 // One drawing for each model. Offsets are from the pilot's eye along
 // the keel, across the cockpit, then absolute instrument height.
+// Keep the brow below the flight path. The displays fit in the lower
+// third of the forward view and the full-height keys are reached with Alt.
 struct FMount
 {
     double Forward,Side,Z,Width,Height,Yaw,Pitch;
 };
 constexpr FMount Mounts[][Displays]={
     // Kestrel. Two canted pods either side of a raised survey table.
-    {{92,-67,26,46,24,24,18},{108,0,30,72,27,0,14},{92,67,26,46,24,-24,18}},
+    {{98,-50,16,33,17.5,24,25},{110,0,15,52,19,0,22},{98,50,16,33,17.5,-24,25}},
     // Odyssey. Broad low bridge under a continuous bronze brow.
-    {{104,-73,28,53,28,13,13},{111,0,28,80,28,0,13},{104,73,28,53,28,-13,13}},
+    {{108,-54,14,38,20,13,21},{113,0,14,58,20,0,21},{108,54,14,38,20,-13,21}},
     // Swift. High driver's binnacle and a stepped starboard route tablet.
-    {{89,-61,25,43,23,25,23},{101,-4,32,56,24,2,11},{95,59,24,51,24,-18,23}},
+    {{96,-46,15,31,16.5,25,28},{104,-3,17,40,17,2,20},{101,44,14,37,17,-18,28}},
     // Peregrine. Recessed targeting bay between two swept cheek panels.
-    {{91,-61,28,45,26,33,17},{105,0,29,65,24,0,10},{91,61,28,45,26,-33,17}}
+    {{97,-46,15,32,18,30,24},{107,0,14,47,17,0,20},{97,46,15,32,18,-30,24}}
 };
 static_assert(UE_ARRAY_COUNT(Mounts)==AVoyagerShip::ModelCount);
 FPlate Instrument(uint8 Model,int32 Index)

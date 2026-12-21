@@ -176,20 +176,35 @@ void AVoyagerHUD::DrawDogfight(AVoyagerController* PC,AVoyagerShip* Ship,float S
     Box(X-1,Y-1,2,2,Sight);
     const auto* PS=PC->GetPlayerState<AVoyagerPlayerState>();
     const FString Mode=Count?FString::Printf(TEXT("CORSAIRS    /    %02d"),Count):TEXT("INTERCEPT");
-    Box(30,26,272,101,Ink);
-    Box(30,26,3,101,Ship->Hull<35?Red:Aqua);
-    Text(TEXT("PEREGRINE    /    04"),48,36,.97f,Dim);
-    Text(FString::Printf(TEXT("SHIELD   %03d"),FMath::CeilToInt(Ship->Shield)),48,64,.91f,Aqua);
-    Meter(162,72,118,Ship->Shield*.01f,Aqua);
-    Text(FString::Printf(TEXT("HULL      %03d"),FMath::CeilToInt(Ship->Hull)),48,93,.91f,Paper);
-    Meter(162,101,118,Ship->Hull*.01f,Ship->Hull<35?Red:Paper);
-    Box(W-302,26,272,101,Ink);
-    Box(W-33,26,3,101,Ready?Aqua:Amber);
-    Text(TEXT("Q    /    GUIDED MISSILE"),W-282,36,.97f,Dim);
     const FString Weapon=Reload>0?FString::Printf(TEXT("RELOAD  %.1f s"),Reload):
         Move?TEXT("MANEUVERING"):Ready?TEXT("LOCKED"):Contact?TEXT("ACQUIRING"):TEXT("AIM AT HOSTILE");
-    Text(Weapon,W-282,63,1.16f,Ready?Aqua:Paper);
-    Meter(W-282,103,231,Reload>0?1-Reload/VoyagerGear::Settings().Seeker.ReloadSeconds:Lock,Ready?Aqua:Amber);
+    const bool Cockpit=Ship->Inside();
+    if(Cockpit)
+    {
+        // Keep health and the lock state visible even on the systems page.
+        // The instrument cluster carries the detailed weapon and flare data.
+        Box(16,14,202,30,Ink);
+        Text(FString::Printf(TEXT("HULL %.0f   /   SHIELD %.0f"),Ship->Hull,Ship->Shield),
+             117,21,.94f,Ship->Hull<35?Red:Paper,true);
+        Box(W-206,14,190,30,Ink);
+        Text(TEXT("Q   /   ")+Weapon,W-111,21,.94f,Ready?Aqua:Paper,true);
+        Meter(W-206,44,190,Reload>0?1-Reload/VoyagerGear::Settings().Seeker.ReloadSeconds:Lock,Ready?Aqua:Amber);
+    }
+    else
+    {
+        Box(30,26,272,101,Ink);
+        Box(30,26,3,101,Ship->Hull<35?Red:Aqua);
+        Text(TEXT("PEREGRINE    /    04"),48,36,.97f,Dim);
+        Text(FString::Printf(TEXT("SHIELD   %03d"),FMath::CeilToInt(Ship->Shield)),48,64,.91f,Aqua);
+        Meter(162,72,118,Ship->Shield*.01f,Aqua);
+        Text(FString::Printf(TEXT("HULL      %03d"),FMath::CeilToInt(Ship->Hull)),48,93,.91f,Paper);
+        Meter(162,101,118,Ship->Hull*.01f,Ship->Hull<35?Red:Paper);
+        Box(W-302,26,272,101,Ink);
+        Box(W-33,26,3,101,Ready?Aqua:Amber);
+        Text(TEXT("Q    /    GUIDED MISSILE"),W-282,36,.97f,Dim);
+        Text(Weapon,W-282,63,1.16f,Ready?Aqua:Paper);
+        Meter(W-282,103,231,Reload>0?1-Reload/VoyagerGear::Settings().Seeker.ReloadSeconds:Lock,Ready?Aqua:Amber);
+    }
     if(!Incoming)
     {
         Box(X-170,26,340,65,Ink);
@@ -213,6 +228,15 @@ void AVoyagerHUD::DrawDogfight(AVoyagerController* PC,AVoyagerShip* Ship,float S
         const FLinearColor Edge(1,.09f,.03f,FMath::Min(.9f,Ship->DamageFeedback*2.f));
         Box(0,0,W,5,Edge);Box(0,H-5,W,5,Edge);
         Box(0,0,5,H,Edge);Box(W-5,0,5,H,Edge);
+    }
+    if(Cockpit)
+    {
+        if(Ship->InFreeLook())
+        {
+            Box(X-195,H-40,390,27,Ink);
+            Text(Ship->InteriorPrompt(),X,H-34,.93f,Aqua,true);
+        }
+        return;
     }
     const float Cooldown=Ship->ManeuverReadyIn();
     const FString Action=Ship->InFreeLook()?TEXT("RELEASE ALT   /   STEER"):

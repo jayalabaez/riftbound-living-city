@@ -289,13 +289,38 @@ void AVoyagerHUD::DrawHUD()
         const bool Walk=Ship->WalkingDeck();
         const float Mid=VW*.5f;
         const FString Nav=Voyager::PlanetName(State->SystemSeed,Ship->TargetPlanet).ToUpper();
-        Panel(24,22,338,58);
-        Text(Ship->bCruising?TEXT("AUTOPILOT   /   ")+Nav:Voyager::PlanetName(State->SystemSeed,NearestPlanet).ToUpper(),39,31,.62f,Mint);
-        Text(FString::Printf(TEXT("%.2f KM     /     %.0f M/S"),AltitudeKm,DisplayedSpeedCm*.01),39,54,.52f,White);
-        Panel(VW-300,22,276,58);
-        Text(FString::Printf(TEXT("HULL  %.0f    /    SHIELD  %.0f"),Ship->Hull,Ship->Shield),VW-285,31,.55f,Ship->Hull<35?Red:White);
-        const FString DeckTitle=Ship->ShipName();
-        Text(DeckTitle,VW-285,54,.48f,Muted);
+        const FString Location=Ship->bCruising?TEXT("AUTO  /  ")+Nav:Voyager::PlanetName(State->SystemSeed,NearestPlanet).ToUpper();
+        const FString Integrity=FString::Printf(TEXT("HULL %.0f   /   SHIELD %.0f"),Ship->Hull,Ship->Shield);
+        const FString Telemetry=FString::Printf(TEXT("%.2f KM   /   %.0f M/S"),AltitudeKm,DisplayedSpeedCm*.01);
+        const FLinearColor Health=Ship->Hull<35?Red:White;
+        if(Walk)
+        {
+            Panel(24,22,338,58);
+            Text(Location,39,31,.62f,Mint);
+            Text(Telemetry,39,54,.52f,White);
+            Panel(VW-300,22,276,58);
+            Text(Integrity,VW-285,31,.55f,Health);
+            Text(Ship->ShipName(),VW-285,54,.48f,Muted);
+            Panel(Mid-350,VH-62,700,42);
+            Center(Ship->InteriorPrompt(),Mid,VH-50,.55f,Mint,675);
+        }
+        else
+        {
+            // Keep the glass clear. Put the control hint at the edge so
+            // it cannot cover the gauges or the row of physical keys.
+            const FLinearColor Shade(.005f,.014f,.027f,.68f);
+            Rect(16,14,228,47,Shade);
+            Center(Location,130,19,.55f,Mint,214);
+            Center(Telemetry,130,39,.52f,White,214);
+            Rect(VW-206,14,190,28,Shade);
+            Center(Integrity,VW-111,20,.52f,Health,176);
+            const FString Hint=Ship->InteriorPrompt();
+            float TW=0,TH=0;
+            GetTextSize(Hint,TW,TH,GEngine->GetMediumFont(),S*.94f);
+            const float Span=FMath::Min(TW/S+22.f,VW*.45f);
+            Rect(16,VH-40,Span,27,Shade);
+            Center(Hint,16+Span*.5f,VH-34,.52f,Mint,Span-20);
+        }
         if(!Walk)
         {
             DrawPilotSight();
@@ -304,11 +329,9 @@ void AVoyagerHUD::DrawHUD()
                 if(Screen.Y/S>106&&Screen.Y/S<VH-135&&Screen.X/S>130&&Screen.X/S<VW-130)
                     Center(Nav,Screen.X/S,Screen.Y/S-39,.52f,Mint);
         }
-        Panel(Mid-350,VH-62,700,42);
-        Center(Ship->InteriorPrompt(),Mid,VH-50,.55f,Mint,675);
         if(Voyager::IsCityPlanet(State->SystemSeed,NearestPlanet)&&!AVoyagerHangar::Inside(Position))
-            Text(bSpace?TEXT("T   VESPER HOLLOW"):TEXT("K   DOCK AT HANGAR"),VW-274,90,.5f,Mint);
-        FlareStatus(39,90);
+            Text(bSpace?TEXT("T   VESPER HOLLOW"):TEXT("K   DOCK AT HANGAR"),VW-(Walk?274:193),Walk?90:50,.5f,Mint);
+        FlareStatus(Walk?39:24,Walk?90:67);
         if(!MissileThreat&&PC->NoticeTime>0&&!PC->Notice.IsEmpty())Center(PC->Notice,Mid,91,.57f,White,800);
         if(Ship->DamageFeedback>0||Ship->Hull<35)Center(TEXT("HULL ALERT"),Mid,124,.65f,Red);
         if(Expedition&&Expedition->WantedStars>0)Text(FString::Printf(TEXT("WANTED   %d"),Expedition->WantedStars),VW-270,115,.54f,Amber);

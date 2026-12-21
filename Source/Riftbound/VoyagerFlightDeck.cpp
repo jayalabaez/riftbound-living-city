@@ -213,9 +213,9 @@ FString AVoyagerShip::InteriorPrompt()const
     if(bLanded&&AVoyagerHangar::Berth(this)!=INDEX_NONE)
         return TEXT("HOLD SPACE   OPEN & LAUNCH     /     O   ROOF     /     E   EXIT");
     if(bLanded)return TEXT("SPACE   LAUNCH     /     E   EXIT     /     G   WALK     /     V   CHASE");
-    if(bCruising)return TEXT("ALT   LOOK & CLICK     /     G   WALK     /     V   CHASE     /     J   CANCEL CRUISE");
+    if(bCruising)return TEXT("ALT   PANEL     /     J   CANCEL CRUISE");
     if(SurfaceAltitude()<1000)return TEXT("E   LAND & EXIT     /     G   WALK     /     V   CHASE");
-    return TEXT("ALT   LOOK & CLICK     /     G   WALK     /     V   CHASE     /     TAB   TARGET     /     J   CRUISE");
+    return TEXT("ALT   PANEL     /     V   CHASE     /     G   WALK");
 }
 
 namespace VoyagerDeck

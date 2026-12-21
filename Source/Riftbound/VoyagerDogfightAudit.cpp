@@ -148,6 +148,10 @@ struct FVoyagerDogfightAudit
             if(T<1.5)return;
             Rack->Fire();
             if(Rack->Target()||Rack->LockFraction()>0||Seekers()){Fail(TEXT("launch through cover"));return;}
+            // Check the compact pilot overlay during acquisition. Return
+            // to chase for the launch and the timed encounter.
+            if(!S->Inside())S->ToggleView();
+            if(!S->Inside()||S->WalkingDeck()){Fail(TEXT("combat cockpit"));return;}
             Blocker->Destroy();DriftStart=Now;
             Next(TEXT("occlusion"));return;
         }
@@ -161,6 +165,8 @@ struct FVoyagerDogfightAudit
         if(Step==6)
         {
             if(T<.25||FScreenshotRequest::IsScreenshotRequested())return;
+            S->ToggleView();
+            if(S->Inside()){Fail(TEXT("combat chase"));return;}
             Rack->Fire();Rack->Fire();
             if(Seekers()!=1||Rack->ReadyIn()<=0||Target->Hull<100){Fail(TEXT("expected one physical seeker"));return;}
             Next(TEXT("launch and duplicate rejection"));return;

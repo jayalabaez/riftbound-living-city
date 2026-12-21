@@ -109,8 +109,10 @@ At your parked ship, press **G** for the deck or **E** for direct piloting.
 
 - Walk with **WASD**, look around with the mouse, and hold **Shift** to move faster.
   Walk through the lit arch to the seat and press **E** to fly in first person.
-- **V** switches between the cockpit and chase camera. In the cockpit hold **Left Alt**
-  and look down. The key under the crosshair lights up. Left-click or press **E**.
+- **V** switches between the cockpit and chase camera. The gauges sit low in
+  the windshield to keep the flight path clear. Hold **Left Alt** and look
+  down to see the full row of six controls. The key under the crosshair lights
+  up. Left-click or press **E**.
   Release **Left Alt** to center the view and steer again.
   **MAP** opens navigation. **TARGET** selects the next planet. **CRUISE** engages
   above 60 km and becomes **CANCEL** during travel. **CHASE** returns to the external
@@ -359,7 +361,8 @@ These new audits use distinct `Voyager-Automation-Police`, `-Hunt`, `-Survival`,
 - `Scripts/Test-VoyagerDogfight.ps1 -Packaged -Render` checks airborne lock, occlusion, impact, reload, both roll paths, loop closure, evasion and combat throttle, then samples three attacking corsairs. It compares a direct hit with flares, a roll and a flight reset, and checks blocked locks and flare cooldowns. Add `-Audio` to run with the sound mixer enabled. Frame measurements skip screenshot readback.
 - `Scripts/Test-VoyagerDogfightNetwork.ps1 -Packaged` runs a listen host and one remote pilot on loopback. Both check the roll, single outgoing hit, incoming warning, flare diversion and cooldown.
 - `Scripts/Test-VoyagerHangar.ps1 -Packaged -Render -HelmOnly` boards all four ships,
-  tests all six switches and checks both pages, brightness and cabin texture bindings.
+  checks forward visibility and key framing, tests all six switches and verifies
+  both pages, brightness and cabin texture bindings.
   Add `-Render` to the deck test below to verify the speed readout changes after takeoff.
   Use `-BaselineLog <earlier Deck.log>` with the same seed and 1080p/60 cap to
   compare elapsed time and frame count over the same ascent.
