@@ -67,14 +67,19 @@ void AVoyagerShip::ToggleDeck()
 }
 void AVoyagerShip::FreeLook()
 {
-    if(CanAct()&&Deck.Mode==EMode::Cockpit){Deck.bFreeLook=true;bFiring=false;}
+    if(CanAct()&&Deck.Mode==EMode::Cockpit)
+    {
+        Deck.bFreeLook=true;
+        bFiring=false;
+        MouseYaw=MousePitch=PendingYaw=PendingPitch=0;
+    }
 }
 void AVoyagerShip::CentreView()
 {
     if(!Deck.bFreeLook)return;
     Deck.bFreeLook=false;
     Deck.Look=FRotator::ZeroRotator;
-    MouseYaw=MousePitch=0;
+    MouseYaw=MousePitch=PendingYaw=PendingPitch=0;
 }
 void AVoyagerShip::CalcCamera(float DeltaSeconds,FMinimalViewInfo& Out)
 {

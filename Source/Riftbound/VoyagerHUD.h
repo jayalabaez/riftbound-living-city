@@ -14,6 +14,7 @@ public:
     static FString DepthReadout(double SurfaceAltitudeCm);
 private:
     void DrawDogfight(class AVoyagerController* PC,class AVoyagerShip* Ship,float Scale,int32 System);
+    void DrawMissileWarning(AVoyagerController* PC,AVoyagerShip* Ship,float Scale);
     void DrawNavigation(class AVoyagerController* Controller);
     bool bMapSpace=false;
     int32 MapModeSystem=INDEX_NONE;

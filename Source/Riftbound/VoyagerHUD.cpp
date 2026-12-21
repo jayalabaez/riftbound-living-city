@@ -30,10 +30,19 @@ void AVoyagerHUD::DrawHUD()
     auto* PC = Cast<AVoyagerController>(GetOwningPlayerController());
     auto* State = GetWorld()->GetGameState<AVoyagerState>();
     if (!PC || !State) return;
-    if(PC->bNavigationOpen&&!State->bTransitioning){DrawNavigation(PC);return;}
     APawn* Pawn = PC->GetPawn();
     auto* Explorer = Cast<AVoyagerCharacter>(Pawn);
     auto* Ship = Cast<AVoyagerShip>(Pawn);
+    const float W = Canvas->SizeX, H = Canvas->SizeY;
+    const float S = FMath::Max(.1f, FMath::Min(W / 1600.f, H / 900.f));
+    const bool Flying=Ship&&Ship->Missiles&&!Ship->bLanded&&!Ship->bCruising&&!State->bTransitioning;
+    const bool MissileThreat=Flying&&(Ship->Missiles->Incoming()||Ship->Missiles->EnemyLockFraction()>0);
+    if(PC->bNavigationOpen&&!State->bTransitioning)
+    {
+        DrawNavigation(PC);
+        if(MissileThreat)DrawMissileWarning(PC,Ship,S);
+        return;
+    }
     auto* Expedition = PC->GetPlayerState<AVoyagerPlayerState>();
     const FVector Position = Pawn ? Pawn->GetActorLocation() : FVector::ZeroVector;
     const int32 NearestPlanet = Voyager::NearestPlanet(State->SystemSeed, Position);
@@ -56,8 +65,6 @@ void AVoyagerHUD::DrawHUD()
     { DisplayedSpeedCm = 0.0; RadialSpeedCm = 0.0; }
     TrackedPawn = Pawn; PreviousSampleTime = SampleTime; PreviousSystem = State->SystemSeed;
     const bool bReentry = AltitudeCm > 100000.0 && AltitudeCm < AtmosphereCm && RadialSpeedCm < -20000.0;
-    const float W = Canvas->SizeX, H = Canvas->SizeY;
-    const float S = FMath::Max(.1f, FMath::Min(W / 1600.f, H / 900.f));
     const float VW = W / S, VH = H / S;
     const FLinearColor White(.91f, .97f, 1.f), Muted(.49f, .65f, .71f), Mint(.37f, 1.f, .79f);
     const FLinearColor Amber(1.f, .70f, .30f), Red(1.f, .34f, .27f), Dark(.008f, .018f, .033f, .88f);
@@ -89,13 +96,22 @@ void AVoyagerHUD::DrawHUD()
             VW*.5f,VH-63,.57f,White);
         return;
     }
-    if(Ship&&Ship->IsInterceptor()&&!Ship->WalkingDeck()&&!Ship->bLanded&&!Ship->bCruising&&
-       !PC->bMenuVisible&&!PC->bCityPhoneVisible&&!State->bTransitioning&&
-       (Ship->InDogfight()||Ship->Missiles->Target()||Ship->Missiles->ReadyIn()>0||Ship->ManeuverKind()||Ship->ManeuverReadyIn()>0))
+    const bool PilotFighter=Flying&&Ship->IsInterceptor()&&!Ship->WalkingDeck()&&!PC->bMenuVisible&&!PC->bCityPhoneVisible;
+    if(PilotFighter&&(MissileThreat||Ship->InDogfight()||Ship->Missiles->Target()||Ship->Missiles->ReadyIn()>0||
+       Ship->ManeuverKind()||Ship->ManeuverReadyIn()>0))
     {
         DrawDogfight(PC,Ship,S,System);
         return;
     }
+    if(MissileThreat&&!PC->bMenuVisible&&!PC->bCityPhoneVisible)DrawMissileWarning(PC,Ship,S);
+    auto FlareStatus=[&](float X,float Y)
+    {
+        if(!PilotFighter)return;
+        const float Wait=Ship->Missiles->FlareReadyIn();
+        const bool Released=Ship->Missiles->FlaresActive();
+        Text(Released?TEXT("FLARES OUT"):Wait>0?FString::Printf(TEXT("FLARES %.1f s"),Wait):TEXT("F   FLARES"),
+             X,Y,.51f,Released||Wait<=0?Mint:Amber);
+    };
     if(Ship&&bSpace&&!PC->bMenuVisible&&!PC->bCityPhoneVisible&&!State->bTransitioning)
     {
         const bool Course=Ship->WormholeCourse(System);
@@ -122,6 +138,7 @@ void AVoyagerHUD::DrawHUD()
             Panel(VW-251,26,222,70);
             Text(Enter?TEXT("AUTO ENTRY"):Course?TEXT("APPROACH"):TEXT("MANUAL FLIGHT"),VW-234,36,.59f,Enter?Amber:Mint);
             Text(FString::Printf(TEXT("SHIELD %03d    HULL %03d"),FMath::CeilToInt(Ship->Shield),FMath::CeilToInt(Ship->Hull)),VW-234,64,.49f,White);
+            FlareStatus(VW-234,106);
             const FString Hint=Ship->WalkingDeck()?Ship->InteriorPrompt():
                 Enter?Key+TEXT("   CANCEL ENTRY      /      CROSSING TAKES THE WHOLE CREW"):
                 Course?Key+TEXT("   CANCEL APPROACH      /      STOPPING OUTSIDE THE RIM"):
@@ -152,7 +169,7 @@ void AVoyagerHUD::DrawHUD()
             Stroke(Mid+4,VH*.5f,Mid+11,VH*.5f,Mint,1.5f);
             Rect(Mid-1,VH*.5f-1,2,2,White);
             FVector2D Screen;
-            if(PC->ProjectWorldLocationToScreen(Voyager::PlanetCenter(State->SystemSeed,Ship->TargetPlanet),Screen,true))
+            if(!MissileThreat&&PC->ProjectWorldLocationToScreen(Voyager::PlanetCenter(State->SystemSeed,Ship->TargetPlanet),Screen,true))
                 if(Screen.Y/S>106&&Screen.Y/S<VH-135&&Screen.X/S>130&&Screen.X/S<VW-130)
                     Center(Nav,Screen.X/S,Screen.Y/S-39,.52f,Mint);
         }
@@ -160,9 +177,10 @@ void AVoyagerHUD::DrawHUD()
         Center(Ship->InteriorPrompt(),Mid,VH-50,.55f,Mint,675);
         if(Voyager::IsCityPlanet(State->SystemSeed,NearestPlanet)&&!AVoyagerHangar::Inside(Position))
             Text(TEXT("K   DOCK AT HANGAR"),VW-274,90,.5f,Mint);
-        if(PC->NoticeTime>0&&!PC->Notice.IsEmpty())Center(PC->Notice,Mid,91,.57f,White,800);
+        FlareStatus(39,90);
+        if(!MissileThreat&&PC->NoticeTime>0&&!PC->Notice.IsEmpty())Center(PC->Notice,Mid,91,.57f,White,800);
         if(Ship->DamageFeedback>0||Ship->Hull<35)Center(TEXT("HULL ALERT"),Mid,124,.65f,Red);
-        if(Expedition&&Expedition->WantedStars>0)Text(FString::Printf(TEXT("WANTED   %d"),Expedition->WantedStars),VW-270,90,.54f,Amber);
+        if(Expedition&&Expedition->WantedStars>0)Text(FString::Printf(TEXT("WANTED   %d"),Expedition->WantedStars),VW-270,115,.54f,Amber);
         return;
     }
     if((Ship||Explorer)&&!PC->bMenuVisible&&!PC->bCityPhoneVisible&&!State->bTransitioning&&
@@ -180,7 +198,7 @@ void AVoyagerHUD::DrawHUD()
         const FString Use=Ship?TEXT("HOLD SPACE TO LAUNCH     E EXIT     V COCKPIT"):
             Choice?TEXT("E PILOT     G WALK INSIDE"):TEXT("WALK TO A REAR HATCH");
         Center(Use+(Opening?TEXT("     O CLOSE ROOF"):TEXT("     O OPEN ROOF"))+(Explorer?TEXT("     K PLAZA"):TEXT("")),Mid,VH-53,.51f,Mint,709);
-        if(PC->NoticeTime>0&&!PC->Notice.IsEmpty())
+        if(!MissileThreat&&PC->NoticeTime>0&&!PC->Notice.IsEmpty())
         {
             Panel(Mid-347,28,694,45);
             Center(PC->Notice,Mid,41,.56f,White,670);
@@ -295,7 +313,10 @@ void AVoyagerHUD::DrawHUD()
     Text(TEXT("DISCOVERIES"), Right + 158, 102, .48f, Muted);
     Text(TEXT("P  CITY PHONE   /   ESC  MANUAL   /   F5  SAVE"), Right + 3, 142, .46f, Muted);
 
-    if(Expedition&&Expedition->WantedStars>0)
+    const bool Wanted=Expedition&&Expedition->WantedStars>0;
+    if(Wanted&&MissileThreat)
+        Text(FString::Printf(TEXT("WANTED   %d"),Expedition->WantedStars),Right+3,161,.5f,Amber);
+    if(Wanted&&!MissileThreat)
     {
         const float X=VW*.5f-145.f;
         Panel(X,22,290,103);
@@ -345,7 +366,7 @@ void AVoyagerHUD::DrawHUD()
             }
         }
     }
-    if (NearbyPirates > 0)
+    if (NearbyPirates > 0 && !MissileThreat && !Wanted)
     {
         Panel(VW * .5f - 164, 32, 328, 49);
         Center(FString::Printf(TEXT("HOSTILE SIGNALS  /  %02d"), NearbyPirates), VW * .5f, 47, .68f, Amber);
@@ -549,6 +570,7 @@ void AVoyagerHUD::DrawHUD()
             TelemetryX + 150, VH - 125, .59f, Ship->BlasterReadyIn() > 0 ? Muted : Amber);
         Bar(TelemetryX + 17, VH - 101, 254, Ship->Shield / 100.f, Mint);
         Text(FString::Printf(TEXT("HULL     %03d"), FMath::CeilToInt(Ship->Hull)), TelemetryX + 17, VH - 88, .59f, Ship->Hull < 35 ? Red : White);
+        FlareStatus(TelemetryX+150,VH-88);
         Bar(TelemetryX + 17, VH - 63, 254, Ship->Hull / 100.f, Ship->Hull < 35 ? Red : White);
 
         // Flight context always belongs to the closest physical body. Navigation

@@ -32,11 +32,19 @@ namespace VoyagerGear
         float LockSeconds=.8f, ReloadSeconds=5.f;
         float Speed=65000.f, TurnDegrees=195.f, Lifetime=3.5f, Damage=65.f;
     };
+    struct FCorsair
+    {
+        float LockSeconds=1.4f, MinRange=11000.f, Range=55000.f;
+        float Speed=12500.f, PursuitSpeed=31000.f, TurnDegrees=105.f, Lifetime=5.f;
+        float Damage=24.f, Reload=12.f, SalvoInterval=5.f;
+        float FlareSeconds=1.65f, FlareReload=8.f;
+    };
     struct FSettings
     {
         FBolt Sidearm, Ship;
         FJetpack Jetpack;
         FSeeker Seeker;
+        FCorsair Corsair;
     };
     const FSettings& Settings();
 }

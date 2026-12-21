@@ -18,7 +18,9 @@ struct FDogfightNetAudit
     FDelegateHandle Handle;
     int32 Step=0;
     bool Done=false,Inverted=false,Launched=false;
-    double Started=0,LastDamage=0;
+    double Started=0,LastDamage=0,DeflectedAt=0;
+    bool SawWarning=false;
+    float Before=0;
     FVector Origin=FVector::ZeroVector;
     TWeakObjectPtr<AVoyagerPirate> Target;
     TWeakObjectPtr<AVoyagerSeeker> Missile;
@@ -113,18 +115,51 @@ struct FDogfightNetAudit
             UE_LOG(LogTemp,Display,TEXT("VOYAGER DOGFIGHT NETWORK lock"));
             Step=3;return;
         }
-        for(TActorIterator<AVoyagerSeeker> It(W);It;++It)
+        if(Step==3)
         {
-            if(Launched&&Missile.Get()!=*It){Fail(TEXT("duplicate projectile"));return;}
-            Missile=*It;Launched=true;
+            for(TActorIterator<AVoyagerSeeker> It(W);It;++It)
+            {
+                if(Launched&&Missile.Get()!=*It){Fail(TEXT("duplicate projectile"));return;}
+                Missile=*It;Launched=true;
+            }
+            if(!Target.IsValid()){Fail(TEXT("destroyed target"));return;}
+            if(Target->Hull>=100)return;
+            if(!Launched||Rack->ReadyIn()<=0||!FMath::IsNearlyEqual(Target->Hull,100.f-VoyagerGear::Settings().Seeker.Damage))
+            {Fail(TEXT("damage, projectile or reload"));return;}
+            if(!LastDamage)LastDamage=Now;
+            if(Now-LastDamage<.5)return;
+            if(Server)
+            {
+                Target->AssignLane(0,S->GetActorQuat());
+                Target->SetActorTickEnabled(true);
+            }
+            Step=4;
+            return;
         }
-        if(!Target.IsValid()){Fail(TEXT("destroyed target"));return;}
-        if(Target->Hull>=100)return;
-        if(!Launched||Rack->ReadyIn()<=0||!FMath::IsNearlyEqual(Target->Hull,100.f-VoyagerGear::Settings().Seeker.Damage))
-        {Fail(TEXT("damage, projectile or reload"));return;}
-        if(!LastDamage)LastDamage=Now;
-        if(Now-LastDamage<.5)return;
-        UE_LOG(LogTemp,Display,TEXT("VOYAGER DOGFIGHT NETWORK %s PASS remaining_hull=%.1f"),Server?TEXT("HOST"):TEXT("CLIENT"),Target->Hull);
+        if(!Target.IsValid()){Fail(TEXT("attacker lost"));return;}
+        if(Step==4)
+        {
+            SawWarning|=Rack->EnemyLockFraction()>0&&Rack->LockSource()==Target.Get();
+            if(!Rack->Incoming())return;
+            if(!SawWarning){Fail(TEXT("no lock warning"));return;}
+            Missile=Rack->Incoming();
+            Before=S->Shield;
+            if(Server)Target->SetActorTickEnabled(false);
+            else {Rack->Flares();Rack->Flares();}
+            UE_LOG(LogTemp,Display,TEXT("VOYAGER DOGFIGHT NETWORK inbound shield=%.1f"),Before);
+            Step=5;
+            return;
+        }
+        if(!DeflectedAt)
+        {
+            if(!Missile.IsValid()){Fail(TEXT("lost seeker before diversion"));return;}
+            if(!Missile->IsDiverted()||Rack->Incoming()||Rack->FlareReadyIn()<=0)return;
+            DeflectedAt=Now;
+        }
+        if(Now-DeflectedAt<2)return;
+        if(S->Shield<Before||Rack->Incoming()||Rack->FlareReadyIn()<=0)
+        {Fail(TEXT("flare diversion or reload"));return;}
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER DOGFIGHT NETWORK %s PASS lock_warning=1 diverted=1 remaining_hull=%.1f"),Server?TEXT("HOST"):TEXT("CLIENT"),Target->Hull);
         Done=true;
     }
 } DogfightNetAudit;

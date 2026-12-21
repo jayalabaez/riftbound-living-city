@@ -98,6 +98,9 @@ At your parked ship, press **G** for the deck or **E** for direct piloting.
 - **V** switches between the cockpit and chase camera. In the cockpit hold **Left Alt**
   to look freely. Aim at **TARGET**, **CRUISE** or **CHASE** and click with the left
   mouse button. Release **Left Alt** to center the view and steer again.
+  Moving the mouse up looks up in the cabin and raises the nose while piloting.
+  Turning follows the ship's axes in both views, even upside down or climbing
+  straight up. Horizon assist fades out as you leave the atmosphere.
 - To watch a transfer, climb above 60 km, select another planet with **Tab** and engage
   cruise with **J**. Press **G** to stand up. Walk to either window while autopilot flies.
   Press **G** again to return to the helm. Walking does not steer or shoot.
@@ -114,6 +117,7 @@ above **35 m** in manual flight. Both pilot cameras support these controls.
 | **Z** / **X** | Roll left / right over 1.1 seconds, moving 50 m sideways as you advance. |
 | **C** | Fly a full 2.4-second vertical loop, returning to the original course. |
 | **Q** | Fire one guided missile at a confirmed target. Reload takes five seconds. |
+| **F** | Deploy flares at the helm. The dispenser reloads in eight seconds. |
 | **Shift + W** | Boost out of a close encounter. Release Shift to resume combat speed. |
 
 Aim the nose at a hostile ship 40–1,400 m away. Keep it near the reticle for
@@ -123,6 +127,18 @@ A blocking object stops it. There is no splash damage. The rack tracks live
 corsairs and hostile patrol ships actively pursuing this pilot. Friendly ships,
 civilians and other pilots are excluded. Rolls and loops interrupt acquisition.
 The rack reloads automatically and doesn't consume inventory.
+
+**ENEMY LOCK** means a corsair has you in sight. The amber bar fills over
+1.4 seconds. Break line of sight or roll to interrupt it. **MISSILE INBOUND**
+shows the missile's range and direction relative to your view. FWD places it
+in front of you, AFT behind you. Listen for the faster double beep.
+
+Press **F** to draw the missile toward an outbound flare and prevent another
+lock for 1.65 seconds. Or roll with **Z** or **X** to make it fly straight
+along its last heading. Act early. You can still collide with a diverted round
+or take laser fire. A direct missile hit deals 24 damage. Other ships also get
+the warnings and can use boost or cover. If you're walking, **G** returns you
+to the helm.
 
 Above 60 km the interceptor limits normal thrust to 180 m/s and lateral or
 vertical thrust to 90 m/s when corsairs come within 2.2 km. After the last
@@ -305,10 +321,10 @@ These new audits use distinct `Voyager-Automation-Police`, `-Hunt`, `-Survival`,
 - `Scripts/Test-VoyagerCityLife.ps1`: city phone input, real purchases/consumption, a full paid shift, mining-cargo trades, observed citations and city saves. Add `-Network` for distinct co-op accounts, `-Render` for the five phone pages, or `-Packaged` for the standalone build. A shift takes 60 real seconds at the shipped clock rate; the script uses its own `Voyager-Automation-CityLife` save slot.
 - `Scripts/Package.ps1`: build/cook the standalone Windows game.
 - `Scripts/Test-Voyager.ps1`: automated solo exploration test.
-- `Scripts/Test-VoyagerDogfight.ps1 -Packaged -Render` checks airborne lock, occlusion, impact, reload, both roll paths, loop closure, evasion and combat throttle, then samples three attacking corsairs. The short frame sample excludes screenshot readback.
-- `Scripts/Test-VoyagerDogfightNetwork.ps1 -Packaged` runs a listen host and one remote pilot on loopback. Both check the roll, lock, single projectile and damage.
+- `Scripts/Test-VoyagerDogfight.ps1 -Packaged -Render` checks airborne lock, occlusion, impact, reload, both roll paths, loop closure, evasion and combat throttle, then samples three attacking corsairs. It compares a direct hit with flares, a roll and a flight reset, and checks blocked locks and flare cooldowns. Add `-Audio` to run with the sound mixer enabled. Frame measurements skip screenshot readback.
+- `Scripts/Test-VoyagerDogfightNetwork.ps1 -Packaged` runs a listen host and one remote pilot on loopback. Both check the roll, single outgoing hit, incoming warning, flare diversion and cooldown.
 - `Scripts/Test-VoyagerHangar.ps1 -Packaged -Render` checks all four berths, the roof, Peregrine boarding, cockpit flight, paired guns, docking, saved selection, Odyssey amenities and landing. It writes screenshots and a report under `Saved/HangarValidation` and checks that the regular expedition save is unchanged.
-- `Scripts/Test-VoyagerDeck.ps1 -Packaged -Render -Seed 700001`: cabin, cockpit, console targeting, flight, external view and walking during cruise.
+- `Scripts/Test-VoyagerDeck.ps1 -Packaged -Render -Seed 700001` checks the cabin, console, flight, walking during cruise and mouse directions after changing views while banked, inverted and vertical.
 - `Scripts/Test-Voyager.ps1 -Network`: separate listen host and client, including client-driven boarding, flight, travel, mining, and discovery.
 - `Scripts/Test-VoyagerSurface.ps1`: walk and verify collision at three distant locations on a spherical planet.
 - `Scripts/Test-VoyagerLife.ps1`: audit settlements, animals, and all five biomes. Add `-Packaged` to run this audit against the standalone build.

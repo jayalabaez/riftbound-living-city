@@ -32,7 +32,7 @@ try {
    $text=if(Test-Path $log){Get-Content $log -Raw}else{''}
    if($text -match 'VOYAGER DOGFIGHT NETWORK FAIL|Fatal error|Assertion failed|Ensure condition failed'){throw "Peer $i failed; inspect $log"}
    $role=if($i -eq 0){'HOST'}else{'CLIENT'}
-   if($text -match "VOYAGER DOGFIGHT NETWORK $role PASS"){$complete++}
+   if($text -match "VOYAGER DOGFIGHT NETWORK $role PASS lock_warning=1 diverted=1"){$complete++}
    if($owned[$i].HasExited){throw "Peer $i exited unexpectedly."}
   }
   if($complete -eq 2){$passed=$true;break}

@@ -336,6 +336,7 @@ void AVoyagerShip::SetupPlayerInputComponent(UInputComponent* Input)
         Input->BindKey(EKeys::Z,IE_Pressed,this,&AVoyagerShip::RollLeft);
         Input->BindKey(EKeys::X,IE_Pressed,this,&AVoyagerShip::RollRight);
         Input->BindKey(EKeys::C,IE_Pressed,this,&AVoyagerShip::LoopUp);
+        Input->BindKey(EKeys::F,IE_Pressed,Missiles.Get(),&UVoyagerMissileRack::Flares);
     }
     Input->BindKey(EKeys::G,IE_Pressed,this,&AVoyagerShip::ToggleDeck);
     Input->BindKey(EKeys::LeftAlt,IE_Pressed,this,&AVoyagerShip::FreeLook);
@@ -521,20 +522,21 @@ void AVoyagerShip::SimulateMove(const FVoyagerFlightMove& Move,bool bPermitTrave
     }
     else
     {
-        // Gravity is radial, including on the far side of a world. Yaw follows its
-        // local horizon; pitch rotates around the ship's right vector with no Euler
-        // pole clamp, allowing a continuous turn through vertical.
+        // Steer in the pilot's frame in both views. Yaw about the planet
+        // normal reverses when inverted and loses authority at the poles.
+        // Gravity and vertical thrust still use the local radial vector.
         FQuat Orientation=GetActorQuat();
         // Apply the model response after clamping the shared input packet on
         // both the predicting client and the authority.
         const double TurnGain=IsInterceptor()?1.24:1.;
         const double Yaw=TurnGain*FMath::DegreesToRadians(double(FMath::Clamp(Move.Yaw,-150.f*D,150.f*D)));
         const double Pitch=TurnGain*FMath::DegreesToRadians(double(FMath::Clamp(Move.Pitch,-100.f*D,100.f*D)));
-        Orientation=FQuat(Up,Yaw)*Orientation;
-        Orientation=FQuat(Orientation.GetRightVector(),-Pitch)*Orientation;
+        Orientation=(Orientation*FQuat(FVector::UpVector,Yaw)*FQuat(FVector::RightVector,-Pitch)).GetNormalized();
         const FVector Forward=Orientation.GetForwardVector();
-        const double HorizonStrength=FMath::Exp(-Altitude/(Voyager::AtmosphereHeight*2.5));
-        if(FMath::Abs(FVector::DotProduct(Forward,Up))<.995)
+        // Release the horizon assist before entering orbit. Changing which
+        // planet is nearest must never roll a free-flight camera.
+        const double HorizonStrength=1.-FMath::SmoothStep(Voyager::AtmosphereHeight*.2,Voyager::AtmosphereHeight,Altitude);
+        if(HorizonStrength>0&&FMath::Abs(FVector::DotProduct(Forward,Up))<.995)
         {
             const FQuat Level=FRotationMatrix::MakeFromXZ(Forward,Up).ToQuat();
             Orientation=FQuat::Slerp(Orientation,Level,1.0-FMath::Exp(-D*2.5*HorizonStrength)).GetNormalized();
@@ -752,7 +754,7 @@ void AVoyagerShip::Tick(float DeltaSeconds)
             Deck.Look.Pitch=FMath::Clamp(Deck.Look.Pitch+MousePitch*1.25,-82.,82.);
             if(WalkingDeck()&&!Deck.Using)Deck.Move(ThrottleInput,StrafeInput,DeltaSeconds,bBoostInput);
         }
-        else if(!UI){PendingYaw+=MouseYaw*1.15f;PendingPitch-=MousePitch*1.05f;}
+        else if(!UI){PendingYaw+=MouseYaw*1.15f;PendingPitch+=MousePitch*1.05f;}
         const int32 Steps=FMath::FloorToInt(SimulationAccumulator/Step);
         const float StepYaw=Steps>0?PendingYaw/Steps:0.f;
         const float StepPitch=Steps>0?PendingPitch/Steps:0.f;
@@ -810,6 +812,7 @@ void AVoyagerShip::Tick(float DeltaSeconds)
     VisualRoot->SetRelativeRotation(FRotator(0,0,VisualBank));
     VisualRoot->SetRelativeLocation(FVector::ZeroVector);
     if(Deck.Using&&Age>=Deck.Until)Deck.Using=0;
+    Missiles->UpdateDefense(*this,DeltaSeconds);
     if(IsInterceptor())Missiles->Update(*this,DeltaSeconds);
     Deck.Update(this,DeltaSeconds,Age);
     Camera->SetFieldOfView(FMath::FInterpTo(Camera->FieldOfView,88.f+FMath::Clamp(float(FlightVelocity.Size())/2000000.f,0.f,1.f)*13.f,DeltaSeconds,3.f));
@@ -824,7 +827,9 @@ void AVoyagerShip::Forward(float Value){ThrottleInput=FMath::Clamp(Value,-1.f,1.
 void AVoyagerShip::Right(float Value){StrafeInput=FMath::Clamp(Value,-1.f,1.f);}
 void AVoyagerShip::Lift(float Value){LiftInput=FMath::Clamp(Value,-1.f,1.f);}
 void AVoyagerShip::Turn(float Value){MouseYaw+=Value;}
-void AVoyagerShip::Look(float Value){MousePitch+=Value;}
+// LookUp maps MouseY at -1. Ship and deck cameras bypass the controller's
+// legacy negative pitch multiplier, so convert to positive-up once here.
+void AVoyagerShip::Look(float Value){MousePitch-=Value;}
 void AVoyagerShip::Boost(){bBoostInput=true;}
 void AVoyagerShip::StopBoost(){bBoostInput=false;}
 void AVoyagerShip::StartFire(){if(CanAct()&&!WalkingDeck()){if(Deck.bFreeLook)UseConsole();else bFiring=true;}}
@@ -1062,6 +1067,7 @@ void AVoyagerPirate::AssignLane(int32 Slot,const FQuat& EncounterFrame)
     WingSlot=FMath::Clamp(Slot,0,2);
     Formation=EncounterFrame;
     FireTime=2.6f+WingSlot*1.12f;
+    MissileTime=4.f+WingSlot*1.75f;
 }
 
 void AVoyagerPirate::BeginPlay()
@@ -1121,6 +1127,9 @@ void AVoyagerPirate::Tick(float DeltaSeconds)
     const FVector Position=Target->GetActorLocation();
     const FVector Start=GetActorLocation();
     const FCollisionQueryParams Query(SCENE_QUERY_STAT(CorsairLaser),false,this);
+    MissileTime-=DeltaSeconds;
+    if(MissileTime<=0&&Target->Missiles->TrackCorsair(*this,*Target,DeltaSeconds))
+        MissileTime=VoyagerGear::Settings().Corsair.Reload;
     FireTime-=DeltaSeconds;
     if(AttackTarget)
     {

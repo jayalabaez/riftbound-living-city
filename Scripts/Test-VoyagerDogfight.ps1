@@ -1,4 +1,4 @@
-param([switch]$Packaged,[switch]$Render)
+param([switch]$Packaged,[switch]$Render,[switch]$Audio)
 $ErrorActionPreference='Stop'
 $root=[IO.Path]::GetFullPath((Split-Path -Parent $PSScriptRoot))
 $stamp=Get-Date -Format 'yyyyMMdd-HHmmss'
@@ -11,10 +11,12 @@ function Hashes { @($savePaths|ForEach-Object{if(Test-Path -LiteralPath $_){(Get
 $before=Hashes
 $log=Join-Path $evidence 'Dogfight.log'
 $captureRoot=if($Packaged){Join-Path $root 'Packaged/Riftbound/Windows/Riftbound/Saved/DogfightAudit'}else{Join-Path $root 'Saved/DogfightAudit'}
-$args=@('/Game/Maps/Forest','-game','-unattended','-nosound','-NoSplash','-NoScreenMessages','-NoVoyagerLocalAI','-VoyagerDogfightAudit','-ExecCmds="t.MaxFPS 60"',"-VoyagerAuditSeed=700001",('-abslog="'+$log+'"'))
+$args=@('/Game/Maps/Forest','-game','-unattended','-NoSplash','-NoScreenMessages','-NoVoyagerLocalAI','-VoyagerDogfightAudit','-ExecCmds="t.MaxFPS 60"',"-VoyagerAuditSeed=700001",('-abslog="'+$log+'"'))
+if(!$Audio){$args+='-nosound'}
 if(!$Packaged){$args=@(('"'+(Join-Path $root 'Riftbound.uproject')+'"'))+$args}
 if($Render){$args+=@('-windowed','-ResX=1920','-ResY=1080','-VoyagerCapture')}else{$args+='-NullRHI'}
 $started=[DateTime]::UtcNow;$timer=[Diagnostics.Stopwatch]::StartNew();$failure=$null;$process=$null;$text=''
+$defence=@()
 try {
     $process=Start-Process -FilePath $exe -ArgumentList $args -WorkingDirectory $root -WindowStyle Hidden -PassThru
     while(!$process.HasExited -and $timer.Elapsed.TotalSeconds -lt 180){Start-Sleep -Milliseconds 500}
@@ -24,7 +26,13 @@ try {
     $timing=@($text -split '\r?\n'|Where-Object {$_ -match 'VOYAGER DOGFIGHT TIMING '})[-1]
     $timing=$timing.Substring($timing.IndexOf('{'))|ConvertFrom-Json
     if($timing.frames -lt 100 -or $timing.p95_ms -le 0){throw 'Insufficient dogfight frame samples.'}
-    if($Render){foreach($name in @('Lock','Missile','Roll','Loop','Battle')){
+    $outcomes='Hit','Flares','Roll','Reset'
+    foreach($row in [regex]::Matches($text,'VOYAGER DOGFIGHT DEFENCE response=(\d+) shield=([\d.]+) lock=([\d.]+)')){
+        if([int]$row.Groups[1].Value -ne $defence.Count){throw 'Unexpected missile defence test sequence.'}
+        $defence+=[pscustomobject]@{case=$outcomes[$defence.Count];shield=[double]$row.Groups[2].Value;lock=[double]$row.Groups[3].Value}
+    }
+    if($defence.Count -ne $outcomes.Count){throw 'Incomplete missile defence checks.'}
+    if($Render){foreach($name in @('Lock','Missile','Roll','Loop','Battle','Incoming','Flares')){
         $file=Get-Item -LiteralPath (Join-Path $captureRoot "$name.png")
         if($file.LastWriteTimeUtc -lt $started -or $file.Length -lt 10000){throw "Missing fresh capture: $name"}
         Copy-Item -LiteralPath $file.FullName -Destination $evidence
@@ -34,7 +42,7 @@ finally {
     if($process -and !$process.HasExited){Stop-Process -Id $process.Id -Force}
     $after=Hashes
     if(($before -join ';') -ne ($after -join ';')){$failure='Normal expedition save changed during isolated audit.'}
-    [pscustomobject]@{passed=($null -eq $failure);failure=$failure;packaged=[bool]$Packaged;rendered=[bool]$Render;seconds=$timer.Elapsed.TotalSeconds;timing=$timing;saveHashesBefore=$before;saveHashesAfter=$after;log=$log}|ConvertTo-Json -Depth 4|Set-Content -LiteralPath (Join-Path $evidence 'Report.json')
+    [pscustomobject]@{passed=($null -eq $failure);failure=$failure;packaged=[bool]$Packaged;rendered=[bool]$Render;audioRequested=[bool]$Audio;seconds=$timer.Elapsed.TotalSeconds;timing=$timing;defence=$defence;saveHashesBefore=$before;saveHashesAfter=$after;log=$log}|ConvertTo-Json -Depth 4|Set-Content -LiteralPath (Join-Path $evidence 'Report.json')
 }
 if($failure){throw "$failure Evidence: $evidence"}
 Write-Output ($timing|ConvertTo-Json -Compress)

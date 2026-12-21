@@ -5,6 +5,7 @@
 #include "VoyagerHangar.h"
 #include "VoyagerData.h"
 #include "VoyagerAerobatics.h"
+#include "VoyagerGear.h"
 #include "Components/BoxComponent.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -13,7 +14,8 @@
 #include "UnrealClient.h"
 
 // Isolated standalone exercise. Use the stocked fighter, player commands and
-// live authoritative weapons. Only the initial range targets are scripted.
+// live authoritative weapons. The missile cases use a real attacking corsair
+// and hold its other weapons only after its missile has left the ship.
 struct FVoyagerDogfightAudit
 {
     int32 Step=0;
@@ -23,6 +25,12 @@ struct FVoyagerDogfightAudit
     FVector Origin=FVector::ZeroVector;
     TWeakObjectPtr<AActor> Blocker;
     TWeakObjectPtr<AVoyagerPirate> Target;
+    enum class EResponse : uint8 { Hold, Flare, Roll, Reset };
+    EResponse Response=EResponse::Hold;
+    TWeakObjectPtr<AVoyagerSeeker> Inbound;
+    float PeakLock=0;
+    double RechargeAt=0;
+    bool Countered=false,Captured=false;
     TArray<float> Frames;
 
     void Fail(const TCHAR* Why)
@@ -36,6 +44,35 @@ struct FVoyagerDogfightAudit
         if(!FParse::Param(FCommandLine::Get(),TEXT("VoyagerCapture")))return;
         FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/TEXT("DogfightAudit")/(FString(Name)+TEXT(".png")),true,false);
         LastFrame=0; // Omit capture readback from frame timings.
+    }
+    void Cover(UWorld* W,const FVector& Centre)
+    {
+        Blocker=W->SpawnActor<AActor>();
+        if(!Blocker.IsValid()){Fail(TEXT("cover spawn"));return;}
+        auto* Box=NewObject<UBoxComponent>(Blocker.Get());
+        Blocker->SetRootComponent(Box);
+        Box->InitBoxExtent({300,30000,30000});
+        Box->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+        Box->SetCollisionObjectType(ECC_WorldStatic);
+        Box->SetCollisionResponseToAllChannels(ECR_Block);
+        Box->SetWorldLocation(Centre);
+        Box->RegisterComponent();
+    }
+    void PrepareAttacker(UWorld* W,AVoyagerShip* S)
+    {
+        S->ResetFlight(Origin,FRotator::ZeroRotator,false);
+        S->Hull=100;
+        S->Shield=100;
+        PeakLock=0;Countered=false;Captured=false;
+        for(TActorIterator<AVoyagerPirate> It(W);It;++It)It->Destroy();
+        for(int I=0;I<3;++I)
+        {
+            auto* Raider=W->SpawnActor<AVoyagerPirate>(Origin+FVector(19800.,I*74000.,0),FRotator(0,180,0));
+            if(!Raider){Fail(TEXT("missile fixture"));return;}
+            Raider->AssignLane(I,S->GetActorQuat());
+            if(I)Raider->SetActorTickEnabled(false);
+            else Target=Raider;
+        }
     }
     void Tick(UWorld* W,ELevelTick,float)
     {
@@ -73,12 +110,13 @@ struct FVoyagerDogfightAudit
         if(Step==1)
         {
             if(T<.4)return;
-            S->RollLeft();Rack->Fire();Next(TEXT("parked input"));return;
+            S->RollLeft();Rack->Fire();Rack->Flares();Next(TEXT("parked input"));return;
         }
         if(Step==2)
         {
             if(T<.4)return;
-            if(!S->bLanded||S->ManeuverKind()||Seekers()){Fail(TEXT("fired or rolled while parked"));return;}
+            if(!S->bLanded||S->ManeuverKind()||Seekers()||Rack->FlareReadyIn()>0||Rack->FlaresActive())
+            {Fail(TEXT("fired, flared or rolled while parked"));return;}
             Origin=Voyager::SurfacePoint(Voyager::HomeSystem,0,FVector::UpVector,140.*Voyager::CentimetersPerKm);
             S->SetFlightTestInput(0,0,false);
             S->ResetFlight(Origin,FRotator::ZeroRotator,false);
@@ -100,16 +138,8 @@ struct FVoyagerDogfightAudit
             if(T<2.2)return;
             Rack->Fire();
             if(Rack->Target()||Rack->LockFraction()>0||Seekers()){Fail(TEXT("off-axis launch"));return;}
-            Blocker=W->SpawnActor<AActor>();
-            if(!Blocker.IsValid()){Fail(TEXT("cover spawn"));return;}
-            auto* Box=NewObject<UBoxComponent>(Blocker.Get());
-            Blocker->SetRootComponent(Box);
-            Box->InitBoxExtent({300,6500,6500});
-            Box->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
-            Box->SetCollisionObjectType(ECC_WorldStatic);
-            Box->SetCollisionResponseToAllChannels(ECR_Block);
-            Box->SetWorldLocation(Origin+FVector(21000,0,0));
-            Box->RegisterComponent();
+            Cover(W,Origin+FVector(21000,0,0));
+            if(Done)return;
             Target->SetActorLocation(Origin+FVector(52000,0,0));
             Next(TEXT("off-axis rejection"));return;
         }
@@ -271,7 +301,100 @@ struct FVoyagerDogfightAudit
             const int32 Count=Frames.Num();
             UE_LOG(LogTemp,Display,TEXT("VOYAGER DOGFIGHT TIMING {\"frames\":%d,\"fps\":%.2f,\"p95_ms\":%.3f,\"worst_ms\":%.3f}"),
                 Count,1000.*Count/TotalMs,Frames[FMath::CeilToInt(.95*Count)-1],Frames.Last());
-            UE_LOG(LogTemp,Display,TEXT("VOYAGER DOGFIGHT COMPLETE shield=%.1f"),S->Shield);
+            UE_LOG(LogTemp,Display,TEXT("VOYAGER DOGFIGHT live shield=%.1f"),S->Shield);
+            for(TActorIterator<AVoyagerSeeker> It(W);It;++It)It->Destroy();
+            PrepareAttacker(W,S);
+            if(Done)return;
+            Cover(W,Origin+FVector(3500.,0,0));
+            if(Done)return;
+            Next(TEXT("live battle"));return;
+        }
+        if(Step==23)
+        {
+            if(T<.3)return; // let the previous engagement clear its HUD
+            if(!Target.IsValid()||!Blocker.IsValid()||Rack->EnemyLockFraction()>0||
+               Rack->Incoming()||Seekers()||S->Shield<100)
+            {Fail(TEXT("corsair attack through cover"));return;}
+            if(T<8.)return;
+            Blocker->Destroy();
+            Next(TEXT("blocked enemy lock"));return;
+        }
+        if(Step==24)
+        {
+            PrepareAttacker(W,S);
+            if(Done)return;
+            Next(TEXT("armed corsair"));return;
+        }
+        if(Step==25)
+        {
+            if(!Target.IsValid()){Fail(TEXT("missing missile attacker"));return;}
+            PeakLock=FMath::Max(PeakLock,Rack->EnemyLockFraction());
+            Inbound=Rack->Incoming();
+            if(!Inbound.IsValid())return;
+            if(PeakLock<.5f||Seekers()!=1||S->Hull<100)
+            {Fail(TEXT("launch without warning or multiple missiles"));return;}
+            // Suppress further beam fire, leaving the actual seeker ticking.
+            Target->SetActorTickEnabled(false);
+            S->Shield=100;
+            if(Response==EResponse::Flare)
+            {
+                if(Rack->FlareReadyIn()>0){Fail(TEXT("flare rack not ready"));return;}
+                Rack->Flares();
+                if(!Rack->FlaresActive()||Rack->FlareReadyIn()<=0){Fail(TEXT("flare deployment"));return;}
+                RechargeAt=Now+Rack->FlareReadyIn();
+            }
+            if(Response==EResponse::Roll)S->RollLeft();
+            if(Response==EResponse::Reset)S->ResetFlight(Origin,FRotator::ZeroRotator,false);
+            Next(TEXT("incoming after enemy lock"));return;
+        }
+        if(Step==26)
+        {
+            if(Inbound.IsValid())
+            {
+                if(Response==EResponse::Flare)Countered|=Inbound->IsDiverted()&&Inbound->LostTrack();
+                if(Response==EResponse::Roll)Countered|=S->ManeuverKind()==1&&Inbound->LostTrack()&&!Inbound->IsDiverted();
+            }
+            if(Response==EResponse::Hold&&T<.3&&S->Shield<100)
+            {Fail(TEXT("instant missile damage"));return;}
+            if(Response!=EResponse::Hold&&(S->Shield<100||S->Hull<100))
+            {Fail(TEXT("countered seeker hit pilot"));return;}
+            if(!Captured&&T>=.18)
+            {
+                if(Response==EResponse::Hold)
+                {
+                    if(!Inbound.IsValid()||Rack->Incoming()!=Inbound.Get()){Fail(TEXT("missing incoming warning"));return;}
+                    Capture(TEXT("Incoming"));
+                }
+                if(Response==EResponse::Flare)
+                {
+                    if(!Rack->FlaresActive()){Fail(TEXT("short flare burst"));return;}
+                    Capture(TEXT("Flares"));
+                    Rack->Flares();
+                    if(Rack->FlareReadyIn()<=0||FMath::Abs(Now+Rack->FlareReadyIn()-RechargeAt)>.06)
+                    {Fail(TEXT("flare cooldown bypass"));return;}
+                }
+                Captured=true;
+            }
+            if(T<1.8||Seekers()||FScreenshotRequest::IsScreenshotRequested())return;
+            if(Rack->Incoming()||Rack->EnemyLockFraction()>0)
+            {Fail(TEXT("stale missile warning"));return;}
+            if(Response==EResponse::Hold&&!FMath::IsNearlyEqual(S->Shield,100.f-VoyagerGear::Settings().Corsair.Damage,.05f))
+            {Fail(TEXT("incorrect incoming missile damage"));return;}
+            if((Response==EResponse::Flare||Response==EResponse::Roll)&&!Countered)
+            {Fail(TEXT("missile did not lose guidance"));return;}
+            UE_LOG(LogTemp,Display,TEXT("VOYAGER DOGFIGHT DEFENCE response=%d shield=%.1f lock=%.2f"),
+                int32(Response),S->Shield,PeakLock);
+            if(Response==EResponse::Reset){Next(TEXT("flight reset clears incoming"));return;}
+            Response=EResponse(int32(Response)+1);
+            Step=24;At=Now;return;
+        }
+        if(Step==27)
+        {
+            if(Rack->FlareReadyIn()>0)return;
+            if(Rack->FlaresActive()){Fail(TEXT("flares failed to expire"));return;}
+            Rack->Flares();
+            if(!Rack->FlaresActive()||Rack->FlareReadyIn()<=0){Fail(TEXT("flare rearm"));return;}
+            UE_LOG(LogTemp,Display,TEXT("VOYAGER DOGFIGHT COMPLETE"));
             Done=true;
             FPlatformMisc::RequestExit(false);
         }

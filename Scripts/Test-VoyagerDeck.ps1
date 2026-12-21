@@ -20,7 +20,7 @@ try {
     while(!$process.HasExited -and $timer.Elapsed.TotalSeconds -lt 180){Start-Sleep -Milliseconds 500}
     if(!$process.HasExited){throw 'Deck audit timed out.'}
     $text=Get-Content -LiteralPath $log -Raw
-    if($process.ExitCode -ne 0 -or $text -notmatch 'VOYAGER DECK COMPLETE' -or $text -match 'VOYAGER DECK FAIL|Fatal error|Assertion failed|Failed to compile Material|Ensure condition failed|missing usage flag InstancedStaticMeshes'){throw 'Deck audit failed; inspect Deck.log.'}
+    if($process.ExitCode -ne 0 -or $text -notmatch 'VOYAGER DECK COMPLETE' -or $text -notmatch 'VOYAGER DECK POINTER PASS' -or $text -match 'VOYAGER DECK FAIL|Fatal error|Assertion failed|Failed to compile Material|Ensure condition failed|missing usage flag InstancedStaticMeshes'){throw 'Deck audit failed; inspect Deck.log.'}
     if($Render){foreach($name in @('DeckEntry','Bridge','Underway','Exterior','Gallery','FlightPanel')){
         $file=Get-Item -LiteralPath (Join-Path $captureRoot "$name.png")
         if($file.LastWriteTimeUtc -lt $started -or $file.Length -lt 10000){throw "Missing fresh capture: $name"}

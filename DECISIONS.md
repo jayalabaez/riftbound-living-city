@@ -2728,3 +2728,27 @@ The existing flight and weapon tuning loaders use bounded defaults if data
 is unavailable. See `Content/CityData/peregrine_flight.json` and
 `Content/CityData/explorer_gear.json`. Since the movement packet changed, all
 co-op pilots must run the same build.
+
+## D-087 - Share a missile warning slot and steer in the pilot's frame (2026-12-20)
+
+Independent corsair launch timers could give one pilot several overlapping
+locks with no clear response. Each ship's existing rack now holds one threat.
+The server checks range, angle and unobstructed sight, staggers attackers and
+spaces launches against the same pilot by at least five seconds. Each corsair
+reloads for twelve seconds. The other attackers can still charge their beams.
+The owner receives the warning and cooldown. Nearby peers see the seeker and
+a cosmetic flare burst. One reusable mesh batch draws the twelve sparks.
+
+The server steers a diverted seeker toward an analytic decoy. Rolls break
+guidance and leave the projectile on its current heading. Both paths still
+sweep for impacts. A change of flight or pilot invalidates the shot. This
+reuses the existing projectile and damage code and bounds guidance work.
+Tuning falls back to the defaults in VoyagerGear if explorer_gear.json is
+unavailable. Threats are transient. Co-op pilots need matching builds.
+
+Planet-relative yaw reversed steering upside down and lost authority in a
+vertical climb. Both pilot views now use the same local quaternion rotations
+on client and host. Gravity and lift retain the planet normal. Horizon assist
+fades to zero at orbital altitude. The ship converts the project's LookUp
+axis once, including for walking and free look, and clears queued deltas
+when changing views. The deck audit checks both directions after each switch.

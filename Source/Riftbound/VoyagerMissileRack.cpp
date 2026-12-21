@@ -1,5 +1,6 @@
 #include "VoyagerMissileRack.h"
 #include "VoyagerShip.h"
+#include "VoyagerAerobatics.h"
 #include "VoyagerCharacter.h"
 #include "VoyagerData.h"
 #include "VoyagerGameMode.h"
@@ -41,6 +42,7 @@ void UVoyagerMissileRack::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& 
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME_CONDITION(UVoyagerMissileRack,Track,COND_OwnerOnly);
+    DOREPLIFETIME_CONDITION(UVoyagerMissileRack,Threat,COND_OwnerOnly);
 }
 
 float UVoyagerMissileRack::ReadyIn() const
@@ -189,6 +191,7 @@ bool AVoyagerSeeker::Launch(AVoyagerShip& Ship,AActor* Victim,bool Port)
     Missile->Heading=Aim;
     Missile->Pose.Position=Origin;
     Missile->Pose.Direction=Aim;
+    Missile->Pose.Speed=VoyagerGear::Settings().Seeker.Speed;
     UGameplayStatics::FinishSpawningActor(Missile,At);
     return true;
 }
@@ -196,7 +199,7 @@ bool AVoyagerSeeker::Launch(AVoyagerShip& Ship,AActor* Victim,bool Port)
 void AVoyagerSeeker::BeginPlay()
 {
     Super::BeginPlay();
-    if(HasAuthority())SetLifeSpan(VoyagerGear::Settings().Seeker.Lifetime+.5f);
+    if(HasAuthority())SetLifeSpan((Pose.bHostile?VoyagerGear::Settings().Corsair.Lifetime:VoyagerGear::Settings().Seeker.Lifetime)+.5f);
     if(GetNetMode()==NM_DedicatedServer)return;
     auto Part=[&](const TCHAR* Name,const TCHAR* Shape,FVector P,FVector Scale,FLinearColor Color,bool Glow=false)
     {
@@ -209,7 +212,12 @@ void AVoyagerSeeker::BeginPlay()
     Part(TEXT("Fins"),TEXT("Cube"),{-93,0,0},{.72,1.08,.06},{.32f,.43f,.55f});
     Part(TEXT("Tail"),TEXT("Cube"),{-93,0,0},{.72,.06,1.08},{.32f,.43f,.55f});
     Part(TEXT("Flame"),TEXT("Sphere"),{-246,0,0},{2.6,.51,.51},{1,.73f,.24f},true);
-    Part(TEXT("Trail"),TEXT("Sphere"),{-1020,0,0},{16,.19,.19},{1,.26f,.03f},true);
+    if(Pose.bHostile)
+    {
+        Part(TEXT("Sensor"),TEXT("Sphere"),{158,0,0},{.85,.85,.85},{1,.055f,.015f},true);
+        Part(TEXT("Tracer"),TEXT("Sphere"),{-780,0,0},{12,.36,.36},{1,.08f,.012f},true);
+    }
+    else Part(TEXT("Trail"),TEXT("Sphere"),{-1020,0,0},{16,.19,.19},{1,.26f,.03f},true);
     if(!Pose.bImpact)
     {
         if(auto* Sound=LoadObject<USoundBase>(nullptr,TEXT("/Game/Audio/S_Gun.S_Gun")))
@@ -231,44 +239,75 @@ void AVoyagerSeeker::ReceivePose()
     if(Pose.bImpact&&HasActorBegunPlay())ShowImpact();
 }
 
+bool AVoyagerSeeker::ValidFlight(AVoyagerShip*& Ship,AActor*& Victim) const
+{
+    const auto* State=GetWorld()->GetGameState<AVoyagerState>();
+    Victim=Enemy.Get();
+    Ship=Cast<AVoyagerShip>(Pose.bHostile?Victim:GetOwner());
+    if(!State||State->bTransitioning||!IsValid(Ship)||!Pilot.IsValid()||Ship->GetFlightEpoch()!=Epoch||
+       Ship->GetController()!=Pilot.Get()||Ship->bLanded||Ship->Hull<=0)return false;
+    if(Pose.bHostile)return !Ship->bCruising&&Ship->SurfaceAltitude()>=Voyager::AtmosphereHeight;
+    return HostileContact(Victim,Pilot.Get());
+}
+
 void AVoyagerSeeker::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
     if(Pose.bImpact)return;
-    const auto& T=VoyagerGear::Settings().Seeker;
+    const auto& Gear=VoyagerGear::Settings();
+    const float Lifetime=Pose.bHostile?Gear.Corsair.Lifetime:Gear.Seeker.Lifetime;
+    const float Turn=Pose.bHostile?Gear.Corsair.TurnDegrees:Gear.Seeker.TurnDegrees;
     if(!HasAuthority())
     {
         // Interpolate short gaps between position samples without client hits.
         ClientElapsed=FMath::Min(.08f,ClientElapsed+DeltaSeconds);
-        SetActorLocation(Pose.Position+Pose.Direction*(T.Speed*ClientElapsed));
+        SetActorLocation(Pose.Position+Pose.Direction*(Pose.Speed*ClientElapsed));
         return;
     }
-    const auto* Ship=Cast<AVoyagerShip>(GetOwner());
-    const auto* State=GetWorld()->GetGameState<AVoyagerState>();
-    AActor* Victim=Enemy.Get();
-    if(!IsValid(Ship)||!State||State->bTransitioning||Ship->GetFlightEpoch()!=Epoch||
-       Ship->GetController()!=Pilot.Get()||Ship->bLanded||Ship->Hull<=0||!HostileContact(Victim,Pilot.Get()))
+    AVoyagerShip* Ship=nullptr;
+    AActor* Victim=nullptr;
+    if(!ValidFlight(Ship,Victim)){Destroy();return;}
+    if(Pose.bHostile&&!LostTrack())
     {
-        Destroy();
-        return;
+        if(Ship->ManeuverKind()==VoyagerAerobatics::Left||Ship->ManeuverKind()==VoyagerAerobatics::Right)
+        {
+            // The last heading stays dangerous. A late roll can still hit the
+            // projectile, and ordinary guns continue to work throughout.
+            Pose.bBallistic=true;
+            ForceNetUpdate();
+        }
+        else
+        {
+            // Preserve a reaction window for a hovering target while keeping
+            // pace with a fighter pulling away under combat thrust.
+            const FVector To=(Ship->GetActorLocation()-Pose.Position).GetSafeNormal();
+            const float Closing=float(Ship->GetVelocity().Dot(To));
+            const float Desired=FMath::Clamp(Gear.Corsair.Speed+Closing, Gear.Corsair.Speed,Gear.Corsair.PursuitSpeed);
+            Pose.Speed=FMath::FInterpTo(Pose.Speed,Desired,DeltaSeconds,6.f);
+        }
     }
     // Sweep each guidance segment. A wall, another ship or any other blocking
     // object consumes the shot. No splash damage or mid-flight retargeting.
     FCollisionQueryParams Query(SCENE_QUERY_STAT(VoyagerSeeker),false,this);
-    Query.AddIgnoredActor(Ship);
-    float Remaining=FMath::Min(DeltaSeconds,T.Lifetime-Age);
+    if(auto* Source=GetOwner())Query.AddIgnoredActor(Source);
+    float Remaining=FMath::Min(DeltaSeconds,Lifetime-Age);
     while(Remaining>0)
     {
         const float Dt=FMath::Min(Remaining,1.f/60.f);
         Remaining-=Dt;
-        const FVector Offset=Victim->GetActorLocation()-Pose.Position;
-        const double Lead=FMath::Min(.7,Offset.Size()/T.Speed);
-        const FVector Aim=(Offset+Victim->GetVelocity()*Lead).GetSafeNormal();
-        const FQuat Align=FQuat::FindBetweenNormals(Heading,Aim);
-        const double Angle=Align.GetAngle();
-        const double Limit=FMath::DegreesToRadians(T.TurnDegrees)*Dt;
-        Heading=Angle<=Limit?Aim:FQuat::Slerp(FQuat::Identity,Align,Limit/Angle).RotateVector(Heading);
-        const FVector End=Pose.Position+Heading*(T.Speed*Dt);
+        if(!Pose.bBallistic)
+        {
+            if(Pose.bDiverted)Decoy+=Drift*Dt;
+            const FVector Offset=(Pose.bDiverted?Decoy:Victim->GetActorLocation())-Pose.Position;
+            const FVector Velocity=Pose.bDiverted?Drift:Victim->GetVelocity();
+            const double Lead=FMath::Min(.7,Offset.Size()/Pose.Speed);
+            const FVector Aim=(Offset+Velocity*Lead).GetSafeNormal();
+            const FQuat Align=FQuat::FindBetweenNormals(Heading,Aim);
+            const double Angle=Align.GetAngle();
+            const double Limit=FMath::DegreesToRadians(Turn)*Dt;
+            Heading=Angle<=Limit?Aim:FQuat::Slerp(FQuat::Identity,Align,Limit/Angle).RotateVector(Heading);
+        }
+        const FVector End=Pose.Position+Heading*(Pose.Speed*Dt);
         FHitResult Hit;
         if(GetWorld()->SweepSingleByChannel(Hit,Pose.Position,End,FQuat::Identity,ECC_Visibility,
             FCollisionShape::MakeSphere(34.f),Query))
@@ -276,12 +315,17 @@ void AVoyagerSeeker::Tick(float DeltaSeconds)
             Impact(Hit.Location,Hit.GetActor()==Victim);
             return;
         }
+        if(Pose.bDiverted&&FVector::DistSquared(End,Decoy)<FMath::Square(330.))
+        {
+            Impact(End,false);
+            return;
+        }
         Pose.Position=End;
     }
     Pose.Direction=Heading;
     SetActorLocationAndRotation(Pose.Position,Heading.Rotation());
     Age+=DeltaSeconds;
-    if(Age>=T.Lifetime)Destroy();
+    if(Age>=Lifetime)Destroy();
 }
 
 void AVoyagerSeeker::Impact(const FVector& At,bool DirectHit)
@@ -290,7 +334,12 @@ void AVoyagerSeeker::Impact(const FVector& At,bool DirectHit)
     Pose.bImpact=true;
     SetActorLocation(At);
     ForceNetUpdate();
-    if(DirectHit&&HostileContact(Enemy.Get(),Pilot.Get()))
+    if(DirectHit&&Pose.bHostile)
+    {
+        UGameplayStatics::ApplyDamage(Enemy.Get(),VoyagerGear::Settings().Corsair.Damage,
+            nullptr,this,UDamageType::StaticClass());
+    }
+    else if(DirectHit&&HostileContact(Enemy.Get(),Pilot.Get()))
     {
         const float Applied=UGameplayStatics::ApplyDamage(Enemy.Get(),VoyagerGear::Settings().Seeker.Damage,
             Pilot.Get(),this,UDamageType::StaticClass());

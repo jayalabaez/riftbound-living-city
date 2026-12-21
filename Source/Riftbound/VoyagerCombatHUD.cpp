@@ -10,6 +10,73 @@
 #include "Engine/Engine.h"
 #include "EngineUtils.h"
 
+// One alert for all flight views. The incoming round has priority over
+// any new lock. The dial points towards it in the pilot's current view.
+void AVoyagerHUD::DrawMissileWarning(AVoyagerController* PC,AVoyagerShip* Ship,float Scale)
+{
+    const auto& Rack=*Ship->Missiles;
+    const auto* Missile=Rack.Incoming();
+    const AActor* Source=Missile?static_cast<const AActor*>(Missile):Rack.LockSource();
+    const float Strength=FMath::Clamp(Rack.EnemyLockFraction(),0.f,1.f);
+    if(!Missile&&Strength<=0)return;
+    const FLinearColor Alert=Missile?FLinearColor(1.f,.21f,.11f):FLinearColor(1.f,.67f,.19f);
+    const FLinearColor White(.95f,.98f,1.f),Ink(.016f,.017f,.028f,.96f);
+    const float X=Canvas->SizeX*.5f/Scale;
+    auto Box=[&](float L,float T,float Width,float Height,FLinearColor Color)
+    {DrawRect(Color,(X+L)*Scale,T*Scale,Width*Scale,Height*Scale);};
+    auto Label=[&](const FString& Value,float Left,float Top,float Size,FLinearColor Tint)
+    {DrawText(Value,Tint,(X+Left)*Scale,Top*Scale,GEngine->GetMediumFont(),Size*Scale);};
+    Box(-253,24,506,96,Ink);
+    Box(-253,24,506,3,Alert);
+    Box(-163,39,1,66,FLinearColor(.23f,.29f,.34f));
+    Label(Missile?TEXT("MISSILE INBOUND"):TEXT("ENEMY LOCK"),-144,38,1.34f,Alert);
+
+    // Keep the call to action honest while walking, using the map or
+    // recovering from an evasive maneuver.
+    const bool Flares=Ship->IsInterceptor()&&Rack.FlareReadyIn()<=0;
+    const bool Roll=Ship->IsInterceptor()&&!Ship->InFreeLook()&&Ship->ManeuverReadyIn()<=0&&
+        Ship->SurfaceAltitude()>=VoyagerAerobatics::Settings().EntryHeight;
+    const TCHAR* Prompt=PC->bNavigationOpen?TEXT("M   RETURN TO FLIGHT"):
+        Ship->WalkingDeck()?TEXT("G   RETURN TO HELM"):
+        Flares&&Roll?TEXT("F   FLARES     /     Z OR X   ROLL"):
+        Flares?TEXT("F   RELEASE FLARES"):Roll?TEXT("Z OR X   ROLL TO EVADE"):
+        Ship->ManeuverKind()?TEXT("EVASIVE MANEUVER"):Ship->InFreeLook()?TEXT("RELEASE ALT   /   STEER AWAY"):
+        TEXT("SHIFT + W   BOOST AWAY");
+    Label(Prompt,-144,77,1.02f,White);
+    if(!Missile)
+    {
+        Label(FString::Printf(TEXT("%d%%"),FMath::FloorToInt(100*Strength)),149,43,1.02f,Alert);
+        Box(-144,107,371,4,FLinearColor(.18f,.21f,.25f));
+        Box(-144,107,371*Strength,4,Alert);
+    }
+    if(!IsValid(Source))return;
+    const FVector Offset=Source->GetActorLocation()-Ship->GetActorLocation();
+    if(Missile)Label(FString::Printf(TEXT("%.0f m"),Offset.Size()*.01),148,43,1.02f,White);
+    FVector Eye;
+    FRotator Look;
+    PC->GetPlayerViewPoint(Eye,Look);
+    const FVector Relative=Look.UnrotateVector(Offset.GetSafeNormal());
+    const FVector2D Centre(X-207,71);
+    auto Mark=[&](FVector2D A,FVector2D B,FLinearColor Color,float Thickness)
+    {
+        A=(A+Centre)*Scale;B=(B+Centre)*Scale;
+        DrawLine(A.X,A.Y,B.X,B.Y,Color,Thickness*Scale);
+    };
+    for(int I=0;I<12;++I)
+    {
+        const float Angle=I*(UE_PI/6.f);
+        const FVector2D Radial(FMath::Cos(Angle),FMath::Sin(Angle));
+        Mark(Radial*31,Radial*(I%3?34:38),FLinearColor(.35f,.43f,.51f),1.6f);
+    }
+    const bool Aft=Relative.X<0;
+    Label(Aft?TEXT("AFT"):TEXT("FWD"),Aft?-219:-222,63,.8f,White);
+    FVector2D Dir(Relative.Y,-Relative.Z);
+    if(Dir.SizeSquared()<.0064)Dir=FVector2D(0,Aft?1:-1);
+    else Dir.Normalize();
+    const FVector2D Perp(-Dir.Y,Dir.X);
+    for(double Side:{-1.,1.})Mark(Dir*36,Dir*23+Perp*Side*9,Alert,3.5f);
+}
+
 // Both pilot views use the same projection and the same confirmed track. Keep
 // the centre and the lower part of the chase view clear for attitude cues.
 void AVoyagerHUD::DrawDogfight(AVoyagerController* PC,AVoyagerShip* Ship,float Scale,int32 System)
@@ -35,6 +102,7 @@ void AVoyagerHUD::DrawDogfight(AVoyagerController* PC,AVoyagerShip* Ship,float S
         Box(A,B,Width*FMath::Clamp(Fraction,0.f,1.f),4,Tint);
     };
     const auto& Rack=*Ship->Missiles;
+    const bool Incoming=Rack.Incoming()!=nullptr||Rack.EnemyLockFraction()>0;
     const auto* Contact=Rack.Target();
     const float Lock=Rack.LockFraction();
     const bool Ready=Lock>=1;
@@ -55,7 +123,8 @@ void AVoyagerHUD::DrawDogfight(AVoyagerController* PC,AVoyagerShip* Ship,float S
         FVector2D Screen=FVector2D::ZeroVector;
         const bool InFront=PC->ProjectWorldLocationToScreen(Enemy.GetActorLocation(),Screen,true);
         const float U=Screen.X/Scale,V=Screen.Y/Scale;
-        if(!InFront||U<55||U>W-55||V<136||V>H-102)
+        const float Radius=FMath::Clamp(float(6900./FMath::Max(1.,Range)),24.f,72.f)+(Selected?10*(1-Lock):0);
+        if(!InFront||U<Radius+40||U>W-Radius-40||V<170+Radius||V>H-145-Radius)
         {
             // Off-screen arrows are expressed in camera space, even mid-roll.
             const FVector Bearing=Enemy.GetActorLocation()-View;
@@ -69,7 +138,6 @@ void AVoyagerHUD::DrawDogfight(AVoyagerController* PC,AVoyagerShip* Ship,float S
             }
             return;
         }
-        const float Radius=FMath::Clamp(float(6900./FMath::Max(1.,Range)),24.f,72.f)+(Selected?10*(1-Lock):0);
         for(float I:{-1.f,1.f})for(float J:{-1.f,1.f})
         {
             const float A=U+I*Radius,B=V+J*Radius;
@@ -122,12 +190,24 @@ void AVoyagerHUD::DrawDogfight(AVoyagerController* PC,AVoyagerShip* Ship,float S
         Move?TEXT("MANEUVERING"):Ready?TEXT("LOCKED"):Contact?TEXT("ACQUIRING"):TEXT("AIM AT HOSTILE");
     Text(Weapon,W-282,63,1.16f,Ready?Aqua:Paper);
     Meter(W-282,103,231,Reload>0?1-Reload/VoyagerGear::Settings().Seeker.ReloadSeconds:Lock,Ready?Aqua:Amber);
-    Box(X-170,26,340,65,Ink);
-    Text(UnderFire?TEXT("BEAM CHARGING    /    EVADE"):Mode,X,35,1.09f,UnderFire?Red:Paper,true);
-    Text(FString::Printf(TEXT("%.0f m/s     /     %.1f km ALT"),Ship->GetVelocity().Size()*.01,Ship->SurfaceAltitude()*.00001),
-         X,65,.81f,Dim,true);
+    if(!Incoming)
+    {
+        Box(X-170,26,340,65,Ink);
+        Text(UnderFire?TEXT("BEAM CHARGING    /    EVADE"):Mode,X,35,1.09f,UnderFire?Red:Paper,true);
+        Text(FString::Printf(TEXT("%.0f m/s     /     %.1f km ALT"),Ship->GetVelocity().Size()*.01,Ship->SurfaceAltitude()*.00001),
+             X,65,.81f,Dim,true);
+        if(PC->NoticeTime>0&&!PC->Notice.IsEmpty())Text(PC->Notice,X,104,.89f,Paper,true);
+    }
+    else
+    {
+        DrawMissileWarning(PC,Ship,Scale);
+        if(UnderFire)
+        {
+            Box(X+264,48,205,48,Ink);
+            Text(TEXT("BEAM CHARGING"),X+366,62,.97f,Red,true);
+        }
+    }
     if(PS&&PS->WantedStars)Text(FString::Printf(TEXT("WANTED   %d"),PS->WantedStars),48,136,.92f,Amber);
-    if(PC->NoticeTime>0&&!PC->Notice.IsEmpty())Text(PC->Notice,X,104,.89f,Paper,true);
     if(Ship->DamageFeedback>0)
     {
         const FLinearColor Edge(1,.09f,.03f,FMath::Min(.9f,Ship->DamageFeedback*2.f));
@@ -135,14 +215,23 @@ void AVoyagerHUD::DrawDogfight(AVoyagerController* PC,AVoyagerShip* Ship,float S
         Box(0,0,5,H,Edge);Box(W-5,0,5,H,Edge);
     }
     const float Cooldown=Ship->ManeuverReadyIn();
-    const FString Action=Move==VoyagerAerobatics::Loop?TEXT("VERTICAL LOOP"):
+    const FString Action=Ship->InFreeLook()?TEXT("RELEASE ALT   /   STEER"):
+        Move==VoyagerAerobatics::Loop?TEXT("VERTICAL LOOP"):
         Move==VoyagerAerobatics::Left?TEXT("ROLL LEFT"):Move==VoyagerAerobatics::Right?TEXT("ROLL RIGHT"):
         Cooldown>0?FString::Printf(TEXT("RECOVERING   %.1f s"),Cooldown):TEXT("Z / X   ROLL       C   LOOP");
     Box(30,H-98,360,70,Ink);
     Text(Action,48,H-87,1.02f,Cooldown?Amber:Aqua);
-    Text(TEXT("LMB  LASERS      RMB  BLAST      Q  MISSILE"),48,H-55,.79f,Paper);
+    Text(Ship->InFreeLook()?TEXT("LMB   USE COCKPIT CONSOLE"):TEXT("LMB  LASERS      RMB  BLAST      Q  MISSILE"),48,H-55,.79f,Paper);
     Box(W-390,H-98,360,70,Ink);
+    const float FlareWait=Rack.FlareReadyIn();
+    const bool Released=Rack.FlaresActive();
+    const FString FlareStatus=Released?TEXT("DEPLOYED"):FlareWait>0?
+        FString::Printf(TEXT("%.1f s"),FlareWait):TEXT("READY");
+    Text(TEXT("F    FLARES"),W-371,H-87,1.02f,Paper);
+    Text(FlareStatus,W-180,H-87,1.02f,Released||FlareWait<=0?Aqua:Amber);
     const bool Orbit=Ship->SurfaceAltitude()>=Voyager::AtmosphereHeight;
-    Text(Ship->InDogfight()?TEXT("SHIFT   BREAK AWAY"):TEXT("SHIFT   BOOST"),W-371,H-87,1.02f,Aqua);
-    Text(Orbit?TEXT("J   CRUISE    /    ")+Voyager::PlanetName(System,Ship->TargetPlanet).ToUpper():FString(TEXT("SPACE   CLIMB      CTRL   DESCEND")),W-371,H-55,.81f,Paper);
+    const FString Flight=Incoming?FString::Printf(TEXT("SHIFT   BOOST     /     %.0f m/s"),Ship->GetVelocity().Size()*.01):
+        Orbit?TEXT("SHIFT   BOOST     J   ")+Voyager::PlanetName(System,Ship->TargetPlanet).ToUpper():
+        FString(TEXT("SPACE   CLIMB      CTRL   DESCEND"));
+    Text(Flight,W-371,H-55,.81f,Paper);
 }

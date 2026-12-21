@@ -35,3 +35,8 @@ Guided projectiles use original geometry assembled from Unreal basic shapes
 and existing project materials and sounds. The corsair variant uses the
 project's Kestrel hull and beacon mesh for its two illuminated weapon ports.
 Target brackets and the lock indicator are drawn with Unreal Canvas.
+
+The missile bearing dial and flare fan are original runtime drawings and
+instanced engine spheres using the existing glow material. Warning chirps
+are synthesized from sine waves in VoyagerCountermeasures.cpp. The dispenser
+reuses the project's pitched S_Gun sound.

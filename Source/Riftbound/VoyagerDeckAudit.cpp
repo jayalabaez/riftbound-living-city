@@ -2,6 +2,8 @@
 #include "VoyagerCharacter.h"
 #include "VoyagerGameMode.h"
 #include "VoyagerData.h"
+#include "Camera/CameraTypes.h"
+#include "GameFramework/InputSettings.h"
 #include "Engine/World.h"
 #include "Engine/Engine.h"
 #include "Misc/CommandLine.h"
@@ -15,6 +17,10 @@ struct FVoyagerDeckAudit
     int32 Epoch=0;
     FVector Start=FVector::ZeroVector;
     bool Done=false;
+    int32 Probe=0;
+    float TurnScale=0,PitchScale=0;
+    FQuat Before=FQuat::Identity;
+    double InputTime=0;
 
     void Fail(const TCHAR* Reason)
     {
@@ -102,7 +108,7 @@ struct FVoyagerDeckAudit
             Start=Ship->GetActorLocation();
             Next();return;
         }
-        if(Step>=8&&(Ship!=PC->GetPawn()||Ship->GetFlightEpoch()!=Epoch)){Fail(TEXT("travel continuity"));return;}
+        if(Step>=8&&Step<=15&&(Ship!=PC->GetPawn()||Ship->GetFlightEpoch()!=Epoch)){Fail(TEXT("travel continuity"));return;}
         if(Step==8)
         {
             if(Elapsed<3.15)return;
@@ -158,6 +164,73 @@ struct FVoyagerDeckAudit
             if(!Ship->Inside()||Ship->WalkingDeck()||!Ship->bCruising){Fail(TEXT("resume helm"));return;}
             Ship->ServerWarp();
             if(Ship->bCruising){Fail(TEXT("cancel cruise"));return;}
+            // Feed bound axis values at the same point as the game input
+            // callbacks. Unreal's viewport reports physical up as +MouseY.
+            auto AxisScale=[](FName Axis,const FKey& Key)
+            {
+                TArray<FInputAxisKeyMapping> Mappings;
+                UInputSettings::GetInputSettings()->GetAxisMappingByName(Axis,Mappings);
+                for(const auto& M:Mappings)if(M.Key==Key)return M.Scale;
+                return 0.f;
+            };
+            TurnScale=AxisScale(TEXT("Turn"),EKeys::MouseX);
+            PitchScale=AxisScale(TEXT("LookUp"),EKeys::MouseY);
+            if(!TurnScale||!PitchScale){Fail(TEXT("unbound mouse axis"));return;}
+            const int32 System=W->GetGameState<AVoyagerState>()->SystemSeed;
+            Ship->ResetFlight(Voyager::SurfacePoint(System,0,FVector::UpVector,140.*Voyager::CentimetersPerKm),
+                FRotator(20,35,135),false);
+            Ship->SetFlightTestInput(0,0,false);
+            Ship->ToggleDeck();
+            Next();return;
+        }
+        if(Step==16)
+        {
+            // Normal game ticks (including SpringArm) must run between samples.
+            // Test each direction against what the pilot actually sees.
+            if(Elapsed<.1||Ship->GetSimulatedFlightSeconds()<=InputTime)return;
+            FMinimalViewInfo View;
+            Ship->CalcCamera(Delta,View);
+            const FQuat CameraFrame=View.Rotation.Quaternion();
+            if(Probe%3)
+            {
+                const double Sign=Probe%3==1?1.:-1.;
+                const FVector Direction=Before.UnrotateVector(CameraFrame.GetForwardVector());
+                if(Sign*Direction.Y<.001||Sign*Direction.Z<.001)
+                {
+                    UE_LOG(LogTemp,Error,TEXT("VOYAGER DECK mouse probe=%d projected=%s"),Probe,*Direction.ToString());
+                    Fail(TEXT("screen-relative pointer reversal"));return;
+                }
+            }
+            if(Probe%3==2)
+            {
+                ++Probe;
+                // Walk facing aft, free-look at the helm, pilot banked,
+                // switch to chase inverted, then repeat looking up the pole.
+                switch(Probe/3)
+                {
+                    case 1: Ship->ToggleDeck();Ship->FreeLook();break;
+                    case 2: Ship->CentreView();break;
+                    case 3: Ship->SetActorRotation(FRotator(0,32,180));Ship->ToggleView();break;
+                    case 4: Ship->SetActorRotation(FRotator(90,0,0));Ship->ToggleView();break;
+                    case 5: Ship->ToggleView();break;
+                    default: Next();return;
+                }
+                At=Now;
+                return;
+            }
+            if(Probe>=6&&!CameraFrame.Equals(Ship->GetActorQuat(),.0005))
+            {Fail(TEXT("camera did not return to ship axes"));return;}
+            Before=CameraFrame;
+            InputTime=Ship->GetSimulatedFlightSeconds();
+            const float Direction=Probe%3==0?1.f:-1.f;
+            Ship->Turn(Direction*TurnScale);
+            Ship->Look(Direction*PitchScale);
+            ++Probe;
+            return;
+        }
+        if(Step==17)
+        {
+            UE_LOG(LogTemp,Display,TEXT("VOYAGER DECK POINTER PASS walk free-look banked inverted vertical chase cockpit"));
             UE_LOG(LogTemp,Display,TEXT("VOYAGER DECK COMPLETE"));
             Done=true;
             FPlatformMisc::RequestExit(false);

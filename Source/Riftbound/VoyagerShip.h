@@ -100,6 +100,7 @@ public:
     FString ShipName()const;
     UFUNCTION(Server,Reliable) void ServerCabinService(uint8 Service);
     bool Inside()const{return Deck.Mode!=VoyagerDeck::EMode::Chase;}
+    bool InFreeLook()const{return Deck.bFreeLook;}
     bool WalkingDeck()const{return Deck.Mode==VoyagerDeck::EMode::Walk;}
     FString InteriorPrompt()const;
     UFUNCTION(Client,Reliable) void ClientEnterDeck();
@@ -240,5 +241,6 @@ private:
     float Age=0,FireTime=2.6f,WarningTime=0,EffectRemaining=0,LostTime=0;
     FVector AimPoint=FVector::ZeroVector,PursuitVelocity=FVector::ZeroVector;
     FQuat Formation=FQuat::Identity;
+    float MissileTime=4.f;
     AVoyagerShip* FindTarget() const;
 };
