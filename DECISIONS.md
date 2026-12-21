@@ -2690,3 +2690,16 @@ separated the surface from collision, excavation, plants and landing.
   can omit its two visual batches. The wilderness audit checks the shared height
   contract, habitat boundaries, movement, sea-level flight and landing rejection.
   Timing runs omit screenshots and measure warm frame intervals per scene.
+
+## D-085 - Add a fourth berth without renumbering the fleet (2026-12-20)
+
+Peregrine occupies the fourth slot in the existing hangar. Keep the saved
+model byte and the identifiers for Kestrel, Odyssey and Swift. A single berth
+table supplies the names and offsets. Invalid saved IDs still select Kestrel.
+
+The interceptor shares the flight controller, helm, procedural material batches
+and landing envelope. Its narrower aisle and collision proxies follow the
+new body. Both authority and prediction apply steering gain after clamping.
+A separate pawn type would duplicate boarding and network handling. The
+tradeoff is one additional stocked ship and two exhaust components. Hull,
+cabin and gear are batched once per spawn, with no per-panel physics.

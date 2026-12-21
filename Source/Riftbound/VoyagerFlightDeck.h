@@ -4,6 +4,7 @@
 class UMaterialInstanceDynamic;
 class UTextRenderComponent;
 class UProceduralMeshComponent;
+class UStaticMeshComponent;
 class AVoyagerShip;
 
 // Centimetres in the moving ship's frame. +X is the nose.
@@ -20,7 +21,7 @@ namespace VoyagerDeck
         EMode Mode=EMode::Chase;
         FVector2D Feet{-440,0};
         FRotator Look=FRotator::ZeroRotator;
-        bool Long=false;
+        bool Long=false,Interceptor=false;
         int32 Fixture()const;
         int32 Using=0;
         float Until=0;
@@ -29,7 +30,8 @@ namespace VoyagerDeck
         float NextRefresh=0;
         TWeakObjectPtr<UProceduralMeshComponent> Interior;
         TWeakObjectPtr<UTextRenderComponent> Speed,Destination,Health;
-        TWeakObjectPtr<USceneComponent> Gear;
+        TWeakObjectPtr<USceneComponent> Gear,Instruments;
+        TWeakObjectPtr<UStaticMeshComponent> Jets[2];
         TWeakObjectPtr<UMaterialInstanceDynamic> Drive;
         float GearExtension=1;
         void Build(AVoyagerShip* Owner,USceneComponent* Root);

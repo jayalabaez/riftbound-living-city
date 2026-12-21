@@ -69,7 +69,9 @@ public:
     void CentreView();
     // Set once before spawning. Clients receive this in the initial bunch.
     UPROPERTY(Replicated) uint8 Model=0;
+    static constexpr int32 ModelCount=4;
     bool LongShip()const{return Model==1;}
+    bool IsInterceptor()const{return Model==3;}
     double HullShift()const{return LongShip()?-320.:0.;}
     double HalfLength()const{return 840.-HullShift();}
     double Reach()const{return VoyagerDeck::BoardRange-HullShift()*.25;}

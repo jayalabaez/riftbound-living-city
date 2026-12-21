@@ -20,3 +20,11 @@ galley appliances, cushions and washroom are authored in VoyagerFlightDeck.cpp.
 VoyagerHangar.cpp builds the landing bays and roof from instanced Unreal primitives,
 text, lights and project materials. Fabric uses the existing Voyager interior shader.
 No new third-party assets were imported.
+
+## Peregrine interceptor
+
+The original Peregrine hull, cranked wings, canted rudders, engines, gear and
+cockpit are built in centimetres by `VoyagerPeregrine.cpp`. The ship shares the
+project's procedural mesh builder, helm instruments, Kestrel exhaust mesh and
+material library. All panels and livery are defined in source. No third-party
+models, textures, insignia or character assets are used.

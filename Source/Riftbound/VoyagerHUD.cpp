@@ -135,7 +135,9 @@ void AVoyagerHUD::DrawHUD()
         Text(FString::Printf(TEXT("%.2f KM     /     %.0f M/S"),AltitudeKm,DisplayedSpeedCm*.01),39,54,.52f,White);
         Panel(VW-300,22,276,58);
         Text(FString::Printf(TEXT("HULL  %.0f    /    SHIELD  %.0f"),Ship->Hull,Ship->Shield),VW-285,31,.55f,Ship->Hull<35?Red:White);
-        Text(Walk&&Ship->LongShip()?TEXT("ODYSSEY    /    CREW DECK"):Walk?TEXT("02    OBSERVATION DECK"):TEXT("01    FLIGHT DECK"),VW-285,54,.48f,Muted);
+        const FString DeckTitle=Ship->IsInterceptor()?Ship->ShipName():
+            Walk?(Ship->LongShip()?TEXT("ODYSSEY    /    CREW DECK"):TEXT("02    OBSERVATION DECK")):TEXT("01    FLIGHT DECK");
+        Text(DeckTitle,VW-285,54,.48f,Muted);
         if(!Walk)
         {
             Stroke(Mid-11,VH*.5f,Mid-4,VH*.5f,Mint,1.5f);
@@ -166,7 +168,7 @@ void AVoyagerHUD::DrawHUD()
         Text(TEXT("ASTERION   /   FLIGHT HANGAR"),46,35,.66f,White);
         Text(Opening?(Port->Clear()?TEXT("ROOF OPEN"):TEXT("OPENING ROOF")):(Port&&Port->Closed()?TEXT("ROOF CLOSED"):TEXT("CLOSING ROOF")),46,65,.46f,Opening?Mint:Amber);
         Panel(Mid-373,VH-98,746,75);
-        Center(Choice?Choice->ShipName():TEXT("01   KESTREL        /        02   ODYSSEY        /        03   SWIFT"),Mid,VH-85,.71f,White,700);
+        Center(Choice?Choice->ShipName():TEXT("01  KESTREL    /    02  ODYSSEY    /    03  SWIFT    /    04  PEREGRINE"),Mid,VH-85,.71f,White,700);
         const FString Use=Ship?TEXT("HOLD SPACE TO LAUNCH     E EXIT     V COCKPIT"):
             Choice?TEXT("E PILOT     G WALK INSIDE"):TEXT("WALK TO A REAR HATCH");
         Center(Use+(Opening?TEXT("     O CLOSE ROOF"):TEXT("     O OPEN ROOF"))+(Explorer?TEXT("     K PLAZA"):TEXT("")),Mid,VH-53,.51f,Mint,709);
@@ -529,7 +531,9 @@ void AVoyagerHUD::DrawHUD()
         const double SpeedMeters = DisplayedSpeedCm / 100.0;
         const bool bKilometersPerSecond = SpeedMeters >= 1000.0;
         Panel(TelemetryX, VH - 224, 290, 178);
-        Text(Ship->bCruising ? TEXT("AUTOPILOT  /  CRUISE") : TEXT("STARSHIP TELEMETRY"), TelemetryX + 17, VH - 208, .57f, Muted);
+        const FString TelemetryTitle=Ship->bCruising?TEXT("AUTOPILOT  /  CRUISE"):
+            Ship->IsInterceptor()?Ship->ShipName():TEXT("STARSHIP TELEMETRY");
+        Text(TelemetryTitle, TelemetryX + 17, VH - 208, .57f, Muted);
         Text(bKilometersPerSecond ? FString::Printf(TEXT("%.1f"), SpeedMeters / 1000.0) : FString::Printf(TEXT("%.0f"), SpeedMeters), TelemetryX + 16, VH - 185, 1.5f, White);
         Text(bKilometersPerSecond ? TEXT("km/s") : TEXT("m/s"), TelemetryX + 183, VH - 163, .61f, Muted);
         Text(FString::Printf(TEXT("SHIELD  %03d"), FMath::CeilToInt(Ship->Shield)), TelemetryX + 17, VH - 125, .59f, Mint);
@@ -671,9 +675,10 @@ void AVoyagerHUD::DrawHUD()
     if (!Action.IsEmpty())
     {
         const float ActionWidth = FMath::Min(790.f, VW - 760.f);
-        Panel(CX - ActionWidth * .5f, VH - (Explorer?174:149), ActionWidth, 78);
-        Center(Action, CX, VH - (Explorer?157:132), .77f, Mint, ActionWidth - 28);
-        Center(SubAction, CX, VH - (Explorer?124:99), .48f, White, ActionWidth - 28);
+        const float Top=VH-(Explorer?174:Ship&&Ship->IsInterceptor()?111:149);
+        Panel(CX - ActionWidth * .5f, Top, ActionWidth, 78);
+        Center(Action, CX, Top+17, .77f, Mint, ActionWidth - 28);
+        Center(SubAction, CX, Top+50, .48f, White, ActionWidth - 28);
     }
     if(Explorer&&PC->ConversationTime>0&&PC->ConversationTarget.IsValid())
     {

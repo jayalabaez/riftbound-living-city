@@ -1,6 +1,9 @@
 #include "VoyagerFlightDeck.h"
 #include "VoyagerCosmos.h"
 #include "VoyagerShip.h"
+#include "VoyagerAirframe.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
 #include "VoyagerCharacter.h"
 #include "VoyagerGameMode.h"
 #include "VoyagerData.h"
@@ -96,6 +99,13 @@ void VoyagerDeck::FDeck::Move(float Forward,float Right,float Delta,bool Run)
     auto Clear=[this](const FVector2D& P)
     {
         const double Y=FMath::Abs(P.Y);
+        if(Interceptor)
+        {
+            if(P.X < -488.||P.X>378.||Y>92.)return false;
+            if(P.X < -300.&&Y>61.)return false;
+            if(P.X>48.&&P.X<165.&&Y>54.)return false;
+            return P.X<=252.||Y>=83.;
+        }
         if(P.X < (Long?-1120:-490)||P.X>378||Y>196)return false;
         if(P.X < -252&&P.X>=-590&&Y>95)return false;
         if(Long&&P.X<-550&&Y>65)return false;
@@ -172,7 +182,7 @@ FString AVoyagerShip::InteriorPrompt()const
             case 3:return TEXT("E   USE WASHROOM");
         }
         if(Deck.AtSeat())return TEXT("E   TAKE PILOT SEAT");
-        if(Deck.AtHatch())return bLanded?TEXT("E   EXIT THROUGH AFT HATCH"):TEXT("AFT HATCH   /   SEALED IN FLIGHT");
+        if(Deck.AtHatch())return bLanded?TEXT("W   WALK TO PILOT SEAT     /     E   EXIT THROUGH AFT HATCH"):TEXT("AFT HATCH   /   SEALED IN FLIGHT");
         return TEXT("WASD   WALK     /     MOUSE   LOOK     /     G   RETURN TO HELM");
     }
     if(Deck.bFreeLook)
@@ -196,101 +206,7 @@ namespace VoyagerDeck
 {
 namespace
 {
-enum EFinish {Ivory,Charcoal,Alloy,Teal,Seat,Brass,Strip,Ice,Amber,Window,DriveBlue,Linen,Quilt,Count};
-struct FBatch
-{
-    TArray<FVector> V,N;
-    TArray<int32> Tri;
-    TArray<FVector2D> UV;
-    TArray<FProcMeshTangent> T;
-};
-
-// Clockwise Unreal triangles, outward normals, UV repeat in local metres.
-struct FBuilder
-{
-    FBatch Parts[Count];
-    double Shift=0;
-    void Face(EFinish M,FVector A,FVector B,FVector C,FVector D,FVector Out)
-    {
-        auto& P=Parts[M];
-        const FVector U=(B-A).GetSafeNormal();
-        FVector Normal=FVector::CrossProduct(U,D-A).GetSafeNormal();
-        const bool Reverse=FVector::DotProduct(Normal,Out)<0;
-        if(Reverse)Normal*=-1.;
-        const FVector V=FVector::CrossProduct(Normal,U);
-        const int32 I=P.V.Num();
-        for(const FVector& Point:{A,B,C,D})
-        {
-            P.V.Add(Point);P.N.Add(Normal);P.T.Add(FProcMeshTangent(U,false));
-            P.UV.Add(FVector2D(Point.Dot(U),Point.Dot(V))/175.);
-        }
-        if(Reverse)P.Tri.Append({I,I+1,I+2,I,I+2,I+3});
-        else P.Tri.Append({I,I+2,I+1,I,I+3,I+2});
-    }
-    void Block(EFinish M,FVector P,FVector Size,FQuat R=FQuat::Identity)
-    {
-        P.X+=Shift;
-        const FVector X=R.GetAxisX()*Size.X*.5,Y=R.GetAxisY()*Size.Y*.5,Z=R.GetAxisZ()*Size.Z*.5;
-        for(double S:{-1.,1.})
-        {
-            const FVector A=P+X*S,B=P+Y*S,C=P+Z*S;
-            Face(M,A-Y-Z,A+Y-Z,A+Y+Z,A-Y+Z,X*S);
-            Face(M,B-X-Z,B+X-Z,B+X+Z,B-X+Z,Y*S);
-            Face(M,C-X-Y,C+X-Y,C+X+Y,C-X+Y,Z*S);
-        }
-    }
-    // Inset the upper and lower fabric panels and round the four corners.
-    void Cushion(EFinish M,FVector P,FVector Size)
-    {
-        P.X+=Shift;
-        const double X=Size.X*.5,Y=Size.Y*.5,H=Size.Z*.5;
-        const FVector Corners[]={{X-6,Y,0},{-X+6,Y,0},{-X,Y-6,0},{-X,6-Y,0},
-            {6-X,-Y,0},{X-6,-Y,0},{X,6-Y,0},{X,Y-6,0}};
-        for(double Sign:{-1.,1.})
-        {
-            const FVector Z(0,0,Sign*H);
-            auto Inset=[&](FVector V){return P+V*FVector(1.-5./X,1.-5./Y,1.)+Z;};
-            for(int I=0;I<8;++I)
-            {
-                const auto A=Corners[I],B=Corners[(I+1)%8];
-                Face(M,P+A,P+B,Inset(B),Inset(A),A+B+Z);
-            }
-            for(int I=0;I<3;++I)
-                Face(M,Inset(Corners[0]),Inset(Corners[1+I*2]),Inset(Corners[2+I*2]),Inset(Corners[3+I*2]),Z);
-        }
-    }
-    void Beam(EFinish M,FVector A,FVector B,double Gauge,double Height)
-    {
-        const FQuat R=FRotationMatrix::MakeFromX(B-A).ToQuat();
-        Block(M,(A+B)*.5,{(B-A).Size(),Gauge,Height},R);
-    }
-    void Ring(EFinish M,FVector P,double L,double R0,double R1,int32 Sides=24)
-    {
-        for(int32 I=0;I<Sides;++I)
-        {
-            auto Unit=[&](int32 J){const double A=2*UE_PI*J/Sides;return FVector(0,FMath::Cos(A),FMath::Sin(A));};
-            const FVector A=Unit(I),B=Unit(I+1),End=P+FVector(L,0,0);
-            Face(M,P+A*R0,P+B*R0,End+B*R1,End+A*R1,A+B);
-        }
-    }
-    UProceduralMeshComponent* Finish(AVoyagerShip* Owner,USceneComponent* Root,UMaterialInstanceDynamic** Mats)
-    {
-        auto* Mesh=NewObject<UProceduralMeshComponent>(Owner);
-        Mesh->SetupAttachment(Root);
-        Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-        Mesh->SetGenerateOverlapEvents(false);
-        Mesh->SetCanEverAffectNavigation(false);
-        for(int32 I=0;I<Count;++I)
-        {
-            auto& P=Parts[I];
-            if(P.V.IsEmpty())continue;
-            Mesh->CreateMeshSection_LinearColor(I,P.V,P.Tri,P.N,P.UV,TArray<FLinearColor>(),P.T,false);
-            Mesh->SetMaterial(I,Mats[I]);
-        }
-        Mesh->RegisterComponent();
-        return Mesh;
-    }
-};
+using namespace Geometry;
 void BuildHull(FBuilder& H,FBuilder& Feet,bool Long)
 {
     // Chamfered pressure shell, swept bow and raked panoramic windscreen.
@@ -560,14 +476,19 @@ void BuildCabin(FBuilder& C,bool Long)
         C.Block(Charcoal,{-525,S*12,27},{12,8,34});
     }
     C.Shift=0;
+}
+
+void BuildHelm(FBuilder& C,bool Fighter)
+{
+    const double ConsoleWidth=Fighter?257.:380.;
     C.Block(Alloy,{342,0,-45},{45,51,45});
     C.Block(Seat,{348,0,-23},{80,78,15});
     C.Block(Seat,{310,0,22},{17,76,99});
     C.Block(Charcoal,{301,0,74},{19,64,35});
     C.Block(Teal,{292,0,72},{4,53,10});
     // Flight console. Separate emissive keys are reachable by the cockpit sight ray.
-    C.Block(Charcoal,{502,0,-22},{80,380,91});
-    C.Block(Alloy,{482,0,23},{42,376,9});
+    C.Block(Charcoal,{502,0,-22},{80,ConsoleWidth,91});
+    C.Block(Alloy,{482,0,23},{42,ConsoleWidth-4,9});
     C.Block(Charcoal,{469,0,11},{30,117,39});
     for(int I=0;I<3;++I)
     {
@@ -581,6 +502,7 @@ void BuildCabin(FBuilder& C,bool Long)
         C.Block(Alloy,{463,S*85,14},{17,56,41});
         C.Block(Charcoal,{453,S*85,14},{6,53,38});
         C.Block(Ice,{449,S*85,30},{3,50,1});
+        if(Fighter)continue;
         C.Block(Charcoal,{451,S*139,7},{36,31,32});
         for(int Row=0;Row<3;++Row)for(int Col=0;Col<3;++Col)
             C.Block(Row==0?Amber:Ice,{431.,S*(130+Col*9),-2.+Row*9},{4,5,4});
@@ -613,20 +535,20 @@ void FDeck::Build(AVoyagerShip* Owner,USceneComponent* Root)
         if(!Base)return;
         auto* M=UMaterialInstanceDynamic::Create(Base,Owner);
         M->SetVectorParameterValue(TEXT("Tint"),Color);
-        if(Slot==Window)M->SetScalarParameterValue(TEXT("Opacity"),.093f);
+        if(Slot==Window)M->SetScalarParameterValue(TEXT("Opacity"),Interceptor?.39f:.093f);
         if(Slot==Ice||Slot==Amber||Slot==Strip||Slot==DriveBlue)M->SetScalarParameterValue(TEXT("Glow"),Glow);
         Mats[Slot]=M;
     };
-    Material(Ivory,TEXT("HullPaint"),{.68f,.69f,.66f});
+    Material(Ivory,TEXT("HullPaint"),Interceptor?FLinearColor(.82f,.855f,.89f):FLinearColor(.68f,.69f,.66f));
     Material(Charcoal,TEXT("DarkPanels"),{.056f,.072f,.087f});
     Material(Alloy,TEXT("BrushedMetal"),{.27f,.33f,.37f});
-    Material(Teal,TEXT("Livery"),Long?FLinearColor(.71f,.22f,.054f):Owner->Model==2?FLinearColor(.16f,.24f,.73f):FLinearColor(.024f,.22f,.25f));
+    Material(Teal,TEXT("Livery"),Interceptor?FLinearColor(.018f,.106f,.50f):Long?FLinearColor(.71f,.22f,.054f):Owner->Model==2?FLinearColor(.16f,.24f,.73f):FLinearColor(.024f,.22f,.25f));
     Material(Seat,TEXT("Interior"),{.17f,.072f,.039f});
     Material(Brass,TEXT("BrushedMetal"),{.60f,.33f,.11f});
     Material(Strip,TEXT("Instrument"),{.99f,.82f,.64f},2);
     Material(Ice,TEXT("Instrument"),{.17f,.82f,.94f},2);
     Material(Amber,TEXT("Instrument"),{1,.36f,.084f},2);
-    Material(Window,TEXT("CanopyGlass"),{.076f,.135f,.19f});
+    Material(Window,TEXT("CanopyGlass"),Interceptor?FLinearColor(.015f,.08f,.15f):FLinearColor(.076f,.135f,.19f));
     Material(DriveBlue,TEXT("Thruster"),{.12f,.63f,1},1);
     if(Long)
     {
@@ -644,32 +566,70 @@ void FDeck::Build(AVoyagerShip* Owner,USceneComponent* Root)
     }
     Drive=Mats[DriveBlue];
     FBuilder Hull,Legs,Cabin;
-    BuildHull(Hull,Legs,Long);
+    if(Interceptor)
+    {
+        Geometry::BuildPeregrine(Hull,Legs,Cabin);
+        auto* Exhaust=LoadObject<UStaticMesh>(nullptr,TEXT("/Game/Ships/Meshes/SM_KestrelExhaust.SM_KestrelExhaust"));
+        if(Exhaust)for(int I=0;I<2;++I)
+        {
+            auto* Jet=NewObject<UStaticMeshComponent>(Owner);
+            Jet->SetupAttachment(Root);
+            Jet->SetStaticMesh(Exhaust);
+            Jet->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+            Jet->SetCanEverAffectNavigation(false);
+            Jet->SetGenerateOverlapEvents(false);
+            Jet->SetCastShadow(false);
+            Jet->SetRelativeLocation({-802.,I?258.:-258.,-2.});
+            Jet->SetMaterial(0,Mats[DriveBlue]);
+            Jet->SetVisibility(false);
+            Jet->RegisterComponent();
+            Jets[I]=Jet;
+        }
+    }
+    else
+    {
+        BuildHull(Hull,Legs,Long);
+        BuildCabin(Cabin,Long);
+    }
+    BuildHelm(Cabin,Interceptor);
     Hull.Finish(Owner,Root,Mats);
     Gear=Legs.Finish(Owner,Root,Mats);
-    BuildCabin(Cabin,Long);
     auto* Room=Cabin.Finish(Owner,Root,Mats);
     Room->SetCastShadow(false);
     Interior=Room;
+    // Keep the physical seat and console behind the glass, but turn off
+    // expensive lights and live text when looking in from the outside.
+    auto* Controls=NewObject<USceneComponent>(Owner);
+    Controls->SetupAttachment(Room);
+    Controls->RegisterComponent();
+    Instruments=Controls;
     static const TCHAR* Keys[]={TEXT("TARGET"),TEXT("CRUISE"),TEXT("CHASE")};
-    for(int32 I=0;I<3;++I)Label(Owner,Room,KeyCentre(I)+FVector(-2.5,0,.8),Keys[I],5.3f);
-    Label(Owner,Room,{133,0,170},TEXT("02    /    OBSERVATION"),10,0);
-    Label(Owner,Room,{87,0,174},TEXT("01    /    FLIGHT DECK"),10);
+    for(int32 I=0;I<3;++I)Label(Owner,Controls,KeyCentre(I)+FVector(-2.5,0,.8),Keys[I],5.3f);
+    if(Interceptor)
+    {
+        Label(Owner,Controls,{129,0,158},TEXT("AFT    /    04"),8,0);
+        Label(Owner,Controls,{83,0,158},TEXT("PEREGRINE   /   04"),9);
+    }
+    else
+    {
+        Label(Owner,Controls,{133,0,170},TEXT("02    /    OBSERVATION"),10,0);
+        Label(Owner,Controls,{87,0,174},TEXT("01    /    FLIGHT DECK"),10);
+    }
     if(Long)
     {
-        Label(Owner,Room,{-979,93,134},TEXT("WASH"),12,-90);
-        Label(Owner,Room,{-861,-99,114},TEXT("BERTH"),10,90);
-        Label(Owner,Room,{-735,118,124},TEXT("GALLEY"),11,-90);
+        Label(Owner,Controls,{-979,93,134},TEXT("WASH"),12,-90);
+        Label(Owner,Controls,{-861,-99,114},TEXT("BERTH"),10,90);
+        Label(Owner,Controls,{-735,118,124},TEXT("GALLEY"),11,-90);
     }
-    Label(Owner,Room,{Long?-1163.:-523.,0,89},TEXT("AIRLOCK     03"),12,0);
-    Speed=Label(Owner,Room,{448,-84,18},TEXT(""),5.8f);
-    Health=Label(Owner,Room,{448,84,18},TEXT(""),5.8f);
-    Destination=Label(Owner,Room,{454,0,35},TEXT(""),6);
+    Label(Owner,Controls,{Long?-1163.:-523.,0,89},Interceptor?TEXT("AIRLOCK     04"):TEXT("AIRLOCK     03"),12,0);
+    Speed=Label(Owner,Controls,{448,-84,18},TEXT(""),5.8f);
+    Health=Label(Owner,Controls,{448,84,18},TEXT(""),5.8f);
+    Destination=Label(Owner,Controls,{454,0,35},TEXT(""),6);
     for(double X:{-210.,341.,-872.})
     {
         if(!Long&&X<-500)continue;
         auto* Light=NewObject<UPointLightComponent>(Owner);
-        Light->SetupAttachment(Room);
+        Light->SetupAttachment(Controls);
         Light->SetRelativeLocation({X,0,142});
         Light->SetCastShadows(false);
         Light->SetAttenuationRadius(385);
@@ -677,20 +637,35 @@ void FDeck::Build(AVoyagerShip* Owner,USceneComponent* Root)
         Light->SetIntensity(480.f);
         Light->RegisterComponent();
     }
-    Room->SetVisibility(false,true);
+    Controls->SetVisibility(false,true);
+    if(Interceptor)Room->SetCullDistance(12000.f);
+    else Room->SetVisibility(false);
 }
 
 void FDeck::Update(AVoyagerShip* Owner,float Delta,float Age)
 {
     if(!Interior.IsValid())return;
     const bool Active=Owner->IsLocallyControlled()&&Owner->Inside();
-    if(Interior->IsVisible()!=Active)Interior->SetVisibility(Active,true);
+    if(!Interceptor&&Interior->IsVisible()!=Active)Interior->SetVisibility(Active);
+    if(Instruments.IsValid()&&Instruments->IsVisible()!=Active)Instruments->SetVisibility(Active,true);
     const float Target=Owner->bLanded?1:0;
     if(Gear.IsValid()&&GearExtension!=Target)
     {
         GearExtension=FMath::FInterpConstantTo(GearExtension,Target,Delta,.8f);
         Gear->SetVisibility(GearExtension>.01f);
         Gear->SetRelativeLocation({0,0,77.*(1.-GearExtension)});
+    }
+    if(Interceptor)for(const auto& Nozzle:Jets)
+    {
+        auto* Jet=Nozzle.Get();
+        if(!Jet)continue;
+        if(Jet->IsVisible()==Owner->bLanded)Jet->SetVisibility(!Owner->bLanded);
+        if(!Owner->bLanded)
+        {
+            const double Power=FMath::Clamp(double(Owner->Speed)/11000.,0.,1.);
+            const double Pulse=1.+.037*FMath::Sin(Age*34.);
+            Jet->SetRelativeScale3D({(.39+1.63*Power)*Pulse,1.82,1.82});
+        }
     }
     if(Age<NextRefresh)return;
     NextRefresh=Age+.14f;

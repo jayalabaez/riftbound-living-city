@@ -69,6 +69,13 @@ takes you to the capital plaza. From another system use **Home** in space first.
 | 01 | Kestrel | Standard survey ship |
 | 02 | Odyssey | 23.2 m liveaboard with an extended aft cabin |
 | 03 | Swift | Courier with faster acceleration |
+| 04 | Peregrine | Twin-engine interceptor with a narrow cockpit, swept wings and faster steering |
+
+To fly **Peregrine**, follow the chevrons to bay 04 on the far right as you
+face the ships' noses from the rear walkway. Enter between the twin engines.
+Use **V** to switch views and the left mouse button to fire the paired guns.
+Compared with Kestrel, Peregrine turns 24% faster for the same steering input
+and has 40% more lateral speed. Swift still has the quickest forward acceleration.
 
 Approach the rear of the ship you want. Press **G** to walk inside or **E** to pilot.
 The previous ship stays in its bay. **O** opens and closes the split roof. Hold **Space**
@@ -270,6 +277,7 @@ These new audits use distinct `Voyager-Automation-Police`, `-Hunt`, `-Survival`,
 - `Scripts/Test-VoyagerCityLife.ps1`: city phone input, real purchases/consumption, a full paid shift, mining-cargo trades, observed citations and city saves. Add `-Network` for distinct co-op accounts, `-Render` for the five phone pages, or `-Packaged` for the standalone build. A shift takes 60 real seconds at the shipped clock rate; the script uses its own `Voyager-Automation-CityLife` save slot.
 - `Scripts/Package.ps1`: build/cook the standalone Windows game.
 - `Scripts/Test-Voyager.ps1`: automated solo exploration test.
+- `Scripts/Test-VoyagerHangar.ps1 -Packaged -Render` checks all four berths, the roof, Peregrine boarding, cockpit flight, paired guns, docking, saved selection, Odyssey amenities and landing. It writes screenshots and a report under `Saved/HangarValidation` and checks that the regular expedition save is unchanged.
 - `Scripts/Test-VoyagerDeck.ps1 -Packaged -Render -Seed 700001`: cabin, cockpit, console targeting, flight, external view and walking during cruise.
 - `Scripts/Test-Voyager.ps1 -Network`: separate listen host and client, including client-driven boarding, flight, travel, mining, and discovery.
 - `Scripts/Test-VoyagerSurface.ps1`: walk and verify collision at three distant locations on a spherical planet.

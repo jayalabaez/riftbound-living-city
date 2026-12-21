@@ -23,6 +23,21 @@ namespace
 {
     constexpr double RoofZ=1355.;
     constexpr float Seconds=3.6f;
+    // Index is the saved, replicated model ID. The 21.7 m minimum pitch
+    // leaves a walkable 6.1 m between adjacent 15.6 m wingspans.
+    struct FBerth
+    {
+        double Y;
+        const TCHAR* Name;
+        const TCHAR* Role;
+    };
+    constexpr FBerth Berths[]={
+        {-3260.,TEXT("KESTREL"),TEXT("SURVEY")},
+        {-1090.,TEXT("ODYSSEY"),TEXT("LIVEABOARD")},
+        { 1090.,TEXT("SWIFT"),TEXT("COURIER")},
+        { 3260.,TEXT("PEREGRINE"),TEXT("INTERCEPTOR")}
+    };
+    static_assert(UE_ARRAY_COUNT(Berths)==AVoyagerShip::ModelCount);
     AVoyagerShip* MakeShip(UWorld* W,AController* Pilot,int32 Kind,const FTransform& At)
     {
         auto* Ship=W->SpawnActorDeferred<AVoyagerShip>(AVoyagerShip::StaticClass(),At,Pilot,nullptr,ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
@@ -58,7 +73,8 @@ FTransform AVoyagerHangar::Datum()
 }
 FVector AVoyagerHangar::Bay(int32 I)
 {
-    return Datum().TransformPosition({I==1?440.:120.,(I-1)*2700.,160});
+    const auto& Slot=Berths[FMath::Clamp(I,0,int32(AVoyagerShip::ModelCount)-1)];
+    return Datum().TransformPosition({I==1?440.:120.,Slot.Y,160});
 }
 bool AVoyagerHangar::OverPad(FVector P)
 {
@@ -87,7 +103,8 @@ double AVoyagerShip::BoardingDistance(const FVector& Point)const
 }
 FString AVoyagerShip::ShipName()const
 {
-    return Model==1?TEXT("ODYSSEY  /  LIVEABOARD"):Model==2?TEXT("SWIFT  /  COURIER"):TEXT("KESTREL  /  SURVEY");
+    const auto& Slot=Berths[Model<ModelCount?Model:0];
+    return FString::Printf(TEXT("%s  /  %s"),Slot.Name,Slot.Role);
 }
 AVoyagerShip* AVoyagerHangar::Closest(const APawn* Walker)
 {
@@ -149,7 +166,8 @@ void AVoyagerHangar::Tick(float Delta)
 }
 void AVoyagerHangar::Stock(int32 Active)
 {
-    for(int32 I=0;I<3;++I)
+    if(!HasAuthority())return;
+    for(int32 I=0;I<AVoyagerShip::ModelCount;++I)
     {
         if(I==Active)continue;
         bool Exists=false;
@@ -166,7 +184,7 @@ void AVoyagerHangar::Shutdown()
 }
 bool AVoyagerHangar::Dock(AVoyagerShip* Ship)
 {
-    if(!HasAuthority()||!Ship||Ship->Model>2)return false;
+    if(!HasAuthority()||!Ship||Ship->Model>=AVoyagerShip::ModelCount)return false;
     const FVector At=Bay(Ship->Model);
     for(TActorIterator<AVoyagerShip> It(GetWorld());It;++It)
         if(*It!=Ship&&FVector::Dist(It->GetActorLocation(),At)<1850)return false;
@@ -252,26 +270,35 @@ void AVoyagerHangar::Build()
             Box(Seams,{S*1620.,J*610.,RoofZ+28},{3230,12,4});
             Box(Edge,{S*78.,J*610.,RoofZ-34},{38,410,9});
         }
-        for(int I=0;I<3;++I)
+        for(int I=0;I<AVoyagerShip::ModelCount;++I)
         {
-            const double Y=(I-1)*2700.;
+            const double Y=Berths[I].Y;
+            const bool Fighter=I==3;
+            auto* Rail=I==1?Gold:Paint;
             Box(Rib,{S*3110.,Y,709},{95,2065,388});
-            Box(I==1?Gold:Blue,{S*3050.,Y,529},{31,2000,16});
-            const TCHAR* Sign=I==0?TEXT("01    /    KESTREL"):I==1?TEXT("02    /    ODYSSEY"):TEXT("03    /    SWIFT");
-            Label(Sign,{S*3050.,Y,711},147,FRotator(0,S>0?180:0,0));
+            Box(Fighter?White:I==1?Gold:Blue,{S*3050.,Y,529},{31,2000,16});
+            const FString Sign=FString::Printf(TEXT("%02d    /    %s"),I+1,Berths[I].Name);
+            Label(Sign,{S*3050.,Y,769},141,FRotator(0,S>0?180:0,0));
+            Label(Berths[I].Role,{S*3050.,Y,615},61,FRotator(0,S>0?180:0,0));
             Box(White,{S*2770.,Y,1220},{55,2040,20});
-            Box(Rib,{S*2770.,Y,1250},{125,2150,56});
-            Box(I==1?Gold:Paint,{0,Y+S*1010.,2},{I==1?2820.:2180.,18,3});
-            Box(I==1?Gold:Paint,{S*(I==1?1410.:1090.),Y,2},{18,2039,3});
+            Box(Rib,{S*2770.,Y,1250},{125,2080,56});
+            Box(Rail,{0,Y+S*925.,2},{I==1?2820.:2180.,18,3});
+            Box(Rail,{S*(I==1?1410.:1090.),Y,2},{18,1868,3});
             for(int K=-3;K<=3;++K)
-                Box(Blue,{K*270.,Y+S*1075.,3},{99,11,5});
+                Box(Fighter?White:Blue,{K*270.,Y+S*983.,3},{99,11,5});
+            if(Fighter)
+            {
+                // Inset chevrons point down the approach lane to the interceptor.
+                for(int K=0;K<3;++K)
+                    Box(Gold,{-1400.+K*95.,Y+S*88.,2},{187,23,3},FRotator(0,-S*66.,0));
+            }
             for(int K=0;K<9;++K)
                 Box(Paint,{S*(1540.+K*165),Y,3},{96,15,4});
             if(GetNetMode()==NM_DedicatedServer)continue;
             auto* Light=NewObject<UPointLightComponent>(this);
             Light->SetupAttachment(GetRootComponent());Light->SetRelativeLocation({S*1350.,Y,920});
-            Light->SetCastShadows(false);Light->SetAttenuationRadius(2800);
-            Light->SetLightColor(I==1?FLinearColor(1,.81f,.60f):FLinearColor(.61f,.85f,1));
+            Light->SetCastShadows(false);Light->SetAttenuationRadius(2190);
+            Light->SetLightColor(Fighter?FLinearColor(.80f,.91f,1):I==1?FLinearColor(1,.81f,.60f):FLinearColor(.61f,.85f,1));
             Light->SetIntensity(33000);Light->SetMaxDrawDistance(17500);Light->RegisterComponent();
         }
     }

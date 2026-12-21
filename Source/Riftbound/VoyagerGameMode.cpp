@@ -165,7 +165,7 @@ void AVoyagerGameMode::BeginPlay()
     if(State)State->PlanetIndex=ValidSavedCustody(LoadedSave)?LoadedSave->JailPlanet:ArrivalPlanet(State->SystemSeed,State->PlanetIndex);
     // Excavation records restore before the world builds, so the first patches already know them.
     if(auto* Excavation=UVoyagerExcavationSubsystem::Find(GetWorld())){Excavation->RestoreFrom(LoadedSave,State?State->SystemSeed:1);Excavation->CaptureSaveInput(CapturedExcavation);}
-    HostModel=LoadedSave&&LoadedSave->ActiveShipModel<3?LoadedSave->ActiveShipModel:0;
+    HostModel=LoadedSave&&LoadedSave->ActiveShipModel<AVoyagerShip::ModelCount?LoadedSave->ActiveShipModel:0;
     WorldBuilder=GetWorld()->SpawnActor<AVoyagerWorld>(FVector::ZeroVector,FRotator::ZeroRotator);
     GetWorld()->SpawnActor<AVoyagerLaw>();
     if(auto Destruction=GetWorld()->SpawnActor<AVoyagerDestruction>())Destruction->RestoreFrom(LoadedSave);
@@ -315,7 +315,8 @@ void AVoyagerGameMode::BoardShip(AVoyagerCharacter* Explorer,bool Cabin)
     {Tell(Pilot,TEXT("Press L to recall your ship to a nearby clearing."));return;}
     Pilot->Possess(Ship);Explorer->Destroy();
     if(Cabin)Ship->ClientEnterDeck();
-    Tell(Pilot,Cabin?TEXT("Walk forward to the pilot seat. E takes the helm."):TEXT("SPACE launch   /   V cockpit view   /   G walk inside"));
+    // The helm and hatch display contextual controls as the pilot moves.
+    Tell(Pilot,FString());
     UE_LOG(LogTemp,Display,TEXT("VOYAGER BOARDED ship=%s"),*Ship->GetName());
 }
 void AVoyagerGameMode::LeaveShip(AVoyagerShip* Ship)

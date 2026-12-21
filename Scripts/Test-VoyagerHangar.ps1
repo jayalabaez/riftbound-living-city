@@ -20,8 +20,8 @@ try {
     while(!$process.HasExited -and $timer.Elapsed.TotalSeconds -lt 180){Start-Sleep -Milliseconds 500}
     if(!$process.HasExited){throw 'Hangar audit timed out.'}
     $text=Get-Content -LiteralPath $log -Raw
-    if($process.ExitCode -ne 0 -or $text -notmatch 'VOYAGER HANGAR COMPLETE' -or $text -match 'VOYAGER HANGAR FAIL|Fatal error|Assertion failed|Failed to compile Material|Ensure condition failed|missing usage flag InstancedStaticMeshes'){throw 'Hangar audit failed; inspect Hangar.log.'}
-    if($Render){foreach($name in @('Menu','Fleet','OpenRoof','Living','Bunk','Washroom','Launch','Hillside')){
+    if($process.ExitCode -ne 0 -or $text -notmatch 'VOYAGER HANGAR COMPLETE' -or $text -notmatch 'VOYAGER HANGAR INTERCEPTOR PASS' -or $text -match 'VOYAGER HANGAR FAIL|Fatal error|Assertion failed|Failed to compile Material|Ensure condition failed|missing usage flag InstancedStaticMeshes'){throw 'Hangar audit failed; inspect Hangar.log.'}
+    if($Render){foreach($name in @('Menu','Fleet','OpenRoof','Peregrine','PeregrineCockpit','PeregrineChase','Living','Bunk','Washroom','Launch','Hillside')){
         $file=Get-Item -LiteralPath (Join-Path $captureRoot "$name.png")
         if($file.LastWriteTimeUtc -lt $started -or $file.Length -lt 10000){throw "Missing fresh capture: $name"}
         Copy-Item -LiteralPath $file.FullName -Destination $evidence

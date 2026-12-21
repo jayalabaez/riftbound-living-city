@@ -255,6 +255,33 @@ void AVoyagerShip::BeginPlay()
 {
     Super::BeginPlay();
     Deck.Long=LongShip();
+    Deck.Interceptor=IsInterceptor();
+    if(IsInterceptor())
+    {
+        // The interceptor has a narrow pressure shell, swept wings and two
+        // nacelles. Keep the hatch service lane clear of the drive proxy.
+        TInlineComponentArray<UBoxComponent*> Boxes(this);
+        for(auto* Box:Boxes)
+        {
+            if(Box->GetFName()==TEXT("CrewHull"))
+            {
+                Box->SetRelativeLocation({72,0,39});
+                Box->SetBoxExtent({668,148,143});
+            }
+            if(Box->GetFName()==TEXT("DriveHull"))
+            {
+                Box->SetRelativeLocation({-252,0,-9});
+                Box->SetBoxExtent({527,354,96});
+            }
+            if(Box->GetFName()==TEXT("WingHull"))
+            {
+                Box->SetRelativeLocation({-443,0,33});
+                Box->SetBoxExtent({201,727,42});
+            }
+        }
+        SpringArm->TargetArmLength=2280;
+        SpringArm->SocketOffset.Z=479;
+    }
     if(LongShip())
     {
         auto* HullBox=NewObject<UBoxComponent>(this);
@@ -443,8 +470,11 @@ void AVoyagerShip::SimulateMove(const FVoyagerFlightMove& Move,bool bPermitTrave
     // local horizon; pitch rotates around the ship's right vector with no Euler
     // pole clamp, allowing a continuous turn through vertical.
     FQuat Orientation=GetActorQuat();
-    const double Yaw=FMath::DegreesToRadians(double(FMath::Clamp(Move.Yaw,-150.f*D,150.f*D)));
-    const double Pitch=FMath::DegreesToRadians(double(FMath::Clamp(Move.Pitch,-100.f*D,100.f*D)));
+    // Apply the model response after clamping the shared input packet on
+    // both the predicting client and the authority.
+    const double TurnGain=IsInterceptor()?1.24:1.;
+    const double Yaw=TurnGain*FMath::DegreesToRadians(double(FMath::Clamp(Move.Yaw,-150.f*D,150.f*D)));
+    const double Pitch=TurnGain*FMath::DegreesToRadians(double(FMath::Clamp(Move.Pitch,-100.f*D,100.f*D)));
     Orientation=FQuat(Up,Yaw)*Orientation;
     Orientation=FQuat(Orientation.GetRightVector(),-Pitch)*Orientation;
     const FVector Forward=Orientation.GetForwardVector();
@@ -457,13 +487,13 @@ void AVoyagerShip::SimulateMove(const FVoyagerFlightMove& Move,bool bPermitTrave
     SetActorRotation(Orientation);
     const float Blend=float(1.0-FMath::Exp(-Altitude/500000.0));
     const float Maximum=Move.bBoost?FMath::Lerp(20000.f,2000000.f,Blend):FMath::Lerp(6000.f,800000.f,Blend);
-    const float Acceleration=(Maximum*.65f+10000.f)*(Model==2?1.32f:LongShip()?.88f:1.f);
+    const float Acceleration=(Maximum*.65f+10000.f)*(IsInterceptor()?1.18f:Model==2?1.32f:LongShip()?.88f:1.f);
     if(Move.Throttle>.02f)Speed+=Move.Throttle*Acceleration*D;
     else if(Move.Throttle<-.02f)Speed+=Move.Throttle*Acceleration*1.4f*D;
     else Speed=FMath::Max(0.f,Speed-(35.f+Voyager::AtmosphereDensity(Altitude)*350.f)*D);
     Speed=FMath::Clamp(Speed,0.f,Maximum);
     const float LiftMaximum=Move.bBoost?FMath::Lerp(4000.f,800000.f,Blend):FMath::Lerp(1800.f,120000.f,Blend);
-    const float StrafeMaximum=FMath::Lerp(2500.f,90000.f,Blend);
+    const float StrafeMaximum=FMath::Lerp(2500.f,90000.f,Blend)*(IsInterceptor()?1.4f:1.f);
     FVector Velocity=Orientation.GetForwardVector()*Speed+Orientation.GetRightVector()*Move.Strafe*StrafeMaximum+Up*Move.Lift*LiftMaximum;
     // Automatic reentry braking is an altitude envelope, not a collision trigger
     // or scene switch. It limits the radial descent to50m/s near the surface.
@@ -896,7 +926,8 @@ void AVoyagerShip::LaserEffect_Implementation(FVector End,bool bHit)
     if(GetNetMode()==NM_DedicatedServer)return;
     for(int32 Index=0;Index<LaserBeams.Num();++Index)
     {
-        const FVector Start=GetActorTransform().TransformPosition(FVector(596,Index?278:-278,-41));
+        const FVector Muzzle=IsInterceptor()?FVector(561,Index?245:-245,-19):FVector(596,Index?278:-278,-41);
+        const FVector Start=VisualRoot->GetComponentTransform().TransformPosition(Muzzle);
         SetBeam(LaserBeams[Index],Start,End,.035f);
     }
     if(Impact){Impact->SetWorldLocation(End);Impact->SetVisibility(bHit);}EffectsRemaining=.08f;

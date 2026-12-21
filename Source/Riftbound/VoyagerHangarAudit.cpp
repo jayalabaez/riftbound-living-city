@@ -5,6 +5,10 @@
 #include "VoyagerData.h"
 #include "VoyagerLanding.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "Camera/CameraActor.h"
+#include "Components/StaticMeshComponent.h"
+#include "Camera/CameraComponent.h"
+#include "GameFramework/HUD.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Misc/CommandLine.h"
@@ -18,6 +22,7 @@ struct FHangarAudit
     int Step=0,Meals=0;
     double At=0;
     bool Done=false,MenuShot=false;
+    TWeakObjectPtr<ACameraActor> Showcase;
     void Fail(const TCHAR* Why)
     {
         Done=true;UE_LOG(LogTemp,Error,TEXT("VOYAGER HANGAR FAIL step=%d %s"),Step,Why);
@@ -40,6 +45,7 @@ struct FHangarAudit
         auto* P=Cast<AVoyagerCharacter>(PC->GetPawn());
         auto* S=GM->ShipFor(PC);
         auto* PS=PC->GetPlayerState<AVoyagerPlayerState>();
+        if(!S||!PS){Fail(TEXT("ship or player state missing"));return;}
         const auto Frame=Port->Datum();
         auto Next=[&]{UE_LOG(LogTemp,Display,TEXT("VOYAGER HANGAR PASS step=%d elapsed=%.2f"),Step,T);At=Now;++Step;};
         auto Trace=[&]()
@@ -49,10 +55,11 @@ struct FHangarAudit
             if(Block)UE_LOG(LogTemp,Display,TEXT("HANGAR ceiling=%s hit=%s"),*GetNameSafe(Hit.GetActor()),*Hit.ImpactPoint.ToString());
             return Block;
         };
-        auto Place=[&](double X,double Y)
+        auto Approach=[&](int32 Model)
         {
+            const FVector Hatch=Port->Bay(Model)+Frame.TransformVectorNoScale({Model==1?-1670.:-1020.,0,-57.});
             P->GetCharacterMovement()->StopMovementImmediately();
-            P->SetActorLocationAndRotation(Frame.TransformPosition({X,Y,103}),Frame.Rotator(),false,nullptr,ETeleportType::TeleportPhysics);
+            P->SetActorLocationAndRotation(Hatch,Frame.Rotator(),false,nullptr,ETeleportType::TeleportPhysics);
             PC->SetControlRotation(Frame.Rotator());
         };
         if(Step==0)
@@ -92,8 +99,15 @@ struct FHangarAudit
             if(T<4)return;
             int32 Mask=0;
             for(TActorIterator<AVoyagerShip> It(W);It;++It)
-                if(Port->Berth(*It)!=INDEX_NONE&&FVector::Dist(It->GetActorLocation(),Port->Bay(It->Model))<1)Mask|=1<<It->Model;
-            if(Mask!=7||!Port->Inside(P->GetActorLocation())||!Trace()){Fail(TEXT("three berths or roof"));return;}
+            {
+                if(Port->Berth(*It)==INDEX_NONE)continue;
+                if(It->Model>=AVoyagerShip::ModelCount||(Mask&(1<<It->Model))||
+                    FVector::Dist(It->GetActorLocation(),Port->Bay(It->Model))>=1)
+                {Fail(TEXT("misplaced or duplicate ship"));return;}
+                Mask|=1<<It->Model;
+            }
+            if(Mask!=(1<<AVoyagerShip::ModelCount)-1||!Port->Inside(P->GetActorLocation())||!Trace())
+            {Fail(TEXT("four berths or roof"));return;}
             Capture(TEXT("Fleet"));Next();return;
         }
         if(Step==4)
@@ -111,35 +125,127 @@ struct FHangarAudit
         if(Step==6)
         {
             if(T<1)return;
+            if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerCapture")))
+            {
+                // Look across the starboard berth from the forward aisle. The open
+                // shutters admit daylight, and the existing bay lights fill the hull.
+                Showcase=W->SpawnActor<ACameraActor>();
+                if(!Showcase.IsValid()){Fail(TEXT("showcase camera"));return;}
+                const FVector Eye=Port->Bay(3)+Frame.TransformVectorNoScale({1500.,-1190.,735.});
+                const FVector Focus=Port->Bay(3)+Frame.TransformVectorNoScale({-125.,50.,101.});
+                Showcase->SetActorLocationAndRotation(Eye,FRotationMatrix::MakeFromXZ(Focus-Eye,Frame.GetUnitAxis(EAxis::Z)).Rotator());
+                Showcase->GetCameraComponent()->SetFieldOfView(60.f);
+                PC->SetViewTarget(Showcase.Get());
+                if(auto* HUD=PC->GetHUD())HUD->bShowHUD=false;
+            }
+            Next();return;
+        }
+        if(Step==7)
+        {
+            if(T<1.2)return;
+            Capture(TEXT("Peregrine"));Next();return;
+        }
+        if(Step==8)
+        {
+            if(T<.8||FScreenshotRequest::IsScreenshotRequested())return;
+            if(Showcase.IsValid())
+            {
+                PC->SetViewTarget(P);
+                Showcase->Destroy();
+                if(auto* HUD=PC->GetHUD())HUD->bShowHUD=true;
+            }
+            Approach(3);
+            auto* Fighter=Port->Closest(P);
+            if(!Fighter||!Fighter->IsInterceptor()){Fail(TEXT("interceptor hatch"));return;}
+            P->ServerEnterDeck();
+            if(PC->GetPawn()!=Fighter||GM->ShipFor(PC)!=Fighter||!Fighter->WalkingDeck())
+            {Fail(TEXT("interceptor boarding"));return;}
+            Next();return;
+        }
+        if(Step==9)
+        {
+            if(T<1)return;
+            for(int I=0;I<60;++I)S->Deck.Move(1,0,.05f,false);
+            if(!S->Deck.AtSeat()){Fail(TEXT("interceptor aisle"));return;}
+            S->Interact();
+            if(S->Deck.Mode!=VoyagerDeck::EMode::Cockpit||!S->bPilotSight)
+            {Fail(TEXT("interceptor pilot view"));return;}
+            S->SetFlightTestInput(0,1,false);
+            Next();return;
+        }
+        if(Step==10)
+        {
+            if(Frame.InverseTransformPosition(S->GetActorLocation()).Z<9500)return;
+            S->ClearFlightTestInput();
+            if(S->bLanded||!S->Inside()||S->WalkingDeck()||!Port->Clear())
+            {Fail(TEXT("interceptor launch"));return;}
+            Capture(TEXT("PeregrineCockpit"));Next();return;
+        }
+        if(Step==11)
+        {
+            if(T<.8)return;
+            S->ToggleView();
+            if(S->Inside()||S->bPilotSight){Fail(TEXT("interceptor chase camera"));return;}
+            S->SetFlightTestInput(.65f,.3f,false);Next();return;
+        }
+        if(Step==12)
+        {
+            if(T<1.3)return;
+            S->ClearFlightTestInput();
+            if(S->Speed<=0||S->bLanded){Fail(TEXT("interceptor thrust"));return;}
+            Capture(TEXT("PeregrineChase"));
+            const float PreviousShot=S->LastServerShot;
+            S->ServerShoot();
+            if(S->LastServerShot<=PreviousShot||S->LaserBeams.Num()!=2||
+               !S->LaserBeams[0]->IsVisible()||!S->LaserBeams[1]->IsVisible())
+            {Fail(TEXT("interceptor paired guns"));return;}
+            Next();return;
+        }
+        if(Step==13)
+        {
+            if(T<1)return;
+            PC->HangarTravel();
+            if(!Cast<AVoyagerCharacter>(PC->GetPawn())||Port->Berth(S)!=3||
+               FVector::Dist(S->GetActorLocation(),Port->Bay(3))>=1.)
+            {Fail(TEXT("interceptor return"));return;}
+            if(!GM->SaveExpedition(true)){Fail(TEXT("interceptor save"));return;}
+            auto* Save=Cast<UVoyagerSave>(UGameplayStatics::LoadGameFromSlot(TEXT("Voyager-Automation-Hangar"),0));
+            if(!Save||Save->ActiveShipModel!=3){Fail(TEXT("interceptor saved model"));return;}
+            UE_LOG(LogTemp,Display,TEXT("VOYAGER HANGAR INTERCEPTOR PASS"));
+            Next();return;
+        }
+        if(Step==14)
+        {
+            if(T<1)return;
             PC->RoofSwitch();
-            Place(-900,2700);
+            Approach(2);
             P->ServerInteract();
             if(!Cast<AVoyagerShip>(PC->GetPawn())||GM->ShipFor(PC)->Model!=2){Fail(TEXT("courier boarding"));return;}
             Next();return;
         }
-        if(Step==7)
+        if(Step==15)
         {
             if(T<1)return;
             S->ServerInteract();
             if(!Cast<AVoyagerCharacter>(PC->GetPawn())){Fail(TEXT("exit courier"));return;}
             Next();return;
         }
-        if(Step==8)
+        if(Step==16)
         {
             if(T<1)return;
-            Place(-1230,0);
+            Approach(1);
             P->ServerEnterDeck();
             auto* Ship=GM->ShipFor(PC);
             if(!Ship->LongShip()||!Ship->WalkingDeck()){Fail(TEXT("longship"));return;}
             Next();return;
         }
         auto& D=S->Deck;
-        if(Step==9)
+        if(Step==17)
         {
             if(T<1.8)return;
             Capture(TEXT("Living"));Next();return;
         }
-        if(Step==10)
+        if(Step==18)
         {
             if(T<1)return;
             D.Feet={-736,47};D.Look=FRotator(-25,90,0);
@@ -149,36 +255,36 @@ struct FHangarAudit
             if(PS->ItemCount(EVoyagerItem::CookedMeat)!=Meals+1){Fail(TEXT("galley"));return;}
             Next();return;
         }
-        if(Step==11)
+        if(Step==19)
         {
             if(T<1.4)return;
             D.Feet={-852,-35};D.Look=FRotator(-20,-90,0);Next();return;
         }
-        if(Step==12)
+        if(Step==20)
         {
             if(T<.9)return;
             Capture(TEXT("Bunk"));Next();return;
         }
-        if(Step==13)
+        if(Step==21)
         {
             if(T<.6)return;
             S->Interact();
             if(D.Using!=1){Fail(TEXT("bed"));return;}
             Next();return;
         }
-        if(Step==14)
+        if(Step==22)
         {
             if(T<1.3)return;
             S->Interact();D.Feet={-975,26};D.Look=FRotator(-29,90,0);
             S->Interact();if(D.Using!=3){Fail(TEXT("washroom"));return;}
             Next();return;
         }
-        if(Step==15)
+        if(Step==23)
         {
             if(T<1)return;
             Capture(TEXT("Washroom"));Next();return;
         }
-        if(Step==16)
+        if(Step==24)
         {
             if(T<1)return;
             S->Interact();
@@ -190,20 +296,20 @@ struct FHangarAudit
             S->ToggleView();S->SetFlightTestInput(0,1,false);
             Next();return;
         }
-        if(Step==17)
+        if(Step==25)
         {
             if(T<1)return;
             if(!S->bLanded||!Port->Opening()){Fail(TEXT("launch interlock"));return;}
             Next();return;
         }
-        if(Step==18)
+        if(Step==26)
         {
             if(Frame.InverseTransformPosition(S->GetActorLocation()).Z<2600)return;
             S->ClearFlightTestInput();Capture(TEXT("Launch"));
             if(!Port->Toggle(false)){Fail(TEXT("roof close after launch"));return;}
             Next();return;
         }
-        if(Step==19)
+        if(Step==27)
         {
             if(T<4.2)return;
             if(!Port->Closed()){Fail(TEXT("roof failed to close"));return;}
@@ -219,14 +325,14 @@ struct FHangarAudit
             if(!Save||Save->ActiveShipModel!=1){Fail(TEXT("save model"));return;}
             Next();return;
         }
-        if(Step==20)
+        if(Step==28)
         {
             if(T<1)return;
             PC->HangarTravel();
             if(Port->Inside(P->GetActorLocation())){Fail(TEXT("plaza"));return;}
             Next();return;
         }
-        if(Step==21)
+        if(Step==29)
         {
             if(T<2)return;
             PC->RecallShip();
@@ -262,7 +368,7 @@ struct FHangarAudit
             }
             Fail(TEXT("could not find a smooth hillside"));return;
         }
-        if(Step==22)
+        if(Step==30)
         {
             if(T<4)return;
             S->ServerInteract();
@@ -273,19 +379,19 @@ struct FHangarAudit
             UE_LOG(LogTemp,Display,TEXT("VOYAGER HANGAR hillside tilt=%.2f degrees"),Tilt);
             Next();return;
         }
-        if(Step==23)
+        if(Step==31)
         {
             if(T<1)return;
             if(!P||P->GetVelocity().Size()>80){Fail(TEXT("unstable hillside exit"));return;}
             PC->SetControlRotation((S->GetActorLocation()-P->GetPawnViewLocation()).Rotation());
             Next();return;
         }
-        if(Step==24)
+        if(Step==32)
         {
             if(T<.6)return;
             Capture(TEXT("Hillside"));Next();return;
         }
-        if(Step==25)
+        if(Step==33)
         {
             if(T<1)return;
             Done=true;UE_LOG(LogTemp,Display,TEXT("VOYAGER HANGAR COMPLETE"));FPlatformMisc::RequestExit(false);
