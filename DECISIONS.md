@@ -2944,3 +2944,29 @@ Surface nodes do not poll. Hidden deposits use the existing 350 m network
 radius so nearby clients can scan them before they have collision. The UX
 test checks contact against the presented pit floor and exercises both
 extraction and close collection.
+
+## D-093 - Bake the farthest tree silhouettes offline (2026-12-21)
+
+The last broadleaf and conifer tiers still used 2,700 and 2,480 triangles
+per tree. Reducing forest density would leave gaps. Baking a single profile
+would lose the crown when viewed from a spacecraft. The new fourth tier
+uses three vertical profiles and one horizontal crown with alpha coverage
+preserved through the mip chain. Each species adds one 512-square atlas.
+A tree at this tier uses eight triangles in one section. Edge-on views fade.
+The approximation loses individual leaf movement and some depth, and
+masked pixels still cost GPU time. The three existing geometry levels remain
+available by adjusting the screen-size threshold or removing the last tier.
+
+The two species switch at 0.048 projected screen size under default LOD
+scaling. Instancing, streaming radii, trunk bodies and vegetation IDs stay
+unchanged. Rendered realism audits check the cooked section, material,
+threshold and triangle count. Headless runs check loaded material slots
+and available mesh metadata. The wilderness survey includes a ship-height
+view of the same stand of trees as the ground survey.
+
+One pair of packaged 1920 by 1080 runs on system 700001 measured meadow
+p95 frame times of 8.236 ms before and 7.834 ms after, with 2,951 trees and
+19,200 grass instances loaded in both runs. Inlet changed from 7.268 to
+7.220 ms and Mycelium from 5.983 to 6.134 ms. These short samples include
+the ore change and normal run-to-run variance. They cannot isolate GPU
+cost or predict a frame rate on another machine.

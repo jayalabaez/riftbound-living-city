@@ -521,15 +521,19 @@ void AVoyagerVegetation::BuildCell(uint64 Key)
         Instances->SetRelativeLocation(Origin);Instances->SetMobility(EComponentMobility::Static);
         Instances->SetStaticMesh(NatureMeshes[Mesh]);
         const int32 Biome=Voyager::Biome(BuiltSystem,PlanetOf(Key));
-        // Reuse one material per species/climate. Only leaf slots are tinted on
-        // combined tree meshes, so trunks retain their photographed bark color.
+        // Reuse one material per species/climate and leaf representation. The
+        // tree's last LOD has its own baked canopy atlas in section slot 2.
         if(Biome!=0||Mesh==Boulder)
         {
-            const int32 VariantKey=Biome*MeshCount+Mesh;
-            const int32 Slot=Mesh==Broadleaf||Mesh==Conifer||Mesh==DryShrub?1:0;
-            if(!MaterialVariants.Contains(VariantKey))
-                if(UMaterialInterface* Base=NatureMeshes[Mesh]->GetMaterial(Slot))
+            const bool bTree=Mesh==Broadleaf||Mesh==Conifer;
+            const int32 FirstSlot=bTree||Mesh==DryShrub?1:0;
+            for(int32 Slot=FirstSlot;Slot<=(bTree?2:FirstSlot);++Slot)
+            {
+                const int32 VariantKey=(Biome*MeshCount+Mesh)*2+(Slot-FirstSlot);
+                if(!MaterialVariants.Contains(VariantKey))
                 {
+                    UMaterialInterface* Base=NatureMeshes[Mesh]->GetMaterial(Slot);
+                    if(!Base)continue;
                     static const FLinearColor LeafTints[]={FLinearColor(1,1,1),FLinearColor(.94f,.78f,.42f),FLinearColor(.72f,.85f,.80f),FLinearColor(.48f,.33f,.20f),FLinearColor(.88f,.69f,1.f)};
                     static const FLinearColor RockTints[]={FLinearColor(.78f,.87f,.77f),FLinearColor(.93f,.75f,.54f),FLinearColor(.88f,.94f,1.02f),FLinearColor(.45f,.39f,.35f),FLinearColor(.80f,.69f,.91f)};
                     FLinearColor Color=Mesh==Boulder?RockTints[Biome]:LeafTints[Biome];
@@ -538,7 +542,8 @@ void AVoyagerVegetation::BuildCell(uint64 Key)
                     auto* Material=UMaterialInstanceDynamic::Create(Base,this);
                     Material->SetVectorParameterValue(TEXT("Tint"),Color);MaterialVariants.Add(VariantKey,Material);
                 }
-            if(auto* Material=MaterialVariants.Find(VariantKey))Instances->SetMaterial(Slot,Material->Get());
+                if(auto* Material=MaterialVariants.Find(VariantKey))Instances->SetMaterial(Slot,Material->Get());
+            }
         }
         Instances->SetCollisionEnabled(ECollisionEnabled::NoCollision);Instances->SetGenerateOverlapEvents(false);
         Instances->SetCanEverAffectNavigation(false);Instances->SetCastShadow(!bGround);
@@ -610,8 +615,9 @@ void AVoyagerVegetation::LayFallenTrunk(uint64 Key)
         AddInstanceComponent(Trunks);Trunks->SetupAttachment(GetRootComponent());
         Trunks->SetRelativeLocation(Origin);Trunks->SetMobility(EComponentMobility::Static);
         Trunks->SetStaticMesh(NatureMeshes[Placement->Mesh]);
-        const int32 VariantKey=Voyager::Biome(BuiltSystem,Planet)*MeshCount+Placement->Mesh;
-        if(auto* Material=MaterialVariants.Find(VariantKey))Trunks->SetMaterial(1,Material->Get());
+        const int32 VariantKey=(Voyager::Biome(BuiltSystem,Planet)*MeshCount+Placement->Mesh)*2;
+        for(int32 Index=0;Index<2;++Index)
+            if(auto* Material=MaterialVariants.Find(VariantKey+Index))Trunks->SetMaterial(1+Index,Material->Get());
         Trunks->SetCollisionEnabled(ECollisionEnabled::NoCollision);Trunks->SetGenerateOverlapEvents(false);
         Trunks->SetCanEverAffectNavigation(false);Trunks->SetCastShadow(true);Trunks->SetCullDistances(44000,75000);
         Trunks->bAutoRebuildTreeOnInstanceChanges=false;Trunks->RegisterComponent();

@@ -61,12 +61,35 @@
           ]
         ],
         "sha256": "d02dc99406d480f4dacd81d5664bec9ef86b5566b61c075c9214bbc18b943a3c"
+      },
+      {
+        "file": "Art/Nature/Meshes/SM_Broadleaf_LOD3.obj",
+        "triangles": 8,
+        "vertices": 16,
+        "bounds_cm": [
+          [
+            -450.0,
+            450.0
+          ],
+          [
+            -450.0,
+            450.0
+          ],
+          [
+            0.0,
+            800.0
+          ]
+        ],
+        "sha256": "8a245d682579ada3ba1a86f5aa9f3a52e9b66783a896c2f30149451be4d5f816"
       }
     ],
     "slots": [
       "M_NatureBark",
-      "M_NatureLeaves"
-    ]
+      "M_NatureLeaves",
+      "M_NatureCanopyBroadleaf"
+    ],
+    "canopy_map": "Art/Nature/Textures/T_CanopyBroadleaf.png",
+    "canopy_sha256": "9465b7be0bc919c6744a5bc6208a07aa12cde9220921d5223a37c4802cb12e64"
   },
   "SM_Conifer": {
     "path": "/Game/Nature/Meshes/SM_Conifer",
@@ -130,12 +153,35 @@
           ]
         ],
         "sha256": "570b211c2c5d43aee28e264b18c47bfae460103cc98c0f76a79b5208675132ae"
+      },
+      {
+        "file": "Art/Nature/Meshes/SM_Conifer_LOD3.obj",
+        "triangles": 8,
+        "vertices": 16,
+        "bounds_cm": [
+          [
+            -300.0,
+            300.0
+          ],
+          [
+            -300.0,
+            300.0
+          ],
+          [
+            0.0,
+            1200.0
+          ]
+        ],
+        "sha256": "df6626f4bb2f84f1aee2578a5d4cd78ccf85444ef851b5bd01ac1bfe967fc494"
       }
     ],
     "slots": [
       "M_NatureBark",
-      "M_NatureNeedles"
-    ]
+      "M_NatureNeedles",
+      "M_NatureCanopyConifer"
+    ],
+    "canopy_map": "Art/Nature/Textures/T_CanopyConifer.png",
+    "canopy_sha256": "35a704aedf2328ca11276d40a9f442e339e971eb8e6778f2c9d473a5f2a07ad0"
   },
   "SM_DryShrub": {
     "path": "/Game/Nature/Meshes/SM_DryShrub",

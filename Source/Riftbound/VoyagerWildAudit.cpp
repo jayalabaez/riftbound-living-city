@@ -19,8 +19,8 @@
 namespace VoyagerWildAudit
 {
     using namespace Voyager;
-    enum class EView : uint8 { Range, Bay, School, Meadow, Flock, Mesa, Caldera, Crater, Fungal, Count };
-    const TCHAR* Names[]={TEXT("IceRange"),TEXT("Inlet"),TEXT("Shoal"),TEXT("Meadow"),TEXT("Flock"),TEXT("Mesa"),TEXT("Caldera"),TEXT("Crater"),TEXT("Mycelium")};
+    enum class EView : uint8 { Range, Bay, School, Meadow, Flock, Mesa, Caldera, Crater, Fungal, Canopy, Count };
+    const TCHAR* Names[]={TEXT("IceRange"),TEXT("Inlet"),TEXT("Shoal"),TEXT("Meadow"),TEXT("Flock"),TEXT("Mesa"),TEXT("Caldera"),TEXT("Crater"),TEXT("Mycelium"),TEXT("Canopy")};
 
     // Test separated generators and revisit each after changing the cache's seed.
     bool VerifyFields()
@@ -98,7 +98,7 @@ namespace VoyagerWildAudit
         void Place()
         {
             const EView View=EView(Index);
-            constexpr int32 Families[]={2,0,0,0,0,1,3,3,4};
+            constexpr int32 Families[]={2,0,0,0,0,1,3,3,4,0};
             for(int32 P=0;P<PlanetCount;++P)if(Biome(System,P)==Families[Index])Planet=P;
             const FVector Peak=SummitDirection(System,Planet);
             const FVector Bay=BayDirection(System,Planet);
@@ -134,6 +134,14 @@ namespace VoyagerWildAudit
                 Eye=Ground(D,View==EView::Flock?4900.:640.);
                 Target=Ground(Peak,4500.);
             }
+            if(View==EView::Canopy)
+            {
+                // Same loaded forest as Meadow. At 320 m the trees are small
+                // enough for the final tier, directly under the survey ship.
+                const FVector D=FVector(-20100.,-17900.,R).GetSafeNormal();
+                Eye=Ground(D,32000.);
+                Target=Ground(D,0.)+TangentRotation(D).Vector()*2500.;
+            }
             if(View==EView::Crater)
             {
                 Eye=Target-Side*43100.+Peak*96500.;
@@ -148,7 +156,7 @@ namespace VoyagerWildAudit
             if(FlightAltitude(System,Planet,Eye)<80.){Fail(TEXT("POSITION_BELOW_SURFACE"));return;}
             Ship->ResetFlight(Eye,TangentRotation(Up,Target-Eye),false);
             Ship->SetActorHiddenInGame(true);
-            Camera->SetActorLocationAndRotation(Eye,FRotationMatrix::MakeFromXZ(Target-Eye,Up).Rotator());
+            Camera->SetActorLocationAndRotation(View==EView::Canopy ? Eye-Up*27500. : Eye,FRotationMatrix::MakeFromXZ(Target-Eye,Up).Rotator());
             Camera->GetCameraComponent()->SetFieldOfView(View==EView::Flock?43.f:View==EView::School?67.f:76.f);
             if(View==EView::School)
             {
@@ -164,6 +172,16 @@ namespace VoyagerWildAudit
             if(!Camera.IsValid()||!Ship.IsValid()||!Plants.IsValid()||!Animals.IsValid()){Fail(TEXT("MISSING_RUNTIME_ACTOR"));return;}
             if(!Placed){Place();return;}
             const double Now=FPlatformTime::Seconds(),Elapsed=Now-Start;
+            if(EView(Index)==EView::Canopy && Elapsed<3.)
+            {
+                // Rise through the switch distance, then let temporal history
+                // settle. Move the camera only, keeping the streamed cells fixed.
+                const FVector Normal=SurfaceNormal(System,Planet,Eye);
+                const double Phase=FMath::SmoothStep(0.,2.5,Elapsed);
+                Camera->SetActorLocation(Eye-Normal*(1.-Phase)*27500.);
+                if (!Timing && Last-Start<1.25 && Elapsed>=1.25)
+                    FScreenshotRequest::RequestScreenshot(Folder/TEXT("CanopyApproach.png"),false,false);
+            }
             if(Elapsed>3.)Samples.Add((Now-Last)*1000.);
             Last=Now;
             if(Elapsed<2.)return;
@@ -185,6 +203,7 @@ namespace VoyagerWildAudit
             const int32 Land=Animals->PopulationOnPlanet(Planet);
             if(Air>20||Sea>20||Land>AVoyagerWildlifeManager::MaximumPopulation||Plants->ActiveCellCount()>160){Fail(TEXT("POPULATION_BOUND"));return;}
             if(View==EView::Meadow&&(!Land||!Plants->ActiveTreeCount()||!Plants->ActiveGrassCount())){Fail(TEXT("EMPTY_FOREST"));return;}
+            if(View==EView::Canopy&&!Plants->ActiveTreeCount()){Fail(TEXT("EMPTY_CANOPY"));return;}
             if(View==EView::School&&(!AVoyagerWorld::Find(W)->IsOceanShellVisible(Planet)||Land)){Fail(TEXT("OCEAN_HABITAT"));return;}
             if(View==EView::Crater&&!AVoyagerWorld::Find(W)->IsVentVisible()){Fail(TEXT("MISSING_VENT"));return;}
             if(Samples.Num()<2){Fail(TEXT("NO_SAMPLES"));return;}

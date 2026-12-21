@@ -5,7 +5,7 @@ UnrealEditor-Cmd Riftbound.uproject -unattended -NullRHI -ExecutePythonScript=<f
 
 The standalone preparation step downloads only explicitly listed CC0 source maps
 and two lightweight plant meshes from Poly Haven's public API, checks MD5, records
-SHA256/provenance, and creates three authored OBJ LODs per combined static mesh.
+SHA256/provenance, and creates three authored OBJ LODs plus a baked tree tier.
 No executable/plugin, Blender install, paid asset or runtime network is required.
 """
 from pathlib import Path
@@ -16,6 +16,7 @@ import json
 import math
 import random
 import struct
+import subprocess
 import sys
 import traceback
 import urllib.request
@@ -206,11 +207,12 @@ class Mesh:
 
     def save(self, name, lod):
         path=GEO/(name+"_LOD"+str(lod)+".obj")
-        mtl=GEO/(name+".mtl")
+        mtl=GEO/((path.stem if lod==3 else name)+".mtl")
         mtl.write_text("\n".join("newmtl "+slot+"\nKd 0.6 0.6 0.6\n" for slot in self.slots),encoding="utf-8")
         with path.open("w",encoding="utf-8") as out:
             out.write("# Riftbound nature / centimetres / Z-up / source CC0 credit: Art/Nature/PROVENANCE.md\n")
-            out.write("mtllib "+mtl.name+"\no "+name+"\ns 1\n")
+            out.write("mtllib "+mtl.name+"\no "+name+"\n")
+            if lod!=3:out.write("s 1\n")
             for p in self.vertices:out.write("v %.6f %.6f %.6f\n"%p)
             for uv in self.uvs:out.write("vt %.6f %.6f\n"%uv)
             for n in self.normals:out.write("vn %.7f %.7f %.7f\n"%n)
@@ -432,6 +434,36 @@ def boulder(lod):
     return mesh
 
 
+def prepare_canopy(results):
+    """Three side views and a crown from above, in a single padded atlas."""
+    for species,width,height in (("Broadleaf",900,800),("Conifer",600,1200)):
+        command=("Add-Type -ReferencedAssemblies System.Drawing -Path ../../Scripts/CanopyBake.cs; "
+                 f"[CanopyBake]::Render('{species}',{width},{height})")
+        subprocess.run(["powershell.exe","-NoProfile","-NonInteractive","-Command",
+                        "$ErrorActionPreference='Stop'; "+command],cwd=ART,check=True)
+        atlas=TEX/("T_Canopy"+species+".png")
+        name="SM_"+species
+        record=results[name]
+        slot="M_NatureCanopy"+species
+        mesh=Mesh([slot])
+        for view in range(4):
+            angle=view*math.pi/3
+            side=(math.cos(angle),math.sin(angle),0) if view!=3 else (1,0,0)
+            up=(0,0,1) if view!=3 else (0,1,0)
+            center=(0,0,height*(.5 if view!=3 else (.65 if species=="Broadleaf" else .48)))
+            ids=[]
+            for u,v in ((0,0),(1,0),(1,1),(0,1)):
+                p=add(center,add(mul(side,width*(u-.5)),mul(up,(height if view!=3 else width)*(v-.5))))
+                uv=((256*(view%2)+8+240*u)/512,1-(256*(view//2)+8+240*(1-v))/512)
+                ids.append(mesh.vertex(p,cross(side,up),uv))
+            a,b,c,d=ids
+            mesh.triangle(a,b,c,0);mesh.triangle(a,c,d,0)
+        record["slots"]=record["slots"][:2]+[slot]
+        record["lods"]=record["lods"][:3]+[mesh.save(name,3)]
+        record["canopy_map"]=atlas.relative_to(ROOT).as_posix()
+        record["canopy_sha256"]=hashlib.sha256(atlas.read_bytes()).hexdigest()
+
+
 def prepare_geometry():
     results={}
     for name,maker in [("SM_Broadleaf",lambda l:broadleaf(l)),("SM_Conifer",conifer),
@@ -442,11 +474,12 @@ def prepare_geometry():
             mesh=maker(lod);results[name]["slots"]=mesh.slots
             results[name]["lods"].append(mesh.save(name,lod))
         print(name, [v["triangles"] for v in results[name]["lods"]])
+    prepare_canopy(results)
     (ART/"meshes.json").write_text(json.dumps(results,indent=2),encoding="utf-8")
     return results
 
 
-def build_assets(materials_only=False, terrain_only=False):
+def build_assets(materials_only=False, terrain_only=False, canopy_only=False):
     import unreal
     sources=json.loads((ART/"sources.json").read_text())
     geometry=json.loads((ART/"meshes.json").read_text())
@@ -510,6 +543,89 @@ def build_assets(materials_only=False, terrain_only=False):
         if errors:raise RuntimeError(mat.get_name()+" shader errors: "+"; ".join(errors))
         save(mat);log("SAVED "+mat.get_name())
 
+    def instance_fade(mat):
+        fade=node(mat,unreal.MaterialExpressionPerInstanceFadeAmount)
+        fn=assets.load_asset("/Engine/Functions/Engine_MaterialFunctions02/Utility/DitherTemporalAA")
+        dither=node(mat,unreal.MaterialExpressionMaterialFunctionCall,material_function=fn)
+        link(fade,dither,"")
+        return dither
+
+    def canopy_material(record):
+        src=ROOT/record["canopy_map"]
+        path=DIRECTORY+"/Textures/"+src.stem
+        if not materials_only:
+            task=unreal.AssetImportTask()
+            for key,value in {"filename":str(src),"destination_path":DIRECTORY+"/Textures","destination_name":src.stem,
+                              "automated":True,"replace_existing":True,"save":False,"factory":unreal.TextureFactory()}.items():
+                task.set_editor_property(key,value)
+            tools.import_asset_tasks([task])
+        tex=assets.load_asset(path)
+        if not isinstance(tex,unreal.Texture2D):raise RuntimeError("Missing canopy atlas "+path)
+        clip=.4
+        if not materials_only:
+            tex.set_editor_property("srgb",True)
+            tex.set_editor_property("compression_settings",unreal.TextureCompressionSettings.TC_DEFAULT)
+            tex.set_editor_property("address_x",unreal.TextureAddress.TA_CLAMP)
+            tex.set_editor_property("address_y",unreal.TextureAddress.TA_CLAMP)
+            tex.set_editor_property("do_scale_mips_for_alpha_coverage",True)
+            tex.set_editor_property("alpha_coverage_thresholds",unreal.Vector4(0,0,0,clip))
+            save(tex)
+        mat=material(record["slots"][2],True,True)
+        mat.set_editor_property("opacity_mask_clip_value",clip)
+        sample=node(mat,unreal.MaterialExpressionTextureSample,texture=tex,sampler_type=unreal.MaterialSamplerType.SAMPLERTYPE_COLOR)
+        tint=vector(mat,"Tint",palettes["Leaves" if record["slots"][1]=="M_NatureLeaves" else "Needles"])
+        color=binary(mat,unreal.MaterialExpressionMultiply,sample,tint)
+        variation=node(mat,unreal.MaterialExpressionPerInstanceRandom)
+        color=binary(mat,unreal.MaterialExpressionMultiply,color,plus(mat,scale(mat,variation,.20),.90))
+        output(color,unreal.MaterialProperty.MP_BASE_COLOR)
+        output(scale(mat,color,.48),unreal.MaterialProperty.MP_SUBSURFACE_COLOR)
+        output(constant(mat,.8),unreal.MaterialProperty.MP_ROUGHNESS)
+        output(constant(mat,.18),unreal.MaterialProperty.MP_SPECULAR)
+        # Mask edge-on planes in the pixel shader. At least one card has
+        # |N.V| >= .65 even halfway between two profiles and the crown.
+        dot=binary(mat,unreal.MaterialExpressionDotProduct,node(mat,unreal.MaterialExpressionPixelNormalWS),
+                   node(mat,unreal.MaterialExpressionCameraVectorWS))
+        profile=unary(mat,unreal.MaterialExpressionSmoothStep,unary(mat,unreal.MaterialExpressionAbs,dot),
+                      "Value",const_min=.28,const_max=.64)
+        coverage=binary(mat,unreal.MaterialExpressionMultiply,profile,instance_fade(mat))
+        opacity=node(mat,unreal.MaterialExpressionMultiply)
+        link(sample,opacity,"A","A");link(coverage,opacity,"B")
+        output(opacity,unreal.MaterialProperty.MP_OPACITY_MASK)
+        finish(mat)
+        return mat
+
+    def install_canopy(mesh,record):
+        if mesh_tools.import_lod(mesh,3,str(ROOT/record["lods"][3]["file"]))!=3:
+            raise RuntimeError("Canopy LOD import failed "+record["path"])
+        settings=mesh_tools.get_lod_build_settings(mesh,3)
+        settings.set_editor_property("generate_lightmap_u_vs",False)
+        settings.set_editor_property("recompute_normals",False)
+        settings.set_editor_property("recompute_tangents",True)
+        mesh_tools.set_lod_build_settings(mesh,3,settings)
+        mat=materials[record["slots"][2]]
+        if len(mesh.get_editor_property("static_materials"))==2:mesh.add_material(mat)
+        mesh.set_material(2,mat)
+        mesh_tools.set_lod_material_slot(mesh,2,3,0)
+        if not mesh_tools.set_lod_screen_sizes(mesh,[1,.35,.12,.048]):
+            raise RuntimeError("Cannot set canopy LOD sizes on "+record["path"])
+        if (len(mesh.get_editor_property("static_materials"))!=3 or mesh.get_num_sections(3)!=1 or
+                mesh_tools.get_lod_material_slot(mesh,3,0)!=2):
+            raise RuntimeError("Canopy material binding failed "+record["path"])
+
+    materials={}
+    palettes={"Bark":(1,1,1),"Leaves":(1,1,1),"DryLeaves":(.83,.64,.34),"Needles":(.90,1.02,.83),"Grass":(1,1,1),"Fern":(1,1,1),"Rock":(1,1,1)}
+    for record in geometry.values():
+        if terrain_only or "canopy_map" not in record:continue
+        materials[record["slots"][2]]=canopy_material(record)
+        if canopy_only:
+            mesh=assets.load_asset(record["path"])
+            install_canopy(mesh,record)
+            save(mesh)
+    if canopy_only:
+        audit_assets()
+        log("CANOPY SUCCESS "+str(saved))
+        return
+
     textures={}
     for label,channels in sources["maps"].items():
         textures[label]={}
@@ -541,8 +657,6 @@ def build_assets(materials_only=False, terrain_only=False):
         if uv is not None:link(uv,s,"")
         return s
 
-    materials={}
-    palettes={"Bark":(1,1,1),"Leaves":(1,1,1),"DryLeaves":(.83,.64,.34),"Needles":(.90,1.02,.83),"Grass":(1,1,1),"Fern":(1,1,1),"Rock":(1,1,1)}
     for kind in ([] if terrain_only else palettes):
         label="Leaves" if kind=="DryLeaves" else kind
         foliage=kind in ("Leaves","DryLeaves","Needles","Grass","Fern")
@@ -559,11 +673,7 @@ def build_assets(materials_only=False, terrain_only=False):
         output(constant(mat,.18 if foliage else .28),unreal.MaterialProperty.MP_SPECULAR)
         if masked:
             alpha=sample(mat,label,"Alpha")
-            fade=node(mat,unreal.MaterialExpressionPerInstanceFadeAmount)
-            dither_asset=assets.load_asset("/Engine/Functions/Engine_MaterialFunctions02/Utility/DitherTemporalAA")
-            dither=node(mat,unreal.MaterialExpressionMaterialFunctionCall,material_function=dither_asset)
-            link(fade,dither,"")
-            opacity=binary(mat,unreal.MaterialExpressionMultiply,mask(mat,alpha,"r"),dither)
+            opacity=binary(mat,unreal.MaterialExpressionMultiply,mask(mat,alpha,"r"),instance_fade(mat))
             output(opacity,unreal.MaterialProperty.MP_OPACITY_MASK)
         if foliage:
             world=node(mat,unreal.MaterialExpressionWorldPosition)
@@ -669,7 +779,7 @@ def build_assets(materials_only=False, terrain_only=False):
                                     "far_land_transition_cm":[50000,300000],
                                     "command_line":unreal.SystemLibrary.get_command_line()}
         REPORT.write_text(json.dumps(report,indent=2),encoding="utf-8")
-        log("MATERIAL REFRESH SUCCESS: 8 PBR materials saved; natural albedo tint strength 0.28")
+        log("MATERIAL REFRESH SUCCESS: 10 PBR materials saved; natural albedo tint strength 0.28")
         return
 
     imported=[]
@@ -688,10 +798,11 @@ def build_assets(materials_only=False, terrain_only=False):
                           "automated":True,"replace_existing":True,"save":False,"factory":unreal.FbxFactory(),"options":options}.items():task.set_editor_property(key,value)
         tools.import_asset_tasks([task]);mesh=assets.load_asset(record["path"])
         if not isinstance(mesh,unreal.StaticMesh):raise RuntimeError("Missing mesh "+record["path"])
-        for index,slot in enumerate(record["slots"]):mesh.set_material(index,materials[slot])
+        for index,slot in enumerate(record["slots"][:2]):mesh.set_material(index,materials[slot])
         for lod in (1,2):
             if mesh_tools.import_lod(mesh,lod,str(ROOT/record["lods"][lod]["file"]))!=lod:raise RuntimeError("LOD import failed "+name)
-        mesh_tools.set_lod_screen_sizes(mesh,[1.0,.35,.12] if name in ("SM_Broadleaf","SM_Conifer","SM_DryShrub") else [1.0,.30,.11])
+        if "canopy_map" in record:install_canopy(mesh,record)
+        else:mesh_tools.set_lod_screen_sizes(mesh,[1.0,.35,.12] if name=="SM_DryShrub" else [1.0,.30,.11])
         for lod in range(3):
             settings=mesh_tools.get_lod_build_settings(mesh,lod)
             settings.set_editor_property("generate_lightmap_u_vs",False)
@@ -711,8 +822,8 @@ def build_assets(materials_only=False, terrain_only=False):
                "bounds_origin_cm":[bounds.origin.x,bounds.origin.y,bounds.origin.z],
                "dimensions_cm":[extent.x*2,extent.y*2,extent.z*2],"slots":record["slots"],
                "source_triangles":[x["triangles"] for x in record["lods"]]}
-        if entry["lod_count"]!=3:raise RuntimeError("Expected3 saved LODs on "+name)
-        imported.append(entry);log("READY "+name+" / 3 LODs / "+str(entry["dimensions_cm"]))
+        if entry["lod_count"]!=len(record["lods"]):raise RuntimeError("Missing saved LODs on "+name)
+        imported.append(entry);log("READY "+name+" / "+str(entry["lod_count"])+" LODs / "+str(entry["dimensions_cm"]))
     report={"status":"success","assets":saved,"meshes":imported,"source_manifest":"Art/Nature/sources.json",
             "terrain_contract":terrain_contract}
     REPORT.parent.mkdir(parents=True,exist_ok=True);REPORT.write_text(json.dumps(report,indent=2),encoding="utf-8")
@@ -735,7 +846,7 @@ def refresh_lods():
             for key,value in {"generate_lightmap_u_vs":False,"recompute_normals":False,"recompute_tangents":True,"use_full_precision_u_vs":True}.items():
                 settings.set_editor_property(key,value)
             mesh_tools.set_lod_build_settings(mesh,lod,settings)
-        mesh_tools.set_lod_screen_sizes(mesh,[1,.35,.12] if name=="SM_Conifer" else [1,.30,.11])
+        mesh_tools.set_lod_screen_sizes(mesh,[1,.35,.12,.048] if name=="SM_Conifer" else [1,.30,.11])
         if not assets.save_loaded_asset(mesh,False):raise RuntimeError("Could not save corrected LODs on "+name)
         for entry in report["meshes"]:
             if entry["name"]==name:entry["source_triangles"]=[x["triangles"] for x in record["lods"]]
@@ -751,7 +862,7 @@ def audit_assets():
     assets=unreal.get_editor_subsystem(unreal.EditorAssetSubsystem)
     mesh_tools=unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem)
     geometry=json.loads((ART/"meshes.json").read_text())
-    report=json.loads(REPORT.read_text())
+    report=json.loads(REPORT.read_text()) if REPORT.exists() else {}
     audit=[]
     for name,record in geometry.items():
         mesh=assets.load_asset(record["path"])
@@ -782,8 +893,17 @@ def audit_assets():
         if len(slots)!=len(record["slots"]):raise RuntimeError(name+" contains unexpected material slots: "+str(slots))
         for i,slot in enumerate(slots):
             if not slot["material"] or record["slots"][i] not in slot["material"]:raise RuntimeError(name+" slot assignment mismatch")
-        audit.append({"mesh":name,"lods":lod_info,"materials":slots,"screen_sizes":list(mesh_tools.get_lod_screen_sizes(mesh))})
-        unreal.log("VOYAGER NATURE AUDIT: "+name+" / all3 LODs axis,scale,triangles,slots valid")
+        sizes=list(mesh_tools.get_lod_screen_sizes(mesh))
+        # NullRHI does not initialize render-time thresholds on every editor build.
+        audit.append({"mesh":name,"lods":lod_info,"materials":slots,"screen_sizes":sizes if any(sizes) else None})
+        if len(lod_info)!=len(record["lods"]):raise RuntimeError("Missing LODs on "+name)
+        if "canopy_map" in record and (mesh.get_num_sections(3)!=1 or mesh_tools.get_lod_material_slot(mesh,3,0)!=2):
+            raise RuntimeError("Canopy section mismatch on "+name)
+        for entry in report.get("meshes",[]):
+            if entry["name"]==name:
+                entry.update(lod_count=len(lod_info),slots=record["slots"],
+                             source_triangles=[x["triangles"] for x in record["lods"]])
+        unreal.log("VOYAGER NATURE AUDIT: "+name+" / all LODs axis,scale,triangles,slots valid")
     compiled=[]
     for path in assets.list_assets(DIRECTORY+"/Materials",recursive=False,include_folder=False):
         mat=assets.load_asset(path)
@@ -793,10 +913,16 @@ def audit_assets():
     report["lod_audit"]=audit;report["compiled_materials"]=compiled
     report["audit_command_line"]=unreal.SystemLibrary.get_command_line()
     REPORT.write_text(json.dumps(report,indent=2),encoding="utf-8")
-    unreal.log("VOYAGER NATURE AUDIT SUCCESS: all18 imported LODs validated and8 materials compiled")
+    unreal.log("VOYAGER NATURE AUDIT SUCCESS: all imported LODs validated and materials compiled")
 
 
 def main():
+    if "--prepare-canopy" in sys.argv:
+        path=ART/"meshes.json"
+        results=json.loads(path.read_text())
+        prepare_canopy(results)
+        path.write_text(json.dumps(results,indent=2),encoding="utf-8")
+        return
     if "--prepare" in sys.argv:
         prepare_sources();prepare_geometry();return
     if not (ART/"sources.json").is_file() or not (ART/"meshes.json").is_file():
@@ -804,6 +930,7 @@ def main():
     import unreal
     try:
         if "-NatureLODRefresh" in unreal.SystemLibrary.get_command_line():refresh_lods()
+        elif "-NatureCanopyOnly" in unreal.SystemLibrary.get_command_line():build_assets(canopy_only=True)
         elif "-TerrainOnly" in unreal.SystemLibrary.get_command_line():build_assets(materials_only=True,terrain_only=True)
         elif "-NatureAudit" in unreal.SystemLibrary.get_command_line():audit_assets()
         else:build_assets(materials_only="-NatureMaterialsOnly" in unreal.SystemLibrary.get_command_line())

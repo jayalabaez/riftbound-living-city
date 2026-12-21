@@ -17,6 +17,8 @@
 #include "Components/SkyLightComponent.h"
 #include "Components/VolumetricCloudComponent.h"
 #include "Engine/StaticMesh.h"
+#include "StaticMeshResources.h"
+#include "Misc/App.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -174,10 +176,28 @@ namespace VoyagerRealismAudit
     {
         const TCHAR* Names[] = {TEXT("SM_Broadleaf"), TEXT("SM_Conifer"), TEXT("SM_DryShrub"), TEXT("SM_Grass"), TEXT("SM_Fern"), TEXT("SM_Boulder")};
         int32 Materials = 0;
+        const bool bRender = FApp::CanEverRender();
         for (const TCHAR* Name : Names)
         {
             auto* Mesh = LoadObject<UStaticMesh>(nullptr, *FString::Printf(TEXT("/Game/Nature/Meshes/%s.%s"), Name, Name));
-            if (!Mesh || Mesh->GetNumLODs() != 3 || Mesh->GetStaticMaterials().IsEmpty()) return false;
+            const bool bTree = FCString::Strcmp(Name, TEXT("SM_Broadleaf")) == 0 || FCString::Strcmp(Name, TEXT("SM_Conifer")) == 0;
+            if (!Mesh || Mesh->GetStaticMaterials().IsEmpty()) return false;
+            // Cooked NullRHI can discard the whole render payload. Editor
+            // NullRHI still exposes LOD counts, so validate them when present.
+            const int32 LODs = Mesh->GetNumLODs();
+            if ((bRender || LODs > 0) && LODs != (bTree ? 4 : 3)) return false;
+            if (bTree && Mesh->GetStaticMaterials().Num() != 3) return false;
+            if (bTree && bRender)
+            {
+                const FStaticMeshRenderData* Data = Mesh->GetRenderData();
+                if (!Data || !Data->LODResources.IsValidIndex(3) ||
+                    !FMath::IsNearlyEqual(Data->ScreenSize[3].GetValue(),.048f,.001f)) return false;
+                const auto& Sections = Data->LODResources[3].Sections;
+                if (Sections.Num() != 1 || Sections[0].NumTriangles != 8 || Sections[0].MaterialIndex != 2) return false;
+                UE_LOG(LogTemp, Display, TEXT("VOYAGER CANOPY %s screen_sizes=%.3f/%.3f/%.3f/%.3f"), Name,
+                    Data->ScreenSize[0].GetValue(), Data->ScreenSize[1].GetValue(),
+                    Data->ScreenSize[2].GetValue(), Data->ScreenSize[3].GetValue());
+            }
             for (const FStaticMaterial& Slot : Mesh->GetStaticMaterials())
             {
                 if (!Slot.MaterialInterface || !Slot.MaterialInterface->GetPathName().StartsWith(TEXT("/Game/Nature/")) ||
@@ -185,7 +205,7 @@ namespace VoyagerRealismAudit
                 ++Materials;
             }
         }
-        Pass(TEXT("IMPORTED_ASSETS"), FString::Printf(TEXT("meshes=6 lods_each=3 nature_material_slots=%d"), Materials));
+        Pass(TEXT("IMPORTED_ASSETS"), FString::Printf(TEXT("meshes=6 nature_material_slots=%d far_geometry_checked=%d"), Materials, int32(bRender)));
         return true;
     }
     bool CheckTerrainAndLight(AVoyagerWorld* Terrain)

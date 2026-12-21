@@ -278,8 +278,10 @@ See the [nature credits](Art/Nature/PROVENANCE.md) and
 [ocean credits](Art/Cosmos/PROVENANCE.md).
 
 Run `Scripts/Test-VoyagerWilderness.ps1` against a packaged build to check twenty
-generated planets and capture nine gameplay views. Add `-Timing` to skip image
-capture, or `-Seed 42` to change the system used for the nine views. The script
+generated planets and capture ten scenes. The last scene looks down on the
+meadow as the camera climbs from 45 to 320 metres. Compare `CanopyApproach.png`
+and `Canopy.png` to inspect the distant tree crowns. Add `-Timing` to skip image
+capture, or `-Seed 42` to change the system. The script
 writes a game log and frame interval CSV under `Saved/VoyagerWildAudit`.
 
 ## Living in a planetary city

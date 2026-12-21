@@ -37,7 +37,7 @@ $body=Get-Content -Raw -LiteralPath $log
 if($body -match 'VOYAGER WILD FAIL|Fatal error|Ensure condition failed|Failed to compile Material|: Error:|LogMaterial: Warning:' -or
     $body -notmatch "VOYAGER WILD COMPLETE seed=$Seed\b" -or
     [regex]::Matches($body,'VOYAGER WILD FIELD seed=').Count -ne 20){throw "Survey failed. Inspect $log"}
-$readings=foreach($name in 'IceRange','Inlet','Shoal','Meadow','Flock','Mesa','Caldera','Crater','Mycelium'){
+$readings=foreach($name in 'IceRange','Inlet','Shoal','Meadow','Flock','Mesa','Caldera','Crater','Mycelium','Canopy'){
     $entry=[regex]::Match($body,"VOYAGER WILD PASS scene=$name [^\r\n]+")
     if(!$entry.Success){throw "Missing $name results in $log"}
     if(!$Timing -and (Get-Item -LiteralPath (Join-Path $folder "$name.png")).Length -lt 30000){throw "Invalid $name screenshot"}
@@ -45,6 +45,7 @@ $readings=foreach($name in 'IceRange','Inlet','Shoal','Meadow','Flock','Mesa','C
     foreach($pair in [regex]::Matches($entry.Value,'(\w+)=([\w.]+)')){$fields[$pair.Groups[1].Value]=$pair.Groups[2].Value}
     [pscustomobject]$fields
 }
+if(!$Timing -and (Get-Item -LiteralPath (Join-Path $folder 'CanopyApproach.png')).Length -lt 30000){throw 'Invalid canopy approach screenshot'}
 $readings | Export-Csv -NoTypeInformation -LiteralPath (Join-Path $folder 'Results.csv')
 $readings | Format-Table -AutoSize
 Write-Host "Wilderness survey passed. $folder"
