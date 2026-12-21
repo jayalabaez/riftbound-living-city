@@ -2970,3 +2970,49 @@ p95 frame times of 8.236 ms before and 7.834 ms after, with 2,951 trees and
 7.220 ms and Mycelium from 5.983 to 6.134 ms. These short samples include
 the ore change and normal run-to-run variance. They cannot isolate GPU
 cost or predict a frame rate on another machine.
+
+## D-094 - Share seeded groves between ground and flight (2026-12-21)
+
+D-093 reduced the cost of drawing a tree at distance. At 850 m above
+the ground, the last local cells still disappeared. Enlarging those cells
+would also generate detailed shrubs, rocks and breakable state well beyond
+their useful range. A separate random canopy would move the clearings.
+
+The existing vegetation stream now adds oak, fir and hazel stands in the
+unused upper slots of each level 13 cell. Legacy candidate locations and
+keys keep their original random sequence. A separate random stream per
+new slot lets the flight view sample the same trees in any order. Climate,
+shelter, slope, altitude and exclusion zones apply to both. Meadow grass
+shares the existing clump budget. Trunk collision stays capped at 64 per
+view. New debris IDs follow the existing primitive IDs, so falling trees
+keep their own meshes and do not inherit pooled lamp colours.
+
+Each flight cell covers 16 local canopy cells and samples up to 50 slots
+in each. The 44-cell cap gives a worst case of 35,200 eight-triangle
+silhouettes, with at most two mesh batches per cell. Wider crowns stand
+in for adjacent trees. These are a visual approximation. Sparse stands
+can thin out at the transition. The flight layer has no physics, shadows
+or navigation. Four outstanding jobs sample immutable geometry, with
+at most two installations and four retirements per vegetation tick.
+The game thread applies current excavation and breakage records and
+discards obsolete results. A system change drops the futures without
+waiting on them. No new save data or replication is required.
+
+The new cards fade in between 430 and 690 m and fade out between 1.53
+and 2.1 km of viewing distance. Cell limits, surface curvature and terrain
+can shorten that range. On foot only the local stream runs. Missing
+distant meshes skip their own batches, leaving local trees intact. For a
+lower flight budget reduce the number of sampled slots or the cell cap.
+The projected tree silhouettes are baked offline. See the woodland and
+understory provenance notes under `Art/Nature`.
+
+The packaged wilderness survey on seed 700001 loaded 10,650 local trees
+at the 320 m view, up from 2,951 at the same site. The high pass had
+5,260 distant trees, including 869 inside the camera frustum beyond
+650 m horizontally, with no local grass or collision bodies. In the
+headless run, the vegetation tick on the game thread took 0.96 ms at
+p95 during the 320 m pass and 0.16 ms at p95 during the 1.15 km pass.
+These include cell changes and exclude worker, renderer and GPU time.
+Software rendering verified the distant silhouettes. Hardware rendering
+timed out even on the previous build, so a comparable 1080p frame-time
+measurement remains unavailable.

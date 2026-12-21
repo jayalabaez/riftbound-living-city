@@ -217,6 +217,9 @@ namespace
         case EVoyagerDebrisVisual::Cylinder:return LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
         case EVoyagerDebrisVisual::Sphere:return LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Sphere.Sphere"));
         case EVoyagerDebrisVisual::Cone:return LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Cone.Cone"));
+        case EVoyagerDebrisVisual::WoodOak:return LoadObject<UStaticMesh>(nullptr,TEXT("/Game/Nature/Woodland/SM_WoodOak.SM_WoodOak"));
+        case EVoyagerDebrisVisual::WoodFir:return LoadObject<UStaticMesh>(nullptr,TEXT("/Game/Nature/Woodland/SM_WoodFir.SM_WoodFir"));
+        case EVoyagerDebrisVisual::Hazel:return LoadObject<UStaticMesh>(nullptr,TEXT("/Game/Nature/Understory/SM_Hazel.SM_Hazel"));
         default:
             {
                 const int32 Index=int32(Visual)-1;
@@ -277,16 +280,20 @@ void AVoyagerDebris::OnRep_Appearance()
     Body->SetWorldScale3D(Scale);
     const bool bGlassPiece=BodyMaterial==uint8(EVoyagerDebrisMaterial::Glass);
     // A riding mesh replaces the cube's own look; the cube still carries the physics.
-    UStaticMesh* Riding=GetNetMode()==NM_DedicatedServer?nullptr:DebrisVisualMesh(EVoyagerDebrisVisual(VisualMesh));
+    const EVoyagerDebrisVisual Kind=VisualKind();
+    UStaticMesh* Riding=GetNetMode()==NM_DedicatedServer?nullptr:DebrisVisualMesh(Kind);
     if(Visual)
     {
+        const bool bPrimitive=Riding&&Kind>=EVoyagerDebrisVisual::Cylinder&&Kind<=EVoyagerDebrisVisual::Cone;
+        // Pooled lamp colours must not replace the next tree's bark or foliage.
+        if(!bPrimitive)Visual->EmptyOverrideMaterials();
         Visual->SetStaticMesh(Riding);
         Visual->SetVisibility(Riding!=nullptr);
         Visual->SetWorldScale3D(VisualScale);
         // A child's relative location is in the cube's scaled frame, so a centimetre offset
         // along the cube's height divides by that height in metres.
         Visual->SetRelativeLocation(FVector(0,0,double(VisualOffsetCm)/FMath::Max(Scale.Z,.004)));
-        if(Riding&&VisualMesh>=uint8(EVoyagerDebrisVisual::Cylinder))
+        if(bPrimitive)
         {
             if(bGlowPiece){Visual->SetMaterial(0,RiftVisual::Material(this,Tint,true));}
             else{auto* Plain=RiftVisual::Material(this,Tint);Plain->SetScalarParameterValue(TEXT("Roughness"),.7f);Visual->SetMaterial(0,Plain);}

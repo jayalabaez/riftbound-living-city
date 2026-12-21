@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "Async/Future.h"
 #include "VoyagerBreakage.h"
 #include "VoyagerVegetation.generated.h"
 
@@ -57,6 +58,7 @@ public:
     int32 ActiveCellCount() const { return Cells.Num(); }
     int32 ActiveInstanceCount() const;
     int32 ActiveTreeCount() const;
+    int32 ActiveDistantTreeCount() const;
     int32 ActiveGrassCount() const;
     int32 ActiveCollisionCount() const { return TrunkBodies.Num(); }
     int32 HiddenInstanceCount() const;
@@ -108,6 +110,17 @@ private:
     UPROPERTY() TSet<uint64> Laid;
     UPROPERTY() TArray<TObjectPtr<UStaticMesh>> NatureMeshes;
     UPROPERTY() TMap<int32,TObjectPtr<UMaterialInstanceDynamic>> MaterialVariants;
+    UPROPERTY() TArray<TObjectPtr<UStaticMesh>> FarMeshes;
+    UPROPERTY() TMap<uint64,FVoyagerVegetationCell> DistantCells;
+    TMap<uint64,TFuture<TArray<FVoyagerNaturePlacement>>> DistantJobs;
+    TArray<uint64> DesiredDistant;
+    TSet<uint64> WantedDistant;
+    TArray<FVector> LastFlightViews;
+    void EvaluateDistant(const TArray<FVector>& Views);
+    void StreamDistant();
+    void InstallDistant(uint64 Key,const TArray<FVoyagerNaturePlacement>& Samples);
+    void ClearDistant();
+    void RemoveDistant(uint64 K);
     UPROPERTY() TMap<uint64,FVoyagerVegetationCell> Cells;
     UPROPERTY() TMap<uint64,TObjectPtr<UCapsuleComponent>> TrunkBodies;
     TMap<uint64,TArray<FVoyagerNaturePlacement>> CoarseCache;

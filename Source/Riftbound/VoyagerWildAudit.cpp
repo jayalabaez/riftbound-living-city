@@ -12,6 +12,7 @@
 #include "GameFramework/HUD.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
+#include "Components/HierarchicalInstancedStaticMeshComponent.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Paths.h"
 #include "UnrealClient.h"
@@ -19,8 +20,9 @@
 namespace VoyagerWildAudit
 {
     using namespace Voyager;
-    enum class EView : uint8 { Range, Bay, School, Meadow, Flock, Mesa, Caldera, Crater, Fungal, Canopy, Count };
-    const TCHAR* Names[]={TEXT("IceRange"),TEXT("Inlet"),TEXT("Shoal"),TEXT("Meadow"),TEXT("Flock"),TEXT("Mesa"),TEXT("Caldera"),TEXT("Crater"),TEXT("Mycelium"),TEXT("Canopy")};
+    enum class EView : uint8 { Range, Bay, School, Meadow, Flock, Mesa, Caldera, Crater, Fungal, Canopy, HighForest, Count };
+    const TCHAR* Names[]={TEXT("IceRange"),TEXT("Inlet"),TEXT("Shoal"),TEXT("Meadow"),TEXT("Flock"),TEXT("Mesa"),TEXT("Caldera"),TEXT("Crater"),TEXT("Mycelium"),TEXT("Canopy"),TEXT("HighForest")};
+    static_assert(UE_ARRAY_COUNT(Names)==int32(EView::Count));
 
     // Test separated generators and revisit each after changing the cache's seed.
     bool VerifyFields()
@@ -85,7 +87,7 @@ namespace VoyagerWildAudit
         TWeakObjectPtr<AVoyagerWildlifeManager> Animals;
         TWeakObjectPtr<AVoyagerVegetation> Plants;
         int32 System=0,Planet=0,Index=0;
-        bool Placed=false,Done=false,Timing=false;
+        bool Placed=false,Done=false,Timing=false,ForestBaseline=false,ForestOnly=false;
         FString Folder;
         FVector Eye,Target,First;
         double Start=0,Last=0;
@@ -98,7 +100,8 @@ namespace VoyagerWildAudit
         void Place()
         {
             const EView View=EView(Index);
-            constexpr int32 Families[]={2,0,0,0,0,1,3,3,4,0};
+            constexpr int32 Families[]={2,0,0,0,0,1,3,3,4,0,0};
+            static_assert(UE_ARRAY_COUNT(Families)==int32(EView::Count));
             for(int32 P=0;P<PlanetCount;++P)if(Biome(System,P)==Families[Index])Planet=P;
             const FVector Peak=SummitDirection(System,Planet);
             const FVector Bay=BayDirection(System,Planet);
@@ -128,11 +131,19 @@ namespace VoyagerWildAudit
                 Eye=C+Bay*(R+SeaLevel+SchoolHeight);
                 Target=Eye-Bay*850.+BaySide*1100.;
             }
-            if(View==EView::Meadow||View==EView::Flock)
+            if(View==EView::Flock)
             {
                 const FVector D=FVector(-20100.,-17900.,R).GetSafeNormal();
-                Eye=Ground(D,View==EView::Flock?4900.:640.);
+                Eye=Ground(D,4900.);
                 Target=Ground(Peak,4500.);
+            }
+            if(View==EView::Meadow)
+            {
+                // Look into the trees from the edge of the protected landing
+                // clearing. Even a mature tree cannot engulf this camera.
+                const FVector D=FVector(-2320.,-1960.,R).GetSafeNormal();
+                Eye=Ground(D,185.);
+                Target=Ground(FVector(-10700.,-10500.,R).GetSafeNormal(),650.);
             }
             if(View==EView::Canopy)
             {
@@ -141,6 +152,14 @@ namespace VoyagerWildAudit
                 const FVector D=FVector(-20100.,-17900.,R).GetSafeNormal();
                 Eye=Ground(D,32000.);
                 Target=Ground(D,0.)+TangentRotation(D).Vector()*2500.;
+            }
+            if(View==EView::HighForest)
+            {
+                // Keep the meadow directly beneath the ship, above the old
+                // 850 m cutoff. Aim beyond the former 650 m streaming radius.
+                const FVector D=FVector(-20100.,-17900.,R).GetSafeNormal();
+                Eye=Ground(D,115000.);
+                Target=Ground(D,0.)+TangentRotation(D,-FVector::ForwardVector).Vector()*85000.;
             }
             if(View==EView::Crater)
             {
@@ -167,12 +186,42 @@ namespace VoyagerWildAudit
             First=FVector::ZeroVector;
             Placed=true;Start=Last=FPlatformTime::Seconds();Samples.Reset();
         }
+        // Sample only after the timed interval. This bounds-checks the actual
+        // draw candidates. Inspect the screenshot separately for occlusion.
+        int32 FarTreesInFrame() const
+        {
+            const auto* Lens=Camera->GetCameraComponent();
+            const double HalfWidth=FMath::Tan(FMath::DegreesToRadians(.5*Lens->FieldOfView));
+            const double HalfHeight=HalfWidth/Lens->AspectRatio;
+            const FVector Up=SurfaceNormal(System,Planet,Eye);
+            const FTransform View=Lens->GetComponentTransform();
+            TInlineComponentArray<UHierarchicalInstancedStaticMeshComponent*> Components(Plants.Get());
+            int32 Count=0;
+            for(auto* Batch : Components)
+            {
+                if(!Batch->ComponentHasTag(TEXT("DistantCanopy")) || !Batch->IsRegistered() ||
+                   !Batch->GetStaticMesh() || !Batch->IsVisible() || Batch->bHiddenInGame)continue;
+                if(Batch->GetCollisionEnabled()!=ECollisionEnabled::NoCollision)return -1;
+                int32 StartCull,EndCull;
+                Batch->GetCullDistances(StartCull,EndCull);
+                for(int32 I=0;I<Batch->GetInstanceCount();++I)
+                {
+                    FTransform Tree;
+                    if(!Batch->GetInstanceTransform(I,Tree,true)||Tree.GetScale3D().Z<=0.)continue;
+                    const FVector P=View.InverseTransformPositionNoScale(Tree.GetLocation());
+                    if(P.X<=0. || FMath::Abs(P.Y)>P.X*HalfWidth || FMath::Abs(P.Z)>P.X*HalfHeight)continue;
+                    if(EndCull>0 && P.SizeSquared()>=FMath::Square(double(EndCull)))continue;
+                    if(FVector::VectorPlaneProject(Tree.GetLocation()-Eye,Up).SizeSquared()>FMath::Square(65000.))++Count;
+                }
+            }
+            return Count;
+        }
         void Observe(UWorld* W)
         {
             if(!Camera.IsValid()||!Ship.IsValid()||!Plants.IsValid()||!Animals.IsValid()){Fail(TEXT("MISSING_RUNTIME_ACTOR"));return;}
             if(!Placed){Place();return;}
             const double Now=FPlatformTime::Seconds(),Elapsed=Now-Start;
-            if(EView(Index)==EView::Canopy && Elapsed<3.)
+            if(EView(Index)==EView::Canopy && Last-Start<3.)
             {
                 // Rise through the switch distance, then let temporal history
                 // settle. Move the camera only, keeping the streamed cells fixed.
@@ -198,21 +247,37 @@ namespace VoyagerWildAudit
                 }
                 if(Elapsed>5.&&FVector::DistSquared(First,Subject)<100.){Fail(TEXT("STATIC_WILDLIFE"));return;}
             }
-            if(Elapsed<5.5)return;
+            // A slow readback can take longer than the observation window.
+            // Wait for two actual intervals instead of accepting a partial run.
+            if(Elapsed<5.5||Samples.Num()<2)return;
+            if(ForestOnly&&Samples.Num()<24)return;
             const int32 Air=Animals->ActiveFlyerCount(),Sea=Animals->ActiveSwimmerCount();
             const int32 Land=Animals->PopulationOnPlanet(Planet);
             if(Air>20||Sea>20||Land>AVoyagerWildlifeManager::MaximumPopulation||Plants->ActiveCellCount()>160){Fail(TEXT("POPULATION_BOUND"));return;}
             if(View==EView::Meadow&&(!Land||!Plants->ActiveTreeCount()||!Plants->ActiveGrassCount())){Fail(TEXT("EMPTY_FOREST"));return;}
             if(View==EView::Canopy&&!Plants->ActiveTreeCount()){Fail(TEXT("EMPTY_CANOPY"));return;}
+            const int32 Distant=Plants->ActiveDistantTreeCount();
+            if(Distant<0 || Distant>36000){Fail(TEXT("DISTANT_FOREST_BUDGET"));return;}
+            if(View==EView::HighForest)
+            {
+                if(FMath::Abs(Ship->SurfaceAltitude()-115000.)>100. || Plants->ActiveGrassCount() || Plants->ActiveCollisionCount())
+                {Fail(TEXT("HIGH_FOREST_ALTITUDE_OR_GROUND_DETAIL"));return;}
+                if(ForestBaseline ? Distant!=0 : Distant<=0)
+                {Fail(TEXT("HIGH_FOREST_STREAMING"));return;}
+                const int32 InFrame=FarTreesInFrame();
+                UE_LOG(LogTemp,Display,TEXT("VOYAGER WILD HIGH_FOREST beyond_650m_in_frustum=%d"),InFrame);
+                if(InFrame<0 || InFrame>Distant || (!ForestBaseline && InFrame==0))
+                {Fail(TEXT("HIGH_FOREST_CULL_OR_COLLISION"));return;}
+            }
             if(View==EView::School&&(!AVoyagerWorld::Find(W)->IsOceanShellVisible(Planet)||Land)){Fail(TEXT("OCEAN_HABITAT"));return;}
             if(View==EView::Crater&&!AVoyagerWorld::Find(W)->IsVentVisible()){Fail(TEXT("MISSING_VENT"));return;}
-            if(Samples.Num()<2){Fail(TEXT("NO_SAMPLES"));return;}
             Samples.Sort();
-            UE_LOG(LogTemp,Display,TEXT("VOYAGER WILD PASS scene=%s planet=%d trees=%d grass=%d ground=%d species=%d flyers=%d swimmers=%d frames=%d p95_ms=%.3f worst_ms=%.3f"),
+            UE_LOG(LogTemp,Display,TEXT("VOYAGER WILD PASS scene=%s planet=%d trees=%d grass=%d ground=%d species=%d flyers=%d swimmers=%d frames=%d p95_ms=%.3f worst_ms=%.3f distant=%d"),
                 Names[Index],Planet,Plants->ActiveTreeCount(),Plants->ActiveGrassCount(),Land,Animals->SpeciesPresentCount(),Air,Sea,Samples.Num(),
-                Samples[FMath::CeilToInt(Samples.Num()*.95)-1],Samples.Last());
+                Samples[FMath::CeilToInt(Samples.Num()*.95)-1],Samples.Last(),Distant);
             if(!Timing)FScreenshotRequest::RequestScreenshot(Folder/(FString(Names[Index])+TEXT(".png")),false,false);
-            ++Index;Placed=false;
+            Index=ForestOnly&&View==EView::Meadow?int32(EView::Canopy):Index+1;
+            Placed=false;
         }
     };
     TUniquePtr<FSurvey> Run;
@@ -228,6 +293,9 @@ namespace VoyagerWildAudit
             if(!PC||!GM||!State||!PC->GetPawn())return;
             Run=MakeUnique<FSurvey>();Run->System=State->SystemSeed;
             Run->Timing=FParse::Param(FCommandLine::Get(),TEXT("WildTiming"));
+            Run->ForestBaseline=FParse::Param(FCommandLine::Get(),TEXT("ForestBaseline"));
+            Run->ForestOnly=FParse::Param(FCommandLine::Get(),TEXT("WildForestOnly"));
+            if(Run->ForestOnly)Run->Index=int32(EView::Meadow);
             if(!FParse::Value(FCommandLine::Get(),TEXT("WildOutput="),Run->Folder)||!VerifyFields()){Run->Fail(TEXT("FIELD_CONTRACT"));return;}
             auto* Ship=GM->ShipFor(PC);if(!Ship){Run->Fail(TEXT("NO_SHIP"));return;}
             if(auto* Explorer=Cast<AVoyagerCharacter>(PC->GetPawn()))

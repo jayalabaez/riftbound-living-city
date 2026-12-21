@@ -159,7 +159,8 @@ namespace VoyagerRealismAudit
         TInlineComponentArray<UHierarchicalInstancedStaticMeshComponent*> Components(Nature);
         for (auto* Component : Components)
         {
-            if (!Component->GetStaticMesh()) continue;
+            // Flight proxies are streamed independently from the local cells.
+            if (!Component->GetStaticMesh() || Component->ComponentHasTag(TEXT("DistantCanopy"))) continue;
             for (int32 I = 0; I < FMath::Min(16, Component->GetInstanceCount()); ++I)
             {
                 FTransform Transform;
@@ -174,29 +175,53 @@ namespace VoyagerRealismAudit
     }
     bool CheckAssets()
     {
-        const TCHAR* Names[] = {TEXT("SM_Broadleaf"), TEXT("SM_Conifer"), TEXT("SM_DryShrub"), TEXT("SM_Grass"), TEXT("SM_Fern"), TEXT("SM_Boulder")};
+        struct FAssetSpec
+        {
+            const TCHAR* Folder;
+            const TCHAR* Name;
+            int32 LODs;
+            float CanopyThreshold = 0.f;
+        };
+        constexpr FAssetSpec Assets[] = {
+            {TEXT("Meshes"), TEXT("SM_Broadleaf"), 4, .048f},
+            {TEXT("Meshes"), TEXT("SM_Conifer"), 4, .048f},
+            {TEXT("Meshes"), TEXT("SM_DryShrub"), 3},
+            {TEXT("Meshes"), TEXT("SM_Grass"), 3},
+            {TEXT("Meshes"), TEXT("SM_Fern"), 3},
+            {TEXT("Meshes"), TEXT("SM_Boulder"), 3},
+            {TEXT("Understory"), TEXT("SM_Hazel"), 3},
+            {TEXT("Understory"), TEXT("SM_Meadow"), 3},
+            {TEXT("Woodland"), TEXT("SM_WoodOak"), 4, .056f},
+            {TEXT("Woodland"), TEXT("SM_WoodFir"), 4, .056f},
+            {TEXT("Woodland"), TEXT("SM_WoodOakFar"), 1, 1.f},
+            {TEXT("Woodland"), TEXT("SM_WoodFirFar"), 1, 1.f}
+        };
         int32 Materials = 0;
         const bool bRender = FApp::CanEverRender();
-        for (const TCHAR* Name : Names)
+        for (const auto& Spec : Assets)
         {
-            auto* Mesh = LoadObject<UStaticMesh>(nullptr, *FString::Printf(TEXT("/Game/Nature/Meshes/%s.%s"), Name, Name));
-            const bool bTree = FCString::Strcmp(Name, TEXT("SM_Broadleaf")) == 0 || FCString::Strcmp(Name, TEXT("SM_Conifer")) == 0;
+            auto* Mesh = LoadObject<UStaticMesh>(nullptr, *FString::Printf(TEXT("/Game/Nature/%s/%s.%s"), Spec.Folder, Spec.Name, Spec.Name));
             if (!Mesh || Mesh->GetStaticMaterials().IsEmpty()) return false;
             // Cooked NullRHI can discard the whole render payload. Editor
             // NullRHI still exposes LOD counts, so validate them when present.
             const int32 LODs = Mesh->GetNumLODs();
-            if ((bRender || LODs > 0) && LODs != (bTree ? 4 : 3)) return false;
-            if (bTree && Mesh->GetStaticMaterials().Num() != 3) return false;
-            if (bTree && bRender)
+            if ((bRender || LODs > 0) && LODs != Spec.LODs) return false;
+            const int32 Last = Spec.LODs - 1;
+            const int32 CanopySlot = Last == 0 ? 0 : 2;
+            if (Spec.CanopyThreshold > 0)
+            {
+                if (Mesh->GetStaticMaterials().Num() != CanopySlot + 1) return false;
+                const auto* Canopy = Mesh->GetMaterial(CanopySlot);
+                if (!Canopy || !Canopy->GetName().StartsWith(TEXT("M_NatureCanopy"))) return false;
+            }
+            if (Spec.CanopyThreshold > 0 && bRender)
             {
                 const FStaticMeshRenderData* Data = Mesh->GetRenderData();
-                if (!Data || !Data->LODResources.IsValidIndex(3) ||
-                    !FMath::IsNearlyEqual(Data->ScreenSize[3].GetValue(),.048f,.001f)) return false;
-                const auto& Sections = Data->LODResources[3].Sections;
-                if (Sections.Num() != 1 || Sections[0].NumTriangles != 8 || Sections[0].MaterialIndex != 2) return false;
-                UE_LOG(LogTemp, Display, TEXT("VOYAGER CANOPY %s screen_sizes=%.3f/%.3f/%.3f/%.3f"), Name,
-                    Data->ScreenSize[0].GetValue(), Data->ScreenSize[1].GetValue(),
-                    Data->ScreenSize[2].GetValue(), Data->ScreenSize[3].GetValue());
+                if (!Data || !Data->LODResources.IsValidIndex(Last) ||
+                    (Last > 0 && !FMath::IsNearlyEqual(Data->ScreenSize[Last].GetValue(),Spec.CanopyThreshold,.001f))) return false;
+                const auto& Sections = Data->LODResources[Last].Sections;
+                if (Sections.Num() != 1 || Sections[0].NumTriangles != 8 || Sections[0].MaterialIndex != CanopySlot) return false;
+                UE_LOG(LogTemp, Display, TEXT("VOYAGER CANOPY %s lod=%d screen_size=%.3f"), Spec.Name, Last, Data->ScreenSize[Last].GetValue());
             }
             for (const FStaticMaterial& Slot : Mesh->GetStaticMaterials())
             {
@@ -205,7 +230,8 @@ namespace VoyagerRealismAudit
                 ++Materials;
             }
         }
-        Pass(TEXT("IMPORTED_ASSETS"), FString::Printf(TEXT("meshes=6 nature_material_slots=%d far_geometry_checked=%d"), Materials, int32(bRender)));
+        Pass(TEXT("IMPORTED_ASSETS"), FString::Printf(TEXT("meshes=%d nature_material_slots=%d far_geometry_checked=%d"),
+            int32(UE_ARRAY_COUNT(Assets)), Materials, int32(bRender)));
         return true;
     }
     bool CheckTerrainAndLight(AVoyagerWorld* Terrain)
@@ -355,7 +381,7 @@ namespace VoyagerRealismAudit
             Advance(Now); return;
         case 5:
             if (Elapsed < 3.0) return;
-            if (Run->Nature->ActiveCellCount() != 0 || Run->Nature->ActiveCollisionCount() != 0)
+            if (Run->Nature->ActiveCellCount() != 0 || Run->Nature->ActiveCollisionCount() != 0 || Run->Nature->ActiveDistantTreeCount() != 0)
             { if (Elapsed > 8.0) Fail(TEXT("ALTITUDE_DID_NOT_UNLOAD_NATURE")); return; }
             Pass(TEXT("ALTITUDE_UNLOAD"), TEXT("fixture_altitude_km=15 cells=0 collisions=0"));
             Capture(TEXT("Nature15kmFixture"));

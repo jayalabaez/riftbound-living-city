@@ -1571,7 +1571,19 @@ void Tick(UWorld* World,ELevelTick Type,float Delta)
         // and a charge blast on the ground digs its 4.4 m crater.
         auto* Pawn=Cast<AVoyagerCharacter>(PC->GetPawn());if(!Pawn){Fail(TEXT("NO_PAWN"));return;}
         FCollisionQueryParams Query(SCENE_QUERY_STAT(VoyagerExcavationCharge),true,Pawn);
-        auto TraceGround=[&](const FVector& Dir,FHitResult& Hit){const FVector Centre=Voyager::PlanetCenter(System,Planet);const double Hs=Radius+Voyager::TerrainHeight(System,Planet,Dir);return World->LineTraceSingleByChannel(Hit,Centre+Dir*(Hs+300),Centre+Dir*(Hs-300),ECC_Visibility,Query);};
+        // Test actual terrain hits even if a ship or a tree occupies the test ray.
+        // ChargeTerrainPlacement rejects prop hits before checking ground protection.
+        auto TraceGround=[&](const FVector& Dir,FHitResult& Hit)
+        {
+            const FVector Centre=Voyager::PlanetCenter(System,Planet);
+            const double Hs=Radius+Voyager::TerrainHeight(System,Planet,Dir);
+            const FVector Start=Centre+Dir*(Hs+300),End=Centre+Dir*(Hs-300);
+            auto* Terrain=AVoyagerWorld::Find(World);
+            if(!Terrain||!World->LineTraceSingleByChannel(Hit,Start,End,ECC_Visibility,Query))return false;
+            if(Hit.GetActor()==Terrain)return true;
+            UE_LOG(LogTemp,Display,TEXT("VOYAGER EXCAVATION AUDIT charge terrain obscured by %s"),*GetNameSafe(Hit.GetActor()));
+            return Terrain->ActorLineTraceSingle(Hit,Start,End,ECC_Visibility,Query);
+        };
         const FQuat Frame=FQuat::FindBetweenNormals(FVector::UpVector,R->CraterDir);
         const FVector OpenDir=(R->CraterDir*Radius+Frame.RotateVector(FVector(-9000.0,0,0))).GetSafeNormal();
         FHitResult Open,Pole;FString Why;

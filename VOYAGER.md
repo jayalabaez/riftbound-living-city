@@ -277,12 +277,25 @@ shelves. Slope, climate and elevation vary snow, rock, sand and vegetation.
 See the [nature credits](Art/Nature/PROVENANCE.md) and
 [ocean credits](Art/Cosmos/PROVENANCE.md).
 
+In woodland climates, open meadows give way to denser sheltered stands.
+Look for broad oaks, slender firs, weathered conifers, hazel stools and patches
+of flowering grass. The [woodland](Art/Nature/Woodland/PROVENANCE.md) and
+[understory](Art/Nature/Understory/PROVENANCE.md) art use authored mesh
+tiers. During flight, a sample of those same trees continues across the
+landscape beyond the local forest. The crowns fade with viewing distance
+and reach up to 2.1 km under default settings. Steep slopes, timberlines,
+coastlines and city clearings still limit where trees grow.
+
 Run `Scripts/Test-VoyagerWilderness.ps1` against a packaged build to check twenty
-generated planets and capture ten scenes. The last scene looks down on the
-meadow as the camera climbs from 45 to 320 metres. Compare `CanopyApproach.png`
-and `Canopy.png` to inspect the distant tree crowns. Add `-Timing` to skip image
-capture, or `-Seed 42` to change the system. The script
-writes a game log and frame interval CSV under `Saved/VoyagerWildAudit`.
+generated planets and capture eleven scenes. Add `-ForestOnly` for just the
+clearing, overhead canopy and 1.15 km flyover. Compare `CanopyApproach.png`
+and `Canopy.png` during the climb from 45 to 320 m, then inspect `HighForest.png`
+for crowns beyond 650 m. The log records game-thread vegetation tick costs
+and the number of distant trees inside the camera frustum before occlusion.
+Add `-Timing` to skip screenshots or `-Seed 42` to change the system.
+`-Headless` checks streaming without graphics. `-SoftwareRender` captures
+800 by 450 images with D3D12 WARP. Both omit frame times from the CSV.
+Find the log and results in `Saved/VoyagerWildAudit`.
 
 ## Living in a planetary city
 

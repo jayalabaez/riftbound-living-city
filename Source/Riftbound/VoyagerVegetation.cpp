@@ -1,4 +1,5 @@
 #include "VoyagerVegetation.h"
+#include "Async/Async.h"
 #include "VoyagerExcavation.h"
 #include "VoyagerData.h"
 #include "VoyagerGameMode.h"
@@ -21,8 +22,17 @@
 
 namespace
 {
-    enum ENatureMesh : int32 { Broadleaf,Conifer,DryShrub,Grass,Fern,Boulder,MeshCount };
+    enum ENatureMesh : int32 { Broadleaf,Conifer,DryShrub,Grass,Fern,Boulder,WoodOak,WoodFir,Hazel,Meadow,MeshCount };
+    bool IsTree(int32 Mesh){return Mesh==Broadleaf||Mesh==Conifer||Mesh==WoodOak||Mesh==WoodFir;}
+    bool IsGroundCover(int32 Mesh){return Mesh==Grass||Mesh==Fern||Mesh==Meadow;}
+    bool SupportsWoodland(int32 Biome){return Biome==0||Biome==2||Biome==4;}
     constexpr int32 CanopyLevel=13, GroundLevel=15;
+    constexpr int32 DistantLevel=11, MaxDistantCells=44, MaxDistantSamples=50;
+    constexpr int32 MaxGroveCandidates=384, FirstGroveId=128;
+    constexpr int32 Subcells=1<<(CanopyLevel-DistantLevel);
+    static_assert(Subcells*Subcells*MaxDistantSamples*MaxDistantCells<=36000);
+    constexpr int32 CanopyFadeStart=43000, CanopyFadeEnd=69000;
+    constexpr int32 DistantFadeStart=153000, DistantFadeEnd=210000;
     constexpr int32 MaxCanopyCells=96, MaxGroundCells=64;
     constexpr int32 MaxGroundInstancesPerCell=768;
     constexpr int32 MaxTreesPerView=64, MaxPlayerViews=4;
@@ -35,17 +45,26 @@ namespace
     constexpr int32 CanopyIdShift=9;
     /** Hides an instance in place: the engine draws nothing at this scale. */
     const FTransform HiddenInstanceTransform(FQuat::Identity,FVector::ZeroVector,FVector(.001));
+    FLinearColor CanopyTint(int32 Biome,int32 Mesh)
+    {
+        static const FLinearColor LeafTints[]={FLinearColor(1,1,1),FLinearColor(.94f,.78f,.42f),FLinearColor(.72f,.85f,.80f),FLinearColor(.48f,.33f,.20f),FLinearColor(.88f,.69f,1.f)};
+        static const FLinearColor RockTints[]={FLinearColor(.78f,.87f,.77f),FLinearColor(.93f,.75f,.54f),FLinearColor(.88f,.94f,1.02f),FLinearColor(.45f,.39f,.35f),FLinearColor(.80f,.69f,.91f)};
+        FLinearColor Color=Mesh==Boulder?RockTints[Biome]:LeafTints[Biome];
+        if(Mesh==DryShrub)Color*=FLinearColor(.83f,.64f,.34f);
+        if(Mesh==Conifer||Mesh==WoodFir)Color*=FLinearColor(.90f,1.02f,.83f);
+        return Color;
+    }
     lc::BreakKind BreakKindOf(int32 Mesh)
     {
-        return Mesh==Broadleaf||Mesh==Conifer?lc::BreakKind::Tree:Mesh==Boulder?lc::BreakKind::Boulder:lc::BreakKind::Shrub;
+        return IsTree(Mesh)?lc::BreakKind::Tree:Mesh==Boulder?lc::BreakKind::Boulder:lc::BreakKind::Shrub;
     }
-    bool IsKeyedBreakable(int32 Mesh,bool bGround){return !bGround&&(Mesh==Broadleaf||Mesh==Conifer||Mesh==Boulder||Mesh==DryShrub);}
+    bool IsKeyedBreakable(int32 Mesh,bool bGround){return !bGround&&(IsTree(Mesh)||Mesh==Boulder||Mesh==DryShrub||Mesh==Hazel);}
     /** The trunk's physical proxy, shared with BuildTrunk: height and radius in centimetres. */
     void TrunkProxy(const FVoyagerNaturePlacement& P,float& Height,float& Radius)
     {
         const bool bRock=P.Mesh==Boulder;
-        Height=(bRock?180.f:P.Mesh==Conifer?760.f:P.Mesh==DryShrub?150.f:470.f)*float(P.Scale.Z);
-        const float RawRadius=(bRock?105.f:P.Mesh==Conifer?24.f:P.Mesh==DryShrub?60.f:27.f)*float(FMath::Max(P.Scale.X,P.Scale.Y));
+        Height=(bRock?180.f:P.Mesh==Conifer?760.f:P.Mesh==WoodFir?840.f:P.Mesh==WoodOak?530.f:P.Mesh==Hazel?130.f:P.Mesh==DryShrub?150.f:470.f)*float(P.Scale.Z);
+        const float RawRadius=(bRock?105.f:P.Mesh==Conifer?24.f:P.Mesh==WoodFir?25.f:P.Mesh==WoodOak?35.f:P.Mesh==Hazel?54.f:P.Mesh==DryShrub?60.f:27.f)*float(FMath::Max(P.Scale.X,P.Scale.Y));
         Radius=FMath::Min(RawRadius,Height*.5f);
     }
     /** Where a stored placement tests for carved ground: 50 cm under the analytic surface for a
@@ -139,6 +158,72 @@ namespace
         return false;
     }
 
+    // The old scatter owns slots 0..127. The second, denser layer has its
+    // own random stream per slot. Flight samples those very same trees without
+    // evaluating each one. This function reads only immutable seed geometry.
+    void SampleGrove(int32 System,uint64 K,bool bDistant,TArray<FVoyagerNaturePlacement>& Out)
+    {
+        const int32 Planet=PlanetOf(K),Biome=Voyager::Biome(System,Planet);
+        if(!SupportsWoodland(Biome))return;
+        const int32 Face=FaceOf(K);
+        constexpr double Span=2./(1<<CanopyLevel);
+        const double Radius=Voyager::PlanetRadius(System,Planet);
+        const double U0=-1.+XOf(K)*Span,V0=-1.+YOf(K)*Span;
+        const FVector A=CubeDirection(Face,U0,V0)*Radius;
+        const double Area=FVector::CrossProduct(CubeDirection(Face,U0+Span,V0)*Radius-A,
+            CubeDirection(Face,U0,V0+Span)*Radius-A).Size();
+        const int32 Side=FMath::Clamp(FMath::RoundToInt(FMath::Sqrt(Area)/850.),3,19);
+        static_assert(19*19<=MaxGroveCandidates && FirstGroveId+MaxGroveCandidates<=(1<<CanopyIdShift));
+        const int32 Count=Side*Side, Samples=bDistant?FMath::Min(MaxDistantSamples,Count):Count;
+        const uint32 PlanetSeed=uint32(Voyager::PlanetSeed(System,Planet));
+        const uint32 Seed=Voyager::Hash(PlanetSeed^uint32(K)^uint32(K>>32)^0x846e6d35u);
+        const uint32 Climate=Voyager::Hash(PlanetSeed^0x1491c32bu);
+        const FVector Offset(double(Climate%77),double(Climate%41),double(Climate%103));
+        const FVector Centre=Voyager::PlanetCenter(System,Planet);
+        const FVector Landing=FVector(2100.,900.,Radius).GetSafeNormal();
+        const bool Wet=Voyager::HasOcean(System,Planet);
+        for(int32 J=0;J<Samples;++J)
+        {
+            // Stratified thinning breaks up repeated lines in oblique views.
+            const int32 Start=J*Count/Samples,End=(J+1)*Count/Samples;
+            const int32 I=Start+int32(Voyager::Hash(Seed+uint32(J))%uint32(End-Start));
+            FRandomStream R(int32(Voyager::Hash(Seed^uint32(I)*0x9e3779b9u)));
+            const double U=U0+Span*(double(I%Side)+R.FRandRange(.17f,.83f))/Side;
+            const double V=V0+Span*(double(I/Side)+R.FRandRange(.17f,.83f))/Side;
+            const FVector Up=CubeDirection(Face,U,V);
+            const double North=FVector::Dist(Up,FVector::UpVector)*Radius;
+            if(North<3500.||FVector::DistSquared(Up,Landing)<FMath::Square(1800./Radius))continue;
+            const double Habitat=FMath::PerlinNoise3D(Up*(Radius/140000.)+Offset);
+            const double Patch=FMath::PerlinNoise3D(Up*(Radius/9300.)+Offset);
+            const double Shelter=FMath::SmoothStep(-.24,.32,Patch+.26*Habitat);
+            const double Density=.07+.85*Shelter;
+            if(R.FRand()>Density*FMath::SmoothStep(3500.,6800.,North))continue;
+            if(AVoyagerSettlement::IsWithinSite(System,Planet,Up,1200.))continue;
+            const double Height=Voyager::TerrainHeight(System,Planet,Up);
+            if(Wet&&Height<Voyager::SeaLevel+TreeClearance)continue;
+            const double Alpine=FMath::SmoothStep(Biome==2?52000.:97000.,Biome==2?121000.:202000.,Height);
+            if(R.FRand()>=1.-Alpine)continue;
+            const bool Shrub=Biome!=2&&R.FRand()<.24-.13*Shelter;
+            if(bDistant&&Shrub)continue;
+            const FQuat Tangent=Voyager::TangentRotation(Up).Quaternion();
+            const FVector Position=Centre+Up*(Radius+Height);
+            const FVector PX=Voyager::SurfacePoint(System,Planet,Up+Tangent.GetAxisX()*(200./Radius));
+            const FVector PY=Voyager::SurfacePoint(System,Planet,Up+Tangent.GetAxisY()*(200./Radius));
+            const FVector Normal=FVector::CrossProduct(PX-Position,PY-Position).GetSafeNormal(UE_SMALL_NUMBER,Up);
+            if(FVector::DotProduct(Normal,Up)<(Shrub?.75:.86))continue;
+            const double Cold=FMath::PerlinNoise3D(Up*(Radius/26500.)-Offset)+Alpine*.42;
+            const bool Fir=Biome==2||(Biome==0&&Cold+R.FRandRange(-.22f,.22f)>.13);
+            const double Age=R.FRand();
+            const double Size=Shrub?R.FRandRange(.64f,1.54f):(.55+.95*FMath::Sqrt(Age))*(.81+.44*Shelter)*(1.-.37*Alpine);
+            FVoyagerNaturePlacement& P=Out.Emplace_GetRef();
+            P.Id=(K<<CanopyIdShift)|uint64(FirstGroveId+I);
+            P.Mesh=Shrub?Hazel:Fir?WoodFir:WoodOak;
+            P.Position=Position-Up*2.;
+            P.Rotation=(Shrub?Voyager::TangentRotation(Normal).Quaternion():Tangent)*FRotator(0,R.FRandRange(0.f,360.f),0).Quaternion();
+            P.Scale=FVector(R.FRandRange(.88f,1.22f),R.FRandRange(.88f,1.22f),1.)*Size;
+        }
+    }
+
     /** Build candidates on the actual cube faces, including across their seams. */
     void NearbyCells(int32 System,FVector View,int32 Level,double Range,TMap<uint64,double>& Out)
     {
@@ -206,7 +291,11 @@ bool AVoyagerVegetation::MakeTarget(const FVoyagerNaturePlacement& P,int32 Plane
     const FVector Up=P.Rotation.GetAxisZ();
     Out=FVoyagerBreakTarget();
     Out.Planet=Planet;Out.Kind=uint8(BreakKindOf(P.Mesh));Out.Key=P.Id;Out.Rotation=P.Rotation;Out.Up=Up;
-    Out.VisualMesh=uint8(P.Mesh+1);Out.VisualScale=P.Scale;
+    // Existing network visuals 7..9 are primitives, independent of the local mesh index.
+    Out.VisualMesh=P.Mesh==WoodOak?uint8(EVoyagerDebrisVisual::WoodOak):
+        P.Mesh==WoodFir?uint8(EVoyagerDebrisVisual::WoodFir):
+        P.Mesh==Hazel?uint8(EVoyagerDebrisVisual::Hazel):uint8(P.Mesh+1);
+    Out.VisualScale=P.Scale;
     if(P.Mesh==Boulder)
     {
         // A boulder is a rock roughly as wide as its collision capsule; it shatters into stone.
@@ -235,14 +324,22 @@ void AVoyagerVegetation::LoadNatureMeshes()
 {
     if(bLoadedMeshes)return;
     bLoadedMeshes=true;
-    static const TCHAR* Names[]={TEXT("SM_Broadleaf"),TEXT("SM_Conifer"),TEXT("SM_DryShrub"),TEXT("SM_Grass"),TEXT("SM_Fern"),TEXT("SM_Boulder")};
+    static const TCHAR* Names[]={TEXT("SM_Broadleaf"),TEXT("SM_Conifer"),TEXT("SM_DryShrub"),TEXT("SM_Grass"),TEXT("SM_Fern"),TEXT("SM_Boulder"),
+        TEXT("SM_WoodOak"),TEXT("SM_WoodFir"),TEXT("SM_Hazel"),TEXT("SM_Meadow")};
+    static_assert(UE_ARRAY_COUNT(Names)==MeshCount);
     NatureMeshes.SetNum(MeshCount);
     int32 Loaded=0;
     for(int32 I=0;I<MeshCount;++I)
     {
-        NatureMeshes[I]=LoadObject<UStaticMesh>(nullptr,*FString::Printf(TEXT("/Game/Nature/Meshes/%s.%s"),Names[I],Names[I]));
+        const TCHAR* Folder=I>=Hazel?TEXT("Understory"):I>=WoodOak?TEXT("Woodland"):TEXT("Meshes");
+        NatureMeshes[I]=LoadObject<UStaticMesh>(nullptr,*FString::Printf(TEXT("/Game/Nature/%s/%s.%s"),Folder,Names[I],Names[I]));
         if(NatureMeshes[I])++Loaded;
         else UE_LOG(LogTemp,Warning,TEXT("VOYAGER NATURE missing mesh %s; this species will be skipped"),Names[I]);
+    }
+    for(int32 Species:{WoodOak,WoodFir})
+    {
+        const FString Far=FString(Names[Species])+TEXT("Far");
+        FarMeshes.Add(LoadObject<UStaticMesh>(nullptr,*FString::Printf(TEXT("/Game/Nature/Woodland/%s.%s"),*Far,*Far)));
     }
     UE_LOG(LogTemp,Display,TEXT("VOYAGER NATURE assets=%d/%d cells_max=%d trunk_bodies_per_view=%d"),Loaded,MeshCount,MaxCanopyCells+MaxGroundCells,MaxTreesPerView);
 }
@@ -260,10 +357,12 @@ void AVoyagerVegetation::Evaluate(bool bForce)
         // A walking crew member has already stopped moving. Let Tick use its
         // normal retirement limits throughout transit, even on the client.
         WantedCellKeys.Reset();WantedTrunks.Reset();DesiredCells.Reset();DesiredTrunks.Reset();
+        LastRenderViews.Reset();LastCollisionViews.Reset();LastFlightViews.Reset();
+        if(!WantedDistant.IsEmpty())EvaluateDistant({});
         return;
     }
     if(State->bTransitioning)return;
-    TArray<FVector> RenderViews,CollisionViews;
+    TArray<FVector> RenderViews,CollisionViews,FlightViews;
     const bool bAuthorityWorld=GetNetMode()!=NM_Client;
     for(FConstPlayerControllerIterator It=GetWorld()->GetPlayerControllerIterator();It;++It)
     {
@@ -272,9 +371,18 @@ void AVoyagerVegetation::Evaluate(bool bForce)
         const FVector Position=Pawn->GetActorLocation();
         const int32 Planet=Voyager::NearestPlanet(BuiltSystem,Position);
         const double Altitude=Voyager::SurfaceAltitude(BuiltSystem,Planet,Position);
+        if(Altitude>DistantFadeEnd||Altitude< -41000.)continue;
+        if(Altitude>=0.&&PC->IsLocalController()&&!Cast<ACharacter>(Pawn)&&GetNetMode()!=NM_DedicatedServer&&
+           FlightViews.Num()<MaxPlayerViews&&SupportsWoodland(Voyager::Biome(BuiltSystem,Planet)))
+        {
+            const FVector Up=Voyager::SurfaceNormal(BuiltSystem,Planet,Position);
+            const FVector Lead=FVector::VectorPlaneProject(Pawn->GetVelocity(),Up);
+            FlightViews.Add(Position+(Lead*1.25).GetClampedToMaxSize(38000.));
+        }
+        if(Altitude>CanopyAltitude)continue;
         const auto* Store=UVoyagerExcavationSubsystem::Find(GetWorld());
         const double Lower=Store&&Store->IsCarvedAuthoritative(BuiltSystem,Planet,Position-Voyager::PlanetCenter(BuiltSystem,Planet))?-41000.0:-2000.0;
-        if(Altitude>CanopyAltitude||Altitude<Lower)continue;
+        if(Altitude<Lower)continue;
         if(PC->IsLocalController()&&GetNetMode()!=NM_DedicatedServer&&RenderViews.Num()<MaxPlayerViews)
         {
             // Lead the existing bounded stream by at most one grass cell on
@@ -288,11 +396,145 @@ void AVoyagerVegetation::Evaluate(bool bForce)
         if((bAuthorityWorld||PC->IsLocalController())&&Cast<ACharacter>(Pawn)&&CollisionViews.Num()<MaxPlayerViews)
             CollisionViews.Add(Position);
     }
+    if(bForce||ViewMoved(FlightViews,LastFlightViews,9500.))
+    {EvaluateDistant(FlightViews);LastFlightViews=FlightViews;}
     if(bForce||ViewMoved(RenderViews,LastRenderViews,1800.))
     {EvaluateDecoration(RenderViews);LastRenderViews=RenderViews;}
     if(bForce||ViewMoved(CollisionViews,LastCollisionViews,700.))
     {EvaluateCollision(CollisionViews);LastCollisionViews=CollisionViews;}
     PruneCache();
+}
+
+void AVoyagerVegetation::EvaluateDistant(const TArray<FVector>& Views)
+{
+    TMap<uint64,double> Distances;
+    for(const FVector& View:Views)NearbyCells(BuiltSystem,View,DistantLevel,DistantFadeEnd,Distances);
+    DesiredDistant=OrderedKeys(Distances,MaxDistantCells);
+    WantedDistant.Reset();
+    for(uint64 K:DesiredDistant)WantedDistant.Add(K);
+    for(auto& Pair:DistantCells)
+    {
+        const bool Visible=WantedDistant.Contains(Pair.Key);
+        if(Visible==Pair.Value.bVisible)continue;
+        Pair.Value.bVisible=Visible;
+        for(auto& C:Pair.Value.Components)if(IsValid(C))C->SetVisibility(Visible);
+    }
+}
+
+void AVoyagerVegetation::RemoveDistant(uint64 K)
+{
+    if(auto* Cell=DistantCells.Find(K))
+        for(auto& C:Cell->Components)
+            if(IsValid(C)){RemoveInstanceComponent(C);C->DestroyComponent();}
+    DistantCells.Remove(K);
+}
+
+void AVoyagerVegetation::ClearDistant()
+{
+    LastFlightViews.Reset();WantedDistant.Reset();DesiredDistant.Reset();
+    // Jobs own plain values only. Dropping the futures discards old-system
+    // results without waiting for the worker or retaining the actor.
+    DistantJobs.Reset();
+    TArray<uint64> Keys;DistantCells.GetKeys(Keys);
+    for(uint64 K:Keys)RemoveDistant(K);
+}
+
+int32 AVoyagerVegetation::ActiveDistantTreeCount() const
+{
+    int32 Total=0;
+    for(const auto& Pair:DistantCells)if(Pair.Value.bVisible)Total+=Pair.Value.Trees;
+    return Total;
+}
+
+void AVoyagerVegetation::StreamDistant()
+{
+    if(DesiredDistant.IsEmpty()&&DistantCells.IsEmpty()&&DistantJobs.IsEmpty())return;
+    TRACE_CPUPROFILER_EVENT_SCOPE(VoyagerDistantCanopy);
+    TArray<uint64,TInlineAllocator<4>> Retire;
+    for(const auto& Pair:DistantCells)
+        if(!WantedDistant.Contains(Pair.Key)){Retire.Add(Pair.Key);if(Retire.Num()==4)break;}
+    for(uint64 K:Retire)RemoveDistant(K);
+
+    int32 Installed=0;
+    for(auto It=DistantJobs.CreateIterator();It;++It)
+    {
+        if(!It.Value().IsReady())continue;
+        if(WantedDistant.Contains(It.Key()))
+        {
+            if(Installed>=2||DistantCells.Num()>=MaxDistantCells)continue;
+            InstallDistant(It.Key(),It.Value().Get());++Installed;
+        }
+        It.RemoveCurrent();
+    }
+    for(uint64 K:DesiredDistant)
+    {
+        if(DistantJobs.Num()>=4)break;
+        if(DistantCells.Contains(K)||DistantJobs.Contains(K))continue;
+        DistantJobs.Add(K,Async(EAsyncExecution::ThreadPool,[K,System=BuiltSystem]()
+        {
+            TRACE_CPUPROFILER_EVENT_SCOPE(VoyagerSampleDistantGrove);
+            TArray<FVoyagerNaturePlacement> Samples;
+            Samples.Reserve(Subcells*Subcells*MaxDistantSamples);
+            for(int32 Y=0;Y<Subcells;++Y)for(int32 X=0;X<Subcells;++X)
+            {
+                const uint64 Child=CellKey(PlanetOf(K),FaceOf(K),CanopyLevel,XOf(K)*Subcells+X,YOf(K)*Subcells+Y);
+                SampleGrove(System,Child,true,Samples);
+            }
+            return Samples;
+        }));
+    }
+}
+
+void AVoyagerVegetation::InstallDistant(uint64 K,const TArray<FVoyagerNaturePlacement>& Samples)
+{
+    // Only the game thread reads the live delta records and touches components.
+    auto& Cell=DistantCells.Add(K);
+    if(Samples.IsEmpty())return;
+    const int32 Planet=PlanetOf(K),Biome=Voyager::Biome(BuiltSystem,Planet);
+    const FVector Centre=Voyager::PlanetCenter(BuiltSystem,Planet);
+    const FVector Origin=Voyager::SurfacePoint(BuiltSystem,Planet,CellDirection(K));
+    const auto* Cuts=UVoyagerExcavationSubsystem::Find(GetWorld());
+    const auto* Breakage=AVoyagerBreakage::Find(GetWorld());
+    TArray<FTransform> Batch[2];
+    TArray<uint64> Ids[2];
+    TArray<FVector> Positions[2];
+    for(const auto& Tree:Samples)
+    {
+        if(Breakage&&Breakage->IsBroken(BuiltSystem,Planet,uint8(lc::BreakKind::Tree),Tree.Id))continue;
+        if(Cuts&&Cuts->IsCarvedAuthoritative(BuiltSystem,Planet,CarveProbe(Tree.Position-Centre,Tree.Mesh,false)))continue;
+        const int32 Index=Tree.Mesh==WoodFir?1:0;
+        // Broaden the silhouette to represent neighbouring crowns omitted by thinning.
+        Batch[Index].Emplace(Tree.Rotation,Tree.Position-Origin,Tree.Scale*FVector(1.85,1.85,1.12));
+        Ids[Index].Add(Tree.Id);Positions[Index].Add(Tree.Position);
+    }
+    for(int32 Index=0;Index<2;++Index)
+    {
+        if(Batch[Index].IsEmpty()||!FarMeshes.IsValidIndex(Index)||!FarMeshes[Index])continue;
+        auto* C=NewObject<UHierarchicalInstancedStaticMeshComponent>(this);
+        AddInstanceComponent(C);C->SetupAttachment(GetRootComponent());
+        C->ComponentTags.Add(TEXT("DistantCanopy"));
+        C->SetRelativeLocation(Origin);C->SetMobility(EComponentMobility::Static);
+        C->SetStaticMesh(FarMeshes[Index]);
+        if(Biome!=0)
+        {
+            const int32 Variant=-1-Biome*2-Index;
+            if(!MaterialVariants.Contains(Variant))
+                if(auto* Base=FarMeshes[Index]->GetMaterial(0))
+                {
+                    auto* Material=UMaterialInstanceDynamic::Create(Base,this);
+                    Material->SetVectorParameterValue(TEXT("Tint"),CanopyTint(Biome,Index==1?WoodFir:WoodOak));
+                    MaterialVariants.Add(Variant,Material);
+                }
+            if(auto* Material=MaterialVariants.Find(Variant))C->SetMaterial(0,Material->Get());
+        }
+        C->SetCollisionEnabled(ECollisionEnabled::NoCollision);C->SetGenerateOverlapEvents(false);
+        C->SetCanEverAffectNavigation(false);C->SetCastShadow(false);
+        C->SetCullDistances(DistantFadeStart,DistantFadeEnd);
+        C->bAutoRebuildTreeOnInstanceChanges=false;C->RegisterComponent();
+        C->AddInstances(Batch[Index],false,false,false);C->BuildTreeIfOutdated(true,true);
+        Cell.Components.Add(C);Cell.Trees+=Batch[Index].Num();
+        Cell.InstanceIds.Add(MoveTemp(Ids[Index]));Cell.InstancePositions.Add(MoveTemp(Positions[Index]));
+    }
 }
 
 void AVoyagerVegetation::EvaluateDecoration(const TArray<FVector>& Views)
@@ -340,7 +582,7 @@ TArray<FVoyagerNaturePlacement> AVoyagerVegetation::GeneratePlacements(uint64 K)
     const bool Wet=Voyager::HasOcean(BuiltSystem,Planet);
     const FVector Vent=Biome==3?Voyager::SummitDirection(BuiltSystem,Planet):FVector::ZeroVector;
     const auto* Store=UVoyagerExcavationSubsystem::Find(GetWorld());
-    Result.Reserve(Candidates);
+    Result.Reserve(bGround?Candidates:Candidates+MaxGroveCandidates/2);
     for(int32 I=0;I<Candidates;++I)
     {
         const double U=U0+Span*(double(I%Side)+Random.FRandRange(.08f,.92f))/Side;
@@ -397,7 +639,7 @@ TArray<FVoyagerNaturePlacement> AVoyagerVegetation::GeneratePlacements(uint64 K)
         if(Mesh==DryShrub&&bGround)Placement.Scale*=.55;
         // Consume the original stream before filtering. An excavation or a
         // change in slope must never reshuffle the next tree's location.
-        const bool Tree=Mesh==Broadleaf||Mesh==Conifer;
+        const bool Tree=IsTree(Mesh);
         if(Wet&&Height<Voyager::SeaLevel+(Tree?TreeClearance:BeachClearance))continue;
         if(Biome==3&&FVector::DistSquared(Up,Vent)<FMath::Square(40000./Radius))continue;
         if(Store&&Store->IsCarvedAuthoritative(BuiltSystem,Planet,Up*(Radius+Height-50.)))continue;
@@ -420,6 +662,8 @@ TArray<FVoyagerNaturePlacement> AVoyagerVegetation::GeneratePlacements(uint64 K)
             const double Density=FMath::Lerp(1.,.31+.69*Shelter,FMath::SmoothStep(20000.,46000.,NorthDistance));
             if(Chance>Density*(1.-Alpine))continue;
             Placement.Scale*=(.93+.61*Shelter)*(1.-.39*Alpine);
+            // Retain scattered weathered conifers between the fuller firs.
+            if(Mesh==Conifer&&Voyager::Hash(Seed+I)%5!=0)Placement.Mesh=WoodFir;
         }
         else if(Mesh==Boulder)
         {
@@ -436,11 +680,31 @@ TArray<FVoyagerNaturePlacement> AVoyagerVegetation::GeneratePlacements(uint64 K)
         {
             if(Chance>1.-Alpine*.91)continue;
             Placement.Scale*=.79+.55*Shelter;
+            if(!bGround&&Mesh==DryShrub&&(Biome==0||Biome==4)&&Shelter>.25)
+                Placement.Mesh=Hazel;
+            if(Mesh==Grass&&SupportsWoodland(Biome))
+            {
+                const double Swath=FMath::PerlinNoise3D(Up*(Radius/1250.)-ClimateOffset);
+                if(Swath+.36*(Chance-.5)>.015)Placement.Mesh=Meadow;
+                Placement.Scale*=FVector(1.28,1.28,.87+.36*Shelter);
+            }
         }
         // Trees remain radial, low vegetation follows the sampled ground normal.
         Placement.Rotation=(Tree?Tangent:Voyager::TangentRotation(Normal).Quaternion())*FRotator(0,Yaw,0).Quaternion();
         Placement.Position=Position-Up*(Mesh==Boulder?14.:2.);
         Result.Add(Placement);
+    }
+    if(!bGround)
+    {
+        const int32 BaseCount=Result.Num();
+        SampleGrove(BuiltSystem,K,false,Result);
+        if(Store)
+        {
+            const FVector Centre=Voyager::PlanetCenter(BuiltSystem,Planet);
+            for(int32 I=Result.Num()-1;I>=BaseCount;--I)
+                if(Store->IsCarvedAuthoritative(BuiltSystem,Planet,CarveProbe(Result[I].Position-Centre,Result[I].Mesh,false)))
+                    Result.RemoveAtSwap(I,1,EAllowShrinking::No);
+        }
     }
     if(bGround&&Wet&&!Result.IsEmpty())
     {
@@ -455,7 +719,7 @@ TArray<FVoyagerNaturePlacement> AVoyagerVegetation::GeneratePlacements(uint64 K)
             for(int32 Index=0;Index<BaseCount&&Result.Num()<MaxGroundInstancesPerCell;++Index)
             {
                 const FVoyagerNaturePlacement Base=Result[Index];
-                if(Base.Mesh!=Grass)continue;
+                if(Base.Mesh!=Grass&&Base.Mesh!=Meadow)continue;
                 FRandomStream ClusterRandom(int32(Voyager::Hash(Seed^uint32(Base.Id)^uint32(Base.Id>>32)^uint32(Round*7307))));
                 const double Angle=(Round-1)*UE_TWO_PI/3.+ClusterRandom.FRandRange(-.55f,.55f);
                 const double Reach=ClusterRandom.FRandRange(42.f,85.f);
@@ -471,7 +735,9 @@ TArray<FVoyagerNaturePlacement> AVoyagerVegetation::GeneratePlacements(uint64 K)
                 Satellite.Position=Voyager::PlanetCenter(BuiltSystem,Planet)+Up*(Radius+Height-2.);
                 if(Store&&Store->IsCarvedAuthoritative(BuiltSystem,Planet,Up*(Radius+Height-12.)))continue;
                 Satellite.Rotation=Base.Rotation*FRotator(0,ClusterRandom.FRandRange(-95.f,95.f),0).Quaternion();
-                Satellite.Scale*=ClusterRandom.FRandRange(.86f,1.10f);
+                Satellite.Scale*=ClusterRandom.FRandRange(.68f,1.13f);
+                if(SupportsWoodland(Biome)&&ClusterRandom.FRand()<.17f)
+                    Satellite.Mesh=Base.Mesh==Meadow?Grass:Meadow;
                 Result.Add(Satellite);
             }
     }
@@ -488,7 +754,9 @@ void AVoyagerVegetation::BuildCell(uint64 Key)
 {
     if(Cells.Contains(Key)||Cells.Num()>=MaxCanopyCells+MaxGroundCells||GetNetMode()==NM_DedicatedServer)return;
     const bool bGround=LevelOf(Key)==GroundLevel;
-    const TArray<FVoyagerNaturePlacement> Placements=bGround?GeneratePlacements(Key):CoarsePlacements(Key);
+    TArray<FVoyagerNaturePlacement> Ground;
+    if(bGround)Ground=GeneratePlacements(Key);
+    const auto& Placements=bGround?Ground:CoarsePlacements(Key);
     const int32 Planet=PlanetOf(Key);
     const FVector Origin=Voyager::SurfacePoint(BuiltSystem,Planet,CellDirection(Key));
     FVoyagerVegetationCell& Cell=Cells.Add(Key);Cell.Serial=++CellSerial;
@@ -503,14 +771,14 @@ void AVoyagerVegetation::BuildCell(uint64 Key)
         if(Breakage)
         {
             if(IsKeyedBreakable(Placement.Mesh,bGround)&&Breakage->IsBroken(BuiltSystem,Planet,uint8(BreakKindOf(Placement.Mesh)),Placement.Id))
-            {if(Placement.Mesh==Broadleaf||Placement.Mesh==Conifer)Felled.Add(Placement.Id);++Cell.Hidden;continue;}
+            {if(IsTree(Placement.Mesh))Felled.Add(Placement.Id);++Cell.Hidden;continue;}
             if(bGround&&Breakage->IsScorched(BuiltSystem,Planet,Placement.Position-PlanetCentre)){++Cell.Hidden;continue;}
         }
         Batches[Placement.Mesh].Emplace(Placement.Rotation,Placement.Position-Origin,Placement.Scale);
         Ids[Placement.Mesh].Add(Placement.Id);Positions[Placement.Mesh].Add(Placement.Position);
         ++Cell.Instances;
-        if(Placement.Mesh==Broadleaf||Placement.Mesh==Conifer)++Cell.Trees;
-        if(Placement.Mesh==Grass||Placement.Mesh==Fern)++Cell.Grass;
+        if(IsTree(Placement.Mesh))++Cell.Trees;
+        if(IsGroundCover(Placement.Mesh))++Cell.Grass;
     }
     for(int32 Mesh=0;Mesh<MeshCount;++Mesh)
     {
@@ -525,8 +793,8 @@ void AVoyagerVegetation::BuildCell(uint64 Key)
         // tree's last LOD has its own baked canopy atlas in section slot 2.
         if(Biome!=0||Mesh==Boulder)
         {
-            const bool bTree=Mesh==Broadleaf||Mesh==Conifer;
-            const int32 FirstSlot=bTree||Mesh==DryShrub?1:0;
+            const bool bTree=IsTree(Mesh);
+            const int32 FirstSlot=bTree||Mesh==DryShrub||Mesh==Hazel?1:0;
             for(int32 Slot=FirstSlot;Slot<=(bTree?2:FirstSlot);++Slot)
             {
                 const int32 VariantKey=(Biome*MeshCount+Mesh)*2+(Slot-FirstSlot);
@@ -534,11 +802,7 @@ void AVoyagerVegetation::BuildCell(uint64 Key)
                 {
                     UMaterialInterface* Base=NatureMeshes[Mesh]->GetMaterial(Slot);
                     if(!Base)continue;
-                    static const FLinearColor LeafTints[]={FLinearColor(1,1,1),FLinearColor(.94f,.78f,.42f),FLinearColor(.72f,.85f,.80f),FLinearColor(.48f,.33f,.20f),FLinearColor(.88f,.69f,1.f)};
-                    static const FLinearColor RockTints[]={FLinearColor(.78f,.87f,.77f),FLinearColor(.93f,.75f,.54f),FLinearColor(.88f,.94f,1.02f),FLinearColor(.45f,.39f,.35f),FLinearColor(.80f,.69f,.91f)};
-                    FLinearColor Color=Mesh==Boulder?RockTints[Biome]:LeafTints[Biome];
-                    if(Mesh==DryShrub)Color*=FLinearColor(.83f,.64f,.34f);
-                    if(Mesh==Conifer)Color*=FLinearColor(.90f,1.02f,.83f);
+                    const FLinearColor Color=CanopyTint(Biome,Mesh);
                     auto* Material=UMaterialInstanceDynamic::Create(Base,this);
                     Material->SetVectorParameterValue(TEXT("Tint"),Color);MaterialVariants.Add(VariantKey,Material);
                 }
@@ -547,7 +811,10 @@ void AVoyagerVegetation::BuildCell(uint64 Key)
         }
         Instances->SetCollisionEnabled(ECollisionEnabled::NoCollision);Instances->SetGenerateOverlapEvents(false);
         Instances->SetCanEverAffectNavigation(false);Instances->SetCastShadow(!bGround);
-        Instances->SetCullDistances(bGround?6500:50000,bGround?12000:97000);
+        if(bGround)Instances->SetCullDistances(6500,11000);
+        else if(IsTree(Mesh))Instances->SetCullDistances(CanopyFadeStart,CanopyFadeEnd);
+        else Instances->SetCullDistances(26000,48000);
+        if(bGround||IsTree(Mesh))Instances->SetLODDistanceScale(bGround?.71f:.76f);
         Instances->bAutoRebuildTreeOnInstanceChanges=false;
         Instances->RegisterComponent();
         Instances->AddInstances(Batches[Mesh],false,false,false);
@@ -574,19 +841,27 @@ void AVoyagerVegetation::BuildCell(uint64 Key)
 }
 void AVoyagerVegetation::HideInstance(uint64 Key)
 {
-    FVoyagerVegetationCell* Cell=Cells.Find(Key>>CanopyIdShift);if(!Cell)return;
-    for(int32 Component=0;Component<Cell->Components.Num()&&Component<Cell->InstanceIds.Num();++Component)
+    const uint64 NearKey=Key>>CanopyIdShift;
+    const uint64 FarKey=CellKey(PlanetOf(NearKey),FaceOf(NearKey),DistantLevel,XOf(NearKey)/Subcells,YOf(NearKey)/Subcells);
+    auto Hide=[this,Key](FVoyagerVegetationCell* Cell,bool Distant)
     {
-        const int32 Index=Cell->InstanceIds[Component].IndexOfByKey(Key);if(Index==INDEX_NONE)continue;
-        if(auto* Mesh=Cell->Components[Component].Get())
+        if(!Cell)return;
+        for(int32 Component=0;Component<Cell->Components.Num()&&Component<Cell->InstanceIds.Num();++Component)
         {
-            FTransform Current;
-            if(Mesh->GetInstanceTransform(Index,Current,false)&&Current.GetScale3D().X<.01)return;
-            Mesh->UpdateInstanceTransform(Index,HiddenInstanceTransform,false,true,true);++Cell->Hidden;
-            if(NatureMeshes.IsValidIndex(Conifer)&&(Mesh->GetStaticMesh()==NatureMeshes[Broadleaf]||Mesh->GetStaticMesh()==NatureMeshes[Conifer]))--Cell->Trees;
+            const int32 Index=Cell->InstanceIds[Component].IndexOfByKey(Key);if(Index==INDEX_NONE)continue;
+            if(auto* Mesh=Cell->Components[Component].Get())
+            {
+                FTransform Current;
+                if(Mesh->GetInstanceTransform(Index,Current,false)&&Current.GetScale3D().X<.01)return;
+                Mesh->UpdateInstanceTransform(Index,HiddenInstanceTransform,false,true,true);++Cell->Hidden;
+                Mesh->BuildTreeIfOutdated(true,true);
+                if(Distant||IsTree(NatureMeshes.IndexOfByKey(Mesh->GetStaticMesh())))--Cell->Trees;
+            }
+            return;
         }
-        return;
-    }
+    };
+    Hide(Cells.Find(NearKey),false);
+    Hide(DistantCells.Find(FarKey),true);
 }
 void AVoyagerVegetation::LayFallenTrunk(uint64 Key)
 {
@@ -594,7 +869,7 @@ void AVoyagerVegetation::LayFallenTrunk(uint64 Key)
     FVoyagerVegetationCell* Cell=Cells.Find(CellKey);if(!Cell||Cell->Fallen.Contains(Key)||GetNetMode()==NM_DedicatedServer)return;
     const FVoyagerNaturePlacement* Placement=nullptr;
     for(const auto& Candidate:CoarsePlacements(CellKey))if(Candidate.Id==Key){Placement=&Candidate;break;}
-    if(!Placement||(Placement->Mesh!=Broadleaf&&Placement->Mesh!=Conifer)||!NatureMeshes.IsValidIndex(Placement->Mesh)||!NatureMeshes[Placement->Mesh])return;
+    if(!Placement||!IsTree(Placement->Mesh)||!NatureMeshes.IsValidIndex(Placement->Mesh)||!NatureMeshes[Placement->Mesh])return;
     // Lying along a heading the key decides, base where the tree stood, trunk on the ground.
     float Height=0,Radius=0;TrunkProxy(*Placement,Height,Radius);
     const FVector Up=Placement->Rotation.GetAxisZ();
@@ -704,7 +979,7 @@ void AVoyagerVegetation::PresentScorch(int32 Planet,const FVector& Centre,double
                 FTransform Current;
                 if(Mesh->GetInstanceTransform(Index,Current,false)&&Current.GetScale3D().X<.01)continue;
                 Mesh->UpdateInstanceTransform(Index,HiddenInstanceTransform,false,false,true);++Cell.Hidden;bChanged=true;
-                if(NatureMeshes.IsValidIndex(Fern)&&(Mesh->GetStaticMesh()==NatureMeshes[Grass]||Mesh->GetStaticMesh()==NatureMeshes[Fern]))--Cell.Grass;
+                if(IsGroundCover(NatureMeshes.IndexOfByKey(Mesh->GetStaticMesh())))--Cell.Grass;
             }
             if(bChanged){Mesh->MarkRenderStateDirty();Mesh->BuildTreeIfOutdated(true,true);}
         }
@@ -713,13 +988,15 @@ void AVoyagerVegetation::PresentScorch(int32 Planet,const FVector& Centre,double
 void AVoyagerVegetation::CollectBreakables(int32 Planet,const FVector& Centre,double Reach,TArray<FVoyagerBreakTarget>& Out)
 {
     if(BuiltSystem<1||Voyager::NearestPlanet(BuiltSystem,Centre)!=Planet)return;
+    const auto* Breakage=AVoyagerBreakage::Find(GetWorld());
     TMap<uint64,double> Nearby;NearbyCells(BuiltSystem,Centre,CanopyLevel,Reach+1200.,Nearby);
     for(const auto& Pair:Nearby)
         for(const auto& Placement:CoarsePlacements(Pair.Key))
         {
-            if(!IsKeyedBreakable(Placement.Mesh,false)||IsBrokenPlacement(Planet,Placement))continue;
+            if(!IsKeyedBreakable(Placement.Mesh,false))continue;
             float Height=0,Radius=0;TrunkProxy(Placement,Height,Radius);
             if(FVector::DistSquared(Placement.Position,Centre)>FMath::Square(Reach+Height))continue;
+            if(Breakage&&Breakage->IsBroken(BuiltSystem,Planet,uint8(BreakKindOf(Placement.Mesh)),Placement.Id))continue;
             FVoyagerBreakTarget Target;if(MakeTarget(Placement,Planet,Target))Out.Add(Target);
         }
 }
@@ -740,14 +1017,15 @@ bool AVoyagerVegetation::FindNearestBreakable(uint8 Kind,const FVector& From,dou
 {
     if(BuiltSystem<1)return false;
     const int32 Planet=Voyager::NearestPlanet(BuiltSystem,From);
+    const auto* Breakage=AVoyagerBreakage::Find(GetWorld());
     TMap<uint64,double> Nearby;NearbyCells(BuiltSystem,From,CanopyLevel,Range,Nearby);
     double Best=Range*Range;bool bFound=false;
     for(const auto& Pair:Nearby)
         for(const auto& Placement:CoarsePlacements(Pair.Key))
         {
-            if(!IsKeyedBreakable(Placement.Mesh,false)||uint8(BreakKindOf(Placement.Mesh))!=Kind||IsBrokenPlacement(Planet,Placement))continue;
+            if(!IsKeyedBreakable(Placement.Mesh,false)||uint8(BreakKindOf(Placement.Mesh))!=Kind)continue;
             const double Distance=FVector::DistSquared(Placement.Position,From);
-            if(Distance>=Best)continue;
+            if(Distance>=Best||(Breakage&&Breakage->IsBroken(BuiltSystem,Planet,Kind,Placement.Id)))continue;
             FVoyagerBreakTarget Target;if(!MakeTarget(Placement,Planet,Target))continue;
             Best=Distance;Out=Target;bFound=true;
         }
@@ -817,6 +1095,7 @@ void AVoyagerVegetation::EvaluateCollision(const TArray<FVector>& Views)
 {
     WantedTrunks.Reset();DesiredTrunks.Reset();CollisionCellKeys.Reset();
     TMap<uint64,double> GlobalDistance;
+    const auto* Breakage=AVoyagerBreakage::Find(GetWorld());
     for(FVector View:Views)
     {
         TMap<uint64,double> Nearby;NearbyCells(BuiltSystem,View,CanopyLevel,TrunkRange,Nearby);
@@ -828,10 +1107,10 @@ void AVoyagerVegetation::EvaluateCollision(const TArray<FVector>& Views)
             const int32 Planet=PlanetOf(Pair.Key);
             for(const auto& Placement:CoarsePlacements(Pair.Key))
             {
-                if(Placement.Mesh!=Broadleaf&&Placement.Mesh!=Conifer&&Placement.Mesh!=Boulder)continue;
-                if(IsBrokenPlacement(Planet,Placement))continue;
+                if(!IsTree(Placement.Mesh)&&Placement.Mesh!=Boulder)continue;
                 const double Distance=FVector::DistSquared(View,Placement.Position);
                 if(Distance>TrunkRange*TrunkRange)continue;
+                if(Breakage&&Breakage->IsBroken(BuiltSystem,Planet,uint8(BreakKindOf(Placement.Mesh)),Placement.Id))continue;
                 TreeDistance.Add(Placement.Id,Distance);Samples.Add(Placement.Id,Placement);
             }
         }
@@ -883,7 +1162,7 @@ void AVoyagerVegetation::InvalidateRegion(int32 System,int32 Planet,const FBox& 
     {
         // A whole-record change (a restore or a system's arrival): every cache and cell is rebuilt
         // against the records by the amortised queue, and the next pass re-evaluates both sets.
-        CoarseCache.Reset();
+        CoarseCache.Reset();ClearDistant();
         TArray<uint64> Keys;Cells.GetKeys(Keys);
         for(uint64 Key:Keys){RemoveCell(Key);++Invalidated;++RecordRebuilds;}
         LastRenderViews.Reset();LastCollisionViews.Reset();
@@ -911,6 +1190,27 @@ void AVoyagerVegetation::InvalidateRegion(int32 System,int32 Planet,const FBox& 
         const FVector Origin=Voyager::SurfacePoint(System,Planet,CellDirection(Key))-PlanetCentre;
         return Changed.ExpandBy(PlanetRadius*2.0/double(1<<LevelOf(Key))*.75+1500.0).IsInsideOrOn(Origin);
     };
+    // The high-altitude silhouettes use the same root probe as their near counterparts.
+    for(auto& Pair:DistantCells)
+    {
+        if(!Reaches(Pair.Key))continue;
+        auto& Cell=Pair.Value;
+        for(int32 Component=0;Component<Cell.Components.Num();++Component)
+        {
+            auto* Mesh=Cell.Components[Component].Get();if(!Mesh)continue;
+            const auto& Positions=Cell.InstancePositions[Component];
+            bool ChangedBatch=false;
+            for(int32 I=0;I<Positions.Num();++I)
+            {
+                if(!Lost(CarveProbe(Positions[I]-PlanetCentre,WoodOak,false)))continue;
+                FTransform Current;
+                if(Mesh->GetInstanceTransform(I,Current,false)&&Current.GetScale3D().X<.01)continue;
+                Mesh->UpdateInstanceTransform(I,HiddenInstanceTransform,false,false,true);
+                --Cell.Trees;ChangedBatch=true;
+            }
+            if(ChangedBatch){Mesh->MarkRenderStateDirty();Mesh->BuildTreeIfOutdated(true,true);}
+        }
+    }
     // Obstacles: a carved placement leaves the cache with its trunk body and any pending trunk.
     TArray<uint64> Gone;
     for(auto& Pair:CoarseCache)
@@ -944,8 +1244,8 @@ void AVoyagerVegetation::InvalidateRegion(int32 System,int32 Planet,const FBox& 
                 if(Mesh->GetInstanceTransform(Index,Current,false)&&Current.GetScale3D().X<.01)continue;
                 Mesh->UpdateInstanceTransform(Index,HiddenInstanceTransform,false,false,true);
                 ++Cell.Hidden;++CarvedHidden;bChanged=true;
-                if(Species==Broadleaf||Species==Conifer)--Cell.Trees;
-                else if(Species==Grass||Species==Fern)--Cell.Grass;
+                if(IsTree(Species))--Cell.Trees;
+                else if(IsGroundCover(Species))--Cell.Grass;
             }
             if(bChanged){Mesh->MarkRenderStateDirty();Mesh->BuildTreeIfOutdated(true,true);}
         }
@@ -998,6 +1298,7 @@ void AVoyagerVegetation::RemoveTrunk(uint64 Id)
 }
 void AVoyagerVegetation::ClearAll()
 {
+    ClearDistant();
     TArray<uint64> Keys;Cells.GetKeys(Keys);for(uint64 K:Keys)RemoveCell(K);
     TrunkBodies.GetKeys(Keys);for(uint64 K:Keys)RemoveTrunk(K);
     CoarseCache.Reset();WantedTrunks.Reset();DesiredCells.Reset();DesiredTrunks.Reset();WantedCellKeys.Reset();CollisionCellKeys.Reset();
@@ -1014,7 +1315,12 @@ void AVoyagerVegetation::PruneCache()
 
 void AVoyagerVegetation::Tick(float DeltaSeconds)
 {
+    static const bool Measure=FParse::Param(FCommandLine::Get(),TEXT("VoyagerWildAudit"));
+    const double Begin=Measure?FPlatformTime::Seconds():0.;
     Super::Tick(DeltaSeconds);Evaluate(false);
+    const double FarStart=Measure?FPlatformTime::Seconds():0.;
+    StreamDistant();
+    const double FarEnd=Measure?FPlatformTime::Seconds():0.;
     // Retirement is amortized too: a continuous climb out of the atmosphere
     // must not destroy hundreds of HISM components in one frame. Visibility and
     // collision were already disabled when the desired set changed. Re-check
@@ -1037,6 +1343,12 @@ void AVoyagerVegetation::Tick(float DeltaSeconds)
         const double Now=GetWorld()->GetTimeSeconds();
         TArray<uint64> Due;for(const auto& Pair:FallenDue)if(Pair.Value<=Now)Due.Add(Pair.Key);
         for(const uint64 Id:Due){FallenDue.Remove(Id);LayFallenTrunk(Id);}
+    }
+    if(Measure)
+    {
+        const double TotalMs=(FPlatformTime::Seconds()-Begin)*1000.;
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER FOREST CPU tick_ms=%.4f distant_ms=%.4f local_cells=%d flight_cells=%d jobs=%d"),
+            TotalMs,(FarEnd-FarStart)*1000.,Cells.Num(),DistantCells.Num(),DistantJobs.Num());
     }
 }
 void AVoyagerVegetation::EndPlay(const EEndPlayReason::Type Reason)

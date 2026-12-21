@@ -61,7 +61,11 @@ private:
 /** What a debris body is made of, for mass and contact response. */
 enum class EVoyagerDebrisMaterial : uint8 { Concrete=0, Glass=1, Wood=2, Metal=3 };
 /** What a debris body looks like: its own scaled cube, or a mesh riding on the cube body. */
-enum class EVoyagerDebrisVisual : uint8 { Body=0, Broadleaf=1, Conifer=2, DryShrub=3, Grass=4, Fern=5, Boulder=6, Cylinder=7, Sphere=8, Cone=9 };
+enum class EVoyagerDebrisVisual : uint8
+{
+    Body=0, Broadleaf=1, Conifer=2, DryShrub=3, Grass=4, Fern=5, Boulder=6,
+    Cylinder=7, Sphere=8, Cone=9, WoodOak=10, WoodFir=11, Hazel=12
+};
 /** Everything the debris pool needs to start one body. */
 struct FVoyagerDebrisSpec
 {
