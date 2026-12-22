@@ -1253,7 +1253,23 @@ void AVoyagerController::RunLifeAudit(float D)
         if(!Ship){Fail(TEXT("CITY_TEST_SHIP"));return;}
         const FVector Up=AVoyagerSettlement::SiteDirection(State->SystemSeed,4);
         const FQuat Frame=Voyager::TangentRotation(Up).Quaternion();
-        TestStart=Voyager::SurfacePoint(State->SystemSeed,4,Up)+Frame.GetAxisX()*-23000+Frame.GetAxisY()*-15750+Up*400;
+        // The old fixed lane crossed a wall on a square grid but can now
+        // fly down a street. Target the outermost west wall of a real plot.
+        const FVector East=Frame.GetAxisX();
+        const FVector Origin=Voyager::SurfacePoint(State->SystemSeed,4,Up);
+        double West=TNumericLimits<double>::Max();
+        FVoyagerBuildingInfo Target;
+        for(int32 Index=0;Index<AVoyagerSettlement::BuildingCount();++Index)
+        {
+            FVoyagerBuildingInfo Plot;
+            if(!AVoyagerSettlement::GetBuildingInfo(State->SystemSeed,4,0,Index,Plot))continue;
+            const double Edge=FVector::DotProduct(Plot.Floor-Origin,East)
+                -.5*(Plot.Width*FMath::Abs(Plot.Forward.Dot(East))+Plot.Depth*FMath::Abs(Plot.Right.Dot(East)));
+            if(Edge<West){West=Edge;Target=Plot;}
+        }
+        if(Target.Index==INDEX_NONE){Fail(TEXT("CITY_FLIGHT_PLOT"));return;}
+        TestStart=Target.Floor+Up*400.-East*(6000.+FVector::DotProduct(Target.Floor-Origin,East)-West);
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER LIFE AUDIT flight target plot=%d west_cm=%.1f"),Target.Index,West);
         Explorer->SetActorHiddenInGame(true);Explorer->SetActorEnableCollision(false);Explorer->SetActorTickEnabled(false);
         Ship->ResetFlight(TestStart,Frame.Rotator(),false);Possess(Ship);Ship->SetFlightTestInput(1,0,false);
         ++TestStage;StageStarted=TestTime;
