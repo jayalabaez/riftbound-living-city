@@ -121,3 +121,7 @@ from the imported assets without downloading or replacing any source maps.
 VoyagerAmbientFauna.cpp generates the flight and swimming shapes, markings
 and animation in code. The volcanic plume and ballistic spray use the existing
 dust and glow materials on installed Unreal primitive meshes.
+
+See the original [wildlife coat maps](Fauna/PROVENANCE.md) and
+[climate-specific plants](Flora/PROVENANCE.md) for their source artwork,
+dependencies and import instructions.

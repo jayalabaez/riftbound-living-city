@@ -247,7 +247,7 @@ off the map and check the distance as you fly.
 | Asterion Prime | Fly past the outer districts to Ice Range or the cold coast at Tidal Bay. |
 | Eos c | Approach Caldera above the rim to see cracked lava, ash and airborne cinders. |
 | Talos d | Follow the violet foothills to Spore Ridge, or find schools of fish off the beach. |
-| Ilyra e | Look for grazers and sailrunners in the meadow, then fly low over the bay to see swimmers. |
+| Ilyra e | Look for grazers and reed lynxes in the meadow, then fly low over the bay to see swimmers. |
 | Amethyst f | Red Mesa has terraced sandstone cliffs and a high table above the dunes. |
 
 The same climate families occur in other systems in a different order.
@@ -265,7 +265,24 @@ Six furnished layouts provide cafe seating and counters, clinic beds, market she
 
 The 15 planetary districts hold **54,000 persistent resident records**. Asterion also has 3,600 in Lumen Reach, including four visitor slots. The planetary crowd has a shared **72-person visual cap** across co-op players. Each Vesper client shows at most 20 nearby people. Their schedules and transactions run in the same simulation, with travel between distant addresses and floor changes handled abstractly. The following street routing and conversations apply to the planetary crowd. Residents retain names, homes, employment, money, inventory, needs and health while offscreen. Their utility goals come from the city simulation; visible actors take real street and doorway routes and report arrivals before location-dependent actions can complete. Occupations and guard clothing match actual workplaces. Mining tools and nearby ship weapons can make civilians seek shelter and guards investigate. Conversations use the resident's actual address, shift, balance, needs and destination; optional local Ollama rewrites remain validated. The default clock advances one game minute per real second. This is a routine/economy clock, not a planetary day/night lighting simulation. City archives preserve dead residents across streaming and save/load; active patrol pursuit remains session state.
 
-Climate, altitude and proximity to water influence which animals share a habitat. Five species graze, wander and flee from approaching explorers, including crestback grazers, dune sailrunners, tundra tuskbeasts, ashwing striders, and lanternback browsers. Their articulated bodies animate as they move over the spherical ground. The server manages a shared population of up to 24 nearby animals; distant animals and city detail stream out to keep runtime memory bounded.
+Every surface climate supports a pair of huntable species. The mix varies
+with elevation and planet seed. Explore away from paved sites and avoid the
+volcanic vent itself. Look for the following combinations in the home system.
+
+| Planet | Native land animals | Look for among the ground cover |
+| --- | --- | --- |
+| Asterion Prime | Tundra tuskbeast and snowveil stag | Snow tuft |
+| Eos c | Ashwing strider and basalt shieldback | Ember pod |
+| Talos d | Lanternback browser and orchid stilt | Violet parasol |
+| Ilyra e | Crestback grazer and reed lynx | Sunrose |
+| Amethyst f | Dune sailrunner and mesa ram | Spire aloe |
+
+Browse, stride, ear and tail shapes vary between species. The legs follow
+travel distance. When hit fatally, the animal buckles, tips to one side and
+settles on the ground. Approach and use **E** to harvest it. Larger animals
+can take more hits and yield more supplies. The server aims for 16 live
+animals near a lone explorer and caps the shared population at 24 bodies,
+including carcasses. Individuals stream out at a distance.
 
 Nearby flocks bank and glide over the landscape. Schools of fish and rays swim
 under the waves and occasionally breach. These are ambient wildlife. The existing

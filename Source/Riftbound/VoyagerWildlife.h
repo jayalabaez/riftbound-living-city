@@ -4,9 +4,9 @@
 #include "Engine/TimerHandle.h"
 #include "VoyagerWildlife.generated.h"
 
-class UStaticMeshComponent;
-class UMaterialInstanceDynamic;
+struct FVoyagerAnimalSkin;
 class UCapsuleComponent;
+class USphereComponent;
 class UProceduralMeshComponent;
 struct FVoyagerAmbientFauna;
 
@@ -30,6 +30,7 @@ struct FVoyagerAnimalPose
     UPROPERTY() FRotator Rotation=FRotator::ZeroRotator;
     UPROPERTY() FVector Velocity=FVector::ZeroVector;
     UPROPERTY() float GaitDistance=0.f;
+    UPROPERTY() float ImpactSpeed=0.f;
     UPROPERTY() float ServerTime=0.f;
     UPROPERTY() uint8 Behavior=0; //0 grazing,1 wandering,2 fleeing,3 dead.
 };
@@ -55,22 +56,22 @@ public:
     bool IsFleeing() const { return Pose.Behavior==2; }
     bool IsAlive() const { return Health>0.f; }
     bool IsDead() const { return !IsAlive(); }
+    bool IsDeathSettled() const { return bDeathSettled; }
     bool CanHarvest() const { return IsDead()&&!bHarvested; }
     bool Harvest(AController* Harvester);
     UPROPERTY(ReplicatedUsing=OnRep_Health) float Health=100.f;
     UPROPERTY(ReplicatedUsing=OnRep_Health) bool bHarvested=false;
     UPROPERTY(Replicated) float DeathTime=0.f;
+    UPROPERTY(Replicated) int8 FallSide=1;
 private:
     UPROPERTY() TObjectPtr<UCapsuleComponent> HitCapsule;
+    UPROPERTY() TObjectPtr<USphereComponent> HitHead;
+    FVector SlopeSample=FVector::ZeroVector;
+    FVector GroundUp=FVector::UpVector;
     UPROPERTY() TObjectPtr<USceneComponent> VisualRoot;
-    UPROPERTY() TObjectPtr<USceneComponent> BodyRoot;
-    UPROPERTY() TObjectPtr<USceneComponent> NeckPivot;
-    UPROPERTY() TObjectPtr<USceneComponent> TailPivot;
-    UPROPERTY() TArray<TObjectPtr<USceneComponent>> LegPivots;
-    UPROPERTY() TArray<TObjectPtr<USceneComponent>> KneePivots;
-    UPROPERTY() TArray<TObjectPtr<USceneComponent>> WingPivots;
-    UPROPERTY() TArray<TObjectPtr<UActorComponent>> VisualParts;
-    UPROPERTY() TArray<TObjectPtr<UMaterialInstanceDynamic>> Materials;
+    UPROPERTY() TObjectPtr<UProceduralMeshComponent> Coat;
+    TSharedPtr<FVoyagerAnimalSkin> Skin;
+    float SkinTimer=0.f;
     UPROPERTY(ReplicatedUsing=OnRep_Identity) FVoyagerAnimalIdentity Identity;
     UPROPERTY(ReplicatedUsing=OnRep_Pose) FVoyagerAnimalPose Pose;
     UFUNCTION() void OnRep_Identity();
@@ -84,12 +85,12 @@ private:
     float CurrentSpeed=0.f;
     float AnimatedNeck=0.f;
     float DamageFleeUntil=0.f;
-    float DeadFloorOffset=0.f;
     bool bDeathSettled=false;
     FVector DamageThreat=FVector::ZeroVector;
     bool bVisualsBuilt=false;
     void BuildVisuals();
-    void ClearVisuals();
+    void ConfigureHitBody();
+    void TrackHead(float DeltaSeconds);
     void SimulateBehavior(float DeltaSeconds);
     void Animate(float DeltaSeconds);
     double SynchronizedTime() const;

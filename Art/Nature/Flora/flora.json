@@ -1,0 +1,367 @@
+{
+  "SM_Sunrose": {
+    "path": "/Game/Nature/Flora/SM_Sunrose",
+    "slots": [
+      "M_NatureFlora"
+    ],
+    "lods": [
+      {
+        "file": "Art/Nature/Flora/SM_Sunrose_LOD0.obj",
+        "triangles": 764,
+        "vertices": 705,
+        "bounds_cm": [
+          [
+            -24.240448296164015,
+            30.659863175223066
+          ],
+          [
+            -28.78611340748845,
+            28.413699413704325
+          ],
+          [
+            0.0,
+            60.0
+          ]
+        ],
+        "sha256": "f5235374f9e5432b397ba0a0f73fa3e638fa3737d534d8496e068c1a5e92b357"
+      },
+      {
+        "file": "Art/Nature/Flora/SM_Sunrose_LOD1.obj",
+        "triangles": 108,
+        "vertices": 156,
+        "bounds_cm": [
+          [
+            -24.168700457479893,
+            30.659863175223066
+          ],
+          [
+            -28.78611340748845,
+            16.270903716344783
+          ],
+          [
+            0.0,
+            60.0
+          ]
+        ],
+        "sha256": "2b9ca24ae204af0fac530c7469bba7288d75ff9721c2ad2fc8c86a9b099951a5"
+      },
+      {
+        "file": "Art/Nature/Flora/SM_Sunrose_LOD2.obj",
+        "triangles": 44,
+        "vertices": 64,
+        "bounds_cm": [
+          [
+            -23.322856976977725,
+            30.659863175223066
+          ],
+          [
+            -14.098690400989057,
+            16.270903716344783
+          ],
+          [
+            0.0,
+            60.0
+          ]
+        ],
+        "sha256": "59d605e97f49591b91d95af2d6aa351f46e1dd3b3ccb7d88596e700d15994140"
+      }
+    ],
+    "screen": [
+      1.0,
+      0.22,
+      0.086
+    ]
+  },
+  "SM_SpireAloe": {
+    "path": "/Game/Nature/Flora/SM_SpireAloe",
+    "slots": [
+      "M_NatureFlora"
+    ],
+    "lods": [
+      {
+        "file": "Art/Nature/Flora/SM_SpireAloe_LOD0.obj",
+        "triangles": 500,
+        "vertices": 459,
+        "bounds_cm": [
+          [
+            -30.8877007421767,
+            39.69666303645356
+          ],
+          [
+            -37.27338831594795,
+            36.78888108581902
+          ],
+          [
+            0.0,
+            92.0
+          ]
+        ],
+        "sha256": "ee73e54a08bad009c82ee0013a8d8ea478246edd55f0b324a432f4ef6ccf3688"
+      },
+      {
+        "file": "Art/Nature/Flora/SM_SpireAloe_LOD1.obj",
+        "triangles": 86,
+        "vertices": 113,
+        "bounds_cm": [
+          [
+            -30.182386419006402,
+            39.69666303645356
+          ],
+          [
+            -37.27338831594795,
+            21.066426203456075
+          ],
+          [
+            0.0,
+            92.0
+          ]
+        ],
+        "sha256": "a18015a742145d678b30b96d3fff6781a993a841e132d071fe16c746d6029cf4"
+      },
+      {
+        "file": "Art/Nature/Flora/SM_SpireAloe_LOD2.obj",
+        "triangles": 38,
+        "vertices": 50,
+        "bounds_cm": [
+          [
+            -30.182386419006402,
+            39.69666303645356
+          ],
+          [
+            -18.194147561250197,
+            21.066426203456075
+          ],
+          [
+            0.0,
+            92.0
+          ]
+        ],
+        "sha256": "3cd018083c54969737eb88cceaa507d3ee78195e3f061d742accd15d52f48520"
+      }
+    ],
+    "screen": [
+      1.0,
+      0.22,
+      0.086
+    ]
+  },
+  "SM_SnowTuft": {
+    "path": "/Game/Nature/Flora/SM_SnowTuft",
+    "slots": [
+      "M_NatureFlora"
+    ],
+    "lods": [
+      {
+        "file": "Art/Nature/Flora/SM_SnowTuft_LOD0.obj",
+        "triangles": 932,
+        "vertices": 825,
+        "bounds_cm": [
+          [
+            -26.49117851278624,
+            19.887111169484648
+          ],
+          [
+            -21.74221087259116,
+            27.263650583988206
+          ],
+          [
+            0.0,
+            43.0
+          ]
+        ],
+        "sha256": "742a01b35d2110192c0d5ce6d3f95675221dfb2e47e310dffa30a9b8e55448f7"
+      },
+      {
+        "file": "Art/Nature/Flora/SM_SnowTuft_LOD1.obj",
+        "triangles": 130,
+        "vertices": 165,
+        "bounds_cm": [
+          [
+            -17.515446166367074,
+            19.887111169484648
+          ],
+          [
+            -19.75919842209626,
+            10.574439191404787
+          ],
+          [
+            0.0,
+            43.0
+          ]
+        ],
+        "sha256": "3555f38610e6a06ca6646dc0be6be8d80526bd00d919d4ba298441a47eed9e57"
+      },
+      {
+        "file": "Art/Nature/Flora/SM_SnowTuft_LOD2.obj",
+        "triangles": 38,
+        "vertices": 50,
+        "bounds_cm": [
+          [
+            -15.13835732696714,
+            19.887111169484648
+          ],
+          [
+            -9.123625829763483,
+            10.574439191404787
+          ],
+          [
+            0.0,
+            43.0
+          ]
+        ],
+        "sha256": "c914a9b90827a9e59b72b805e400eab55f774bbb1c8937eae444b9d6963f7928"
+      }
+    ],
+    "screen": [
+      1.0,
+      0.22,
+      0.086
+    ]
+  },
+  "SM_EmberPod": {
+    "path": "/Game/Nature/Flora/SM_EmberPod",
+    "slots": [
+      "M_NatureFlora"
+    ],
+    "lods": [
+      {
+        "file": "Art/Nature/Flora/SM_EmberPod_LOD0.obj",
+        "triangles": 888,
+        "vertices": 787,
+        "bounds_cm": [
+          [
+            -23.804431955611037,
+            22.366272650105625
+          ],
+          [
+            -25.352622334965844,
+            33.61789065742749
+          ],
+          [
+            0.0,
+            76.0
+          ]
+        ],
+        "sha256": "d4271a348079a69459c530d9eefec542330d745ba9befff9e48f67ebf10ccc43"
+      },
+      {
+        "file": "Art/Nature/Flora/SM_EmberPod_LOD1.obj",
+        "triangles": 166,
+        "vertices": 201,
+        "bounds_cm": [
+          [
+            -23.804431955611037,
+            22.366272650105625
+          ],
+          [
+            -24.816189485164163,
+            14.428136789031088
+          ],
+          [
+            0.0,
+            76.0
+          ]
+        ],
+        "sha256": "5dedf9163b687688866026a3edfc6ed3475bc82c5ecef6253ce6c6053befe4a5"
+      },
+      {
+        "file": "Art/Nature/Flora/SM_EmberPod_LOD2.obj",
+        "triangles": 38,
+        "vertices": 50,
+        "bounds_cm": [
+          [
+            -17.006099508420114,
+            22.366272650105625
+          ],
+          [
+            -10.257174260545973,
+            11.860000845751754
+          ],
+          [
+            0.0,
+            76.0
+          ]
+        ],
+        "sha256": "466baf5dc3cd007443a446d7aa52ec42f8d805decee1b8a3ae847ddbdd457da0"
+      }
+    ],
+    "screen": [
+      1.0,
+      0.22,
+      0.086
+    ]
+  },
+  "SM_VioletParasol": {
+    "path": "/Game/Nature/Flora/SM_VioletParasol",
+    "slots": [
+      "M_NatureFlora"
+    ],
+    "lods": [
+      {
+        "file": "Art/Nature/Flora/SM_VioletParasol_LOD0.obj",
+        "triangles": 480,
+        "vertices": 396,
+        "bounds_cm": [
+          [
+            -38.79979778821826,
+            44.65812110490326
+          ],
+          [
+            -32.34561954275539,
+            39.01578005254692
+          ],
+          [
+            0.0,
+            88.0
+          ]
+        ],
+        "sha256": "59ce33e00b29d8567b308dec02f7b31f0f3037eda855dc35abc2a0b99d5762ad"
+      },
+      {
+        "file": "Art/Nature/Flora/SM_VioletParasol_LOD1.obj",
+        "triangles": 150,
+        "vertices": 150,
+        "bounds_cm": [
+          [
+            -38.15263385117056,
+            44.003758884064325
+          ],
+          [
+            -31.531320009584665,
+            39.01578005254692
+          ],
+          [
+            0.0,
+            88.0
+          ]
+        ],
+        "sha256": "faff651b48652143fac53a2696b0f7e98375035b940cec287ef5a52705ea0ca0"
+      },
+      {
+        "file": "Art/Nature/Flora/SM_VioletParasol_LOD2.obj",
+        "triangles": 44,
+        "vertices": 56,
+        "bounds_cm": [
+          [
+            -26.506115674513055,
+            41.44853020534269
+          ],
+          [
+            -28.88172604032079,
+            39.01578005254692
+          ],
+          [
+            0.0,
+            88.00000000000001
+          ]
+        ],
+        "sha256": "fdbaca23c70466aeadf99b409e25f8ea3f0a538228acc340cfff743704504d09"
+      }
+    ],
+    "screen": [
+      1.0,
+      0.22,
+      0.086
+    ]
+  }
+}

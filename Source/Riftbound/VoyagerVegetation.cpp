@@ -22,10 +22,48 @@
 
 namespace
 {
-    enum ENatureMesh : int32 { Broadleaf,Conifer,DryShrub,Grass,Fern,Boulder,WoodOak,WoodFir,Hazel,Meadow,MeshCount };
+    // Keep the first ten indices stable for saved placement and falling-tree visuals.
+    enum ENatureMesh : int32 { Broadleaf,Conifer,DryShrub,Grass,Fern,Boulder,WoodOak,WoodFir,Hazel,Meadow,
+                               Sunrose,SpireAloe,SnowTuft,EmberPod,VioletParasol,MeshCount };
     bool IsTree(int32 Mesh){return Mesh==Broadleaf||Mesh==Conifer||Mesh==WoodOak||Mesh==WoodFir;}
-    bool IsGroundCover(int32 Mesh){return Mesh==Grass||Mesh==Fern||Mesh==Meadow;}
+    bool IsFlora(int32 Mesh){return Mesh>=Sunrose&&Mesh<=VioletParasol;}
+    bool IsGroundCover(int32 Mesh){return Mesh==Grass||Mesh==Fern||Mesh==Meadow||IsFlora(Mesh);}
     bool SupportsWoodland(int32 Biome){return Biome==0||Biome==2||Biome==4;}
+    // The five climate families rotate through every system. Fructification
+    // follows the same swaths, exposure and alpine limits as the ground cover.
+    // Clumps of herbs keep one flowering centre with grass around the base.
+    struct FFloraHabitat
+    {
+        int32 Mesh;
+        double Scattered,InPatch,WindBend;
+    };
+    constexpr FFloraHabitat FloraHabitats[]={
+        {Sunrose,      .018,.26,1.65},
+        {SpireAloe,    .150,.68, .28},
+        {SnowTuft,     .070,.50, .84},
+        {EmberPod,     .280,.78, .52},
+        {VioletParasol,.085,.58, .43}
+    };
+    static_assert(UE_ARRAY_COUNT(FloraHabitats)==MeshCount-Sunrose);
+    double FloraSuitability(int32 Biome,double Shelter,double Alpine,double Swath)
+    {
+        const double Patch=FMath::SmoothStep(-.18,.27,Swath);
+        switch(Biome)
+        {
+        case 0:return Patch*(1.-.75*Shelter);        // sunlit glades
+        case 1:return .2+.8*(1.-Shelter);          // exposed slopes
+        case 2:return Patch*(.45+.55*Alpine);      // windswept treeline
+        case 3:return .25+.75*Shelter;             // sheltered ash basins
+        default:return Patch*(.3+.7*Shelter);      // humid woodland
+        }
+    }
+    FLinearColor FloraTint(uint32 Seed)
+    {
+        const uint32 Hue=Voyager::Hash(Seed^0x722bb7d5u);
+        const float Warmth=float(Hue&255)/255.f;
+        const float Green=float((Hue>>8)&255)/255.f;
+        return FLinearColor(.82f+Warmth*.39f,.85f+Green*.27f,1.18f-Warmth*.37f);
+    }
     constexpr int32 CanopyLevel=13, GroundLevel=15;
     constexpr int32 DistantLevel=11, MaxDistantCells=44, MaxDistantSamples=50;
     constexpr int32 MaxGroveCandidates=384, FirstGroveId=128;
@@ -330,13 +368,14 @@ void AVoyagerVegetation::LoadNatureMeshes()
     if(bLoadedMeshes)return;
     bLoadedMeshes=true;
     static const TCHAR* Names[]={TEXT("SM_Broadleaf"),TEXT("SM_Conifer"),TEXT("SM_DryShrub"),TEXT("SM_Grass"),TEXT("SM_Fern"),TEXT("SM_Boulder"),
-        TEXT("SM_WoodOak"),TEXT("SM_WoodFir"),TEXT("SM_Hazel"),TEXT("SM_Meadow")};
+        TEXT("SM_WoodOak"),TEXT("SM_WoodFir"),TEXT("SM_Hazel"),TEXT("SM_Meadow"),
+        TEXT("SM_Sunrose"),TEXT("SM_SpireAloe"),TEXT("SM_SnowTuft"),TEXT("SM_EmberPod"),TEXT("SM_VioletParasol")};
     static_assert(UE_ARRAY_COUNT(Names)==MeshCount);
     NatureMeshes.SetNum(MeshCount);
     int32 Loaded=0;
     for(int32 I=0;I<MeshCount;++I)
     {
-        const TCHAR* Folder=I>=Hazel?TEXT("Understory"):I>=WoodOak?TEXT("Woodland"):TEXT("Meshes");
+        const TCHAR* Folder=IsFlora(I)?TEXT("Flora"):I>=Hazel?TEXT("Understory"):I>=WoodOak?TEXT("Woodland"):TEXT("Meshes");
         NatureMeshes[I]=LoadObject<UStaticMesh>(nullptr,*FString::Printf(TEXT("/Game/Nature/%s/%s.%s"),Folder,Names[I],Names[I]));
         if(NatureMeshes[I])++Loaded;
         else UE_LOG(LogTemp,Warning,TEXT("VOYAGER NATURE missing mesh %s; this species will be skipped"),Names[I]);
@@ -592,6 +631,8 @@ TArray<FVoyagerNaturePlacement> AVoyagerVegetation::GeneratePlacements(uint64 K)
     FRandomStream Random{int32(Seed)};
     const uint32 ClimateSeed=Voyager::Hash(uint32(Voyager::PlanetSeed(BuiltSystem,Planet))^0x1491c32bu);
     const FVector ClimateOffset(double(ClimateSeed%77),double(ClimateSeed%41),double(ClimateSeed%103));
+    const auto& Flora=FloraHabitats[Biome];
+    const double Stature=.80+.40*double((ClimateSeed>>9)&255)/255.;
     const bool Wet=Voyager::HasOcean(BuiltSystem,Planet);
     const FVector Vent=Biome==3?Voyager::SummitDirection(BuiltSystem,Planet):FVector::ZeroVector;
     const auto* Store=UVoyagerExcavationSubsystem::Find(GetWorld());
@@ -695,11 +736,24 @@ TArray<FVoyagerNaturePlacement> AVoyagerVegetation::GeneratePlacements(uint64 K)
             Placement.Scale*=.79+.55*Shelter;
             if(!bGround&&Mesh==DryShrub&&(Biome==0||Biome==4)&&Shelter>.25)
                 Placement.Mesh=Hazel;
-            if(Mesh==Grass&&SupportsWoodland(Biome))
+            if(bGround&&Mesh==Grass)
             {
-                const double Swath=FMath::PerlinNoise3D(Up*(Radius/1250.)-ClimateOffset);
-                if(Swath+.36*(Chance-.5)>.015)Placement.Mesh=Meadow;
-                Placement.Scale*=FVector(1.28,1.28,.87+.36*Shelter);
+                const bool Woodland=SupportsWoodland(Biome);
+                const double Swath=Woodland?FMath::PerlinNoise3D(Up*(Radius/1250.)-ClimateOffset):0.;
+                if(Woodland)
+                {
+                    if(Swath+.36*(Chance-.5)>.015)Placement.Mesh=Meadow;
+                    Placement.Scale*=FVector(1.28,1.28,.87+.36*Shelter);
+                }
+                // Separate draw preserves all previous positions and IDs. This
+                // changes presentation only and leaves the collision stream alone.
+                const double Draw=double(Voyager::Hash(Seed+uint32(I)*0x7ff21u+0xc189f17bu))/4294967296.;
+                const double Suitability=FloraSuitability(Biome,Shelter,Alpine,Swath);
+                if(Draw<FMath::Lerp(Flora.Scattered,Flora.InPatch,Suitability)&&NatureMeshes.IsValidIndex(Flora.Mesh)&&NatureMeshes[Flora.Mesh])
+                {
+                    Placement.Mesh=Flora.Mesh;
+                    Placement.Scale*=FVector(.81,.81,Stature);
+                }
             }
         }
         // Trees remain radial, low vegetation follows the sampled ground normal.
@@ -732,7 +786,7 @@ TArray<FVoyagerNaturePlacement> AVoyagerVegetation::GeneratePlacements(uint64 K)
             for(int32 Index=0;Index<BaseCount&&Result.Num()<MaxGroundInstancesPerCell;++Index)
             {
                 const FVoyagerNaturePlacement Base=Result[Index];
-                if(Base.Mesh!=Grass&&Base.Mesh!=Meadow)continue;
+                if(Base.Mesh!=Grass&&Base.Mesh!=Meadow&&!IsFlora(Base.Mesh))continue;
                 FRandomStream ClusterRandom(int32(Voyager::Hash(Seed^uint32(Base.Id)^uint32(Base.Id>>32)^uint32(Round*7307))));
                 const double Angle=(Round-1)*UE_TWO_PI/3.+ClusterRandom.FRandRange(-.55f,.55f);
                 const double Reach=ClusterRandom.FRandRange(42.f,85.f);
@@ -747,6 +801,11 @@ TArray<FVoyagerNaturePlacement> AVoyagerVegetation::GeneratePlacements(uint64 K)
                 Satellite.Id=Base.Id|uint64(Round);
                 Satellite.Position=Voyager::PlanetCenter(BuiltSystem,Planet)+Up*(Radius+Height-2.);
                 if(Store&&Store->IsCarvedAuthoritative(BuiltSystem,Planet,Up*(Radius+Height-12.)))continue;
+                if(IsFlora(Base.Mesh))
+                {
+                    Satellite.Mesh=Grass;
+                    Satellite.Scale/=FVector(.81,.81,Stature);
+                }
                 Satellite.Rotation=Base.Rotation*FRotator(0,ClusterRandom.FRandRange(-95.f,95.f),0).Quaternion();
                 Satellite.Scale*=ClusterRandom.FRandRange(.68f,1.13f);
                 if(SupportsWoodland(Biome)&&ClusterRandom.FRand()<.17f)
@@ -792,6 +851,7 @@ void AVoyagerVegetation::BuildCell(uint64 Key)
         ++Cell.Instances;
         if(IsTree(Placement.Mesh))++Cell.Trees;
         if(IsGroundCover(Placement.Mesh))++Cell.Grass;
+        if(IsFlora(Placement.Mesh))++Cell.Flora;
     }
     for(int32 Mesh=0;Mesh<MeshCount;++Mesh)
     {
@@ -804,7 +864,7 @@ void AVoyagerVegetation::BuildCell(uint64 Key)
         const int32 Biome=Voyager::Biome(BuiltSystem,PlanetOf(Key));
         // Reuse one material per species/climate and leaf representation. The
         // tree's last LOD has its own baked canopy atlas in section slot 2.
-        if(Biome!=0||Mesh==Boulder)
+        if(Biome!=0||Mesh==Boulder||IsFlora(Mesh))
         {
             const bool bTree=IsTree(Mesh);
             const int32 FirstSlot=bTree||Mesh==DryShrub||Mesh==Hazel?1:0;
@@ -815,8 +875,9 @@ void AVoyagerVegetation::BuildCell(uint64 Key)
                 {
                     UMaterialInterface* Base=NatureMeshes[Mesh]->GetMaterial(Slot);
                     if(!Base)continue;
-                    const FLinearColor Color=CanopyTint(Biome,Mesh);
+                    const FLinearColor Color=IsFlora(Mesh)?FloraTint(Voyager::PlanetSeed(BuiltSystem,Planet)):CanopyTint(Biome,Mesh);
                     auto* Material=UMaterialInstanceDynamic::Create(Base,this);
+                    if(IsFlora(Mesh))Material->SetScalarParameterValue(TEXT("Bend"),float(FloraHabitats[Biome].WindBend));
                     Material->SetVectorParameterValue(TEXT("Tint"),Color);MaterialVariants.Add(VariantKey,Material);
                 }
                 if(auto* Material=MaterialVariants.Find(VariantKey))Instances->SetMaterial(Slot,Material->Get());
@@ -992,7 +1053,9 @@ void AVoyagerVegetation::PresentScorch(int32 Planet,const FVector& Centre,double
                 FTransform Current;
                 if(Mesh->GetInstanceTransform(Index,Current,false)&&Current.GetScale3D().X<.01)continue;
                 Mesh->UpdateInstanceTransform(Index,HiddenInstanceTransform,false,false,true);++Cell.Hidden;bChanged=true;
-                if(IsGroundCover(NatureMeshes.IndexOfByKey(Mesh->GetStaticMesh())))--Cell.Grass;
+                const int32 Species=NatureMeshes.IndexOfByKey(Mesh->GetStaticMesh());
+                if(IsGroundCover(Species))--Cell.Grass;
+                if(IsFlora(Species))--Cell.Flora;
             }
             if(bChanged){Mesh->MarkRenderStateDirty();Mesh->BuildTreeIfOutdated(true,true);}
         }
@@ -1259,6 +1322,7 @@ void AVoyagerVegetation::InvalidateRegion(int32 System,int32 Planet,const FBox& 
                 ++Cell.Hidden;++CarvedHidden;bChanged=true;
                 if(IsTree(Species))--Cell.Trees;
                 else if(IsGroundCover(Species))--Cell.Grass;
+                if(IsFlora(Species))--Cell.Flora;
             }
             if(bChanged){Mesh->MarkRenderStateDirty();Mesh->BuildTreeIfOutdated(true,true);}
         }
@@ -1314,6 +1378,7 @@ void AVoyagerVegetation::ClearAll()
     ClearDistant();
     TArray<uint64> Keys;Cells.GetKeys(Keys);for(uint64 K:Keys)RemoveCell(K);
     TrunkBodies.GetKeys(Keys);for(uint64 K:Keys)RemoveTrunk(K);
+    MaterialVariants.Reset(); // Colours are keyed by the current system's planet seeds.
     CoarseCache.Reset();WantedTrunks.Reset();DesiredCells.Reset();DesiredTrunks.Reset();WantedCellKeys.Reset();CollisionCellKeys.Reset();
     FallenDue.Reset();Laid.Reset();
     LastRenderViews.Reset();LastCollisionViews.Reset();
@@ -1381,3 +1446,5 @@ int32 AVoyagerVegetation::ActiveTreeCount() const
 {int32 Total=0;for(const auto& Pair:Cells)Total+=Pair.Value.Trees;return Total;}
 int32 AVoyagerVegetation::ActiveGrassCount() const
 {int32 Total=0;for(const auto& Pair:Cells)Total+=Pair.Value.Grass;return Total;}
+int32 AVoyagerVegetation::ActiveFloraCount() const
+{int32 Total=0;for(const auto& Pair:Cells)if(Pair.Value.bVisible)Total+=Pair.Value.Flora;return Total;}

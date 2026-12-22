@@ -3067,3 +3067,46 @@ set `r.SkyAtmosphere.FastSkyLUT 0`.
 
 [Flight measurements and reproduction](docs/benchmarks/forest-flight-20261222/README.md)
 cover movement, landing and the transition to walking.
+
+## D-096 - Regional coats, articulated land fauna and native understory (2026-12-22)
+
+**Problem.** A common body assembled from rigid parts, a single collapse
+and repeated grass made different climates hard to distinguish at ground
+level. Additional replicated body parts or a physics simulation for every
+animal would increase concurrency costs and make loot depend on presentation.
+
+**Choice.** Keep the existing Voyager wildlife manager, replicated animal
+identity and pose, habitat exclusions and server-side inventory grant.
+The original five species retain their IDs. Each climate has a second native
+species, weighted by elevation and seed. Speeds, threat distance, health and
+loot live in `Content/CityData/wildlife.json`. Malformed data emits an error
+and uses conservative grazer defaults. No new expedition fields are required.
+
+One section per animal blends joint transforms over a rest surface. Nearby
+animals add one translucent section under the feet, chest and head to give
+soft ground contact when individual shadows are too small. Feet use a two-link solve and distance-based gait. The server samples
+slope after a metre of movement. Torso and head queries stay independent of
+rendering. Lethal hits supply a time, direction and initial speed. Each viewer
+evaluates the fall locally. A harvested animal finishes the same pose. A late
+viewer can go straight to rest. Ambient flyers and swimmers share two sections
+and have no server inventory, health or hit queries.
+
+**Costs and limits.** The mesh upload and CPU skinning cost increase with
+nearby animals. The shared 24-body cap still includes carcasses. The local
+target rises from 12 to 16 for solo exploration. Change tessellation at
+32/39 m with hysteresis and reduce animation updates at range. Settled bodies
+skip deformation except for a single close-up promotion. Sampling the grade
+cannot reproduce the contours of every rock or excavated ledge. A slope
+approximation avoids extra per-leg collision queries.
+
+The five native plants replace a fraction of eligible ground placements,
+using a separate hash to preserve other placements and breakable IDs. They
+share a color/roughness atlas and a normal map, three authored mesh LODs and
+existing instanced cells. Missing native meshes fall back to the ground
+cover already chosen. No individual plant ticks or replicated plant actors.
+
+**Check.** `Scripts/Test-VoyagerFauna.ps1` covers ten poses at each stage of
+the death sequence, early and late one-time harvests and five plant portraits on
+seed 42. Use `-Headless` for the mesh and inventory checks alone. The packaged
+hunt network, wilderness and forest flight runs exercise the normal population,
+server authority, habitat bounds and performance.

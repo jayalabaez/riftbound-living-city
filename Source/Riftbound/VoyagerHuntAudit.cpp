@@ -88,7 +88,7 @@ void Tick(UWorld* World,ELevelTick TickType,float Delta)
             if(Animal->TakeDamage(200.f,Event,PC,Pawn)!=0.f||Animal->Health!=Health||Animal->Harvest(PC)){Fail(TEXT("REMOTE_MUTATION"));return;}
             Pass(TEXT("REMOTE_AUTHORITY_GUARD"));Run->Signal->ServerAcknowledge(1);Next(Now,1);
         }
-        if(Run->Stage==1&&Animal->IsDead()){Pass(TEXT("REMOTE_DEATH_REPLICATED"));Run->Signal->ServerAcknowledge(2);Next(Now,2);}
+        if(Run->Stage==1&&Animal->IsDead()&&Animal->IsDeathSettled()){Pass(TEXT("REMOTE_DEATH_REPLICATED"));Run->Signal->ServerAcknowledge(2);Next(Now,2);}
         if(Run->Stage==2&&Animal->bHarvested)
         {
             if(!InventoryMatches(PS)){Fail(TEXT("REMOTE_LOOT_LEAK"));return;}

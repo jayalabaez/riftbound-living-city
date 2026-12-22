@@ -26,7 +26,7 @@ struct FVoyagerVegetationCell
     TArray<TArray<uint64>> InstanceIds;
     TArray<TArray<FVector>> InstancePositions;
     TSet<uint64> Fallen;
-    int32 Instances=0, Trees=0, Grass=0, Hidden=0;
+    int32 Instances=0, Trees=0, Grass=0, Flora=0, Hidden=0;
     /** Which build of this key the cell is: an edit that rebuilt it would change it (D-067). */
     int32 Serial=0;
     bool bVisible=true;
@@ -60,6 +60,8 @@ public:
     int32 ActiveTreeCount() const;
     int32 ActiveDistantTreeCount() const;
     int32 ActiveGrassCount() const;
+    /** The biome-specific subset of ground cover still standing in visible cells. */
+    int32 ActiveFloraCount() const;
     int32 ActiveCollisionCount() const { return TrunkBodies.Num(); }
     int32 HiddenInstanceCount() const;
     int32 FallenTrunkCount() const;

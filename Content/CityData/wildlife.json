@@ -1,0 +1,14 @@
+{
+  "species": [
+    {"id":0,"name":"Crestback grazer",  "alert_cm":1050,"walk_cm_s":135,"run_cm_s":850,"graze":0.63,"health":100,"meat":3,"hide":1,"bone":1},
+    {"id":1,"name":"Dune sailrunner",    "alert_cm":1610,"walk_cm_s":180,"run_cm_s":850,"graze":0.32,"health":100,"meat":2,"hide":1,"bone":1},
+    {"id":2,"name":"Tundra tuskbeast",   "alert_cm":780, "walk_cm_s":95, "run_cm_s":570,"graze":0.69,"health":150,"meat":5,"hide":2,"bone":3},
+    {"id":3,"name":"Ashwing strider",    "alert_cm":1370,"walk_cm_s":135,"run_cm_s":850,"graze":0.38,"health":100,"meat":2,"hide":1,"bone":1},
+    {"id":4,"name":"Lanternback browser","alert_cm":980, "walk_cm_s":135,"run_cm_s":650,"graze":0.54,"health":100,"meat":3,"hide":1,"bone":1},
+    {"id":5,"name":"Reed lynx",          "alert_cm":1250,"walk_cm_s":155,"run_cm_s":960,"graze":0.41,"health":85, "meat":2,"hide":1,"bone":1},
+    {"id":6,"name":"Mesa ram",           "alert_cm":940, "walk_cm_s":124,"run_cm_s":710,"graze":0.58,"health":120,"meat":3,"hide":2,"bone":2},
+    {"id":7,"name":"Snowveil stag",      "alert_cm":1740,"walk_cm_s":140,"run_cm_s":900,"graze":0.53,"health":108,"meat":3,"hide":2,"bone":2},
+    {"id":8,"name":"Basalt shieldback",  "alert_cm":760, "walk_cm_s":82, "run_cm_s":488,"graze":0.67,"health":156,"meat":4,"hide":2,"bone":3},
+    {"id":9,"name":"Orchid stilt",       "alert_cm":1540,"walk_cm_s":162,"run_cm_s":815,"graze":0.44,"health":87, "meat":2,"hide":1,"bone":1}
+  ]
+}

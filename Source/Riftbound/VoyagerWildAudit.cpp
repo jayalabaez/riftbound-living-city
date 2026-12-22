@@ -283,9 +283,9 @@ namespace VoyagerWildAudit
             if(View==EView::School&&(!AVoyagerWorld::Find(W)->IsOceanShellVisible(Planet)||Land)){Fail(TEXT("OCEAN_HABITAT"));return;}
             if(View==EView::Crater&&!AVoyagerWorld::Find(W)->IsVentVisible()){Fail(TEXT("MISSING_VENT"));return;}
             Samples.Sort();
-            UE_LOG(LogTemp,Display,TEXT("VOYAGER WILD PASS scene=%s planet=%d trees=%d grass=%d ground=%d species=%d flyers=%d swimmers=%d frames=%d p95_ms=%.3f worst_ms=%.3f distant=%d"),
+            UE_LOG(LogTemp,Display,TEXT("VOYAGER WILD PASS scene=%s planet=%d trees=%d grass=%d ground=%d species=%d flyers=%d swimmers=%d frames=%d p95_ms=%.3f worst_ms=%.3f distant=%d flora=%d"),
                 Names[Index],Planet,Plants->ActiveTreeCount(),Plants->ActiveGrassCount(),Land,Animals->SpeciesPresentCount(),Air,Sea,Samples.Num(),
-                Samples[FMath::CeilToInt(Samples.Num()*.95)-1],Samples.Last(),Distant);
+                Samples[FMath::CeilToInt(Samples.Num()*.95)-1],Samples.Last(),Distant,Plants->ActiveFloraCount());
             if(!Timing)FScreenshotRequest::RequestScreenshot(Folder/(FString(Names[Index])+TEXT(".png")),false,false);
             Index=ForestOnly&&View==EView::Meadow?int32(EView::Canopy):Index+1;
             Placed=false;
@@ -488,7 +488,8 @@ namespace VoyagerWildAudit
     TUniquePtr<FForestFlight> Flight;
     void Tick(UWorld* W,ELevelTick,float)
     {
-        static const bool Enabled=FParse::Param(FCommandLine::Get(),TEXT("VoyagerWildAudit"));
+        static const bool Enabled=FParse::Param(FCommandLine::Get(),TEXT("VoyagerWildAudit")) &&
+            !FParse::Param(FCommandLine::Get(),TEXT("VoyagerFaunaAudit"));
         if(!Enabled||!W||!W->IsGameWorld()||W->GetNetMode()!=NM_Standalone||W->TimeSeconds<5)return;
         if(!Run)
         {
