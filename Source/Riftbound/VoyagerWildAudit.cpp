@@ -16,6 +16,17 @@
 #include "Misc/CommandLine.h"
 #include "Misc/Paths.h"
 #include "UnrealClient.h"
+#include "DynamicRHI.h"
+#include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GPUProfiler.h"
+#include "HAL/IConsoleManager.h"
+#include "Misc/App.h"
+#include "Misc/FileHelper.h"
+#include "RenderTimer.h"
+#include "RHI.h"
+#include "RHIStats.h"
 
 namespace VoyagerWildAudit
 {
@@ -280,7 +291,201 @@ namespace VoyagerWildAudit
             Placed=false;
         }
     };
+    // Opt-in route through the garden forest, using the player's ordinary camera,
+    // drive, brakes, landing safety checks and disembarkation. Only the initial
+    // airborne staging point is placed directly. Record wall intervals between
+    // world ticks and buffer all file I/O until after touchdown.
+    struct FForestFlight
+    {
+        enum class ELeg : uint8 { Warmup, LowPass, Approach, Touchdown };
+        static const TCHAR* Name(ELeg Leg)
+        {
+            switch(Leg)
+            {
+            case ELeg::LowPass:return TEXT("LowPass");
+            case ELeg::Approach:return TEXT("Approach");
+            case ELeg::Touchdown:return TEXT("Touchdown");
+            default:return TEXT("Warmup");
+            }
+        }
+        struct FFrame
+        {
+            ELeg Leg;
+            double Time,Wall,Game,Render,Altitude,Speed,Remaining;
+            int32 Trees,Grass,Far;
+        };
+        struct FTiming {ELeg Leg;int32 ReceivedFrame;double Busy;};
+        TArray<FFrame> Frames;
+        TArray<FTiming> GPU;
+        FRHIGPUFrameTimeHistory::FState History;
+        ELeg Leg=ELeg::Warmup;
+        FVector Pad=FVector::ZeroVector;
+        double Start=0.,Previous=0.,Since=0.;
+        bool Headless=false;
+
+        static float Setting(const TCHAR* Key)
+        {
+            auto* Var=IConsoleManager::Get().FindConsoleVariable(Key);
+            return Var?Var->GetFloat():-1.f;
+        }
+
+        bool CheckDisplay(const AVoyagerController* PC) const
+        {
+            if(Headless)return true;
+            FVector2D Size=FVector2D::ZeroVector;
+            if(GEngine&&GEngine->GameViewport)GEngine->GameViewport->GetViewportSize(Size);
+            const float Scale=Setting(TEXT("r.ScreenPercentage")),VSync=Setting(TEXT("r.VSync"));
+            const float Dynamic=Setting(TEXT("r.DynamicRes.OperationMode")),Cap=Setting(TEXT("t.MaxFPS"));
+            const float Foliage=Setting(TEXT("sg.FoliageQuality")),Texture=Setting(TEXT("sg.TextureQuality"));
+            const float Shadows=Setting(TEXT("sg.ShadowQuality")),View=Setting(TEXT("sg.ViewDistanceQuality"));
+            UE_LOG(LogTemp,Display,TEXT("VOYAGER FOREST DISPLAY width=%d height=%d quality=%d scale=%.2f dynamic=%.0f vsync=%.0f cap=%.2f foliage=%.0f textures=%.0f shadows=%.0f view=%.0f rhi=%s adapter=\"%s\" driver=\"%s\" rdg_async=%.0f efficient_async=%d"),
+                int32(Size.X),int32(Size.Y),PC->GraphicsLevel,Scale,Dynamic,VSync,Cap,Foliage,Texture,Shadows,View,
+                GDynamicRHI?GDynamicRHI->GetName():TEXT("unknown"),*GRHIAdapterName,*GRHIAdapterUserDriverVersion,
+                Setting(TEXT("r.RDG.AsyncCompute")),int32(GSupportsEfficientAsyncCompute));
+            int32 RequestedCap=0,Width=1920,Height=1080;
+            FParse::Value(FCommandLine::Get(),TEXT("ForestFrameCap="),RequestedCap);
+            FParse::Value(FCommandLine::Get(),TEXT("ResX="),Width);
+            FParse::Value(FCommandLine::Get(),TEXT("ResY="),Height);
+            return Size.X==Width&&Size.Y==Height&&PC->GraphicsLevel==2&&Scale==100&&VSync==0&&Dynamic==0&&
+                Foliage==2&&Texture==2&&Shadows==2&&View==2&&Cap==float(RequestedCap)&&GDynamicRHI&&
+                !GRHIAdapterName.IsEmpty()&&!GRHIAdapterName.Contains(TEXT("Basic Render"));
+        }
+
+        void Finish(FSurvey& Survey,AVoyagerController* PC)
+        {
+            auto* Explorer=Cast<AVoyagerCharacter>(PC->GetPawn());
+            if(!Explorer||!Explorer->GetCharacterMovement()->IsMovingOnGround()||Explorer->Health<=0||
+               !Survey.Ship->bLanded||!Survey.Plants->ActiveTreeCount()||!Survey.Plants->ActiveGrassCount()||
+               Survey.Plants->ActiveDistantTreeCount()||!Survey.Plants->ActiveCollisionCount())
+            {Survey.Fail(TEXT("FOREST_GROUNDED_EXIT"));return;}
+            if(!CheckDisplay(PC)){Survey.Fail(TEXT("FOREST_DISPLAY_CHANGED"));return;}
+            FString Csv=TEXT("phase,time_s,wall_ms,game_ms,render_ms,altitude_m,speed_m_s,pad_distance_m,trees,grass,distant\n");
+            for(const auto& F:Frames)
+                Csv.Appendf(TEXT("%s,%.6f,%.4f,%.4f,%.4f,%.2f,%.2f,%.2f,%d,%d,%d\n"),Name(F.Leg),
+                    F.Time,F.Wall,F.Game,F.Render,F.Altitude,F.Speed,F.Remaining,F.Trees,F.Grass,F.Far);
+            FString GPUCsv=TEXT("phase,received_frame,gpu_ms\n");
+            for(const auto& G:GPU)GPUCsv.Appendf(TEXT("%s,%d,%.4f\n"),Name(G.Leg),G.ReceivedFrame,G.Busy);
+            if(!FFileHelper::SaveStringToFile(Csv,*(Survey.Folder/TEXT("Flight.csv")),FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM)||
+               !FFileHelper::SaveStringToFile(GPUCsv,*(Survey.Folder/TEXT("Gpu.csv")),FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+            {Survey.Fail(TEXT("FOREST_WRITE"));return;}
+            UE_LOG(LogTemp,Display,TEXT("VOYAGER FOREST COMPLETE seed=%d planet=%d frames=%d gpu_samples=%d grounded=1 landed=1 headless=%d"),
+                Survey.System,Survey.Planet,Frames.Num(),GPU.Num(),int32(Headless));
+            Survey.Done=true;
+            FPlatformMisc::RequestExit(false);
+        }
+
+        void Observe(FSurvey& Survey,UWorld* W)
+        {
+            auto* PC=Cast<AVoyagerController>(W->GetFirstPlayerController());
+            auto* Ship=Survey.Ship.Get();
+            auto* Plants=Survey.Plants.Get();
+            if(!PC||!Ship||!Plants){Survey.Fail(TEXT("FOREST_MISSING_ACTOR"));return;}
+            const double Now=FPlatformTime::Seconds();
+            if(!Survey.Placed)
+            {
+                Survey.Planet=Ship->NearestPlanetIndex();
+                if(Biome(Survey.System,Survey.Planet)!=0||IsCityPlanet(Survey.System,Survey.Planet))
+                {Survey.Fail(TEXT("FOREST_REQUIRES_GARDEN"));return;}
+                // Approximately 744 m from the clearing, through the meadow of
+                // the fixed Canopy survey. The altitude is below the grass cutoff.
+                const FVector D=FVector(-56000.,-49000.,PlanetRadius(Survey.System,Survey.Planet)).GetSafeNormal();
+                Pad=SurfacePoint(Survey.System,Survey.Planet,FVector::UpVector);
+                const FVector At=SurfacePoint(Survey.System,Survey.Planet,D,4900.);
+                Ship->ResetFlight(At,TangentRotation(D,Pad-At),false);
+                Ship->SetFlightTestInput(0,0,false);
+                PC->SetViewTarget(Ship);
+                // The ship reads raw MouseX/Y and strafe bindings directly.
+                // Ignore controller input AND isolate the scripted pilot from
+                // desktop mouse movements. Normal fixed-step flight still runs.
+                PC->SetIgnoreLookInput(true);PC->SetIgnoreMoveInput(true);
+                Ship->DisableInput(PC);
+                Frames.Reserve(12000);GPU.Reserve(12000);
+                Headless=FParse::Param(FCommandLine::Get(),TEXT("NullRHI"))||!FApp::CanEverRender();
+                Survey.Placed=true;
+                Start=Previous=Since=Now;
+                return;
+            }
+            if(Now-Start>75.)
+            {
+                UE_LOG(LogTemp,Error,TEXT("VOYAGER FOREST TIMEOUT leg=%s speed=%.2f altitude=%.2f remaining=%.2f"),
+                    Name(Leg),Ship->Speed*.01,Ship->SurfaceAltitude()*.01,(Ship->GetActorLocation()-Pad).Size2D()*.01);
+                Survey.Fail(TEXT("FOREST_TIMEOUT"));return;
+            }
+            if(Ship->NearestPlanetIndex()!=Survey.Planet||Ship->Hull<=0||
+                (Leg!=ELeg::Touchdown&&(PC->GetPawn()!=Ship||PC->GetViewTarget()!=Ship||Ship->bLanded||Ship->Inside())))
+            {Survey.Fail(TEXT("FOREST_ROUTE_OR_CAMERA"));return;}
+            const double Alt=Ship->SurfaceAltitude(),Speed=Ship->Speed;
+            const double Range=(Ship->GetActorLocation()-Pad).Size2D();
+            const double Wall=(Now-Previous)*1000.;
+            Previous=Now;
+            // GPU timings arrive asynchronously. Label samples by receipt phase,
+            // never duplicate a timing to fill a gap in the RHI counters.
+            uint64 Cycles=0;
+            while(!Headless&&History.PopFrameCycles(Cycles)!=FRHIGPUFrameTimeHistory::EResult::Empty)
+                if(Leg!=ELeg::Warmup&&Cycles>0)GPU.Add({Leg,Frames.Num(),FPlatformTime::ToMilliseconds64(Cycles)});
+            if(Leg==ELeg::Warmup)
+            {
+                if(Now-Start<10.)return;
+                if(!CheckDisplay(PC)){Survey.Fail(TEXT("FOREST_DISPLAY"));return;}
+                if(!Plants->ActiveTreeCount()||!Plants->ActiveGrassCount()||!Plants->ActiveDistantTreeCount())
+                {Survey.Fail(TEXT("FOREST_NOT_STREAMED"));return;}
+                UE_LOG(LogTemp,Display,TEXT("VOYAGER FOREST BEGIN seed=%d planet=%d distance_m=%.2f trees=%d grass=%d distant=%d"),
+                    Survey.System,Survey.Planet,Range*.01,Plants->ActiveTreeCount(),Plants->ActiveGrassCount(),Plants->ActiveDistantTreeCount());
+                Leg=ELeg::LowPass;Since=Start=Now;
+                Ship->SetFlightTestInput(1,0,false);
+                return;
+            }
+            Frames.Add({Leg,Now-Start,Wall,FPlatformTime::ToMilliseconds(GGameThreadTime),FPlatformTime::ToMilliseconds(GRenderThreadTime),
+                Alt*.01,Ship->GetVelocity().Size()*.01,Range*.01,Plants->ActiveTreeCount(),Plants->ActiveGrassCount(),Plants->ActiveDistantTreeCount()});
+            if(Wall>25.)
+                UE_LOG(LogTemp,Display,TEXT("VOYAGER FOREST SLOW phase=%s time_s=%.3f wall_ms=%.3f game_ms=%.3f render_ms=%.3f altitude_m=%.2f pad_distance_m=%.2f"),
+                    Name(Leg),Now-Start,Wall,Frames.Last().Game,Frames.Last().Render,Alt*.01,Range*.01);
+            if(Leg==ELeg::LowPass)
+            {
+                if(Alt<4000.||Alt>5800.||!Plants->ActiveTreeCount())
+                {
+                    UE_LOG(LogTemp,Error,TEXT("VOYAGER FOREST DEVIATION altitude=%.2f remaining=%.2f trees=%d"),
+                        Alt*.01,Range*.01,Plants->ActiveTreeCount());
+                    Survey.Fail(TEXT("FOREST_PASS_ALTITUDE_OR_TREES"));return;
+                }
+                if(Range>9000.)
+                {
+                    Ship->SetFlightTestInput(float(FMath::Clamp((4600.-Speed)/1600.,0.,1.)),0,false);
+                    return;
+                }
+                Leg=ELeg::Approach;
+                UE_LOG(LogTemp,Display,TEXT("VOYAGER FOREST APPROACH time_s=%.3f speed_m_s=%.2f"),Now-Start,Speed*.01);
+            }
+            if(Leg==ELeg::Approach)
+            {
+                // Ease off forward thrust on approach, brake above clear ground
+                // and descend only once the entire hull is clear of the canopy.
+                if(Range>450.||Speed>1.)
+                {
+                    const double Desired=Range>450.?FMath::Min(4600.,(Range-250.)*1.8):0.;
+                    Ship->SetFlightTestInput(Desired==0.?-1.f:float(FMath::Clamp((Desired-Speed)/1800.,-1.,1.)),0,false);
+                    return;
+                }
+                if(Alt>300.)
+                {
+                    Ship->SetFlightTestInput(0,Alt>800.?-.57f:-.13f,false);
+                    return;
+                }
+                Ship->SetFlightTestInput(0,0,false);
+                if(Ship->GetVelocity().Size()>400.)return;
+                UE_LOG(LogTemp,Display,TEXT("VOYAGER FOREST TOUCHDOWN time_s=%.3f altitude_m=%.2f speed_m_s=%.2f pad_distance_m=%.2f"),
+                    Now-Start,Alt*.01,Ship->GetVelocity().Size()*.01,Range*.01);
+                Leg=ELeg::Touchdown;Since=Now;
+                Ship->ClearFlightTestInput();
+                Ship->ServerInteract();
+                if(!Ship->bLanded||!Cast<AVoyagerCharacter>(PC->GetPawn()))Survey.Fail(TEXT("FOREST_LAND_OR_EXIT"));
+                return;
+            }
+            if(Now-Since>=4.)Finish(Survey,PC);
+        }
+    };
     TUniquePtr<FSurvey> Run;
+    TUniquePtr<FForestFlight> Flight;
     void Tick(UWorld* W,ELevelTick,float)
     {
         static const bool Enabled=FParse::Param(FCommandLine::Get(),TEXT("VoyagerWildAudit"));
@@ -307,11 +512,17 @@ namespace VoyagerWildAudit
             Run->Ship=Ship;
             for(TActorIterator<AVoyagerVegetation> It(W);It;++It)Run->Plants=*It;
             for(TActorIterator<AVoyagerWildlifeManager> It(W);It;++It)Run->Animals=*It;
+            if(FParse::Param(FCommandLine::Get(),TEXT("WildForestFlight")))
+            {
+                Flight=MakeUnique<FForestFlight>();
+                return;
+            }
             Run->Camera=W->SpawnActor<ACameraActor>();
             PC->SetViewTarget(Run->Camera.Get());
             if(PC->GetHUD())PC->GetHUD()->bShowHUD=false;
         }
         if(Run->Done)return;
+        if(Flight){Flight->Observe(*Run,W);return;}
         if(Run->Index==int32(EView::Count))
         {
             if(FPlatformTime::Seconds()-Run->Last<.6)return;

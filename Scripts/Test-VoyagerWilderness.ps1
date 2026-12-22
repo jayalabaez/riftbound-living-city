@@ -28,6 +28,7 @@ if($SoftwareRender){
 if($ForestOnly){$arguments+='-WildForestOnly'}
 if($Timing){$arguments+='-WildTiming'}
 if($DX11){$arguments+='-dx11'}
+elseif(!$Headless -and !$SoftwareRender){$arguments+=@(& (Join-Path $PSScriptRoot 'Get-VoyagerGraphicsArgs.ps1'))}
 if($ForestBaseline){$arguments+='-ForestBaseline'}
 if($Editor){
     $bin='C:\Program Files\Epic Games\UE_5.8\Engine\Binaries\Win64\UnrealEditor.exe'
@@ -51,7 +52,7 @@ try{
     if($before -ne ((Get-WildernessSaveFingerprint) -join ',')){throw 'Expedition save changed during survey'}
 }
 $body=Get-Content -Raw -LiteralPath $log
-if($body -match 'VOYAGER WILD FAIL|Fatal error|Ensure condition failed|Failed to compile Material|: Error:|LogMaterial: Warning:' -or
+if($body -match 'VOYAGER WILD FAIL|GPU timeout|DXGI_ERROR_DEVICE|Fatal error|Ensure condition failed|Failed to compile Material|: Error:|LogMaterial: Warning:' -or
     $body -notmatch "VOYAGER WILD COMPLETE seed=$Seed\b" -or
     [regex]::Matches($body,'VOYAGER WILD FIELD seed=').Count -ne 20){throw "Survey failed. Inspect $log"}
 $scenes=if($ForestOnly){'Meadow','Canopy','HighForest'}else{'IceRange','Inlet','Shoal','Meadow','Flock','Mesa','Caldera','Crater','Mycelium','Canopy','HighForest'}

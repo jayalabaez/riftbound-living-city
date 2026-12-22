@@ -58,6 +58,8 @@
 #include "GameFramework/WorldSettings.h"
 #include "HAL/PlatformMemory.h"
 #include "GameFramework/GameUserSettings.h"
+#include "HAL/IConsoleManager.h"
+#include "Misc/App.h"
 #include "Misc/ConfigCacheIni.h"
 
 class SVoyagerMenu : public SCompoundWidget
@@ -778,7 +780,24 @@ void AVoyagerController::ApplyGraphics(int32 Level,bool bSave)
     if(!IsLocalController()||!GEngine)return;
     GraphicsLevel=FMath::Clamp(Level,0,2);
     if(auto Settings=GEngine->GetGameUserSettings()){
-        Settings->SetOverallScalabilityLevel(GraphicsLevel);Settings->SetResolutionScaleValueEx(100.f);Settings->ApplyNonResolutionSettings();
+        Settings->SetOverallScalabilityLevel(GraphicsLevel);
+        Settings->SetResolutionScaleValueEx(100.f);
+        // UE reapplies the stored frame limit while changing visual quality.
+        // A zero in the default user file otherwise wipes out the project cap.
+        const auto* Cap=IConsoleManager::Get().FindConsoleVariable(TEXT("t.MaxFPS"));
+        const bool Explicit=Cap&&(Cap->GetFlags()&ECVF_SetByMask)>=ECVF_SetByCommandline;
+        const float Previous=GEngine->GetMaxFPS();
+        Settings->ApplyNonResolutionSettings();
+        const TCHAR* Cmd=FCommandLine::Get();
+        if(Explicit)GEngine->SetMaxFPS(Previous);
+        else if(!GIsEditor&&FApp::CanEverRender()&&Settings->GetFrameRateLimit()<=0.f&&
+                (!FApp::IsUnattended()||FParse::Param(Cmd,TEXT("VoyagerGamePacing"))))
+        {
+            float Limit=0.f;
+            if(GConfig->GetFloat(TEXT("ConsoleVariables"),TEXT("t.MaxFPS"),Limit,GEngineIni)&&Limit>0.f)
+                GEngine->SetMaxFPS(FParse::Param(Cmd,TEXT("VoyagerUncapped"))?0.f:Limit);
+        }
+        UE_LOG(LogTemp,Display,TEXT("VOYAGER GRAPHICS quality=%d frame_limit=%.2f"),GraphicsLevel,GEngine->GetMaxFPS());
     }
     if(bSave){GConfig->SetInt(TEXT("Voyager.Graphics"),TEXT("Quality"),GraphicsLevel,GGameUserSettingsIni);GConfig->Flush(false,GGameUserSettingsIni);}
 }

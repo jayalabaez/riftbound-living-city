@@ -119,18 +119,20 @@ namespace
         const FVector Delta=Desired-Start;
         const double Distance=Delta.Size();
         if(!World||Distance<.001)return Desired;
-        FCollisionQueryParams Query(SCENE_QUERY_STAT(VoyagerCityFlight),false,Ship);
+        // The flight simulation may step several times per frame. In open
+        // country do not enumerate every actor to construct an unused sweep.
         bool bHasCity=false;
+        for(TActorIterator<AVoyagerSettlement> It(World);It&&!bHasCity;++It)
+            bHasCity=It->ActiveCityCount()>0;
+        if(!bHasCity)
+            if(const auto* Urban=AVoyagerEcumenopolis::Find(World))bHasCity=Urban->ActiveCellCount()>0;
+        if(!bHasCity)return Desired;
+        FCollisionQueryParams Query(SCENE_QUERY_STAT(VoyagerCityFlight),false,Ship);
         // The terrain already has an analytic swept constraint. Excluding other
         // actors also prevents an unrelated crystal/terrain hit from hiding the
         // later city hit in Unreal's first-blocking-result sweep.
         for(TActorIterator<AActor> It(World);It;++It)
-        {
-            if(const auto City=Cast<AVoyagerSettlement>(*It))bHasCity|=City->ActiveCityCount()>0;
-            else if(const auto Urban=Cast<AVoyagerEcumenopolis>(*It))bHasCity|=Urban->ActiveCellCount()>0;
-            else Query.AddIgnoredActor(*It);
-        }
-        if(!bHasCity)return Desired;
+            if(!It->IsA<AVoyagerSettlement>()&&!It->IsA<AVoyagerEcumenopolis>())Query.AddIgnoredActor(*It);
         FCollisionObjectQueryParams Objects;Objects.AddObjectTypesToQuery(ECC_WorldStatic);
         FHitResult Hit;
         const FVector Offset=bAerobatic?FVector::ZeroVector:Ship->GetActorUpVector()*49.+Ship->GetActorForwardVector()*Ship->HullShift();

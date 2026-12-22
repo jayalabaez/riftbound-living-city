@@ -297,6 +297,26 @@ Add `-Timing` to skip screenshots or `-Seed 42` to change the system.
 800 by 450 images with D3D12 WARP. Both omit frame times from the CSV.
 Find the log and results in `Saved/VoyagerWildAudit`.
 
+### Forest flight and landing
+
+For a repeatable flight over the trees, run
+`Scripts/Test-VoyagerForestFlight.ps1 -GamePacing` after packaging. The pilot
+crosses about 650 m at treetop altitude, brakes over a clearing, lands and
+steps out. This uses an automation save. It checks the expedition file before
+and after, and records frame times in `Saved/VoyagerForestFlight`. The test
+expects a Radeon RX 7900 XT, 1920×1080 High, full resolution and VSync off.
+Use `-ExpectedAdapter` for another GPU, `-Width` and `-Height` for other window
+sizes and `-Seed 42` for another forest. Omit `-GamePacing` to measure uncapped
+throughput. `-RequireSerialCompute` verifies both the startup and render graph
+settings on the affected Windows driver.
+
+Normal play uses the project's 90 FPS ceiling when no positive user limit is
+set. You can pass `-VoyagerUncapped` to the executable for uncapped play.
+On an RX 7900 XT with driver 32.0.32031.5009, launch through **Play Voyager.cmd**
+to apply the DX12 workaround before the first frame. It keeps the same
+resolution, shadows and vegetation. For a diagnostic comparison use
+`Scripts/Play.ps1 -DefaultQueues`. See [the measurements](docs/benchmarks/forest-flight-20261222/README.md).
+
 ## Living in a planetary city
 
 Open **P** for the city phone's **Overview**, **Market**, **Work & Home**, **Justice** and **News** pages. Use **Left/Right** to select a page and the numbered actions shown on it. Your city credit account is separate from expedition minerals. The phone works aboard your ship and away from town; supplies can be consumed remotely, while most services require entering the appropriate building on foot.

@@ -1491,15 +1491,27 @@ bool AVoyagerSettlement::IsWithinSite(int32 System, int32 Planet, FVector UnitDi
 {
     if(Voyager::IsCityPlanet(System,Planet))
         return VoyagerMetropolis::Developed(UnitDirection.GetSafeNormal(),PaddingCm);
+    const int32 Count=Voyager::CitySiteCount(System,Planet);
+    if(!Count)return false;
+    // Non-capital systems have exactly three seed-derived site directions.
+    // Reuse them per worker across thousands of adjacent tree and tuft tests.
+    struct FSiteDirections
+    {
+        int32 SystemId=INDEX_NONE,PlanetId=INDEX_NONE;
+        FVector Up[Voyager::CityAddressStride];
+    };
+    static thread_local FSiteDirections Sites;
+    if(Sites.SystemId!=System||Sites.PlanetId!=Planet)
+    {
+        Sites.SystemId=System;Sites.PlanetId=Planet;
+        for(int32 I=0;I<Voyager::CityAddressStride;++I)Sites.Up[I]=SiteDirection(System,Planet,I);
+    }
     const double Limit = CityHalfWidth + FMath::Max(0.0,PaddingCm);
     const double Radius = Voyager::PlanetRadius(System,Planet);
     UnitDirection = UnitDirection.GetSafeNormal();
-    const int32 Count=Voyager::CitySiteCount(System,Planet);
     for (int32 Site = 0; Site < Count; ++Site)
     {
-        // This hot test only needs the tangent plane, never the site's
-        // terrain elevation. Reject distant candidates before building axes.
-        const FVector Up = SiteDirection(System,Planet,Site);
+        const FVector Up = Sites.Up[Site];
         const double Facing = FVector::DotProduct(UnitDirection,Up);
         if (Facing < .999) continue;
         const FVector Delta = (UnitDirection / Facing - Up) * Radius;

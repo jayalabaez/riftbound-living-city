@@ -3016,3 +3016,54 @@ These include cell changes and exclude worker, renderer and GPU time.
 Software rendering verified the distant silhouettes. Hardware rendering
 timed out even on the previous build, so a comparable 1080p frame-time
 measurement remains unavailable.
+
+## D-095 - Bound forest landing work and isolate a Radeon queue workaround (2026-12-22)
+
+Two DX12 crash reports from UnrealEditor running the game on an RX 7900 XT
+with internal driver 32.0.32031.5009 included compute queue timeouts. One
+occurred while opening the map. The Windows watchdog also recorded events
+outside the game. After the intervening reboot, even the old game could
+render. These observations support a targeted mitigation and do not identify
+a single cause. The crash log showed ample free video memory.
+
+* When Windows reports a single active display adapter matching both values
+  in `[Riftbound.D3D12]`, Voyager launch scripts pass Unreal's
+  `-DisableAsyncCompute` before device creation. If detection fails or is
+  ambiguous, start normally. At game module startup check the actual RHI,
+  adapter and driver and set `r.RDG.AsyncCompute=0` on a match. This also
+  covers a direct executable launch from that point onward. The in-game
+  check alone cannot change earlier device initialization. Standard editing,
+  commandlets and dedicated servers do not apply this profile.
+* Serializing render graph compute gives up GPU overlap. It keeps render
+  passes, shadow settings, resolution and forest assets. A global DX11
+  fallback would affect unrelated cards. Use `Scripts/Play.ps1 -DefaultQueues`
+  to compare. No Windows timeout, system clock or driver settings change.
+* Unreal reapplies a zero frame limit when setting quality. Reapply the
+  project's existing limit in interactive play when the saved limit is zero,
+  preserving explicit console limits. The uncapped flight audit measures
+  throughput separately from the paced run.
+* Reuse the excavation queue for ordinary near-ground collision cooking.
+  Allow two pending cooks, install oldest ready results first and check
+  elapsed time after each upload. Keep the parent until its children are
+  ready. Startup retains synchronous ground. A stalled cook gets one
+  synchronous rebuild after five seconds, at most one per frame. On failure
+  release the slot, log the key and keep the parent until the tile retires.
+* Separate view selection (120 ms) from servicing foliage (30 ms). Each
+  service can install one local and one distant cell. Start the bounded
+  trunk collision ring on a slow final descent. Retire distant crowns over
+  several frames at touchdown. Keep the original cell caps, grove samples
+  and fade distances. Reuse per-thread site directions during grove sampling
+  and avoid building a city sweep exclusion list in empty wilderness.
+
+At 5120×1440 a diagnostic GPU profile measured 7.16 ms for clouds and
+2.38 ms for atmosphere during the low pass. Skipping empty cloud regions
+and switching cloud shaders did not improve throughput. Instead High uses
+Unreal's sky view lookup at 768×416 with 8–128 sample settings. This reuses
+radiance between nearby sky directions. It can soften fine angular detail.
+The larger table limits that risk. Opaque aerial perspective remains per
+pixel. Cloud sample counts, shadow settings and the atmosphere's transition
+to ray marching in space are unchanged. To compare the sky integration,
+set `r.SkyAtmosphere.FastSkyLUT 0`.
+
+[Flight measurements and reproduction](docs/benchmarks/forest-flight-20261222/README.md)
+cover movement, landing and the transition to walking.

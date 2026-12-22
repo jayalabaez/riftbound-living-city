@@ -2,6 +2,7 @@ param(
     [ValidateSet('Solo','Host','Join')][string]$Mode = 'Solo',
     [string]$Address = '127.0.0.1',
     [ValidateSet('Voyager','Survival')][string]$Game = 'Voyager',
+    [switch]$DefaultQueues,
     [switch]$CityVisit,
     [switch]$NatureVisit,
     [switch]$HomeBase,
@@ -43,7 +44,8 @@ if ($useStandalone) {
     if ($NatureVisit -and $Game -eq 'Voyager' -and $Mode -ne 'Join') { $launchArgs += '-VoyagerNatureVisit' }
     if($ResetAsterion){$launchArgs+='-VoyagerResetAsterion'}
     if($HollowVisit -and $Game -eq 'Voyager' -and $Mode -ne 'Join'){$launchArgs+='-VoyagerHollowVisit'}
-    Start-Process -FilePath $standalone -ArgumentList $launchArgs -WorkingDirectory (Split-Path -Parent $standalone) -WindowStyle Normal
+    $gameExe = $standalone
+    $working = Split-Path -Parent $standalone
 } else {
     if(($HomeBase -or $Cityfall) -and $Mode -ne 'Join'){$launchArgs += '-VoyagerHomeBase'}
     if($Cityfall -and $Game -eq 'Voyager' -and $Mode -ne 'Join'){$launchArgs += '-VoyagerCityfall'}
@@ -52,5 +54,9 @@ if ($useStandalone) {
     if ($NatureVisit -and $Game -eq 'Voyager' -and $Mode -ne 'Join') { $launchArgs += '-VoyagerNatureVisit' }
     if($ResetAsterion){$launchArgs+='-VoyagerResetAsterion'}
     if($HollowVisit -and $Game -eq 'Voyager' -and $Mode -ne 'Join'){$launchArgs+='-VoyagerHollowVisit'}
-    Start-Process -FilePath $editor -ArgumentList $launchArgs -WorkingDirectory $projectRoot -WindowStyle Normal
+    $gameExe = $editor
+    $working = $projectRoot
 }
+if ($DefaultQueues) { $launchArgs += '-RiftDefaultQueues' }
+elseif ($Game -eq 'Voyager') { $launchArgs += @(& (Join-Path $PSScriptRoot 'Get-VoyagerGraphicsArgs.ps1')) }
+Start-Process -FilePath $gameExe -ArgumentList $launchArgs -WorkingDirectory $working -WindowStyle Normal

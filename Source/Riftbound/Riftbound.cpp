@@ -1,14 +1,21 @@
 #include "Modules/ModuleManager.h"
 
-#if PLATFORM_WINDOWS && !WITH_EDITOR
-#include "Performance/MaxTickRateHandlerModule.h"
+#if PLATFORM_WINDOWS
+#include "DynamicRHI.h"
+#include "HAL/IConsoleManager.h"
+#include "Misc/ConfigCacheIni.h"
+#include "RHI.h"
 #include "Misc/App.h"
 #include "Misc/CommandLine.h"
+#if !WITH_EDITOR
+#include "Performance/MaxTickRateHandlerModule.h"
 #include "Stats/ThreadIdleStats.h"
 #include "Windows/WindowsHWrapper.h"
+#endif
 
 namespace
 {
+#if !WITH_EDITOR
     // A coarse OS sleep can consume two refresh periods even on an empty
     // frame. Use a private one-shot wait, leaving the engine's cap and clock
     // unchanged. No busy spin or system-wide change to the timer resolution.
@@ -47,17 +54,48 @@ namespace
         }
     };
 
+#endif
+
+    // Direct executable launches miss the launcher's pre-RHI switch. Also
+    // apply the render graph policy in UnrealEditor -game (never in PIE).
+    // Keep all render passes, but schedule RDG compute on the graphics queue.
+    // Device removal terminates UE, so select the policy before the first map.
+    void ApplyRadeonQueuePolicy()
+    {
+        if(!GDynamicRHI || FCString::Stricmp(GDynamicRHI->GetName(),TEXT("D3D12"))!=0)return;
+        const TCHAR* Cmd=FCommandLine::Get();
+        if(FParse::Param(Cmd,TEXT("ForceAsyncCompute"))||FParse::Param(Cmd,TEXT("RiftDefaultQueues")))return;
+        FString Adapter,Driver;
+        if(!GConfig->GetString(TEXT("Riftbound.D3D12"),TEXT("SerialAdapter"),Adapter,GEngineIni)||
+           !GConfig->GetString(TEXT("Riftbound.D3D12"),TEXT("SerialDriver"),Driver,GEngineIni)||
+           Adapter.IsEmpty()||Driver.IsEmpty()||!GRHIAdapterName.Equals(Adapter,ESearchCase::IgnoreCase)||
+           !GRHIAdapterInternalDriverVersion.Equals(Driver))return;
+        auto& Vars=IConsoleManager::Get();
+        if(auto* Compute=Vars.FindConsoleVariable(TEXT("r.RDG.AsyncCompute")))
+        {
+            // SetByGameSetting preserves any higher-priority user/console override.
+            Compute->Set(0,ECVF_SetByGameSetting);
+            Vars.CallAllConsoleVariableSinks();
+            UE_LOG(LogTemp,Display,TEXT("RIFTBOUND D3D12 adapter=%s driver=%s rdg_async=%d"),
+                *GRHIAdapterName,*GRHIAdapterInternalDriverVersion,Compute->GetInt());
+        }
+    }
+
     class FRiftGameModule final : public FDefaultGameModuleImpl
     {
+#if !WITH_EDITOR
         FRiftFrameWait Wait;
         bool Registered = false;
+#endif
     public:
         void StartupModule() override
         {
             FDefaultGameModuleImpl::StartupModule();
-            if (IsRunningDedicatedServer() || IsRunningCommandlet() ||
-                FParse::Param(FCommandLine::Get(), TEXT("NullRHI")) ||
-                FParse::Param(FCommandLine::Get(), TEXT("RiftDefaultWait"))) return;
+            if (GIsEditor || IsRunningDedicatedServer() || IsRunningCommandlet() ||
+                FParse::Param(FCommandLine::Get(), TEXT("NullRHI"))) return;
+            ApplyRadeonQueuePolicy();
+#if !WITH_EDITOR
+            if (FParse::Param(FCommandLine::Get(), TEXT("RiftDefaultWait"))) return;
             auto& Features = IModularFeatures::Get();
             const FName Name = IMaxTickRateHandlerModule::GetModularFeatureName();
             if (Features.IsModularFeatureAvailable(Name)) return;
@@ -66,13 +104,16 @@ namespace
             Features.RegisterModularFeature(Name, &Wait);
             Registered = true;
             UE_LOG(LogTemp, Display, TEXT("RIFTBOUND frame pacing using a high-resolution waitable timer"));
+#endif
         }
+#if !WITH_EDITOR
         void ShutdownModule() override
         {
             if (Registered)
                 IModularFeatures::Get().UnregisterModularFeature(IMaxTickRateHandlerModule::GetModularFeatureName(), &Wait);
             FDefaultGameModuleImpl::ShutdownModule();
         }
+#endif
     };
 }
 IMPLEMENT_PRIMARY_GAME_MODULE(FRiftGameModule, Riftbound, "Riftbound");

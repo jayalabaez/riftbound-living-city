@@ -40,9 +40,10 @@ struct FVoyagerTerrainChunk
     FVector Origin = FVector::ZeroVector;
     bool bVisible = true;
     bool bCollision = false;
-    // D-048 A1 S4: a forced patch cooks its collision asynchronously and is shown only once the
-    // cooked body setup has replaced the one recorded before the upload.
+    // A streamed collision patch waits for its replacement body setup before
+    // the parent can retire (D-048, D-095).
     bool bCookPending = false;
+    double CookStarted = 0.;
     TWeakObjectPtr<UBodySetup> SetupBeforeUpload;
 };
 

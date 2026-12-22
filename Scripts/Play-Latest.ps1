@@ -96,5 +96,6 @@ else {
     $launch = @(('"' + (Join-Path $root 'Riftbound.uproject') + '"'), '/Game/Maps/Forest', '-game', '-windowed',
         '-ResX=1600', '-ResY=900', '-NoSplash', '-NoScreenMessages', '-VoyagerHomeBase')
     if ($Quality -ne 'Saved') { $launch += '-VoyagerQuality=' + (@('Low','Medium','High').IndexOf($Quality)) }
+    $launch += @(& (Join-Path $PSScriptRoot 'Get-VoyagerGraphicsArgs.ps1'))
     Start-Process -FilePath $editor -ArgumentList $launch -WorkingDirectory $root
 }

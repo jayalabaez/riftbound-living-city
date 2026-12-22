@@ -35,6 +35,9 @@ namespace
     constexpr int32 DistantFadeStart=153000, DistantFadeEnd=210000;
     constexpr int32 MaxCanopyCells=96, MaxGroundCells=64;
     constexpr int32 MaxGroundInstancesPerCell=768;
+    constexpr float ViewUpdateSeconds=.12f;
+    constexpr float BatchSeconds=.030f;
+    constexpr double GearApproachHeight=2400., GearApproachSpeed=1800.;
     constexpr int32 MaxTreesPerView=64, MaxPlayerViews=4;
     constexpr double CanopyRange=65000., GroundRange=11000., TrunkRange=6500.;
     constexpr double CanopyAltitude=85000., GroundAltitude=11000.;
@@ -274,7 +277,9 @@ namespace
 
 AVoyagerVegetation::AVoyagerVegetation()
 {
-    PrimaryActorTick.bCanEverTick=true;PrimaryActorTick.TickInterval=.12f;
+    // Distribute the old 120 ms burst across short service intervals.
+    // Spatial queries still run at the original cadence.
+    PrimaryActorTick.bCanEverTick=true;PrimaryActorTick.TickInterval=BatchSeconds;
     bReplicates=false;SetReplicateMovement(false);
     SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("NaturalVegetationRoot")));
     GetRootComponent()->SetMobility(EComponentMobility::Static);
@@ -393,7 +398,12 @@ void AVoyagerVegetation::Evaluate(bool bForce)
             const double Lead=Cast<ACharacter>(Pawn)?0.:(Altitude<GroundAltitude?3300.:14500.);
             RenderViews.Add(Position+(Ahead*.56).GetClampedToMaxSize(Lead));
         }
-        if((bAuthorityWorld||PC->IsLocalController())&&Cast<ACharacter>(Pawn)&&CollisionViews.Num()<MaxPlayerViews)
+        // Warm nearby trunk and boulder bodies as the pilot slows to land.
+        // The ordinary hull and exit sweeps can then see the same obstacles
+        // as the explorer, without building an entire ring on disembarkation.
+        const bool bLanding=Altitude<GearApproachHeight&&Altitude>=0.&&
+            Pawn->GetVelocity().SizeSquared()<FMath::Square(GearApproachSpeed);
+        if((bAuthorityWorld||PC->IsLocalController())&&(Cast<ACharacter>(Pawn)||bLanding)&&CollisionViews.Num()<MaxPlayerViews)
             CollisionViews.Add(Position);
     }
     if(bForce||ViewMoved(FlightViews,LastFlightViews,9500.))
@@ -416,6 +426,9 @@ void AVoyagerVegetation::EvaluateDistant(const TArray<FVector>& Views)
     {
         const bool Visible=WantedDistant.Contains(Pair.Key);
         if(Visible==Pair.Value.bVisible)continue;
+        // On landing, leave distant silhouettes in place for their bounded
+        // retirement. Reboarding can reuse the surviving batches directly.
+        if(Views.IsEmpty())continue;
         Pair.Value.bVisible=Visible;
         for(auto& C:Pair.Value.Components)if(IsValid(C))C->SetVisibility(Visible);
     }
@@ -450,9 +463,9 @@ void AVoyagerVegetation::StreamDistant()
 {
     if(DesiredDistant.IsEmpty()&&DistantCells.IsEmpty()&&DistantJobs.IsEmpty())return;
     TRACE_CPUPROFILER_EVENT_SCOPE(VoyagerDistantCanopy);
-    TArray<uint64,TInlineAllocator<4>> Retire;
+    TArray<uint64,TInlineAllocator<1>> Retire;
     for(const auto& Pair:DistantCells)
-        if(!WantedDistant.Contains(Pair.Key)){Retire.Add(Pair.Key);if(Retire.Num()==4)break;}
+        if(!WantedDistant.Contains(Pair.Key)){Retire.Add(Pair.Key);break;}
     for(uint64 K:Retire)RemoveDistant(K);
 
     int32 Installed=0;
@@ -461,7 +474,7 @@ void AVoyagerVegetation::StreamDistant()
         if(!It.Value().IsReady())continue;
         if(WantedDistant.Contains(It.Key()))
         {
-            if(Installed>=2||DistantCells.Num()>=MaxDistantCells)continue;
+            if(Installed>=1||DistantCells.Num()>=MaxDistantCells)continue;
             InstallDistant(It.Key(),It.Value().Get());++Installed;
         }
         It.RemoveCurrent();
@@ -1316,8 +1329,15 @@ void AVoyagerVegetation::PruneCache()
 void AVoyagerVegetation::Tick(float DeltaSeconds)
 {
     static const bool Measure=FParse::Param(FCommandLine::Get(),TEXT("VoyagerWildAudit"));
+    static const bool FlightAudit=FParse::Param(FCommandLine::Get(),TEXT("WildForestFlight"));
     const double Begin=Measure?FPlatformTime::Seconds():0.;
-    Super::Tick(DeltaSeconds);Evaluate(false);
+    Super::Tick(DeltaSeconds);
+    ViewCountdown-=DeltaSeconds;
+    if(ViewCountdown<=0.f)
+    {
+        Evaluate(false);
+        ViewCountdown=FMath::Max(0.f,ViewCountdown+ViewUpdateSeconds);
+    }
     const double FarStart=Measure?FPlatformTime::Seconds():0.;
     StreamDistant();
     const double FarEnd=Measure?FPlatformTime::Seconds():0.;
@@ -1325,26 +1345,28 @@ void AVoyagerVegetation::Tick(float DeltaSeconds)
     // must not destroy hundreds of HISM components in one frame. Visibility and
     // collision were already disabled when the desired set changed. Re-check
     // that set here, because a cell can become wanted again before retirement.
-    TArray<uint64> Retiring;Cells.GetKeys(Retiring);
+    TArray<uint64,TInlineAllocator<160>> Retiring;Cells.GetKeys(Retiring);
     int32 Removed=0;
     for(uint64 Key:Retiring)if(!WantedCellKeys.Contains(Key))
-    {RemoveCell(Key);if(++Removed>=8)break;}
+    {RemoveCell(Key);if(++Removed>=2)break;}
     TrunkBodies.GetKeys(Retiring);Removed=0;
     for(uint64 Id:Retiring)if(!WantedTrunks.Contains(Id))
-    {RemoveTrunk(Id);if(++Removed>=24)break;}
-    int32 Created=0;
+    {RemoveTrunk(Id);if(++Removed>=6)break;}
+    // A low pass can cross more than sixteen grass and canopy cells per
+    // second. Service a single cell per batch, nearest first, without
+    // reducing the density, mesh detail or radii.
     for(uint64 Key:DesiredCells)if(!Cells.Contains(Key))
-    {BuildCell(Key);if(++Created>=2)break;}
-    Created=0;
+    {BuildCell(Key);break;}
+    int32 Created=0;
     for(uint64 Id:DesiredTrunks)if(!TrunkBodies.Contains(Id))
-    {BuildTrunk(Id);if(++Created>=12)break;}
+    {BuildTrunk(Id);if(++Created>=3)break;}
     if(!FallenDue.IsEmpty())
     {
         const double Now=GetWorld()->GetTimeSeconds();
         TArray<uint64> Due;for(const auto& Pair:FallenDue)if(Pair.Value<=Now)Due.Add(Pair.Key);
         for(const uint64 Id:Due){FallenDue.Remove(Id);LayFallenTrunk(Id);}
     }
-    if(Measure)
+    if(Measure&&(!FlightAudit||FPlatformTime::Seconds()-Begin>.001))
     {
         const double TotalMs=(FPlatformTime::Seconds()-Begin)*1000.;
         UE_LOG(LogTemp,Display,TEXT("VOYAGER FOREST CPU tick_ms=%.4f distant_ms=%.4f local_cells=%d flight_cells=%d jobs=%d"),

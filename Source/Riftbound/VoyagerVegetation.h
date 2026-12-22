@@ -132,6 +132,7 @@ private:
     int32 BuiltSystem=INDEX_NONE;
     int32 CellSerial=0, CarvedHidden=0, RecordRebuilds=0;
     bool bLoadedMeshes=false;
+    float ViewCountdown=0.f;
     void LoadNatureMeshes();
     void Evaluate(bool bForce);
     void EvaluateDecoration(const TArray<FVector>& Views);

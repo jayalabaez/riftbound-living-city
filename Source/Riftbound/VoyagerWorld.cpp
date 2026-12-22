@@ -596,12 +596,16 @@ void AVoyagerWorld::EvaluateLOD()
 {
     struct FCandidate { uint64 K; double Score; };
     TArray<FCandidate> Leaves;
+    TMap<uint64,double> Distances;
+    Distances.Reserve(TargetPatchNodes*FMath::Clamp(Views.Num(),1,4));
     DesiredNodes.Reset();
-    auto Score = [this](uint64 K)
+    auto Score = [this,&Distances](uint64 K)
     {
         if (PatchLevel(K) >= MaxPatchLevel) return 0.0;
         if (PatchLevel(K) == ColumnLevel() && ForcedColumns.Contains(K)) return 0.0;
-        return PatchWidth(BuiltSystem, K) / FMath::Max(80.0, PatchDistance(BuiltSystem, K, Views));
+        const double Distance=PatchDistance(BuiltSystem,K,Views);
+        Distances.Add(K,Distance);
+        return PatchWidth(BuiltSystem, K) / FMath::Max(80.0, Distance);
     };
     for (int32 P = 0; P < Voyager::PlanetCount; ++P)
         for (int32 F = 0; F < 6; ++F)
@@ -626,8 +630,9 @@ void AVoyagerWorld::EvaluateLOD()
     }
     InjectForcedNodes();
     DesiredOrder = DesiredNodes.Array();
-    TMap<uint64, double> Distances;
-    for (uint64 K : DesiredOrder) Distances.Add(K, PatchDistance(BuiltSystem, K, Views));
+    // Only terminal leaves and injected excavation branches lack a score.
+    for (uint64 K : DesiredOrder)
+        if(!Distances.Contains(K))Distances.Add(K, PatchDistance(BuiltSystem, K, Views));
     const bool InOrbit=!Views.IsEmpty()&&!Views.ContainsByPredicate([this](const FVector& Eye)
     {
         return Voyager::SurfaceAltitude(BuiltSystem,Voyager::NearestPlanet(BuiltSystem,Eye),Eye)<Voyager::AtmosphereHeight;
@@ -701,12 +706,13 @@ void AVoyagerWorld::CreatePatch(FVoyagerTerrainChunk& Chunk,FVoyagerPatchMesh&& 
     Terrain->RegisterComponent();
     TArray<FLinearColor> Colors;
     TArray<FProcMeshTangent> Tangents;
-    // A synchronous install includes the collision cook for level 12 and finer; a forced one
-    // uploads now and cooks on a worker, and is shown only once IsPatchReady.
+    // Startup needs solid ground immediately. During play the parent remains
+    // visible and collidable until all four children pass IsPatchReady.
     if (bAsyncCook && Mesh.bCollision)
     {
         Chunk.SetupBeforeUpload = Terrain->ProcMeshBodySetup;
         Chunk.bCookPending = true;
+        Chunk.CookStarted = FPlatformTime::Seconds();
         CookPending.Add(Mesh.Key);
     }
     const double Started = FPlatformTime::Seconds();
@@ -714,7 +720,7 @@ void AVoyagerWorld::CreatePatch(FVoyagerTerrainChunk& Chunk,FVoyagerPatchMesh&& 
     const double Ms = (FPlatformTime::Seconds() - Started) * 1000.0;
     ++TerrainCosts.Installs; TerrainCosts.InstallMs += Ms; TerrainCosts.MaxInstallMs = FMath::Max(TerrainCosts.MaxInstallMs, Ms);
     TerrainCosts.MaxTriangles = FMath::Max(TerrainCosts.MaxTriangles, Mesh.Indices.Num() / 3);
-    if (bAsyncCook) { ++ForcedInstalls; ForcedInstallMaxMs = FMath::Max(ForcedInstallMaxMs, Ms); }
+    if (bAsyncCook && ForcedNodes.Contains(Mesh.Key)) { ++ForcedInstalls; ForcedInstallMaxMs = FMath::Max(ForcedInstallMaxMs, Ms); }
 }
 bool AVoyagerWorld::IsPatchReady(const FVoyagerTerrainChunk& Chunk) const
 {
@@ -726,11 +732,37 @@ void AVoyagerWorld::PollCooks()
 {
     if (CookPending.IsEmpty()) return;
     bool bAnyReady = false;
+    const double Now = FPlatformTime::Seconds();
+    bool bRetried = false;
     for (auto It = CookPending.CreateIterator(); It; ++It)
     {
         FVoyagerTerrainChunk* Chunk = Chunks.Find(*It);
         if (!Chunk) { It.RemoveCurrent(); continue; }
-        if (!IsPatchReady(*Chunk)) continue;
+        if (!IsPatchReady(*Chunk))
+        {
+            // UE drops a failed asynchronous cook without replacing the setup.
+            // Never let one bad tile monopolise a slot. Rebuild from the same
+            // section once, on at most one tile per frame. This invalidates any
+            // older async callback. Terrain has no simple convex collision.
+            constexpr double CookTimeoutSeconds = 5.;
+            if (bRetried || Now - Chunk->CookStarted < CookTimeoutSeconds) continue;
+            bRetried = true;
+            UE_LOG(LogTemp, Warning, TEXT("VOYAGER TERRAIN retry collision system=%d key=%llu"), BuiltSystem, *It);
+            auto* Terrain = Chunk->Terrain.Get();
+            if (IsValid(Terrain))
+            {
+                Terrain->bUseAsyncCooking = false;
+                Terrain->ClearCollisionConvexMeshes();
+                Chunk->SetupBeforeUpload.Reset();
+            }
+            if (!IsPatchReady(*Chunk))
+            {
+                // Keep the parent active. A future visit can regenerate the tile.
+                UE_LOG(LogTemp, Error, TEXT("VOYAGER TERRAIN collision failed system=%d key=%llu"), BuiltSystem, *It);
+                It.RemoveCurrent();
+                continue;
+            }
+        }
         Chunk->bCookPending = false; It.RemoveCurrent(); bAnyReady = true;
     }
     if (bAnyReady) UpdatePatchVisibility();
@@ -830,24 +862,30 @@ void AVoyagerWorld::StreamPatches()
     if (bVisibilityDeferred) UpdatePatchVisibility();          // the rest of a budgeted pass
     int32 Installed = 0;
     double InstalledMs = 0;
-    for (int32 I = PendingMeshes.Num() - 1; I >= 0; --I)
+    // Install oldest-ready first. Replenishing the tail every frame must
+    // never starve a ready sibling, which holds up a complete LOD swap.
+    for (int32 I = 0; I < PendingMeshes.Num();)
     {
-        if (!PendingMeshes[I]->Future.IsReady()) continue;
-        const uint64 Key = PendingMeshes[I]->Key;
-        const bool bForced = ForcedNodes.Contains(Key);
-        // At most MaxInFlightCooks forced patches cook at once, so their finishes cannot pile up
-        // in one frame; a ready result waits in its job until a cook slot frees.
-        if (bForced && PendingMeshes[I]->Future.Get().bCollision && CookPending.Num() >= MaxInFlightCooks) continue;
-        FVoyagerPatchMesh Result = PendingMeshes[I]->Future.Consume();
-        PendingMeshes.RemoveAtSwap(I);
-        if (DesiredNodes.Contains(Result.Key))
+        auto& Job = *PendingMeshes[I];
+        if (!Job.Future.IsReady()) { ++I; continue; }
+        const uint64 Key = Job.Key;
+        if (!DesiredNodes.Contains(Key))
         {
-            const double Started = FPlatformTime::Seconds();
-            InstallPatch(MoveTemp(Result), bForced); ++Installed;
-            // Only forced installs spend the S0 budget; ordinary LOD streaming is unchanged.
-            if (bForced) InstalledMs += (FPlatformTime::Seconds() - Started) * 1000.0;
+            PendingMeshes.RemoveAt(I,1,EAllowShrinking::No);
+            continue;
         }
-        if (Installed >= 4 || InstalledMs >= InstallBudgetMs) break;
+        const bool Collision = Job.Future.Get().bCollision;
+        if (Collision && CookPending.Num() >= MaxInFlightCooks) { ++I; continue; }
+
+        // Ordinary near-field meshes used to cook four trimeshes synchronously
+        // on a descent frame. Reuse the existing bounded excavation cook queue
+        // and charge every upload against the same game-thread time allowance.
+        const double Started = FPlatformTime::Seconds();
+        FVoyagerPatchMesh Result = Job.Future.Consume();
+        PendingMeshes.RemoveAt(I,1,EAllowShrinking::No);
+        InstallPatch(MoveTemp(Result),Collision || ForcedNodes.Contains(Key));
+        InstalledMs += (FPlatformTime::Seconds() - Started) * 1000.0;
+        if (++Installed >= MaxMeshJobs || InstalledMs >= InstallBudgetMs) break;
     }
     if (Installed > 0) UpdatePatchVisibility();
     for (uint64 K : DesiredOrder)
