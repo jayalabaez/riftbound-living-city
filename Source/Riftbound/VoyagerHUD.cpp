@@ -1,4 +1,5 @@
 #include "VoyagerHUD.h"
+#include "VoyagerRush.h"
 #include "VoyagerHollowLayout.h"
 #include "VoyagerHollowRooms.h"
 #include "VoyagerHollow.h"
@@ -229,6 +230,13 @@ void AVoyagerHUD::DrawHUD()
         if(PC->NoticeTime>0&&!PC->Notice.IsEmpty())Center(PC->Notice,VW*.5f,53,.56f,Amber,760);
         return;
     }
+    if(Ship&&!PC->bMenuVisible&&!PC->bCityPhoneVisible&&!State->bTransitioning&&!Ship->WalkingDeck()&&
+       !Ship->bCruising&&PC->Rush&&PC->Rush->Showing())
+    {
+        DrawRush(PC,Ship,S);
+        if(MissileThreat)DrawMissileWarning(PC,Ship,S);
+        return;
+    }
     const bool PilotFighter=Flying&&Ship->IsInterceptor()&&!Ship->WalkingDeck()&&!PC->bMenuVisible&&!PC->bCityPhoneVisible;
     if(PilotFighter&&(MissileThreat||Ship->InDogfight()||Ship->Missiles->Target()||Ship->Missiles->ReadyIn()>0||
        Ship->ManeuverKind()||Ship->ManeuverReadyIn()>0))
@@ -314,6 +322,7 @@ void AVoyagerHUD::DrawHUD()
             Center(Telemetry,130,39,.52f,White,214);
             Rect(VW-206,14,190,28,Shade);
             Center(Integrity,VW-111,20,.52f,Health,176);
+            if(UVoyagerRush::CanEnter(Ship))Text(TEXT("R   SKYLINE RUSH"),32,IsValid(Ship->Missiles)&&PilotFighter?93:70,.5f,Amber);
             const FString Hint=Ship->InteriorPrompt();
             float TW=0,TH=0;
             GetTextSize(Hint,TW,TH,GEngine->GetMediumFont(),S*.94f);
@@ -758,7 +767,8 @@ void AVoyagerHUD::DrawHUD()
         if (Ship->bLanded)
         {
             Action = TEXT("SPACE  LAUNCH    /    E  DISEMBARK");
-            SubAction = TEXT("Your ship rises away from the planet beneath you.");
+            SubAction = UVoyagerRush::CanEnter(Ship)?TEXT("R   SKYLINE RUSH     /     Fly eight gates for minerals"):
+                TEXT("Your ship rises away from the planet beneath you.");
         }
         else if (Voyager::IsCityPlanet(State->SystemSeed,NearestPlanet)&&AVoyagerHangar::OverPad(Position))
         {
@@ -778,7 +788,8 @@ void AVoyagerHUD::DrawHUD()
         else if (!bSpace)
         {
             Action = bReentry ? TEXT("REENTRY    /    CTRL  DESCEND    /    S  BRAKE") : TEXT("SPACE  CLIMB    /    CTRL  DESCEND");
-            SubAction = TEXT("SHIFT boosts ascent  /  Cruise becomes available above 60 km");
+            SubAction = UVoyagerRush::CanEnter(Ship)?TEXT("R   SKYLINE RUSH    /    Fly eight gates for minerals    /    SHIFT boost"):
+                TEXT("SHIFT boosts ascent  /  Cruise becomes available above 60 km");
         }
         else
         {

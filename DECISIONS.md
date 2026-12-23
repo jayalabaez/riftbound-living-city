@@ -3110,3 +3110,56 @@ the death sequence, early and late one-time harvests and five plant portraits on
 seed 42. Use `-Headless` for the mesh and inventory checks alone. The packaged
 hunt network, wilderness and forest flight runs exercise the normal population,
 server authority, habitat bounds and performance.
+
+## D-097 - Skyline Rush in the existing manual flight path (2026-12-23)
+
+**Problem.** A short flight over a planet offers little feedback on precise
+piloting. Fixed race tracks in a separate map would bypass the player's own
+ship, terrain, cargo and progression. Triggers on replicated gate actors
+would add streaming work and could skip crossings at low frame rates.
+
+**Decision.** The pilot requests a run. The host samples the local flight
+floor across each leg and applies a climb envelope and settlement clearance.
+The five routes, tolerances, time, throttle caps and reward range live in
+`Content/CityData/skyline_rush.json`. The flight controller applies the same
+forward speed limits on the predicting pilot and host while armed or racing.
+They keep a drop into a valley from making the next gate impossible to see
+in time. Other flight and on-foot reload keep their existing controls.
+
+`lc::rush` interpolates forward plane crossings in local integer centimetres
+and game milliseconds. Only the host feeds authoritative positions or grants
+minerals. Once a completion is consumed, the next sample cannot pay again.
+A flight epoch change, cruise or leaving the pilot seat cancels the course.
+The pilot receives a compact owner-only view on events and draws batched
+instrument overlays. No gate actors, physics overlaps or per-frame timer RPCs.
+A tagged host save field holds one best score per visited race planet. Earlier
+saves start empty. Live runs and guest records are transient.
+
+**Limits.** Courses can adapt to different headings on one planet, so records
+compare scores across routes, not identical time trials. The clearance samples
+describe a corridor and cannot guarantee safety against every individual prop.
+An excessive starting slope rejects the route and suggests changing heading.
+The planner tries up to three pairs of offset headings if a ridge forces
+the first gate too high. Quick start points at the chosen gate. A two-second
+throttle grace period after the finish lets the pilot release boost before
+the regular altitude-dependent limits return. If the settings fail validation,
+flight remains available.
+
+**Checks.** `Scripts/Test-VoyagerRush.ps1 -QuickStart` exercises the launcher
+path, abort and retry, eight crossings, reward and save readback. Use
+`-NoCaptures` for frame measurements without screenshot readback, or
+`-Headless -Planet 0` through `4` for individual route checks. `-Boost`
+tests the faster envelope. `Scripts/Test-VoyagerRushNetwork.ps1` exercises
+a guest on a listen server, including score replication, owner isolation,
+abort without cargo and reset. The audits use separate profiles.
+
+**Packaged check, 2026-12-23.** All five routes in system 700001 completed
+under automated steering. Cinder Line at the audit start on planet 1 required
+a 24-degree diversion. Canopy Run with boost crossed eight cores in 12.457 s
+and the save read back 3,600 points and 100 minerals. On the RX 7900 XT and
+Ryzen 7 7800X3D, a separate Canopy Run at normal throttle with
+`-QuickStart -NoCaptures`, High, 1600 x 900, audio disabled and a 60 FPS cap
+measured 58.9 FPS over 1,462 flight frames, 18.6 ms p95 and 21.1 ms worst.
+This measures wall time between game frames, including cockpit instruments
+and world streaming. It excludes warmup, screenshot stalls and save readback.
+The two-peer loopback check covers one gate and abort, not a full co-op race.

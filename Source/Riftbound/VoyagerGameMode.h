@@ -54,6 +54,8 @@ public:
     float CrimeHeat=0,LastLawContact=0,NextLawDispatch=0;
     FVector LastKnownPosition=FVector::ZeroVector;
     UPROPERTY() TArray<int64> Visited;
+    // Authoritative only. Send one local record to the pilot at race start.
+    UPROPERTY() TMap<int64,int32> RushRecords;
     void AddMinerals(int32 Amount);
     bool DiscoverPlanet(int32 System,int32 Planet);
     bool RecordDiscovery(int64 Key);
@@ -100,6 +102,7 @@ public:
     UPROPERTY() int32 PirateKills=0;
     UPROPERTY() int32 Upgrades=0;
     UPROPERTY() TArray<int64> Visited;
+    UPROPERTY() TMap<int64,int32> RushRecords;
 };
 
 /** What the save encode worker returns: the city deltas and the excavation archives. */
@@ -162,6 +165,7 @@ private:
     bool bHaveCapturedHost=false;
     int32 CapturedMinerals=0,CapturedPirateKills=0,CapturedUpgrades=0;
     TArray<int64> CapturedVisited;
+    TMap<int64,int32> CapturedRushRecords;
     TArray<int32> CapturedItems=VoyagerItems::StartingInventory();
     TArray<FVoyagerBuildingDamage> CapturedBuildingDamage;
     TArray<FVoyagerBrokenRecord> CapturedBroken;

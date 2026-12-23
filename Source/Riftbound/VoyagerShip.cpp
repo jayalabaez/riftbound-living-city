@@ -8,6 +8,7 @@
 #include "VoyagerCosmos.h"
 #include "VoyagerDestruction.h"
 #include "VoyagerCharacter.h"
+#include "VoyagerRush.h"
 #include "VoyagerGameMode.h"
 #include "VoyagerWorld.h"
 #include "VoyagerSettlement.h"
@@ -566,8 +567,13 @@ void AVoyagerShip::SimulateMove(const FVoyagerFlightMove& Move,bool bPermitTrave
         }
         SetActorRotation(Orientation);
         const float Blend=float(1.0-FMath::Exp(-Altitude/500000.0));
-        const float Maximum=PortFlight?(Move.bBoost?21500.f:9700.f):CombatGear?VoyagerAerobatics::Settings().CombatSpeed:
+        float Maximum=PortFlight?(Move.bBoost?21500.f:9700.f):CombatGear?VoyagerAerobatics::Settings().CombatSpeed:
             Move.bBoost?FMath::Lerp(20000.f,2000000.f,Blend):FMath::Lerp(6000.f,800000.f,Blend);
+        // Meter thrust on a live course. Normal altitude scaling can otherwise
+        // carry a ship across several rings in less than a second above a valley.
+        // Use the same envelope for local prediction and authoritative moves.
+        if(const auto* Pilot=Cast<AVoyagerController>(GetController()))
+            if(Pilot->Rush)Maximum=Pilot->Rush->ThrottleLimit(Maximum,Move.bBoost);
         const float Acceleration=(Maximum*.65f+10000.f)*(IsInterceptor()?1.18f:Model==2?1.32f:LongShip()?.88f:1.f);
         if(CombatGear&&Speed>Maximum)
         {

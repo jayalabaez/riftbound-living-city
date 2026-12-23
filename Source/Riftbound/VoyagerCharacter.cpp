@@ -28,6 +28,7 @@
 #include "VoyagerLocalAI.h"
 #include "VoyagerData.h"
 #include "VoyagerItemVisuals.h"
+#include "VoyagerRush.h"
 #include "VoyagerGear.h"
 #include "VoyagerMovement.h"
 #include "ProceduralMeshComponent.h"
@@ -769,6 +770,17 @@ void AVoyagerCharacter::MiningBeam_Implementation(FVector End,bool Success)
     if(auto Sound=LoadObject<USoundBase>(nullptr,TEXT("/Game/Audio/S_Gun.S_Gun")))UGameplayStatics::PlaySoundAtLocation(this,Sound,Start,.12f,1.8f);
 }
 
+AVoyagerController::AVoyagerController()
+{
+    Rush=CreateDefaultSubobject<UVoyagerRush>(TEXT("SkylineRush"));
+}
+
+void AVoyagerController::ReloadOrRace()
+{
+    if(Cast<AVoyagerShip>(GetPawn()))Rush->Toggle();
+    else ServerReload();
+}
+
 void AVoyagerController::BeginPlay(){Super::BeginPlay();GetWorld()->GetWorldSettings()->bEnableWorldBoundsChecks=false;if(IsLocalController()){
     SetInputMode(FInputModeGameOnly());bShowMouseCursor=false;
     GConfig->GetInt(TEXT("Voyager.Graphics"),TEXT("Quality"),GraphicsLevel,GGameUserSettingsIni);
@@ -842,7 +854,7 @@ void AVoyagerController::SetupInputComponent()
     InputComponent->BindKey(EKeys::Enter,IE_Pressed,this,&AVoyagerController::MapTravel);
     InputComponent->BindKey(EKeys::Home,IE_Pressed,this,&AVoyagerController::MapHome);
     InputComponent->BindKey(EKeys::I,IE_Pressed,this,&AVoyagerController::ToggleBackpack);
-    InputComponent->BindKey(EKeys::R,IE_Pressed,this,&AVoyagerController::ServerReload);
+    InputComponent->BindKey(EKeys::R,IE_Pressed,this,&AVoyagerController::ReloadOrRace);
     InputComponent->BindKey(EKeys::N,IE_Pressed,this,&AVoyagerController::CycleCityGuide);
     InputComponent->BindKey(EKeys::Left,IE_Pressed,this,&AVoyagerController::CityPhonePreviousPage);
     InputComponent->BindKey(EKeys::Right,IE_Pressed,this,&AVoyagerController::CityPhoneNextPage);
@@ -936,6 +948,7 @@ void AVoyagerController::ShowMenu()
 void AVoyagerController::Tick(float D)
 {
     Super::Tick(D);NoticeTime=FMath::Max(0.f,NoticeTime-D);
+    if(HasAuthority()&&Rush->View.Active())Rush->Observe();
     if(HasAuthority()&&ReloadRemaining>0)
     {ReloadRemaining=FMath::Max(0.f,ReloadRemaining-D);if(ReloadRemaining==0)if(auto PS=GetPlayerState<AVoyagerPlayerState>())Magazine=FMath::Min(24,PS->ItemCount(EVoyagerItem::EnergyCell));}
     if(bCityPhoneVisible&&(GetPawn()!=CityPhonePawn.Get()||!GetPawn()))CloseCityPhone();

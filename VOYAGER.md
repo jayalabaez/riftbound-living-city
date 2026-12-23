@@ -4,6 +4,13 @@ An original procedural space-adventure prototype made in Unreal Engine 5.8.2. Be
 
 ## Play
 
+**[Play Skyline Rush.cmd](Play%20Skyline%20Rush.cmd)** starts in a hover over the garden planet in your current system, with a course ready. It changes your starting planet and uses the normal expedition save. To race where you are instead, point your ship toward open sky below 3 km, outside the hangar, and press **R** from the pilot seat. **R** cancels a live run. On foot it still reloads.
+
+* Aim the white sight at the first gold circle. Hold **W** and steer with the mouse. Use **Space** to take off if parked. The 65-second clock starts when you fly through gate one. You have 90 seconds to line up.
+* Fly through eight rings in order. Follow the faint rings to plan your turns. **S** brakes, **Space** climbs, **Ctrl** descends and **Shift** boosts. Forward speed during a run tops out at 105 m/s normally or 185 m/s with boost. Try a clean run before adding boost.
+* Each gate is worth 100 points. Hit consecutive gold cores for an extra 50, 100, 150 and so on. Missing a gate breaks the streak. Follow the turn marker back past it, turn around and cross in the original direction. Finish quickly for up to 1,000 more points. **3,600 is a perfect run.**
+* First finishes and new personal bests pay 30–100 minerals. Other finishes pay 30. Press **U** aboard with 75 minerals to upgrade the ship's lasers. Press **R** to chart the next run along your heading. Try all five biome layouts and set a separate record on each planet. The host's records and cargo persist. Guest progress lasts for the session.
+
 **[Play Voyager Home.cmd](Play%20Voyager%20Home.cmd)** takes you to Asterion Prime. **[Play Voyager City.cmd](Play%20Voyager%20City.cmd)** visits a settlement on your saved planet when one is available. Your ship waits on the central plaza.
 
 **Fly into Vesper Hollow.** [Play Vesper Hollow.cmd](Play%20Vesper%20Hollow.cmd) starts your current expedition at the west entrance in the Asterion system. It changes your starting location and uses the normal save. To fly there from Asterion Prime instead, climb above 60 km, press **T** and wait for the ship to face the illuminated aperture.

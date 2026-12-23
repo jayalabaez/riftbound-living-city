@@ -124,6 +124,9 @@ class RIFTBOUND_API AVoyagerController : public APlayerController
 {
     GENERATED_BODY()
 public:
+    AVoyagerController();
+    UPROPERTY(VisibleAnywhere) TObjectPtr<class UVoyagerRush> Rush;
+    void ReloadOrRace();
     /** D-048 A1 S7: may a charge attach to this terrain hit? Reason carries the notice when not. */
     static bool ChargeTerrainPlacement(UWorld* World,const FHitResult& Hit,AController* Placer,FString& Reason);
     virtual void BeginPlay() override;

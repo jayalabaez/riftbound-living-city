@@ -1,0 +1,22 @@
+{
+  "gate_radius_cm": 5000,
+  "core_radius_cm": 1700,
+  "approach_ms": 90000,
+  "race_ms": 65000,
+  "cruise_cm_s": 10500,
+  "boost_cm_s": 18500,
+  "minimum_reward": 30,
+  "maximum_reward": 100,
+  "first_gate_cm": 27000,
+  "spacing_cm": 32000,
+  "clearance_cm": 9800,
+  "city_clearance_cm": 26000,
+  "max_start_altitude_cm": 300000,
+  "routes": [
+    { "name": "Canopy Run",   "side_m": [0, 42, 93, 16, -94, -78, 42, 86], "rise_m": [0, 10, 26, 18, 0, 9, 36, 12] },
+    { "name": "Mesa Drift",   "side_m": [0, -64, -116, -24, 94, 46, -64, -12], "rise_m": [0, 2, 27, 62, 18, 0, 12, 39] },
+    { "name": "Icebreaker",   "side_m": [0, 55, 18, -88, -32, 81, 108, -14], "rise_m": [0, 24, 42, 4, 0, 29, 9, 0] },
+    { "name": "Cinder Line",  "side_m": [0, 78, 32, -75, 0, 106, -15, -91], "rise_m": [0, 21, 6, 32, 60, 43, 15, 0] },
+    { "name": "Spore Spiral", "side_m": [0, -57, 5, 115, 71, -33, -98, -22], "rise_m": [0, 15, 52, 40, 4, 0, 22, 51] }
+  ]
+}
