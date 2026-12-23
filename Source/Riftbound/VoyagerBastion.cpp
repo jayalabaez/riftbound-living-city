@@ -301,7 +301,7 @@ void AVoyagerBastion::OnRep_Health()
         !FindComponentByTag(USkeletalMeshComponent::StaticClass(),TEXT("VoyagerRagdoll")));
 }
 
-FVector AVoyagerBastion::AimPoint()const{return GetActorLocation()+GetActorUpVector()*(IsTower()?2700.:115.);}
+FVector AVoyagerBastion::AimPoint()const{return GetActorLocation()+GetActorUpVector()*(IsTower()?2700.:Trauma.AimHeight()+5.);}
 FVector AVoyagerBastion::Muzzle()const{return GetActorLocation()+GetActorUpVector()*(IsTower()?2700.:142.);}
 
 double AVoyagerBastion::BlastDistance(const FVector& Point)const
@@ -372,6 +372,15 @@ void AVoyagerBastion::Step()
     const auto& R=IsTower()?Defense().Tower:Defense().Guard;
     const auto* State=GetWorld()->GetGameState<AVoyagerState>();
     if(!State||State->bTransitioning||State->SystemSeed!=Voyager::HomeSystem)return;
+    if(!IsTower()&&Trauma.Reacting())
+    {
+        const FVector Before=Ground;
+        Trauma.Respond(this,.05f);
+        Ground=GetActorLocation();
+        Heading=GetActorRotation().Yaw;
+        bMoving=FVector::DistSquared(Ground,Before)>.25;
+        return;
+    }
     if(!IsTower()&&Trauma.Suppressed(this))
     {
         if(Combat.charge_left){Combat.charge_left=0;Locked=nullptr;ForceNetUpdate();}
@@ -473,6 +482,12 @@ float AVoyagerBastion::TakeDamage(float Damage,const FDamageEvent& Event,AContro
     const auto Result=Bastion::hit(Combat,IsTower()?Defense().Tower:Defense().Guard,FMath::RoundToInt(FMath::Min(100000.f,Damage)));
     Health=Combat.hp;
     if(!IsTower())UVoyagerBleed::Record(this,Event,InstigatorController,float(Result.applied),float(Health),Trauma.Part);
+    if(!IsTower()&&Trauma.Reacting())
+    {
+        Combat.charge_left=0;
+        Locked=nullptr;
+        bMoving=false;
+    }
     if(Result.killed)
     {
         Locked=nullptr;

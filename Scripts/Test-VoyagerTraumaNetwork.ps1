@@ -1,7 +1,8 @@
 # Two isolated NullRHI processes run one guest's sidearm shots over loopback.
 [CmdletBinding()]
-param([switch]$Editor,[switch]$Bleed,[ValidateRange(1025,65535)][int]$Port=7846)
+param([switch]$Editor,[switch]$Bleed,[ValidateRange(1025,65535)][int]$Port=7846,[switch]$Injury)
 $ErrorActionPreference='Stop'
+if($Injury -and $Bleed){throw 'Choose either -Injury or -Bleed for this run.'}
 $root=Split-Path -Parent $PSScriptRoot
 $dir=Join-Path $root ('Saved\VoyagerTraumaNetAudit\'+[DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss-fff'))
 $exe=Join-Path $root 'Packaged\Riftbound\Windows\Riftbound\Binaries\Win64\Riftbound.exe'
@@ -14,6 +15,7 @@ function Start-TraumaPeer([string]$Name,[string]$Address){
         '-ExecCmds="t.MaxFPS 60, voyager.Gore 2"',('-UserDir="'+$profile+'"'),('-abslog="'+$dir+'\'+$Name+'.log"'))
     if($Editor){$flags=@('"'+(Join-Path $root 'Riftbound.uproject')+'"')+$flags}
     if($Bleed){$flags+='-TraumaNetBleed'}
+    if($Injury){$flags+='-TraumaNetInjury'}
     if($Name -eq 'Host'){$flags+="-port=$Port"}
     Start-Process -FilePath $exe -ArgumentList $flags -WorkingDirectory $root -WindowStyle Hidden -PassThru
 }
@@ -45,6 +47,18 @@ try{
     }
     $a=Read-TraumaPeer 'Host'
     $b=Read-TraumaPeer 'Client'
+    if($Injury){
+        $expected='INJURY PASS leg_hp=57 arm_hp=(\d+) crawl=1 rise=1 aid=2 disarmed=1 cells=2 reward=0'
+        $hostResult=[regex]::Match($a,('VOYAGER TRAUMA NET HOST '+$expected))
+        $guestResult=[regex]::Match($b,('VOYAGER TRAUMA NET CLIENT '+$expected))
+        if(!$hostResult.Success -or !$guestResult.Success -or
+           $hostResult.Groups[1].Value -ne $guestResult.Groups[1].Value -or
+           ([regex]::Matches($b,'VOYAGER TRAUMA NET CLIENT FIRED slot=3')).Count -ne 2){
+            throw "Guest injury result missing or inconsistent. Inspect $dir"
+        }
+        Write-Host "Network injuries passed. Both peers saw the guard crawl, apply pressure, rise and lose the rifle after a second hit. Guest spent two cells, guard ended at $($hostResult.Groups[1].Value) HP."
+        return
+    }
     if($Bleed){
         if($a -notmatch 'VOYAGER TRAUMA NET HOST RESOLVED slot=3 ammo=2 reward=12' -or
            $a -notmatch 'VOYAGER TRAUMA NET HOST BLEED PASS serial=3 mask=8 hp=0 host=0 guest=12' -or

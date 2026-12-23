@@ -1,4 +1,5 @@
 #include "VoyagerCitizen.h"
+#include "VoyagerHumanMesh.h"
 #include "Animation/AnimSingleNodeInstance.h"
 #include "Animation/AnimationAsset.h"
 #include "Components/CapsuleComponent.h"
@@ -41,7 +42,7 @@ void AVoyagerCitizen::BuildVisuals()
     }
     VisualRoot->SetWorldScale3D(FVector(Identity.Scale));
     VisualRoot->SetWorldLocationAndRotation(GetActorLocation(),GetActorQuat());
-    CitizenMesh=NewObject<USkeletalMeshComponent>(this,TEXT("ClothedCitizen"));
+    CitizenMesh=NewObject<UVoyagerHumanMesh>(this,TEXT("ClothedCitizen"));
     AddInstanceComponent(CitizenMesh);CitizenMesh->SetupAttachment(VisualRoot);
     CitizenMesh->SetSkeletalMeshAsset(Mesh);
     // glTF +Z forward imports as Unreal +Y; the actor's radial frame uses +X.
@@ -83,9 +84,11 @@ void AVoyagerCitizen::BuildVisuals()
     }
     if(CharacterAnimations[VoyagerCitizenVisual::Idle])
         CitizenMesh->PlayAnimation(CharacterAnimations[VoyagerCitizenVisual::Idle],true);
-    if(IsSecurityGuard())
+    if(IsSecurityGuard()&&!Trauma.bDisarmed)
     {
         GuardWeapon=NewObject<USceneComponent>(this,TEXT("GuardCarbine"));GuardWeapon->SetupAttachment(VisualRoot);
+        GuardWeapon->ComponentTags.Add(TEXT("VoyagerWeapon"));
+        GuardWeapon->ComponentTags.Add(TEXT("VoyagerCityCarbine"));
         GuardWeapon->RegisterComponent();Parts.Add(GuardWeapon);
         UMaterialInterface* Base=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Materials/M_Surface.M_Surface"));
         auto Material=Base?UMaterialInstanceDynamic::Create(Base,this):nullptr;
@@ -121,7 +124,7 @@ void AVoyagerCitizen::Animate(float D)
             const double Scale=FMath::Lerp(double(Identity.Scale),1.,Ease);
             VisualRoot->SetWorldScale3D(FVector(Scale));
             VisualRoot->SetWorldLocationAndRotation(FMath::Lerp(Pose.Location,HomeMotion.Anchor,Ease),HomeMotion.Facing);
-            if(GuardWeapon)GuardWeapon->SetVisibility(false,true);
+            if(GuardWeapon&&!GuardWeapon->ComponentHasTag(TEXT("VoyagerDroppedWeapon")))GuardWeapon->SetVisibility(false,true);
             return;
         }
     }
@@ -138,7 +141,8 @@ void AVoyagerCitizen::Animate(float D)
     else VisualRoot->SetWorldLocation(FMath::VInterpTo(VisualRoot->GetComponentLocation(),RenderAt,D,15.f));
     VisualRoot->SetWorldRotation(D<=0.f?Pose.Rotation.Quaternion():
         FQuat::Slerp(VisualRoot->GetComponentQuat(),Pose.Rotation.Quaternion(),1.f-FMath::Exp(-D*13.f)).GetNormalized());
-    if(GuardWeapon)
+    if(GuardWeapon&&!GuardWeapon->ComponentHasTag(TEXT("VoyagerDroppedWeapon"))&&
+       !GuardWeapon->ComponentHasTag(TEXT("VoyagerSlung")))
     {
         GuardWeapon->SetVisibility(IsAlive(),true);
         // The Aim clip's hands are authored onto this armed placement: see CARBINE_GRIP and

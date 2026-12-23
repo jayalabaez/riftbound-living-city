@@ -11,6 +11,7 @@
 #include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Misc/CommandLine.h"
+#include "livingcity/world/Injury.h"
 
 namespace VoyagerTraumaNetAudit
 {
@@ -24,6 +25,9 @@ namespace VoyagerTraumaNetAudit
         double Since=0.,LastAttempt=0.;
         int32 Rounds=0,Cells=0,Fired=0;
         const bool Bleeding=FParse::Param(FCommandLine::Get(),TEXT("TraumaNetBleed"));
+        const bool Injury=FParse::Param(FCommandLine::Get(),TEXT("TraumaNetInjury"));
+        bool Fell=false,Crawled=false,LegAid=false,Rose=false,Retreated=false,ArmAid=false;
+        int32 LegHP=0,ArmHP=0;
         bool SawDrain=false;
         void Advance(EStage Next,double Now){Stage=Next;Since=Now;}
         void Complete()
@@ -57,6 +61,51 @@ namespace VoyagerTraumaNetAudit
                 Shooter->Magazine==Rounds-Cost&&PS->ItemCount(EVoyagerItem::EnergyCell)==Cells-Cost;
         }
 
+        // Observe ordinary replication independently on both peers. The guest
+        // can fire again only after the prone patient has stood back up.
+        void InjuryState(AVoyagerController* Shooter,AVoyagerPlayerState* PS,AVoyagerState* State,AVoyagerBastion* Guard,double Now)
+        {
+            const auto& T=Guard->Trauma;
+            if(State->BastionMask||PS->Minerals||PS->WantedStars||T.bFatal||T.SeverMask||T.bBlast||
+                Guard->Health<=0||T.Serial>2)return Fail(TEXT("INJURY_STATE"));
+            // The owner's magazine and the target travel on separate channels.
+            if(!T.Serial||(!Guard->HasAuthority()&&T.Serial<Fired))return;
+            if(T.Serial==1)
+            {
+                if(T.Part!=4||T.bDisarmed)return Fail(TEXT("LEG_CLASS"));
+                Fell|=T.Prone()&&T.Reaction==lc::injury::fall;
+                Crawled|=Fell&&T.Prone()&&T.Reaction==lc::injury::crawl;
+                LegAid|=Crawled&&T.Prone()&&T.Treating();
+                if(T.Reacting())return;
+                if(!LegAid||Guard->Health!=57||Shooter->Magazine!=Rounds-1||
+                    PS->ItemCount(EVoyagerItem::EnergyCell)!=Cells-1)return Fail(TEXT("LEG_RECOVERY"));
+                LegHP=Guard->Health;
+                Rose=true;
+                if(!Guard->HasAuthority()&&Fired==1)Advance(EStage::Aim,Now);
+                return;
+            }
+            if(!Rose||T.Part!=2||!T.bDisarmed||T.Prone())return Fail(TEXT("ARM_CLASS"));
+            Retreated|=T.Reaction==lc::injury::flee;
+            ArmAid|=Retreated&&T.Treating();
+            if(T.Reacting())return;
+            // A sheltered subject may begin first aid a pulse earlier.
+            ArmHP=Guard->Health;
+            if(!ArmAid||Guard->IsCharging()||ArmHP<LegHP-27||ArmHP>LegHP-25||
+                Shooter->Magazine!=Rounds-2||PS->ItemCount(EVoyagerItem::EnergyCell)!=Cells-2)
+                return Fail(TEXT("DISARMED_RESULT"));
+            Advance(EStage::Confirm,Now);
+        }
+        void ConfirmInjury(AVoyagerBastion* Guard,AVoyagerState* State,double Now)
+        {
+            const bool HostPeer=Guard->HasAuthority();
+            if(Guard->Health!=ArmHP||Guard->IsCharging()||!Guard->Trauma.bDisarmed||Guard->Trauma.Reacting()||
+               State->BastionMask)return Fail(TEXT("INJURY_RESET"));
+            if(Now-Since<(HostPeer?3.8:2.2))return;
+            UE_LOG(LogTemp,Display,TEXT("VOYAGER TRAUMA NET %s INJURY PASS leg_hp=%d arm_hp=%d crawl=1 rise=1 aid=2 disarmed=1 cells=2 reward=0"),
+                HostPeer?TEXT("HOST"):TEXT("CLIENT"),LegHP,ArmHP);
+            Complete();
+        }
+
         void Host(AVoyagerController* PC,AVoyagerState* State,AVoyagerBastion* Guard,double Now)
         {
             const auto* HostPS=PC->GetPlayerState<AVoyagerPlayerState>();
@@ -67,6 +116,7 @@ namespace VoyagerTraumaNetAudit
 
             if(Stage==EStage::Confirm)
             {
+                if(Injury)return ConfirmInjury(Guard,State,Now);
                 // Leave time for the guest to observe normal property updates
                 // and disconnect. Its controller may already have gone away.
                 if(State->BastionMask!=Killed||!Fatal(Guard))return Fail(TEXT("HOST_RESET"));
@@ -132,6 +182,7 @@ namespace VoyagerTraumaNetAudit
                 }
                 else if(Stage==EStage::Replicate&&Guard->Health<Guard->MaxHealth)
                 {
+                    if(Injury)return InjuryState(Guest,PS,State,Guard,Now);
                     if(Bleeding&&Guard->Health>0)
                     {
                         if(Guard->Trauma.Part||Guard->Trauma.bFatal||PS->Minerals||State->BastionMask)
@@ -185,22 +236,29 @@ namespace VoyagerTraumaNetAudit
             }
             if(Stage==EStage::Aim)
             {
-                if(Now-Since<(Fired?.36:.2)||(!Fired&&Guard->IsCharging())||!Walker->GetCharacterMovement()->IsMovingOnGround())return;
+                if(Now-Since<(Fired?.36:.2)||((!Fired||Injury)&&Guard->IsCharging())||!Walker->GetCharacterMovement()->IsMovingOnGround())return;
                 auto* Mesh=Guard->FindComponentByClass<USkeletalMeshComponent>();
                 if(!Mesh)return Fail(TEXT("MISSING_MESH"));
                 // A client-side trace finds the direction of the live pose.
                 // ServerMine receives only that direction. It must independently
                 // resolve the same body region from its own pose and occluders.
                 const FVector Eye=Walker->GetPawnViewLocation();
-                const FVector Point=Bleeding?Guard->GetActorLocation()+Guard->GetActorUpVector()*106.:
+                FVector Point=Bleeding?Guard->GetActorLocation()+Guard->GetActorUpVector()*106.:
                     Mesh->GetBoneLocation(TEXT("head"))+Guard->GetActorUpVector()*3.;
+                const auto LimbPoint=[&]()
+                {
+                    return Fired?FMath::Lerp(Mesh->GetBoneLocation(TEXT("upperarm01_L")),Mesh->GetBoneLocation(TEXT("lowerarm01_L")),.55):
+                        FMath::Lerp(Mesh->GetBoneLocation(TEXT("lowerleg01_L")),Mesh->GetBoneLocation(TEXT("foot_L")),.4);
+                };
+                if(Injury)Point=LimbPoint();
                 const FVector Dir=(Point-Eye).GetSafeNormal();
                 PC->SetControlRotation(Dir.Rotation());
                 FCollisionQueryParams Q(SCENE_QUERY_STAT(TraumaNetSight),true,Walker);
                 FHitResult Hit;
                 if(!VoyagerBodyTrace::Trace(PC->GetWorld(),Hit,Eye,Eye+Dir*120000.,Q)||
-                    Hit.GetActor()!=Guard||VoyagerBodyTrace::Part(Hit)!=(Bleeding?0:1))return;
-                if(!Bleeding&&FVector::DistSquared(Point,Mesh->GetBoneLocation(TEXT("head"))+Guard->GetActorUpVector()*3.)>4.)return;
+                    Hit.GetActor()!=Guard||VoyagerBodyTrace::Part(Hit)!=(Injury?(Fired?2:4):Bleeding?0:1))return;
+                if(Injury&&FVector::DistSquared(Point,LimbPoint())>4.)return;
+                if(!Injury&&!Bleeding&&FVector::DistSquared(Point,Mesh->GetBoneLocation(TEXT("head"))+Guard->GetActorUpVector()*3.)>4.)return;
                 Walker->ServerMine(FVector_NetQuantizeNormal(Dir));
                 UE_LOG(LogTemp,Display,TEXT("VOYAGER TRAUMA NET CLIENT FIRED slot=3"));
                 ++Fired;
@@ -209,6 +267,7 @@ namespace VoyagerTraumaNetAudit
             }
             if(Stage==EStage::Replicate)
             {
+                if(Injury)return InjuryState(PC,PS,State,Guard,Now);
                 if(Bleeding&&Guard->Health>0&&Guard->Health<22&&Guard->Trauma.Serial==2)SawDrain=true;
                 if(Settled(PC,PS,State,Guard))Advance(EStage::Confirm,Now);
                 else if(Now-Since>5.)
@@ -221,6 +280,7 @@ namespace VoyagerTraumaNetAudit
             }
             if(Stage==EStage::Confirm&&Now-Since>.75)
             {
+                if(Injury)return ConfirmInjury(Guard,State,Now);
                 if(!Settled(PC,PS,State,Guard))return Fail(TEXT("CLIENT_RESET"));
                 if(Bleeding){UE_LOG(LogTemp,Display,TEXT("VOYAGER TRAUMA NET CLIENT BLEED PASS serial=3 mask=8 hp=0 guest=12 shots=2"));}
                 else {UE_LOG(LogTemp,Display,TEXT("VOYAGER TRAUMA NET CLIENT PASS serial=1 sever=2 hidden=1 mask=8 hp=0 guest=12 shots=1"));}

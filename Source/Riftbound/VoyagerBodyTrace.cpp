@@ -10,6 +10,7 @@
 #include "EngineUtils.h"
 #include "GameFramework/GameStateBase.h"
 #include "livingcity/world/BodyTrace.h"
+#include "livingcity/world/Injury.h"
 
 namespace VoyagerBodyTrace
 {
@@ -95,7 +96,17 @@ namespace VoyagerBodyTrace
                     else
                     {
                         const FVector P=Joint.Rest;
-                        const FVector LocalAt=Living?P:FVector(-P.Z*.94,P.Y,12.+P.X);
+                        // A dedicated server may have no rendered skeleton. Use
+                        // a grounded profile while crawling so a standing-height
+                        // shot still misses. Rendered hosts use the posed bones.
+                        FVector LocalAt=Living?P:FVector(-P.Z*.94,P.Y,12.+P.X);
+                        if(Living&&Wound.Prone())
+                        {
+                            const FVector Low(P.Z-96.,P.Y,FMath::Clamp(17.+(P.Z-96.)*.22-P.X,9.,43.));
+                            double Weight=FMath::SmoothStep(.08,.60,Now-Wound.DownTime);
+                            if(Wound.Reaction==lc::injury::rise)Weight=1.-FMath::SmoothStep(.08,.72,Now-Wound.PhaseTime);
+                            LocalAt=FMath::Lerp(P,Low,Weight);
+                        }
                         Pose[I]=Actor->GetActorTransform().TransformPosition(LocalAt);
                     }
                 }

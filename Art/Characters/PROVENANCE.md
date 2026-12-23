@@ -95,3 +95,17 @@ import produces the twelve new Unreal animation sequences. No downloaded
 animations, likenesses or motion capture were used. The explorer uses the
 existing clothed male civilian mesh during apartment actions. Run both
 check_voyager_character scripts to measure joint and support clearances.
+
+## Wounded motion
+
+The project authors the six additional motions procedurally in
+`Scripts/bake_voyager_wounded.py` using the existing CC0 character rigs.
+Run `python Scripts/bake_voyager_wounded.py --check` to regenerate in memory
+and check joint limits, hand contact, crawl reach, ground clearance, loop
+continuity and an exact match to `Content/CityData/wounded_motion.bin`.
+This file contains only visual motion tracks. The WND1 header lists the
+three models, six clips and animated joints. Each little-endian frame
+stores root translation in centimetres and local unit quaternions in
+Unreal coordinates. The runtime mirrors the authored left-side reactions
+for right-side wounds. No external animation library or motion capture
+was used.

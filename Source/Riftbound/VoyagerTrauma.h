@@ -24,6 +24,19 @@ struct FVoyagerTrauma
     UPROPERTY() uint8 FallPart=0;
     UPROPERTY() FVector_NetQuantizeNormal FallDirection=FVector::ForwardVector;
 
+    // Phase changes use server time. A hit never depends on local animation or Chaos.
+    UPROPERTY() bool bDisarmed=false;
+    UPROPERTY() uint8 LowerSide=0;
+    UPROPERTY() uint8 Reaction=0;
+    UPROPERTY() float PhaseTime=0.f;
+    UPROPERTY() float DownTime=0.f;
+    UPROPERTY() bool bSheltered=false;
+    bool Reacting()const{return Reaction!=0&&!bFatal;}
+    bool Prone()const{return DownTime>0.f&&Reacting();}
+    bool Treating()const;
+    bool Covered()const{return bSheltered&&Reacting();}
+    bool Respond(AActor* Owner,float Dt);
+    float AimHeight()const;
     // Called on authority after the actor's world, role and damage checks.
     float Resolve(AActor* Owner,float Damage,float Health,const FDamageEvent& Event);
     float GaitScale(const AActor* Owner)const;
@@ -31,6 +44,12 @@ struct FVoyagerTrauma
     void Present(AActor* Owner);
     bool Active()const{return Serial!=0;}
 private:
+    void StartResponse(AActor* Owner,FVector Origin,float Now);
+    FVector Threat=FVector::ZeroVector;
+    FVector Escape=FVector::ZeroVector;
+    float MotionDebt=0.f;
+    uint8 ShownReaction=0;
+    bool bSevere=false;
     float LimpUntil=0.f;
     float StaggerUntil=0.f;
     TWeakObjectPtr<USkeletalMeshComponent> Seen;

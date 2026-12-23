@@ -251,7 +251,11 @@ bool Fall(USkeletalMeshComponent* Mesh,FVector Contact,FVector Incoming,uint8 Pa
     Mesh->SetCollisionObjectType(ECC_PhysicsBody);
     Mesh->SetCollisionResponseToAllChannels(ECR_Ignore);
     Mesh->SetCollisionResponseToChannel(ECC_WorldStatic,ECR_Block);
+    // SetPhysicsAsset refreshes the pose once before creating its bodies.
+    // Preserve a crawling or treating pose for this final sample.
+    Mesh->ComponentTags.AddUnique(TEXT("VoyagerWoundTransfer"));
     Mesh->SetPhysicsAsset(Asset);
+    Mesh->ComponentTags.Remove(TEXT("VoyagerWoundTransfer"));
     Mesh->SetCollisionEnabled(ECollisionEnabled::PhysicsOnly);
     Mesh->SetSimulatePhysics(true);
     Mesh->SetEnableGravity(false);

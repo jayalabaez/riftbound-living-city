@@ -7,6 +7,17 @@
   "interrupt_ticks": 10,
   "limp_pct": 52,
   "blast_sever_min": 95,
+  "response": {
+    "fall_ticks": 13,
+    "crawl_ticks": 28,
+    "flee_ticks": 36,
+    "aid_ticks": 33,
+    "rest_ticks": 56,
+    "rise_ticks": 16,
+    "crawl_cm_s": 56,
+    "flee_cm_s": 290,
+    "severe_extra_ticks": 54
+  },
   "bleed": {
     "first_ticks": 22,
     "interval_ticks": 20,

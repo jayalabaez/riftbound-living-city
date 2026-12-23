@@ -1,6 +1,7 @@
 #include "VoyagerTrauma.h"
 #include "VoyagerRagdoll.h"
 #include "VoyagerBleed.h"
+#include "VoyagerDroppedWeapon.h"
 #include "VoyagerBodyTrace.h"
 #include "VoyagerBastion.h"
 #include "VoyagerCitizen.h"
@@ -67,7 +68,7 @@ void VoyagerTrauma::Blast(AActor* Target,FVector Center,float Radius,float BaseD
     // A dead actor stays at the kill location. Further explosions are local
     // shockwaves at the body's actual position, never a new damage event.
     if(Previous&&Previous->bFatal)return;
-    const FVector Chest=Target->GetActorLocation()+Target->GetActorUpVector()*110.;
+    const FVector Chest=Target->GetActorLocation()+Target->GetActorUpVector()*(Previous?Previous->AimHeight():110.f);
     const double D=FVector::Distance(Chest,Center);
     if(D>=Radius)return;
     // Exclude solid partitions and blast barriers, including a disabled gun's base.
@@ -110,7 +111,7 @@ float FVoyagerTrauma::Resolve(AActor* Owner,float Damage,float Health,const FDam
     if(Health<=0&&(!bFatal||Now-Time>12.f))return 0;
     const auto& R=WoundRules();
     if(!R.head_pct)return Health>0?Damage:0;
-    FVector Contact=Owner->GetActorLocation()+Owner->GetActorUpVector()*(bFatal?22.:110.);
+    FVector Contact=Owner->GetActorLocation()+Owner->GetActorUpVector()*(bFatal?22.:AimHeight());
     FVector Dir;
     uint8 Region=0;
     if(Point)
@@ -138,6 +139,12 @@ float FVoyagerTrauma::Resolve(AActor* Owner,float Damage,float Health,const FDam
         bFatal=Health<=Result.damage;
         if(bFatal){FallDirection=Incoming;FallPart=Part;}
     }
+    if(!bFatal)
+    {
+        const FVector Origin=Point?static_cast<const FPointDamageEvent&>(Event).HitInfo.TraceStart:
+            static_cast<const FRadialDamageEvent&>(Event).Origin;
+        StartResponse(Owner,Origin,Now);
+    }
     bBlast=Radial;
     SeverMask|=Result.detached;
     if(++Serial==0)++Serial;
@@ -152,12 +159,18 @@ float FVoyagerTrauma::GaitScale(const AActor* Owner)const
 }
 bool FVoyagerTrauma::Suppressed(const AActor* Owner)const
 {
-    return StaggerUntil>0&&Clock(Owner)<StaggerUntil;
+    return bDisarmed||Reacting()||(StaggerUntil>0&&Clock(Owner)<StaggerUntil);
 }
 
 void FVoyagerTrauma::Present(AActor* Owner)
 {
     if(!Active()||Owner->GetNetMode()==NM_DedicatedServer)return;
+    if(!Seen.IsValid()||ShownReaction!=Reaction||Presented!=Serial)
+    {
+        if(bDisarmed)VoyagerDroppedWeapon::Drop(Owner);
+        else if(!bFatal)VoyagerDroppedWeapon::Stow(Owner,Prone()||Treating());
+        ShownReaction=Reaction;
+    }
     if(Presented==Serial&&bSettled&&Seen.IsValid())return;
     auto* Mesh=Seen.Get();
     if(!Mesh)

@@ -1,4 +1,6 @@
 #include "VoyagerTraumaFX.h"
+#include "VoyagerTrauma.h"
+#include "livingcity/world/Injury.h"
 #include "VoyagerFragments.h"
 #include "VoyagerAirframe.h"
 #include "RiftVisual.h"
@@ -289,6 +291,10 @@ namespace
                 if(B.Interval>0||B.Remaining<=0)continue;
                 auto* Mesh=B.Body.Get();
                 if(!Mesh||!Mesh->IsRegistered()||!Mesh->IsVisible()||!Mesh->GetOwner()||Mesh->GetOwner()->IsHidden())
+                {B.Remaining=0;continue;}
+                const auto* Trauma=VoyagerTrauma::Find(Mesh->GetOwner());
+                if(Trauma&&!Trauma->bFatal&&(!Trauma->Reacting()||
+                   Trauma->Reaction==lc::injury::rest||Trauma->Reaction==lc::injury::rise))
                 {B.Remaining=0;continue;}
                 const FTransform Frame=Mesh->GetSocketTransform(B.Socket);
                 if(Frame.GetScale3D().IsNearlyZero()){B.Remaining=0;continue;}

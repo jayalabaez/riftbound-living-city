@@ -472,7 +472,7 @@ void AVoyagerCitizen::ReportCityPresence()
 
 FString AVoyagerCitizen::TalkTo(APawn* Player,int32 Topic)
 {
-    if(!IsAlive())return FString();
+    if(!IsAlive()||Trauma.Reacting())return FString();
     if(!HasAuthority()||!IsValid(Player)||Player->GetWorld()!=GetWorld()||!Player->IsPlayerControlled()||!Identity.bInitialized)return FString();
     const auto State=GetWorld()->GetGameState<AVoyagerState>();
     if(!State||State->SystemSeed!=Identity.System||State->bTransitioning)return FString();
@@ -548,7 +548,7 @@ void AVoyagerCitizen::NotifyDisturbance(const FVector& Position)
     if(Time-LastAlarmTime<1.5f||FVector::DistSquared(GetActorLocation(),Position)>FMath::Square(14000.f))return;
     LastAlarmTime=Time;AlarmPosition=Position;AlarmUntil=Time+Random.FRandRange(12.f,19.f);Pose.bAlarmed=true;
     ConversationUntil=0.f;ConversationPartner.Reset();
-    if(Identity.Role==4)RouteTo(NearestStreetNode(Position),Investigate);
+    if(Identity.Role==4&&!Trauma.bDisarmed)RouteTo(NearestStreetNode(Position),Investigate);
     else
     {
         int32 Refuge=Identity.Home;double Best=TNumericLimits<double>::Max();
@@ -589,8 +589,43 @@ void AVoyagerCitizen::Simulate(float D)
         CityLifeRefreshRemaining=.8f+float(Identity.Ordinal%5)*.04f;
         RefreshCityLife();if(!IsAlive())return;
     }
+    if(Trauma.Reacting())
+    {
+        HomeMotion={};
+        ConversationPartner.Reset();
+        Pose.bArmed=false;
+        if(Identity.Role==4)if(auto* Law=AVoyagerLaw::Find(GetWorld()))Law->TickGuard(this,D);
+        const FVector Before=GetActorLocation();
+        Trauma.Respond(this,D);
+        Pose.Location=GetActorLocation();
+        Pose.Rotation=GetActorRotation();
+        Pose.ServerTime=float(SynchronizedTime());
+        Pose.Velocity=(Pose.Location-Before)/FMath::Max(D,.001f);
+        Pose.GaitDistance+=float(FVector::Distance(Pose.Location,Before));
+        if(!Trauma.Reacting())
+        {
+            // Return to the same validated route along the short escape segment.
+            PassingOffset=Pose.Location-PathPosition;
+        }
+        return;
+    }
     const float Time=float(SynchronizedTime());const FVector Position=PathPosition;
     const FVector Up=Voyager::SurfaceNormal(Identity.System,Identity.Planet,Position);
+    // Sidewalk lanes use at most 40 cm. Retrace a longer escape before
+    // advancing the original route so a corner cannot drag us through a wall.
+    if(PassingOffset.SizeSquared()>41.*41.)
+    {
+        const FVector Before=Pose.Location;
+        PassingOffset=FMath::VInterpConstantTo(PassingOffset,FVector::ZeroVector,D,180.f);
+        Pose.Location=Position+PassingOffset;
+        Pose.Velocity=(Pose.Location-Before)/FMath::Max(D,.001f);
+        Pose.GaitDistance+=float(FVector::Distance(Before,Pose.Location));
+        Pose.ServerTime=Time;
+        const auto Facing=Voyager::TangentRotation(Up,Pose.Velocity).Quaternion();
+        Pose.Rotation=FQuat::Slerp(GetActorQuat(),Facing,1.f-FMath::Exp(-D*9.f)).GetNormalized().Rotator();
+        SetActorLocationAndRotation(Pose.Location,Pose.Rotation,false);
+        return;
+    }
     if(HomeMotion.Active())
     {
         if(Time>=HomeMotion.End||Pose.bAlarmed||ConversationPartner.IsValid()||Pose.Building!=Identity.Home||
@@ -1020,7 +1055,7 @@ void AVoyagerCitizen::OnRep_Health()
     if(!IsAlive())
     {
         InteractionCapsule->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-        if(GuardWeapon)GuardWeapon->SetVisibility(false,true);
+        if(GuardWeapon&&!GuardWeapon->ComponentHasTag(TEXT("VoyagerDroppedWeapon")))GuardWeapon->SetVisibility(false,true);
     }
 }
 void AVoyagerCitizen::OnRep_Trauma(){Trauma.Present(this);}

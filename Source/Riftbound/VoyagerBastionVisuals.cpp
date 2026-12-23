@@ -1,4 +1,5 @@
 #include "VoyagerBastionVisuals.h"
+#include "VoyagerHumanMesh.h"
 #include "VoyagerBastion.h"
 #include "VoyagerAirframe.h"
 #include "Animation/AnimationAsset.h"
@@ -248,7 +249,7 @@ void FVoyagerBastionVisuals::Build(AActor* Owner,bool Tower,int32 Slot)
     }
     auto* Model=LoadObject<USkeletalMesh>(nullptr,TEXT("/Game/Characters/Import/Guard/CitizenGuard/SkeletalMeshes/CitizenGuard.CitizenGuard"));
     if(!Model){UE_LOG(LogTemp,Error,TEXT("Bastion patrol is missing CitizenGuard"));return;}
-    auto* Mesh=NewObject<USkeletalMeshComponent>(Owner);
+    auto* Mesh=NewObject<UVoyagerHumanMesh>(Owner);
     Owner->AddInstanceComponent(Mesh);
     Mesh->SetupAttachment(Root);
     Mesh->SetRelativeRotation(FRotator(0,-90,0));
@@ -283,6 +284,7 @@ void FVoyagerBastionVisuals::Build(AActor* Owner,bool Tower,int32 Slot)
     Kit.Mount(Vest,Mesh,46000.f,ChestSpace,Spine);
     Kit.Mount(Helm,Mesh,46000.f,BindSpace(Mesh,Head),Head);
     Weapon=Kit.Mount(Rifle,Mesh,46000.f,WeaponOffset(false)*ChestSpace,Spine);
+    Weapon->ComponentTags.Add(TEXT("VoyagerWeapon"));
     Present(0.f,false,false,false,FVector::ZeroVector);
 }
 
@@ -316,7 +318,8 @@ void FVoyagerBastionVisuals::Present(float DeltaSeconds,bool Dead,bool Moving,bo
                 if((Pose==Rest||Pose==Jog)&&Clip->GetPlayLength()>.01f)
                     Mesh->SetPosition(FMath::Fmod(Pulse,Clip->GetPlayLength()),false);
             }
-            if(Weapon.IsValid())
+            if(Weapon.IsValid()&&!Weapon->ComponentHasTag(TEXT("VoyagerDroppedWeapon"))&&
+               (Dead||!Weapon->ComponentHasTag(TEXT("VoyagerSlung"))))
             {
                 Weapon->SetVisibility(!Dead);
                 Weapon->SetRelativeTransform(WeaponOffset(Pose==Ready)*ChestSpace);

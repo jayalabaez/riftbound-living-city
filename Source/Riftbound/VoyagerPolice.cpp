@@ -1,4 +1,5 @@
 #include "VoyagerPolice.h"
+#include "VoyagerHumanMesh.h"
 #include "VoyagerBleed.h"
 #include "Algo/Reverse.h"
 #include "VoyagerWorld.h"
@@ -93,7 +94,7 @@ void AVoyagerPoliceUnit::BuildVisuals()
         auto Mesh=LoadObject<USkeletalMesh>(nullptr,TEXT("/Game/Characters/Import/Guard/CitizenGuard/SkeletalMeshes/CitizenGuard.CitizenGuard"));
         if(Mesh)
         {
-            Body=NewObject<USkeletalMeshComponent>(this,MakeUniqueObjectName(this,USkeletalMeshComponent::StaticClass(),TEXT("SecurityOfficer")));
+            Body=NewObject<UVoyagerHumanMesh>(this,MakeUniqueObjectName(this,USkeletalMeshComponent::StaticClass(),TEXT("SecurityOfficer")));
             Body->ComponentTags.Add(TEXT("SecurityOfficer"));Body->SetupAttachment(VisualRoot);Body->SetSkeletalMeshAsset(Mesh);
             Body->SetRelativeRotation(FRotator(0,-90,0));Body->SetCollisionEnabled(ECollisionEnabled::NoCollision);Body->SetAnimationMode(EAnimationMode::AnimationSingleNode);Body->RegisterComponent();AddInstanceComponent(Body);
             IdleClip=LoadObject<UAnimationAsset>(nullptr,TEXT("/Game/Characters/Import/Guard/CitizenGuard/SkeletalMeshes/CitizenGuardA_CitizenGuard_Idle.CitizenGuardA_CitizenGuard_Idle"));
@@ -109,6 +110,16 @@ void AVoyagerPoliceUnit::BuildVisuals()
             Part(TEXT("CarbineMagazine"),TEXT("Cube"),FVector(32,18,112),FVector(.10f,.08f,.23f),Armor),
             Part(TEXT("BodyArmor"),TEXT("Cube"),FVector(2,0,119),FVector(.23f,.39f,.41f),Armor),
             Part(TEXT("Badge"),TEXT("Cube"),FVector(15,-9,132),FVector(.018f,.07f,.085f),FLinearColor(.65f,.69f,.34f))};
+        // Keep all three carbine pieces together when the officer lets go.
+        auto* Rifle=NewObject<USceneComponent>(this);
+        AddInstanceComponent(Rifle);
+        Rifle->SetupAttachment(VisualRoot);
+        Rifle->SetRelativeLocation(FVector(28,13,133));
+        Rifle->ComponentTags.Add(TEXT("VoyagerWeapon"));
+        Rifle->ComponentTags.Add(TEXT("VoyagerOfficerCarbine"));
+        Rifle->RegisterComponent();
+        for(int32 Index=0;Index<3;++Index)if(Gear[Index])
+            Gear[Index]->AttachToComponent(Rifle,FAttachmentTransformRules::KeepWorldTransform);
         // Vest, badge and carbine ride the chest bone, so they lean into the run and go down
         // with the officer instead of hanging where a standing torso was. Their placement is
         // converted into the bone's frame from the mesh's reference pose, not from whatever
@@ -123,7 +134,8 @@ void AVoyagerPoliceUnit::BuildVisuals()
             for(int32 Bone=ChestBone;Bone!=INDEX_NONE;Bone=Skeleton.GetParentIndex(Bone))
                 ChestInBody=ChestInBody*Skeleton.GetRefBonePose()[Bone];
             const FTransform BodyInRoot=Body->GetRelativeTransform();
-            for(UStaticMeshComponent* Piece:Gear)
+            USceneComponent* Equipment[]={Rifle,Gear[3],Gear[4]};
+            for(USceneComponent* Piece:Equipment)
             {
                 if(!Piece)continue;
                 const FTransform InChest=Piece->GetRelativeTransform()*BodyInRoot.Inverse()*ChestInBody.Inverse();
@@ -295,7 +307,7 @@ void AVoyagerPoliceUnit::Tick(float D)
         if(Health<=0&&Collision->IsCollisionEnabled())Collision->SetCollisionEnabled(ECollisionEnabled::NoCollision);
         if(Body&&(Health>0||!Body->ComponentHasTag(TEXT("VoyagerRagdoll"))))if(auto Instance=Body->GetSingleNodeInstance())
         {
-            UAnimationAsset* Clip=Health<=0?DeathClip.Get():bMoving?RunClip.Get():AimClip.Get();
+            UAnimationAsset* Clip=Health<=0?DeathClip.Get():bMoving?RunClip.Get():(Trauma.bDisarmed||Trauma.Reacting())?IdleClip.Get():AimClip.Get();
             if(Clip&&Instance->GetAnimationAsset()!=Clip)Body->PlayAnimation(Clip,Health>0);
             // Imported run cycle travels 210 cm in 0.72 s; pursuit moves at 420 cm/s.
             Instance->SetPlayRate(Health>0&&bMoving?1.44f:1.f);
@@ -320,6 +332,19 @@ void AVoyagerPoliceUnit::Tick(float D)
     auto State=GetWorld()->GetGameState<AVoyagerState>();
     if(!C||!PS||!Law||PS->WantedStars<=0||Law->IsJailed(C)||!State){Destroy();return;}
     if(State->bTransitioning)return;
+    if(!bVehicle&&!bDrone&&Trauma.Reacting())
+    {
+        const FVector Before=GetActorLocation();
+        // Keep the run cycle between 20 Hz steps instead of toggling idle
+        // every render frame. Foot pursuit recomputes velocity on recovery.
+        if(!Trauma.Respond(this,D))return;
+        Velocity=FVector::ZeroVector;
+        bMoving=FVector::DistSquared(Before,GetActorLocation())>.25;
+        Pose.Location=GetActorLocation();Pose.Rotation=GetActorRotation();
+        NextRoute=0.f;
+        return;
+    }
+    if(Trauma.bDisarmed){bMoving=false;Velocity=FVector::ZeroVector;return;}
     APawn* Target=C->GetPawn();if(!Target)return;
     const bool Visible=CanSee(Target);if(Visible){Law->Contact(C,Target->GetActorLocation());LostContact=0;}else LostContact+=D;
     const FVector Known=PS->LastKnownPosition;const double Distance=FVector::Dist(GetActorLocation(),Known);

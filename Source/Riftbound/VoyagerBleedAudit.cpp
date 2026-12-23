@@ -21,10 +21,12 @@ namespace VoyagerBleedAudit
         TWeakObjectPtr<AVoyagerBastion> Guard;
         double FirstShot=0.;
         int32 Previous=90, Pulses=0;
+        bool AppliedPressure=false;
 
         bool Sample(double Now)
         {
             if(!Guard.IsValid())return false;
+            AppliedPressure|=Guard->Trauma.Treating();
             const int32 HP=Guard->Health;
             if(HP==Previous)return true;
             const bool Multiple=Guard->Slot==FatalSlot;
@@ -174,14 +176,14 @@ namespace VoyagerBleedAudit
 
             // Wait beyond the end of both wounds. Extra ticks or rewards fail above.
             if(Now-Since<7.)return;
-            if(Single.Pulses!=5||Single.Guard->Health!=41||Double.Pulses!=4||!Killed||Double.Guard->IsCharging())
+            if(!Single.AppliedPressure||Single.Pulses<1||Single.Pulses>3||Single.Guard->Health!=56-Single.Pulses*3||Double.Pulses!=4||!Killed||Double.Guard->IsCharging())
                 return Fail(TEXT("CLOT_OR_DELAYED_KILL"));
             if(!GM->SaveExpedition(true))return Fail(TEXT("SAVE"));
             const auto* Save=Cast<UVoyagerSave>(UGameplayStatics::LoadGameFromSlot(TEXT("Voyager-Automation-Bleed"),0));
             if(!Save||Save->bInvalidCityPayload||Save->BastionMask!=State->BastionMask||Save->Minerals!=PS->Minerals||
                 Save->Items!=PS->Items||Save->SystemSeed!=State->SystemSeed||Save->PlanetIndex!=State->PlanetIndex)
                 return Fail(TEXT("READBACK"));
-            UE_LOG(LogTemp,Display,TEXT("VOYAGER BLEED AUDIT COMPLETE clot_hp=%d fatal_hp=%d reward=%d mask=%d shots=%d save=1"),
+            UE_LOG(LogTemp,Display,TEXT("VOYAGER BLEED AUDIT COMPLETE treated_hp=%d fatal_hp=%d reward=%d mask=%d shots=%d save=1"),
                    Single.Guard->Health,Double.Guard->Health,PS->Minerals-Balance,State->BastionMask,Shots);
             Stage=EStage::Done;
             FPlatformMisc::RequestExit(false);
