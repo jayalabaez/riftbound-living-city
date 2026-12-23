@@ -7,7 +7,7 @@ using namespace lc::trauma;
 
 // Reference tuning in Content/CityData/trauma.json. Frame timing and effect
 // presentation do not participate in these point and blast damage decisions.
-constexpr Rules tuning{325,70,80,260,44,10,52,40};
+constexpr Rules tuning{325,70,80,260,44,10,52,95};
 
 constexpr bool inert(Result r) {
     return r.damage == 0 && r.detached == 0 && r.limp == 0 && r.interrupt == 0;
@@ -86,10 +86,11 @@ LC_TEST(trauma_blast_requires_both_lethality_and_sufficient_power) {
     const auto surviving = resolve(tuning, 43, 16, torso, 0, true);
     LC_CHECK_EQ(surviving.damage, 42);
     LC_CHECK_EQ(surviving.detached, 0);
-    const auto threshold = resolve(tuning, 40, 16, torso, 0, true);
+    LC_CHECK_EQ(resolve(tuning, 90, 36, torso, 0, true).detached, 0);
+    const auto threshold = resolve(tuning, 40, 37, torso, 0, true);
     LC_CHECK_EQ(threshold.damage, 40);
     LC_CHECK_EQ(threshold.detached, extremities);
-    const auto remaining = resolve(tuning, 0, 25, torso, 18, true);
+    const auto remaining = resolve(tuning, 0, 37, torso, 18, true);
     LC_CHECK_EQ(remaining.damage, 0);
     LC_CHECK_EQ(remaining.detached, 44);
 }

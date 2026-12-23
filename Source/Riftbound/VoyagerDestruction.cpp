@@ -1,4 +1,5 @@
 #include "VoyagerDestruction.h"
+#include "VoyagerRagdoll.h"
 #include "VoyagerBastion.h"
 #include "VoyagerLifts.h"
 #include "livingcity/world/LiftTransit.h"
@@ -1255,6 +1256,7 @@ void AVoyagerDestruction::BlastEffect_Implementation(FVector Center,float Radius
 {
     if(GetNetMode()==NM_DedicatedServer||Center.ContainsNaN()||!FMath::IsFinite(Radius)||Radius<=0)return;
     Radius=FMath::Min(Radius,3000.f);
+    VoyagerRagdoll::Shockwave(GetWorld(),Center,Radius);
     const auto* State=GetWorld()->GetGameState<AVoyagerState>();
     const FVector Up=State?Voyager::SurfaceNormal(State->SystemSeed,Voyager::NearestPlanet(State->SystemSeed,Center),Center):FVector::UpVector;
     const FTransform Frame(Voyager::TangentRotation(Up),Center);

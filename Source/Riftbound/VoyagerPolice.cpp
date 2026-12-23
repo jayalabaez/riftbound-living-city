@@ -1,4 +1,5 @@
 #include "VoyagerPolice.h"
+#include "VoyagerBleed.h"
 #include "Algo/Reverse.h"
 #include "VoyagerWorld.h"
 #include "VoyagerCharacter.h"
@@ -291,14 +292,15 @@ void AVoyagerPoliceUnit::Tick(float D)
         const FVector Hover= (bVehicle||bDrone)&&Health>0?Pose.Rotation.RotateVector(FVector(0,0,FMath::Sin(Age*(bDrone?2.3f:1.6f))*4.f)):FVector::ZeroVector;
         VisualRoot->SetWorldLocation(FMath::VInterpTo(VisualRoot->GetComponentLocation(),Pose.Location+Hover,D,16.f));
         VisualRoot->SetWorldRotation(FQuat::Slerp(VisualRoot->GetComponentQuat(),Pose.Rotation.Quaternion(),1-FMath::Exp(-D*16.f)));
-        if(Body)if(auto Instance=Body->GetSingleNodeInstance())
+        if(Health<=0&&Collision->IsCollisionEnabled())Collision->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        if(Body&&(Health>0||!Body->ComponentHasTag(TEXT("VoyagerRagdoll"))))if(auto Instance=Body->GetSingleNodeInstance())
         {
             UAnimationAsset* Clip=Health<=0?DeathClip.Get():bMoving?RunClip.Get():AimClip.Get();
             if(Clip&&Instance->GetAnimationAsset()!=Clip)Body->PlayAnimation(Clip,Health>0);
             // Imported run cycle travels 210 cm in 0.72 s; pursuit moves at 420 cm/s.
             Instance->SetPlayRate(Health>0&&bMoving?1.44f:1.f);
-            if(Trauma.Active())Trauma.Present(this);
         }
+        if(Trauma.Active())Trauma.Present(this);
     }
     if(!HasAuthority())return;
     if(Health<=0)
@@ -350,7 +352,16 @@ float AVoyagerPoliceUnit::TakeDamage(float Damage,const FDamageEvent& Event,ACon
     if(!bVehicle&&!bDrone)Damage=Trauma.Resolve(this,Damage,Health,Event);
     if(Health<=0||Damage<=0)return 0;
     const float Applied=FMath::Min(Damage,Health);Health-=Applied;ForceNetUpdate();
+    if(!bVehicle&&!bDrone)UVoyagerBleed::Record(this,Event,DamageInstigator,Applied,Health,Trauma.Part);
+    if(VoyagerBleed::IsPulse(Event)&&Health>0.f)return Applied;
     if(auto Law=AVoyagerLaw::Find(GetWorld()))Law->ReportCrime(DamageInstigator,GetActorLocation(),Health<=0?110:35,Health<=0?TEXT("security unit destroyed"):TEXT("attack on officer"),this);
-    if(Health<=0){bMoving=false;SetActorEnableCollision(false);if(bVehicle)SetActorRotation(GetActorRotation()+FRotator(0,0,82));Pose.Rotation=GetActorRotation();SetLifeSpan(15.f);}
+    if(Health<=0)
+    {
+        bMoving=false;
+        if(bVehicle||bDrone)SetActorEnableCollision(false);
+        else Collision->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        if(bVehicle)SetActorRotation(GetActorRotation()+FRotator(0,0,82));
+        Pose.Rotation=GetActorRotation();SetLifeSpan(15.f);
+    }
     return Applied;
 }

@@ -1,4 +1,6 @@
 #include "VoyagerTrauma.h"
+#include "VoyagerRagdoll.h"
+#include "VoyagerBleed.h"
 #include "VoyagerBodyTrace.h"
 #include "VoyagerBastion.h"
 #include "VoyagerCitizen.h"
@@ -62,7 +64,10 @@ void VoyagerTrauma::Blast(AActor* Target,FVector Center,float Radius,float BaseD
 {
     if(BaseDamage<=0.f||Radius<=0.f||FVector::DistSquared(Target->GetActorLocation(),Center)>FMath::Square(double(Radius)+210.))return;
     const auto* Previous=Find(Target);
-    const FVector Chest=Target->GetActorLocation()+Target->GetActorUpVector()*(Previous&&Previous->bFatal?22.:110.);
+    // A dead actor stays at the kill location. Further explosions are local
+    // shockwaves at the body's actual position, never a new damage event.
+    if(Previous&&Previous->bFatal)return;
+    const FVector Chest=Target->GetActorLocation()+Target->GetActorUpVector()*110.;
     const double D=FVector::Distance(Chest,Center);
     if(D>=Radius)return;
     // Exclude solid partitions and blast barriers, including a disabled gun's base.
@@ -81,9 +86,28 @@ float FVoyagerTrauma::Resolve(AActor* Owner,float Damage,float Health,const FDam
     if(!Owner->HasAuthority()||!FMath::IsFinite(Damage)||Damage<.5f)return 0;
     const bool Radial=Event.IsOfType(FRadialDamageEvent::ClassID);
     const bool Point=Event.IsOfType(FPointDamageEvent::ClassID);
-    if(!Point&&!Radial)return Health>0?Damage:0;
+    if(!Point&&!Radial)
+    {
+        if(Health<=0)return 0;
+        if(Damage>=Health&&!bFatal)
+        {
+            // A delayed death has no second projectile. Zero direction
+            // replicates a loss of support instead of a second impact.
+            Time=ImpactTime=Clock(Owner);
+            if(!VoyagerBleed::IsPulse(Event)){Part=0;LocalPoint=FVector(0.,0.,106.);}
+            FallPart=Part;
+            Incoming=FVector::ZeroVector;
+            FallDirection=-Owner->GetActorForwardVector();
+            bFatal=true;
+            bBlast=false;
+            if(++Serial==0)++Serial;
+            Owner->ForceNetUpdate();
+            Present(Owner);
+        }
+        return Damage;
+    }
     const float Now=Clock(Owner);
-    if(Health<=0&&(!bFatal||bBlast||Now-Time>12.f))return 0;
+    if(Health<=0&&(!bFatal||Now-Time>12.f))return 0;
     const auto& R=WoundRules();
     if(!R.head_pct)return Health>0?Damage:0;
     FVector Contact=Owner->GetActorLocation()+Owner->GetActorUpVector()*(bFatal?22.:110.);
@@ -99,13 +123,15 @@ float FVoyagerTrauma::Resolve(AActor* Owner,float Damage,float Health,const FDam
     else Dir=Contact-static_cast<const FRadialDamageEvent&>(Event).Origin;
     if(Dir.ContainsNaN()||Contact.ContainsNaN())return 0;
     const auto Result=lc::trauma::resolve(R,FMath::CeilToInt(Health),FMath::RoundToInt(FMath::Min(Damage,100000.f)),Region,SeverMask,Radial);
-    if(!Result.damage&&!Result.detached)return 0;
+    // A follow-up torso hit can disturb a fallen body without health,
+    // crime or reward consequences.
+    if(!Result.damage&&!Result.detached&&!(bFatal&&Point&&Region==0))return 0;
     if(Result.limp)LimpUntil=Now+.05f*Result.limp;
     if(Result.interrupt)StaggerUntil=Now+.05f*Result.interrupt;
     Part=Region;
     ImpactTime=Now;
     Incoming=Dir.GetSafeNormal(UE_SMALL_NUMBER,Owner->GetActorForwardVector());
-    LocalPoint=Owner->GetActorTransform().InverseTransformPosition(Contact).GetClampedToMaxSize(450.);
+    LocalPoint=Owner->GetActorTransform().InverseTransformPosition(Contact).GetClampedToMaxSize(bFatal?7000.:450.);
     if(!bFatal)
     {
         Time=Now;
@@ -151,20 +177,27 @@ void FVoyagerTrauma::Present(AActor* Owner)
         Presented=Serial;
         bSettled=false;
         const uint8 NewBits=SeverMask&~HiddenMask;
-        if(Since<1.f)
-            VoyagerTraumaFX::Impact(Owner,Mesh,Owner->GetActorTransform().TransformPosition(LocalPoint),Incoming,Part,NewBits,bFatal,bBlast);
+        const FVector Contact=Owner->GetActorTransform().TransformPosition(LocalPoint);
+        if(Since<1.f&&!Incoming.IsNearlyZero())
+            VoyagerTraumaFX::Impact(Owner,Mesh,Contact,Incoming,Part,NewBits,bFatal,bBlast);
+        const bool Physical=bFatal&&VoyagerRagdoll::Fall(Mesh,Contact,Incoming,Part,bBlast,Age);
         if(VoyagerTraumaFX::Level()>=2)
         {
             for(int32 I=1;I<=5;++I)if(NewBits&(1<<I))
             {
                 const FName Bone=Limb(Mesh,I);
-                if(Mesh->GetBoneIndex(Bone)!=INDEX_NONE)Mesh->HideBoneByName(Bone,PBO_None);
+                if(Mesh->GetBoneIndex(Bone)!=INDEX_NONE)Mesh->HideBoneByName(Bone,Physical?PBO_Term:PBO_None);
                 // Hiding a skeletal chain does not hide a separate socket attachment.
                 if(I==1)for(USceneComponent* Child:Mesh->GetAttachChildren())
                     if(Child&&Child->GetAttachSocketName()==TEXT("head"))Child->SetVisibility(false,true);
             }
         }
         HiddenMask=SeverMask;
+        if(Physical)
+        {
+            bSettled=true;
+            return;
+        }
         if(bFatal&&Age<.15f)
         {
             // Sweep once at death. Keep the authored ground contact, shorten the

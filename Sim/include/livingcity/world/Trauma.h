@@ -34,4 +34,42 @@ constexpr Result resolve(const Rules& r,i32 hp,i32 power,u8 region,u8 removed,bo
         region==torso?0:static_cast<u8>(1u<<region);
     return {applied,static_cast<u8>(bits&~removed),0,0};
 }
+
+// One bounded wound per injured human. The host schedules only the next
+// deadline (in 20 Hz simulation ticks). Later hits never postpone that pulse.
+struct BleedRules {
+    i32 first_ticks, interval_ticks, pulses;
+    i32 torso_hp, arm_hp, leg_hp, max_hp, blast_divisor, treatment_hp;
+};
+struct Bleeding {
+    i32 rate=0, left=0;
+};
+constexpr bool valid_bleed(const BleedRules& r) {
+    return r.first_ticks>=1 && r.first_ticks<=200 &&
+        r.interval_ticks>=5 && r.interval_ticks<=200 &&
+        r.pulses>=1 && r.pulses<=20 && r.max_hp>=1 && r.max_hp<=50 &&
+        r.torso_hp>=1 && r.torso_hp<=r.max_hp &&
+        r.arm_hp>=1 && r.arm_hp<=r.max_hp && r.leg_hp>=1 && r.leg_hp<=r.max_hp &&
+        r.blast_divisor>=1 && r.blast_divisor<=100 && r.treatment_hp>=1 && r.treatment_hp<=100;
+}
+constexpr bool injure(Bleeding& wound,const BleedRules& r,i32 damage,u8 region,bool blast) {
+    if(!valid_bleed(r)||damage<=0||damage>100000||region>right_leg)return false;
+    const i32 rate=blast?damage/r.blast_divisor:
+        region>=left_leg?r.leg_hp:region>=left_arm?r.arm_hp:r.torso_hp;
+    if(rate<=0)return false;
+    const i32 next=wound.rate+(rate<damage?rate:damage);
+    wound.rate=next<r.max_hp?next:r.max_hp;
+    wound.left=r.pulses;
+    return true;
+}
+constexpr i32 pulse(Bleeding& wound,const BleedRules& r,i32 hp,i32 previous_hp) {
+    if(!valid_bleed(r)||hp<=0||hp-previous_hp>=r.treatment_hp||
+        wound.rate<=0||wound.rate>r.max_hp||wound.left<=0||wound.left>r.pulses) {
+        wound={};
+        return 0;
+    }
+    const i32 applied=hp<wound.rate?hp:wound.rate;
+    if(--wound.left==0||applied==hp)wound={};
+    return applied;
+}
 }

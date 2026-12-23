@@ -141,7 +141,7 @@ private:
     uint8 CrowdTier=0;
     float CityLifeRefreshRemaining=0.f;
     int32 ReportedBuilding=INDEX_NONE;
-    int32 PendingCoreHealth=INDEX_NONE;
+    uint64 PendingDamageId=0;
     int32 CoreGoalBuilding=INDEX_NONE;
     int32 CoreActivity=INDEX_NONE;
     uint8 HomeGoal=0;

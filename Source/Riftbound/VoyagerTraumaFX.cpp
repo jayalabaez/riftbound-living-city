@@ -21,6 +21,8 @@ namespace
 {
     using namespace VoyagerDeck::Geometry;
     constexpr int32 MaxDrops=192,MaxStains=160,MaxParts=20,MaxBleeds=12;
+    // Visible seepage is independent of the server's pulse timer and local FX level.
+    constexpr float SeepSeconds=5.1f;
     const FLinearColor Blood(.205f,.0025f,.006f);
     const FLinearColor Marrow(.71f,.49f,.28f);
     const FLinearColor Coal(.035f,.026f,.022f);
@@ -276,7 +278,7 @@ namespace
             B.LocalPoint=Frame.InverseTransformPosition(At);
             B.LocalDirection=Frame.InverseTransformVectorNoScale(Dir);
             B.Up=Up;B.Ground=Ground;B.Normal=Normal;B.Grounded=Grounded;
-            B.Remaining=1.65f;B.Interval=.13f;
+            B.Remaining=SeepSeconds;B.Interval=.13f;
         }
         void Drip(float Dt)
         {
@@ -295,10 +297,11 @@ namespace
                 // Only use the original contact plane locally. A running NPC
                 // can cross steps or leave a balcony before the bleed stops.
                 const bool Near=B.Grounded&&FVector::VectorPlaneProject(At-B.Ground,B.Up).SizeSquared()<14400.;
-                const float Strength=B.Remaining/1.65f;
+                // Strong at the impact, then single, widely spaced drops.
+                const float Strength=FMath::Square(B.Remaining/SeepSeconds);
                 Burst(At,Direction,B.Up,Near?B.Ground:At-B.Up*220.,Near?B.Normal:B.Up,
                     Strength>.6f?3:1,55.f+145.f*Strength,Near);
-                B.Interval=Noise.FRandRange(.11f,.18f)+.17f*(1.f-Strength);
+                B.Interval=Noise.FRandRange(.11f,.18f)+.58f*(1.f-Strength);
             }
         }
 

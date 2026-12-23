@@ -1,6 +1,6 @@
-# Two isolated NullRHI processes run one guest's precision sidearm hit over loopback.
+# Two isolated NullRHI processes run one guest's sidearm shots over loopback.
 [CmdletBinding()]
-param([switch]$Editor,[ValidateRange(1025,65535)][int]$Port=7846)
+param([switch]$Editor,[switch]$Bleed,[ValidateRange(1025,65535)][int]$Port=7846)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $dir=Join-Path $root ('Saved\VoyagerTraumaNetAudit\'+[DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss-fff'))
@@ -13,6 +13,7 @@ function Start-TraumaPeer([string]$Name,[string]$Address){
         '-VoyagerTraumaAudit','-VoyagerTraumaNet','-VoyagerBastionVisit','-VoyagerAuditSeed=700001',
         '-ExecCmds="t.MaxFPS 60, voyager.Gore 2"',('-UserDir="'+$profile+'"'),('-abslog="'+$dir+'\'+$Name+'.log"'))
     if($Editor){$flags=@('"'+(Join-Path $root 'Riftbound.uproject')+'"')+$flags}
+    if($Bleed){$flags+='-TraumaNetBleed'}
     if($Name -eq 'Host'){$flags+="-port=$Port"}
     Start-Process -FilePath $exe -ArgumentList $flags -WorkingDirectory $root -WindowStyle Hidden -PassThru
 }
@@ -44,6 +45,16 @@ try{
     }
     $a=Read-TraumaPeer 'Host'
     $b=Read-TraumaPeer 'Client'
+    if($Bleed){
+        if($a -notmatch 'VOYAGER TRAUMA NET HOST RESOLVED slot=3 ammo=2 reward=12' -or
+           $a -notmatch 'VOYAGER TRAUMA NET HOST BLEED PASS serial=3 mask=8 hp=0 host=0 guest=12' -or
+           ([regex]::Matches($b,'VOYAGER TRAUMA NET CLIENT FIRED slot=3')).Count -ne 2 -or
+           $b -notmatch 'VOYAGER TRAUMA NET CLIENT BLEED PASS serial=3 mask=8 hp=0 guest=12 shots=2'){
+            throw "Guest bleed result missing or inconsistent. Inspect $dir"
+        }
+        Write-Host "Network bleeding passed. Host and guest saw the drain and subsequent death. Guest spent two cells and received 12 minerals."
+        return
+    }
     if($a -notmatch 'VOYAGER TRAUMA NET HOST RESOLVED slot=3 ammo=1 reward=12' -or
        $a -notmatch 'VOYAGER TRAUMA NET HOST PASS serial=1 sever=2 hidden=1 mask=8 hp=0 host=0 guest=12' -or
        ([regex]::Matches($b,'VOYAGER TRAUMA NET CLIENT FIRED slot=3')).Count -ne 1 -or

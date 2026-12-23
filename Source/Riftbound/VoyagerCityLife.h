@@ -57,6 +57,7 @@ struct FVoyagerCitizenLifeView
     uint8 HomeGoal=0;
     bool bAtHome=false;
     UPROPERTY() int32 Health=100;
+    uint64 ProcessedInput=0;
     UPROPERTY() int32 ShiftStart=8;
     UPROPERTY() int32 ShiftEnd=16;
     UPROPERTY() int64 MoneyMinor=0;
@@ -140,7 +141,7 @@ public:
     bool IsCitizenAlive(int32 System,int32 Planet,int32 Site,int32 Ordinal) const;
     void SetEmbodied(int32 System,int32 Planet,int32 Site,int32 Ordinal,bool bEmbodied);
     void ReportPresence(int32 System,int32 Planet,int32 Site,int32 Ordinal,int32 Building);
-    void ApplyCitizenDamage(int32 System,int32 Planet,int32 Site,int32 Ordinal,int32 HealthRemaining);
+    uint64 ApplyCitizenDamage(int32 System,int32 Planet,int32 Site,int32 Ordinal,int32 HealthRemaining);
     float CityHour() const { return ReplicatedHour; }
     void HandleAction(AController* Controller,uint8 Action,int32 Argument);
     void UseHome(class AVoyagerController* PC,int32 Site,int32 Building,int32 Apartment,uint8 Kind,uint8 Place);

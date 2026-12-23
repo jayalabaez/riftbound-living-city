@@ -1,4 +1,5 @@
 #include "VoyagerCitizen.h"
+#include "VoyagerBleed.h"
 #include "VoyagerCityPlan.h"
 #include "VoyagerResidential.h"
 #include "livingcity/sim/PlanetaryCity.h"
@@ -450,13 +451,11 @@ void AVoyagerCitizen::RefreshCityLife()
     const int32 Occupation=RoleForWorkplace(Identity.System,Identity.Planet,Identity.Site,Life.Workplace,Identity.Ordinal);
     if(Identity.Role!=Occupation){Identity.Role=Occupation;Changed=true;if(HasActorBegunPlay())BuildVisuals();}
     int32 NextHealth=Life.bAlive?FMath::Clamp(Life.Health,0,100):0;
-    // The worker snapshot may precede the damage command by one publish. Never
-    // let that older snapshot undo a hit while waiting for the core to acknowledge it.
-    if(PendingCoreHealth!=INDEX_NONE)
-    {
-        if(NextHealth<=PendingCoreHealth)PendingCoreHealth=INDEX_NONE;
-        else NextHealth=FMath::Min(NextHealth,PendingCoreHealth);
-    }
+    // A recovered resident can already have more HP than the hit left them
+    // with by the next snapshot. Check the command ID to distinguish healing
+    // from an old snapshot that predates the hit.
+    if(Life.ProcessedInput<PendingDamageId)NextHealth=FMath::Min(NextHealth,FMath::CeilToInt(Health));
+    else PendingDamageId=0;
     if(Health!=float(NextHealth)){Health=float(NextHealth);Changed=true;}
     if(!IsAlive())FinishDeath();
     else if(!HomeMotion.Active()&&!Pose.bAlarmed&&!ConversationPartner.IsValid()&&(CoreGoalBuilding!=Life.GoalBuilding||CoreActivity!=Life.Activity||(Voyager::IsCityPlanet(Identity.System,Identity.Planet)&&HomeGoal!=Life.HomeGoal)))
@@ -791,7 +790,12 @@ void AVoyagerCitizen::UpdateSignificance()
         APawn* Player=Controller->GetPawn();if(Player)NearestViewerDistance=FMath::Min(NearestViewerDistance,float(FVector::Dist(GetActorLocation(),Player->GetActorLocation())));
     }
     SetActorTickInterval(CrowdTier==0&&NearestViewerDistance<12000.f?0.f:CrowdTier<2?.0667f:.15f);
-    if(CitizenMesh){CitizenMesh->SetComponentTickInterval(CrowdTier==0?0.f:CrowdTier==1?.0667f:.15f);CitizenMesh->SetCastShadow(CrowdTier==0);}
+    if(CitizenMesh)
+    {
+        if(!CitizenMesh->ComponentHasTag(TEXT("VoyagerRagdoll")))
+            CitizenMesh->SetComponentTickInterval(CrowdTier==0?0.f:CrowdTier==1?.0667f:.15f);
+        CitizenMesh->SetCastShadow(CrowdTier==0);
+    }
     const bool bShowDetails=NearestViewerDistance<6500.f;
     if(bShowDetails!=bDetailsVisible)
     {
@@ -816,7 +820,7 @@ void AVoyagerCitizen::Tick(float DeltaSeconds)
     }
     if(GetNetMode()!=NM_DedicatedServer)
     {
-        Animate(DeltaSeconds);
+        if(IsAlive()||!CitizenMesh||!CitizenMesh->ComponentHasTag(TEXT("VoyagerRagdoll")))Animate(DeltaSeconds);
         if(Trauma.Active())Trauma.Present(this);
     }
 }
@@ -988,7 +992,13 @@ void AVoyagerCitizenManager::Tick(float DeltaSeconds)
         const bool bOverQuota=IsValid(Citizen)&&Citizen->OrdinalIndex()>=PerCityQuota;
         const bool bReservedForActiveCities=!WantedCities.IsEmpty()&&!WantedCities.Contains(Key);
         if(!IsValid(Citizen)||!RetainedCities.Contains(Key)||bOverQuota||bReservedForActiveCities)
-        {if(IsValid(Citizen))Citizen->Destroy();Citizens.RemoveAtSwap(I);}
+        {
+            // Keep a wounded resident's identity in its existing slot until
+            // the final pulse has reached the city ledger. The cap still holds.
+            if(IsValid(Citizen)&&Citizen->IsAlive()&&Citizen->FindComponentByClass<UVoyagerBleed>())continue;
+            if(IsValid(Citizen))Citizen->Destroy();
+            Citizens.RemoveAtSwap(I);
+        }
     }
     TArray<int32> Keys=WantedCities.Array();Keys.Sort();
     for(int32 Attempt=0;Attempt<3&&!Keys.IsEmpty()&&Citizens.Num()<MaximumPopulation;++Attempt)
@@ -1007,7 +1017,11 @@ void AVoyagerCitizenManager::EndPlay(const EEndPlayReason::Type EndPlayReason)
 
 void AVoyagerCitizen::OnRep_Health()
 {
-    if(!IsAlive())InteractionCapsule->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    if(!IsAlive())
+    {
+        InteractionCapsule->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        if(GuardWeapon)GuardWeapon->SetVisibility(false,true);
+    }
 }
 void AVoyagerCitizen::OnRep_Trauma(){Trauma.Present(this);}
 float AVoyagerCitizen::TakeDamage(float Damage,const FDamageEvent& Event,AController* DamageInstigator,AActor* Causer)
@@ -1017,11 +1031,15 @@ float AVoyagerCitizen::TakeDamage(float Damage,const FDamageEvent& Event,AContro
     Damage=Trauma.Resolve(this,Damage,Health,Event);
     if(!IsAlive()||Damage<=0)return 0.f;
     const float Applied=FMath::Min(Health,Damage);Health-=Applied;
+    UVoyagerBleed::Record(this,Event,DamageInstigator,Applied,Health,Trauma.Part);
     if(bCityLifeBound&&CityLife.IsValid())
     {
-        PendingCoreHealth=FMath::Clamp(FMath::CeilToInt(Health),0,100);
-        CityLife->ApplyCitizenDamage(Identity.System,Identity.Planet,Identity.Site,Identity.Ordinal,PendingCoreHealth);
+        PendingDamageId=CityLife->ApplyCitizenDamage(Identity.System,Identity.Planet,Identity.Site,Identity.Ordinal,
+            FMath::Clamp(FMath::CeilToInt(Health),0,100));
     }
+    // Do not start a fresh assault report or a panic response on each pulse.
+    // A delayed death is still a single homicide under the normal witness rules.
+    if(VoyagerBleed::IsPulse(Event)&&IsAlive()){ForceNetUpdate();return Applied;}
     ConversationPartner.Reset();ConversationUntil=0;
     if(auto Law=AVoyagerLaw::Find(GetWorld()))Law->ReportCrime(DamageInstigator,GetActorLocation(),IsAlive()?20:100,IsAlive()?TEXT("assault on resident"):TEXT("resident killed"),this);
     if(IsAlive())NotifyDisturbance(Causer?Causer->GetActorLocation():GetActorLocation());

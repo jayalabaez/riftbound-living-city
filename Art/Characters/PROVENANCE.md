@@ -41,7 +41,7 @@ small facial and toe bones merge to retained parents, leaving 77 crowd bones
 and four influences per vertex. Models use a 178 cm height and a ground pivot.
 
 The Idle, Walk, Run, Talk, Aim and Death clips are newly authored by this project.
-Death is a non-graphic timed collapse; it does not require networked ragdolls.
+The Death clip remains the fallback when a local Chaos rig is unavailable.
 Each collapse keyframe uses the actual skinned body, clothing and shoes to keep
 2 cm of ground clearance, with lowered resting shoulders.
 No downloaded animation or motion-capture performance is used.

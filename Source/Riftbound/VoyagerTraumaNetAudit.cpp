@@ -1,4 +1,4 @@
-// One remote shooter, one ordinary sidearm RPC. No test damage or hit
+// One remote shooter, ordinary sidearm RPCs. No test damage or hit
 // information crosses the network. Both peers check the final presentation.
 #include "VoyagerBastion.h"
 #include "VoyagerBodyTrace.h"
@@ -22,7 +22,9 @@ namespace VoyagerTraumaNetAudit
     {
         EStage Stage=EStage::Wait;
         double Since=0.,LastAttempt=0.;
-        int32 Rounds=0,Cells=0;
+        int32 Rounds=0,Cells=0,Fired=0;
+        const bool Bleeding=FParse::Param(FCommandLine::Get(),TEXT("TraumaNetBleed"));
+        bool SawDrain=false;
         void Advance(EStage Next,double Now){Stage=Next;Since=Now;}
         void Complete()
         {
@@ -40,16 +42,19 @@ namespace VoyagerTraumaNetAudit
             auto* Mesh=Guard->FindComponentByClass<USkeletalMeshComponent>();
             return Mesh&&Mesh->IsBoneHiddenByName(TEXT("head"));
         }
-        static bool Fatal(AVoyagerBastion* Guard)
+        bool Fatal(AVoyagerBastion* Guard)const
         {
             const auto& T=Guard->Trauma;
+            if(Bleeding)return !Guard->Health&&!Guard->IsCharging()&&T.Serial==3&&T.SeverMask==0&&T.Part==0&&
+                T.bFatal&&!T.bBlast&&!HeadHidden(Guard)&&T.Incoming.IsNearlyZero()&&SawDrain;
             return !Guard->Health&&!Guard->IsCharging()&&T.Serial==1&&T.SeverMask==2&&T.Part==1&&
                 T.bFatal&&!T.bBlast&&HeadHidden(Guard);
         }
         bool Settled(AVoyagerController* Shooter,AVoyagerPlayerState* PS,AVoyagerState* State,AVoyagerBastion* Guard)const
         {
+            const int32 Cost=Bleeding?2:1;
             return Fatal(Guard)&&State->BastionMask==Killed&&PS->Minerals==12&&!PS->WantedStars&&
-                Shooter->Magazine==Rounds-1&&PS->ItemCount(EVoyagerItem::EnergyCell)==Cells-1;
+                Shooter->Magazine==Rounds-Cost&&PS->ItemCount(EVoyagerItem::EnergyCell)==Cells-Cost;
         }
 
         void Host(AVoyagerController* PC,AVoyagerState* State,AVoyagerBastion* Guard,double Now)
@@ -66,7 +71,8 @@ namespace VoyagerTraumaNetAudit
                 // and disconnect. Its controller may already have gone away.
                 if(State->BastionMask!=Killed||!Fatal(Guard))return Fail(TEXT("HOST_RESET"));
                 if(Now-Since<4.)return;
-                UE_LOG(LogTemp,Display,TEXT("VOYAGER TRAUMA NET HOST PASS serial=1 sever=2 hidden=1 mask=8 hp=0 host=0 guest=12"));
+                if(Bleeding){UE_LOG(LogTemp,Display,TEXT("VOYAGER TRAUMA NET HOST BLEED PASS serial=3 mask=8 hp=0 host=0 guest=12"));}
+                else {UE_LOG(LogTemp,Display,TEXT("VOYAGER TRAUMA NET HOST PASS serial=1 sever=2 hidden=1 mask=8 hp=0 host=0 guest=12"));}
                 return Complete();
             }
             auto* World=PC->GetWorld();
@@ -126,6 +132,13 @@ namespace VoyagerTraumaNetAudit
                 }
                 else if(Stage==EStage::Replicate&&Guard->Health<Guard->MaxHealth)
                 {
+                    if(Bleeding&&Guard->Health>0)
+                    {
+                        if(Guard->Trauma.Part||Guard->Trauma.bFatal||PS->Minerals||State->BastionMask)
+                            return Fail(TEXT("EARLY_CREDIT"));
+                        if(Guard->Health<22&&Guard->Trauma.Serial==2)SawDrain=true;
+                        return;
+                    }
                     if(!Settled(Guest,PS,State,Guard))
                     {
                         UE_LOG(LogTemp,Error,TEXT("VOYAGER TRAUMA NET authority hp=%d part=%d serial=%d sever=%d hidden=%d mask=%d minerals=%d magazine=%d"),
@@ -133,7 +146,7 @@ namespace VoyagerTraumaNetAudit
                             int32(HeadHidden(Guard)),State->BastionMask,PS->Minerals,Guest->Magazine);
                         return Fail(TEXT("AUTHORITY_RESULT"));
                     }
-                    UE_LOG(LogTemp,Display,TEXT("VOYAGER TRAUMA NET HOST RESOLVED slot=3 ammo=1 reward=12"));
+                    UE_LOG(LogTemp,Display,TEXT("VOYAGER TRAUMA NET HOST RESOLVED slot=3 ammo=%d reward=12"),Rounds-Guest->Magazine);
                     Advance(EStage::Confirm,Now);
                 }
                 return;
@@ -172,28 +185,31 @@ namespace VoyagerTraumaNetAudit
             }
             if(Stage==EStage::Aim)
             {
-                if(Now-Since<.2||Guard->IsCharging()||!Walker->GetCharacterMovement()->IsMovingOnGround())return;
+                if(Now-Since<(Fired?.36:.2)||(!Fired&&Guard->IsCharging())||!Walker->GetCharacterMovement()->IsMovingOnGround())return;
                 auto* Mesh=Guard->FindComponentByClass<USkeletalMeshComponent>();
                 if(!Mesh)return Fail(TEXT("MISSING_MESH"));
                 // A client-side trace finds the direction of the live pose.
                 // ServerMine receives only that direction. It must independently
                 // resolve the same body region from its own pose and occluders.
                 const FVector Eye=Walker->GetPawnViewLocation();
-                const FVector Head=Mesh->GetBoneLocation(TEXT("head"))+Guard->GetActorUpVector()*3.;
-                const FVector Dir=(Head-Eye).GetSafeNormal();
+                const FVector Point=Bleeding?Guard->GetActorLocation()+Guard->GetActorUpVector()*106.:
+                    Mesh->GetBoneLocation(TEXT("head"))+Guard->GetActorUpVector()*3.;
+                const FVector Dir=(Point-Eye).GetSafeNormal();
                 PC->SetControlRotation(Dir.Rotation());
                 FCollisionQueryParams Q(SCENE_QUERY_STAT(TraumaNetSight),true,Walker);
                 FHitResult Hit;
                 if(!VoyagerBodyTrace::Trace(PC->GetWorld(),Hit,Eye,Eye+Dir*120000.,Q)||
-                    Hit.GetActor()!=Guard||VoyagerBodyTrace::Part(Hit)!=1)return;
-                if(FVector::DistSquared(Head,Mesh->GetBoneLocation(TEXT("head"))+Guard->GetActorUpVector()*3.)>4.)return;
+                    Hit.GetActor()!=Guard||VoyagerBodyTrace::Part(Hit)!=(Bleeding?0:1))return;
+                if(!Bleeding&&FVector::DistSquared(Point,Mesh->GetBoneLocation(TEXT("head"))+Guard->GetActorUpVector()*3.)>4.)return;
                 Walker->ServerMine(FVector_NetQuantizeNormal(Dir));
                 UE_LOG(LogTemp,Display,TEXT("VOYAGER TRAUMA NET CLIENT FIRED slot=3"));
-                Advance(EStage::Replicate,Now);
+                ++Fired;
+                Advance(Bleeding&&Fired==1?EStage::Aim:EStage::Replicate,Now);
                 return;
             }
             if(Stage==EStage::Replicate)
             {
+                if(Bleeding&&Guard->Health>0&&Guard->Health<22&&Guard->Trauma.Serial==2)SawDrain=true;
                 if(Settled(PC,PS,State,Guard))Advance(EStage::Confirm,Now);
                 else if(Now-Since>5.)
                 {
@@ -206,7 +222,8 @@ namespace VoyagerTraumaNetAudit
             if(Stage==EStage::Confirm&&Now-Since>.75)
             {
                 if(!Settled(PC,PS,State,Guard))return Fail(TEXT("CLIENT_RESET"));
-                UE_LOG(LogTemp,Display,TEXT("VOYAGER TRAUMA NET CLIENT PASS serial=1 sever=2 hidden=1 mask=8 hp=0 guest=12 shots=1"));
+                if(Bleeding){UE_LOG(LogTemp,Display,TEXT("VOYAGER TRAUMA NET CLIENT BLEED PASS serial=3 mask=8 hp=0 guest=12 shots=2"));}
+                else {UE_LOG(LogTemp,Display,TEXT("VOYAGER TRAUMA NET CLIENT PASS serial=1 sever=2 hidden=1 mask=8 hp=0 guest=12 shots=1"));}
                 Complete();
             }
         }

@@ -1133,7 +1133,7 @@ void AVoyagerShip::ServerShoot_Implementation()
     const FVector Sight=WeaponSight();const FVector Direction=GetActorForwardVector();
     FVector End=Sight+Direction*100000.f;
     FHitResult SightHit;FCollisionQueryParams Query(SCENE_QUERY_STAT(VoyagerLaser),false,this);
-    if(VoyagerBodyTrace::Trace(GetWorld(),SightHit,Sight,End,Query))End=SightHit.ImpactPoint;
+    if(VoyagerBodyTrace::Trace(GetWorld(),SightHit,Sight,End,Query,false))End=SightHit.ImpactPoint;
     const bool AimedAtPerson=VoyagerTrauma::Find(SightHit.GetActor())!=nullptr;
     // A modest targeting cone keeps fast-moving fighters hittable with mouse flight.
     AVoyagerPirate* Assisted=nullptr;float BestAlignment=AimedAtPerson?2.f:.9982f;
@@ -1163,7 +1163,7 @@ void AVoyagerShip::ServerShoot_Implementation()
             const float Alignment=float(To.Dot(Direction)/Distance);
             if(Alignment>BestAlignment){BestAlignment=Alignment;End=It->AimPoint();}
         }
-    FHitResult Hit;bool bHit=VoyagerBodyTrace::Trace(GetWorld(),Hit,Start,End+(End-Start).GetSafeNormal()*40.f,Query);
+    FHitResult Hit;bool bHit=VoyagerBodyTrace::Trace(GetWorld(),Hit,Start,End+(End-Start).GetSafeNormal()*40.f,Query,false);
     if(bHit)
     {
         End=Hit.ImpactPoint;float Damage=20.f;if(auto PS=GetPlayerState<AVoyagerPlayerState>())Damage+=PS->Upgrades*5.f;

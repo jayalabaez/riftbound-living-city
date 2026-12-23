@@ -450,7 +450,10 @@ bool AVoyagerCityLife::GetCitizen(int32 System,int32 Planet,int32 Site,int32 Ord
     Out={};
     if(!Host||System!=ActiveSystem||Planet<0||Planet>=5||Site<0||
        (Site>=Voyager::CitySiteCount(System,Planet)&&!(Planet==0&&VoyagerHollow::IsDistrict(System,Site))))return false;
-    FScopeLock Lock(&Host->Mutex);return FillResidentView(*Host->Cities[Planet*3+Site],Ordinal,Out);
+    FScopeLock Lock(&Host->Mutex);
+    if(!FillResidentView(*Host->Cities[Planet*3+Site],Ordinal,Out))return false;
+    Out.ProcessedInput=Host->ProcessedInput;
+    return true;
 }
 bool AVoyagerCityLife::ValidateArchive(const FVoyagerCityArchive& Archive,int32 Ordinal,FVoyagerCitizenLifeView& OutResident,int64& TotalMinor,int64& IssuedMinor)
 {
@@ -472,8 +475,15 @@ void AVoyagerCityLife::SetEmbodied(int32 System,int32 Planet,int32 Site,int32 Or
 {if(Host&&System==ActiveSystem)Host->Submit({FVoyagerCityLifeHost::EInput::Embodied,Planet*3+Site,Ordinal,bEmbodied?1:0});}
 void AVoyagerCityLife::ReportPresence(int32 System,int32 Planet,int32 Site,int32 Ordinal,int32 Building)
 {if(Host&&System==ActiveSystem)Host->Submit({FVoyagerCityLifeHost::EInput::Presence,Planet*3+Site,Ordinal,Building});}
-void AVoyagerCityLife::ApplyCitizenDamage(int32 System,int32 Planet,int32 Site,int32 Ordinal,int32 HealthRemaining)
-{if(Host&&System==ActiveSystem)Host->Submit({FVoyagerCityLifeHost::EInput::Health,Planet*3+Site,Ordinal,HealthRemaining});}
+uint64 AVoyagerCityLife::ApplyCitizenDamage(int32 System,int32 Planet,int32 Site,int32 Ordinal,int32 HealthRemaining)
+{
+    if(!HasAuthority()||!Host||System!=ActiveSystem)return 0;
+    const FVoyagerCityLifeHost::FInput Input{FVoyagerCityLifeHost::EInput::Health,Planet*3+Site,Ordinal,HealthRemaining};
+    uint64 Id=Host->Submit(Input);
+    // The last wound can be fatal, so never drop it when a burst fills the queue.
+    if(!Id){Host->Flush();Id=Host->Submit(Input);}
+    return Id;
+}
 void AVoyagerCityLife::RecordCrime(AController* Offender,int32 Severity,int32 Confidence)
 {if(Host&&Offender&&PlayerSlots.Contains(Offender))Host->Submit({FVoyagerCityLifeHost::EInput::Offense,PlayerCityKey(Offender),PlayerOrdinal(Offender),Severity,Confidence});}
 void AVoyagerCityLife::ApplyPlayerDamage(AController* Controller,float DamageApplied,float HealthRemaining)

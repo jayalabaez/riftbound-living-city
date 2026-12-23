@@ -6,5 +6,16 @@
   "limp_ticks": 44,
   "interrupt_ticks": 10,
   "limp_pct": 52,
-  "blast_sever_min": 40
+  "blast_sever_min": 95,
+  "bleed": {
+    "first_ticks": 22,
+    "interval_ticks": 20,
+    "pulses": 5,
+    "torso_hp": 3,
+    "arm_hp": 1,
+    "leg_hp": 2,
+    "max_hp": 8,
+    "blast_divisor": 14,
+    "treatment_hp": 10
+  }
 }

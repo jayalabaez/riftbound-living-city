@@ -1,4 +1,5 @@
 #include "VoyagerBodyTrace.h"
+#include "VoyagerWorld.h"
 #include "VoyagerBastion.h"
 #include "VoyagerCitizen.h"
 #include "VoyagerPolice.h"
@@ -58,18 +59,24 @@ namespace VoyagerBodyTrace
             }
 
             template<class T>
-            void Check(T* Actor)
+            void Check(T* Actor,bool Corpses)
             {
                 if(!Human(Actor)||Query.GetIgnoredSourceObjects().Contains(Actor->GetUniqueID()))return;
-                const FVector Near=Actor->GetActorLocation()+Actor->GetActorUpVector()*85.;
-                if(FMath::PointDistToSegmentSquared(Near,Start,End)>FMath::Square(310.))return;
-                const auto& Wound=Actor->Trauma;
                 const bool Living=Alive(Actor);
-                if(!Living && (!Wound.bFatal||Wound.bBlast||Now-Wound.Time>12.||
+                if(Living==Corpses)return;
+                const auto& Wound=Actor->Trauma;
+                if(Living&&FMath::PointDistToSegmentSquared(Actor->GetActorLocation()+Actor->GetActorUpVector()*85.,Start,End)>FMath::Square(310.))return;
+                if(!Living && (!Wound.bFatal||Now-Wound.Time>12.||
                    (Wound.SeverMask&62)==62))return;
                 auto* Mesh=Actor->template FindComponentByClass<USkeletalMeshComponent>();
                 const bool Skinned=Mesh&&Mesh->IsRegistered()&&Mesh->GetSkinnedAsset()&&Mesh->GetBoneIndex(TEXT("head"))!=INDEX_NONE;
-                if(Skinned&&!Mesh->WasRecentlyRendered(.2f)&&!Mesh->IsRunningParallelEvaluation())
+                const bool Physical=!Living&&Skinned&&Mesh->ComponentHasTag(TEXT("VoyagerRagdoll"));
+                if(!Living)
+                {
+                    const FVector Near=Physical?Mesh->GetBoneLocation(TEXT("root")):Actor->GetActorLocation();
+                    if(FMath::PointDistToSegmentSquared(Near,Start,End)>FMath::Square(310.))return;
+                }
+                if(Skinned&&!Physical&&!Mesh->WasRecentlyRendered(.2f)&&!Mesh->IsRunningParallelEvaluation())
                 {
                     // Offscreen animation normally sleeps. Refresh only a
                     // candidate for this shot, without advancing its clip.
@@ -141,7 +148,7 @@ namespace VoyagerBodyTrace
         return 0;
     }
 
-    bool Trace(UWorld* World,FHitResult& Out,const FVector& Start,const FVector& End,const FCollisionQueryParams& Query)
+    bool Trace(UWorld* World,FHitResult& Out,const FVector& Start,const FVector& End,const FCollisionQueryParams& Query,bool IncludeBodies)
     {
         Out=FHitResult(Start,End);
         if(!World||Start.ContainsNaN()||End.ContainsNaN())return false;
@@ -163,9 +170,16 @@ namespace VoyagerBodyTrace
         FShot Shot{Start,End,Frame,Length,Now,Query,Out,Out.bBlockingHit?double(Out.Distance):Length+.001};
         // Include outstretched arms and fallen bodies outside interaction
         // capsules. No per-limb physics objects or persistent collision cost.
-        for(TActorIterator<AVoyagerBastion> It(World);It;++It)Shot.Check(*It);
-        for(TActorIterator<AVoyagerCitizen> It(World);It;++It)Shot.Check(*It);
-        for(TActorIterator<AVoyagerPoliceUnit> It(World);It;++It)Shot.Check(*It);
+        // Resolve gameplay first. A local Chaos pose can only receive a
+        // cosmetic follow-up on a ray with no living or interactive target.
+        const auto Test=[&](bool Corpses)
+        {
+            for(TActorIterator<AVoyagerBastion> It(World);It;++It)Shot.Check(*It,Corpses);
+            for(TActorIterator<AVoyagerCitizen> It(World);It;++It)Shot.Check(*It,Corpses);
+            for(TActorIterator<AVoyagerPoliceUnit> It(World);It;++It)Shot.Check(*It,Corpses);
+        };
+        Test(false);
+        if(IncludeBodies&&(!Out.GetActor()||Out.GetActor()->IsA<AVoyagerWorld>()))Test(true);
         return Out.bBlockingHit;
     }
 }

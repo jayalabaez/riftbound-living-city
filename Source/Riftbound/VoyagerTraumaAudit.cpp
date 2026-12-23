@@ -7,6 +7,9 @@
 #include "VoyagerGameMode.h"
 #include "VoyagerShip.h"
 #include "VoyagerTraumaFX.h"
+#include "VoyagerRagdoll.h"
+#include "Animation/AnimationAsset.h"
+#include "Engine/SkeletalMesh.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -20,6 +23,132 @@
 
 namespace VoyagerTraumaAudit
 {
+    // Isolated solver load test. Stage nine real character meshes together
+    // on the Eos landing field. The ordinary encounter below covers damage,
+    // credit and weapon handling independently of this synthetic burst.
+    struct FStress
+    {
+        TWeakObjectPtr<USkeletalMeshComponent> Bodies[9];
+        FVector Field=FVector::ZeroVector;
+        TArray<double> Times;
+        int32 Phase=0,Peak=0;
+        double Started=0.,Previous=0.;
+        void Finish(const TCHAR* Reason)
+        {
+            if(Reason)UE_LOG(LogTemp,Error,TEXT("VOYAGER TRAUMA AUDIT FAIL stress=%s phase=%d"),Reason,Phase);
+            Phase=-1;
+            FPlatformMisc::RequestExit(false);
+        }
+
+        void Run(AVoyagerController* PC)
+        {
+            if(Phase<0)return;
+            auto* World=PC->GetWorld();
+            const double Now=World->GetTimeSeconds();
+            const double Age=Now-Started;
+            if(!Phase)
+            {
+                auto* Ship=Cast<AVoyagerShip>(PC->GetPawn());
+                if(!Ship)return Finish(TEXT("CRAFT"));
+                const FVector Base=AVoyagerBastion::Center();
+                Ship->DisableInput(PC);
+                Ship->ResetFlight(Base+FVector(0,0,160),FRotator::ZeroRotator,true);
+                Field=Base+FVector(2100,0,0);
+                const TCHAR* Names[]={TEXT("Guard"),TEXT("Male"),TEXT("Female")};
+                for(int32 I=0;I<9;++I)
+                {
+                    const auto* Variant=Names[I%3];
+                    const FString Folder=FString::Printf(TEXT("/Game/Characters/Import/%s/Citizen%s/SkeletalMeshes/Citizen%s"),Variant,Variant,Variant);
+                    auto* Model=LoadObject<USkeletalMesh>(nullptr,*(Folder+TEXT(".Citizen")+Variant));
+                    const FString Anim=FString::Printf(TEXT("Citizen%sA_Citizen%s_Idle"),Variant,Variant);
+                    auto* Clip=LoadObject<UAnimationAsset>(nullptr,*(Folder+TEXT("A_Citizen")+Variant+TEXT("_Idle.")+Anim));
+                    if(!Model||!Clip)return Finish(TEXT("MODEL"));
+                    const FVector P=Field+FVector((I/3-1)*240.,(I%3-1)*240.,0.);
+                    const FVector Up=Voyager::SurfaceNormal(Voyager::HomeSystem,Voyager::BastionPlanet,P);
+                    const FVector Ground=Voyager::SurfacePoint(Voyager::HomeSystem,Voyager::BastionPlanet,Up,3.);
+                    const auto Rotation=Voyager::TangentRotation(Up,-FVector::ForwardVector);
+                    auto* Subject=World->SpawnActor<AActor>(Ground,Rotation);
+                    if(!Subject)return Finish(TEXT("SPAWN"));
+                    auto* Root=NewObject<USceneComponent>(Subject);
+                    Subject->SetRootComponent(Root);
+                    Root->RegisterComponent();
+                    Subject->SetActorLocationAndRotation(Ground,Rotation);
+                    auto* Mesh=NewObject<USkeletalMeshComponent>(Subject);
+                    Mesh->SetupAttachment(Root);
+                    Mesh->SetRelativeRotation(FRotator(0,-90,0));
+                    Mesh->SetSkeletalMeshAsset(Model);
+                    Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+                    Mesh->SetAnimationMode(EAnimationMode::AnimationSingleNode);
+                    Mesh->RegisterComponent();
+                    Mesh->PlayAnimation(Clip,true);
+                    Bodies[I]=Mesh;
+                }
+                Started=Now;
+                Phase=1;
+                return;
+            }
+            if(Phase==1&&Age<2.5)return;
+            const double Wall=FPlatformTime::Seconds();
+            if(Previous)Times.Add(1000.*(Wall-Previous));
+            Previous=Wall;
+            if(Phase==1)
+            {
+                for(int32 I=0;I<9;++I)
+                {
+                    auto* Mesh=Bodies[I].Get();
+                    if(!Mesh)return Finish(TEXT("LOST_MESH"));
+                    const FVector Chest=Mesh->GetBoneLocation(TEXT("spine01"));
+                    const bool Launched=VoyagerRagdoll::Fall(Mesh,Chest,(Chest-Field).GetSafeNormal(),0,true,0.f);
+                    if(Launched!=(I<8))return Finish(TEXT("BUDGET"));
+                    if(!Launched)
+                    {
+                        const auto* Variant=TEXT("Female");
+                        const FString Name=TEXT("CitizenFemaleA_CitizenFemale_Death");
+                        auto* Clip=LoadObject<UAnimationAsset>(nullptr,*(FString(TEXT("/Game/Characters/Import/"))+Variant+TEXT("/CitizenFemale/SkeletalMeshes/")+Name+TEXT(".")+Name));
+                        if(!Clip)return Finish(TEXT("FALLBACK"));
+                        Mesh->PlayAnimation(Clip,false);
+                    }
+                }
+                Phase=2;
+                Started=Now;
+            }
+            const int32 Active=VoyagerRagdoll::Active(World);
+            Peak=FMath::Max(Peak,Active);
+            if(Active>8)return Finish(TEXT("OVERRUN"));
+            if(Phase==2&&Now-Started>5.8)
+            {
+                double Low=1.e5,High=-1.e5;
+                for(int32 I=0;I<8;++I)
+                {
+                    auto* Mesh=Bodies[I].Get();
+                    if(!Mesh||!Mesh->IsSimulatingPhysics())return Finish(TEXT("RETIRED_EARLY"));
+                    const FVector Hip=Mesh->GetBoneLocation(TEXT("root"));
+                    const FVector Up=Voyager::SurfaceNormal(Voyager::HomeSystem,Voyager::BastionPlanet,Hip);
+                    const double Height=(Hip-Voyager::SurfacePoint(Voyager::HomeSystem,Voyager::BastionPlanet,Up)).Dot(Up);
+                    Low=FMath::Min(Low,Height);
+                    High=FMath::Max(High,Height);
+                    if(Hip.ContainsNaN())return Finish(TEXT("NONFINITE"));
+                }
+                UE_LOG(LogTemp,Display,TEXT("VOYAGER STRESS rest awake=%d hip_cm=%.1f..%.1f"),Active,Low,High);
+                if(Peak!=8||Active||Low< -40.||High>65.)return Finish(TEXT("SUPPORT"));
+                VoyagerRagdoll::Shockwave(World,Field+FVector(0,0,130),1850.f);
+                const int32 Woken=VoyagerRagdoll::Active(World);
+                UE_LOG(LogTemp,Display,TEXT("VOYAGER STRESS reactivated=%d"),Woken);
+                if(Woken<1||Woken>8)return Finish(TEXT("WAKE"));
+                Started=Now;
+                Phase=3;
+            }
+            if(Phase!=3||Now-Started<5.8)return;
+            if(Active||Times.Num()<2)return Finish(TEXT("RESLEEP"));
+            Times.Sort();
+            double Total=0.;
+            for(double Time:Times)Total+=Time;
+            UE_LOG(LogTemp,Display,TEXT("VOYAGER STRESS PASS peak=%d fallback=1 asleep=8 frames=%d fps=%.2f p95=%.2fms max=%.2fms"),
+                Peak,Times.Num(),1000.*Times.Num()/Total,Times[Times.Num()*95/100],Times.Last());
+            Finish(nullptr);
+        }
+    };
+
     enum class EStep : uint8 { Start,Exit,Head,Body,Second,Leg,Third,Chest,Blast,Verify,Done };
 
     struct FRun
@@ -32,6 +161,22 @@ namespace VoyagerTraumaAudit
         double Since=0.,LastShot=0.;
         bool Headless=false,Photo=false,NoCaptures=false;
         double Previous=0.;
+        double BlastPeak=0.,BlastTravel=0.,BlastTilt=0.;
+        int32 AwakePeak=0;
+        bool FallPhoto=false,AirPhoto=false,ContactChecked=false;
+        int32 PhysicsKills=0;
+
+        FVector HipOffset()const
+        {
+            const auto* Mesh=Guard->FindComponentByClass<USkeletalMeshComponent>();
+            return Mesh->GetBoneLocation(TEXT("root"))-Guard->GetActorLocation();
+        }
+        void Track()
+        {
+            if(Headless||NoCaptures)return;
+            auto* PC=Cast<APlayerController>(Walker->GetController());
+            if(PC)PC->SetControlRotation((Guard->GetActorLocation()+HipOffset()-Walker->GetPawnViewLocation()).Rotation());
+        }
         TArray<double> Frames;
         VoyagerTraumaFX::FStats Peak;
 
@@ -98,7 +243,15 @@ namespace VoyagerTraumaAudit
             Mask|=1<<Guard->Slot;
             if(Guard->Health||!Guard->Trauma.bFatal||Guard->IsCharging()||!Guard->Trauma.SeverMask||
                State->BastionMask!=Mask||PS->Minerals!=Balance+12*Kills)
-                Fail(TEXT("DEATH_MASK_OR_PRIZE"));
+                return Fail(TEXT("DEATH_MASK_OR_PRIZE"));
+            if(Headless)return;
+            auto* Mesh=Guard->FindComponentByClass<USkeletalMeshComponent>();
+            if(!Mesh)return Fail(TEXT("NO_MESH"));
+            if(!Mesh->ComponentHasTag(TEXT("VoyagerRagdoll")))return;
+            if(Mesh->Bodies.Num()!=16||Mesh->Constraints.Num()!=15||!Mesh->IsSimulatingPhysics()||
+               Mesh->GetCollisionEnabled()!=ECollisionEnabled::PhysicsOnly||Mesh->IsGravityEnabled())
+                return Fail(TEXT("SOLVER_SETUP"));
+            ++PhysicsKills;
         }
 
         void Update(AVoyagerController* PC,AVoyagerGameMode* GM,AVoyagerState* State,AVoyagerPlayerState* PS)
@@ -124,6 +277,7 @@ namespace VoyagerTraumaAudit
                     if(Previous)Frames.Add(1000.*(T-Previous));
                     Previous=T;
                 }
+                AwakePeak=FMath::Max(AwakePeak,VoyagerRagdoll::Active(World));
                 const auto Stats=VoyagerTraumaFX::Stats(World);
                 Peak.Pieces=FMath::Max(Peak.Pieces,Stats.Pieces);
                 Peak.Drops=FMath::Max(Peak.Drops,Stats.Drops);
@@ -179,9 +333,29 @@ namespace VoyagerTraumaAudit
             if(PS->Minerals!=Balance+12*Kills||State->BastionMask!=Mask)return Fail(TEXT("DUPLICATE_PRIZE"));
             if(Stage==EStep::Verify)
             {
+                if(!Headless)
+                {
+                    const FVector Delta=HipOffset();
+                    if(Delta.ContainsNaN()||Delta.Size()>2500.)return Fail(TEXT("BLAST_DIVERGED"));
+                    const FVector Up=Guard->GetActorUpVector();
+                    if(Age<.65&&Delta.Dot(Up)>120.)
+                    {
+                        const auto* Mesh=Guard->FindComponentByClass<USkeletalMeshComponent>();
+                        const FVector Spine=Mesh->GetBoneLocation(TEXT("spine01"))-Mesh->GetBoneLocation(TEXT("spine03"));
+                        const double Cos=FMath::Clamp(Spine.GetSafeNormal().Dot(Up),-1.,1.);
+                        BlastTilt=FMath::Max(BlastTilt,FMath::RadiansToDegrees(FMath::Acos(Cos)));
+                    }
+                    BlastPeak=FMath::Max(BlastPeak,Delta.Dot(Up));
+                    BlastTravel=FMath::Max(BlastTravel,FVector::VectorPlaneProject(Delta,Up).Size());
+                    Track();
+                }
                 if(Age<.22)return;
                 if(!Photo){Capture(TEXT("BlastAfter"));Photo=true;return;}
+                if(Age>.55&&!AirPhoto){Capture(TEXT("Airborne"));AirPhoto=true;return;}
                 if(Age<1.85||FScreenshotRequest::IsScreenshotRequested())return;
+                UE_LOG(LogTemp,Display,TEXT("VOYAGER TRAUMA AUDIT CHAOS kills=%d peak_awake=%d blast_peak_cm=%.1f travel_cm=%.1f tilt_deg=%.1f"),
+                    PhysicsKills,AwakePeak,BlastPeak,BlastTravel,BlastTilt);
+                if(PhysicsKills==3&&(BlastPeak<120.||BlastTravel<100.||BlastTilt<32.))return Fail(TEXT("BLAST_MOTION"));
                 if(Shots!=8||PC->Magazine!=Ammo-Shots||PS->ItemCount(EVoyagerItem::EnergyCell)!=Cells-Shots-4)
                     return Fail(TEXT("AMMUNITION"));
                 if(Frames.Num()>1)
@@ -210,7 +384,16 @@ namespace VoyagerTraumaAudit
             {
                 if(Age<.12)return;
                 if(!Photo){Capture(TEXT("HeadAfter"));Photo=true;return;}
+                Track();
+                if(Age>.65&&!FallPhoto){Capture(TEXT("Falling"));FallPhoto=true;return;}
                 if(Age<2.3)return;
+                if(!Headless&&!ContactChecked&&PhysicsKills)
+                {
+                    ContactChecked=true;
+                    const double Height=HipOffset().Dot(Guard->GetActorUpVector());
+                    UE_LOG(LogTemp,Display,TEXT("VOYAGER TRAUMA AUDIT CONTACT hip_cm=%.1f"),Height);
+                    if(!FMath::IsFinite(Height)||Height< -30.||Height>65.)return Fail(TEXT("GROUND_CONTACT"));
+                }
             }
             if(Stage==EStep::Second||Stage==EStep::Third)
             {
@@ -328,7 +511,14 @@ namespace VoyagerTraumaAudit
         auto* GM=World->GetAuthGameMode<AVoyagerGameMode>();
         auto* State=World->GetGameState<AVoyagerState>();
         auto* PS=PC?PC->GetPlayerState<AVoyagerPlayerState>():nullptr;
-        if(PC&&GM&&State&&PS&&PC->GetPawn())Run.Update(PC,GM,State,PS);
+        if(!PC||!GM||!State||!PS||!PC->GetPawn())return;
+        static const bool Stress=FParse::Param(FCommandLine::Get(),TEXT("TraumaStress"));
+        if(Stress)
+        {
+            static FStress Bench;
+            Bench.Run(PC);
+        }
+        else Run.Update(PC,GM,State,PS);
     }
 
     struct FRegistration

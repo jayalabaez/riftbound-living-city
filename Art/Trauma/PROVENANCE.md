@@ -28,7 +28,15 @@ responses or authority over hit classification.
 
 The full setting tracks up to 12 recent wounds on the moving skeleton and
 reuses the same droplet pool for a short, diminishing trickle. These visual
-events do not inflict additional damage.
+events are independent of the server's wound timer and health drain.
+
+## Local ragdolls
+
+VoyagerRagdollRig.cpp derives capsule dimensions and joint frames directly
+from the reference skeletons of the same three shipped characters. The
+physics shapes, joint limits and impulse response are original runtime
+code. The engine's built-in Chaos solver runs them locally. No additional
+character asset, motion capture or plugin was imported.
 
 ## Pulse sidearm
 

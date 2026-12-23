@@ -1,4 +1,6 @@
 #include "VoyagerBastion.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "VoyagerBleed.h"
 #include "VoyagerGameMode.h"
 #include "VoyagerCharacter.h"
 #include "VoyagerShip.h"
@@ -89,11 +91,12 @@ namespace
 
     void Solid(UPrimitiveComponent* C,bool Structure)
     {
-        C->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+        C->SetCollisionEnabled(Structure?ECollisionEnabled::QueryAndPhysics:ECollisionEnabled::QueryOnly);
         C->SetCollisionObjectType(Structure?ECC_WorldStatic:ECC_Pawn);
         C->SetCollisionResponseToAllChannels(ECR_Ignore);
         C->SetCollisionResponseToChannel(ECC_Visibility,ECR_Block);
         C->SetCollisionResponseToChannel(ECC_Pawn,ECR_Block);
+        if(Structure)C->SetCollisionResponseToChannel(ECC_PhysicsBody,ECR_Block);
         C->SetGenerateOverlapEvents(false);
     }
 }
@@ -201,6 +204,10 @@ void AVoyagerGameMode::StreamBastion(float D)
     {
         if(!Nearby)
         {
+            // Finish a short, attributed wound before releasing a remote guard.
+            // System transitions still discard all temporary encounters.
+            if(State&&State->SystemSeed==Voyager::HomeSystem&&!State->bTransitioning&&
+                Defenders[I].IsValid()&&Defenders[I]->FindComponentByClass<UVoyagerBleed>())continue;
             if(Defenders[I].IsValid())Defenders[I]->Destroy();
             Defenders[I].Reset();
             continue;
@@ -290,7 +297,8 @@ void AVoyagerBastion::OnRep_Health()
     Turret->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     if(Beam)Beam->SetVisibility(false);
     if(GetNetMode()!=NM_DedicatedServer)Visuals.Present(0.f,true,false,false,FVector::ZeroVector);
-    SetActorTickEnabled(!IsTower()&&Trauma.Active()&&GetNetMode()!=NM_DedicatedServer);
+    SetActorTickEnabled(!IsTower()&&Trauma.Active()&&GetNetMode()!=NM_DedicatedServer&&
+        !FindComponentByTag(USkeletalMeshComponent::StaticClass(),TEXT("VoyagerRagdoll")));
 }
 
 FVector AVoyagerBastion::AimPoint()const{return GetActorLocation()+GetActorUpVector()*(IsTower()?2700.:115.);}
@@ -464,13 +472,14 @@ float AVoyagerBastion::TakeDamage(float Damage,const FDamageEvent& Event,AContro
     if(Health<=0||(State->BastionMask&(1<<Slot)))return 0;
     const auto Result=Bastion::hit(Combat,IsTower()?Defense().Tower:Defense().Guard,FMath::RoundToInt(FMath::Min(100000.f,Damage)));
     Health=Combat.hp;
+    if(!IsTower())UVoyagerBleed::Record(this,Event,InstigatorController,float(Result.applied),float(Health),Trauma.Part);
     if(Result.killed)
     {
         Locked=nullptr;
         bMoving=false;
         State->BastionMask|=1<<Slot;
         State->ForceNetUpdate();
-        Flash(AimPoint(),true);
+        if(!VoyagerBleed::IsPulse(Event))Flash(AimPoint(),true);
         OnRep_Health();
         if(!IsTower())SetLifeSpan(15.f);
         auto* PS=InstigatorController?InstigatorController->GetPlayerState<AVoyagerPlayerState>():nullptr;

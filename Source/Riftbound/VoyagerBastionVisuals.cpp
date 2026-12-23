@@ -309,6 +309,7 @@ void FVoyagerBastionVisuals::Present(float DeltaSeconds,bool Dead,bool Moving,bo
         const int32 Pose=Dead?Fall:Charging?Ready:Moving?Jog:Rest;
         if(Pose!=LastPose)
         {
+            if(!Mesh->ComponentHasTag(TEXT("VoyagerRagdoll")))
             if(auto* Clip=Cast<UAnimationAsset>(Clips[Pose].Get()))
             {
                 Mesh->PlayAnimation(Clip,!Dead);
