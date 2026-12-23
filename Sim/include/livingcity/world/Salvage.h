@@ -16,12 +16,12 @@ enum class Transfer : u8 { none, recover, collect };
 struct Result {
     Transfer action=Transfer::none;
     i32 cells=0;
-    bool give_carbine=false;
+    bool give_weapon=false;
 };
 // One decision per interaction, consumed immediately by the authority. Age
 // and distances come from the world, never from a client or a physics prop.
 constexpr Result claim(Rules r, i32 age, i32 cm, bool available, bool clear,
-                       bool original_owner, i32 after_aid, bool has_carbine, i32 cells) {
+                       bool original_owner, i32 after_aid, bool has_weapon, i32 cells) {
     if (!available || !clear || !valid(r) || age<r.settle_ticks ||
         age>=r.lifetime_ticks || cm<0) return {};
     if (original_owner) {
@@ -29,7 +29,7 @@ constexpr Result claim(Rules r, i32 age, i32 cm, bool available, bool clear,
             cm>r.recovery_cm) return {};
         return {Transfer::recover};
     }
-    if (cm>r.reach_cm || cells<0 || cells>999 || (cells==999 && has_carbine)) return {};
-    return {Transfer::collect, cells>999-r.cells?999-cells:r.cells, !has_carbine};
+    if (cm>r.reach_cm || cells<0 || cells>999 || (cells==999 && has_weapon)) return {};
+    return {Transfer::collect, cells>999-r.cells?999-cells:r.cells, !has_weapon};
 }
 }

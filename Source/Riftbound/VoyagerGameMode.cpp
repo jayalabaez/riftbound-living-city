@@ -31,7 +31,7 @@ namespace
 {
     bool IsVoyagerTest()
     {
-        static const TCHAR* Flags[]={TEXT("VoyagerSalvageAudit"),TEXT("VoyagerInjuryAudit"),TEXT("VoyagerBleedAudit"),TEXT("VoyagerTraumaAudit"),TEXT("VoyagerBastionAudit"),TEXT("VoyagerRushAudit"),TEXT("VoyagerHollowAudit"),TEXT("VoyagerWildAudit"),TEXT("VoyagerHangarAudit"),TEXT("VoyagerDogfightAudit"),TEXT("VoyagerDeckAudit"),TEXT("VoyagerLiftAudit"),TEXT("VoyagerUXAudit"),TEXT("VoyagerMetroNetAudit"),TEXT("VoyagerMetroAudit"),TEXT("VoyagerCityfallAudit"),TEXT("VoyagerHomeAudit"),TEXT("VoyagerSafetyAudit"),TEXT("VoyagerBenchmark"),TEXT("VoyagerPoliceAudit"),TEXT("VoyagerHuntAudit"),TEXT("VoyagerCosmosAudit"),TEXT("VoyagerDestructionAudit"),TEXT("VoyagerSurvivalAudit"),
+        static const TCHAR* Flags[]={TEXT("VoyagerArsenalAudit"),TEXT("VoyagerSalvageAudit"),TEXT("VoyagerInjuryAudit"),TEXT("VoyagerBleedAudit"),TEXT("VoyagerTraumaAudit"),TEXT("VoyagerBastionAudit"),TEXT("VoyagerRushAudit"),TEXT("VoyagerHollowAudit"),TEXT("VoyagerWildAudit"),TEXT("VoyagerHangarAudit"),TEXT("VoyagerDogfightAudit"),TEXT("VoyagerDeckAudit"),TEXT("VoyagerLiftAudit"),TEXT("VoyagerUXAudit"),TEXT("VoyagerMetroNetAudit"),TEXT("VoyagerMetroAudit"),TEXT("VoyagerCityfallAudit"),TEXT("VoyagerHomeAudit"),TEXT("VoyagerSafetyAudit"),TEXT("VoyagerBenchmark"),TEXT("VoyagerPoliceAudit"),TEXT("VoyagerHuntAudit"),TEXT("VoyagerCosmosAudit"),TEXT("VoyagerDestructionAudit"),TEXT("VoyagerSurvivalAudit"),
             TEXT("VoyagerCityLifeAudit"),TEXT("VoyagerCrimeAudit"),TEXT("VoyagerBuildingAudit"),TEXT("VoyagerRealismAudit"),TEXT("VoyagerAITest"),TEXT("LivingCityIsolationAudit"),
             TEXT("VoyagerCityNetAudit"),TEXT("VoyagerCityAudit"),TEXT("VoyagerLifeAudit"),TEXT("VoyagerTest"),TEXT("VoyagerNetTest"),TEXT("VoyagerSurfaceAudit"),TEXT("VoyagerGearAudit"),TEXT("VoyagerReplicationAudit"),TEXT("VoyagerExcavationAudit"),TEXT("VoyagerBreakageAudit")};
         for(const TCHAR* Flag:Flags)if(FParse::Param(FCommandLine::Get(),Flag))return true;
@@ -57,7 +57,7 @@ namespace
         if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerHomeAudit")))return TEXT("Voyager-Automation-Home");
         if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerSafetyAudit")))return TEXT("Voyager-Automation-Safety");
         if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerBenchmark")))return TEXT("Voyager-Automation-Benchmark");
-        static const TCHAR* NewAudits[]={TEXT("Salvage"),TEXT("Injury"),TEXT("Bleed"),TEXT("Trauma"),TEXT("Bastion"),TEXT("Rush"),TEXT("Hollow"),TEXT("Wild"),TEXT("Hangar"),TEXT("Dogfight"),TEXT("Deck"),TEXT("Lift"),TEXT("UX"),TEXT("Police"),TEXT("Hunt"),TEXT("Cosmos"),TEXT("Destruction"),TEXT("Survival"),TEXT("CityLife"),TEXT("Surface"),TEXT("Gear"),TEXT("Replication"),TEXT("Excavation"),TEXT("Breakage"),TEXT("Cityfall")};
+        static const TCHAR* NewAudits[]={TEXT("Arsenal"),TEXT("Salvage"),TEXT("Injury"),TEXT("Bleed"),TEXT("Trauma"),TEXT("Bastion"),TEXT("Rush"),TEXT("Hollow"),TEXT("Wild"),TEXT("Hangar"),TEXT("Dogfight"),TEXT("Deck"),TEXT("Lift"),TEXT("UX"),TEXT("Police"),TEXT("Hunt"),TEXT("Cosmos"),TEXT("Destruction"),TEXT("Survival"),TEXT("CityLife"),TEXT("Surface"),TEXT("Gear"),TEXT("Replication"),TEXT("Excavation"),TEXT("Breakage"),TEXT("Cityfall")};
         for(const TCHAR* Audit:NewAudits)if(FParse::Param(FCommandLine::Get(),*FString::Printf(TEXT("Voyager%sAudit"),Audit)))return FString::Printf(TEXT("Voyager-Automation-%s"),Audit);
         if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerNetTest")))return TEXT("Voyager-Automation-Network");
         // D-051: a siege run keeps its own slot; the expedition's is never touched by it.
@@ -69,8 +69,8 @@ namespace
         if(bLegacy||Input.IsEmpty())return VoyagerItems::StartingInventory();
         TArray<int32> Items;Items.Init(0,int32(EVoyagerItem::Count));
         for(int32 I=0;I<Items.Num()&&I<Input.Num();++I)Items[I]=FMath::Clamp(Input[I],0,999);
-        // Pre-carbine saves end at EnergyCell and zero-fill the appended slot.
-        Items[int32(EVoyagerItem::Carbine)]=FMath::Min(1,Items[int32(EVoyagerItem::Carbine)]);
+        // Older inventories end at EnergyCell or Carbine. New ownership flags default to zero.
+        for(int32 I=VoyagerItems::SupplyCount;I<Items.Num();++I)Items[I]=FMath::Min(1,Items[I]);
         return Items;
     }
     bool ValidSavedCustody(const UVoyagerSave*)

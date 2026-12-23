@@ -1,4 +1,6 @@
 #include "VoyagerPolice.h"
+#include "VoyagerVolley.h"
+#include "VoyagerGuardKit.h"
 #include "VoyagerHumanMesh.h"
 #include "VoyagerBleed.h"
 #include "Algo/Reverse.h"
@@ -50,14 +52,14 @@ void AVoyagerPoliceUnit::Assign(AController* Target,bool Vehicle,int32 Slot)
 void AVoyagerPoliceUnit::AssignDrone(AController* Target,int32 Slot)
 {bDrone=true;Assign(Target,false,Slot);}
 void AVoyagerPoliceUnit::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
-{Super::GetLifetimeReplicatedProps(OutLifetimeProps);DOREPLIFETIME(AVoyagerPoliceUnit,bVehicle);DOREPLIFETIME(AVoyagerPoliceUnit,bDrone);DOREPLIFETIME(AVoyagerPoliceUnit,Health);DOREPLIFETIME(AVoyagerPoliceUnit,Trauma);DOREPLIFETIME(AVoyagerPoliceUnit,bMoving);DOREPLIFETIME(AVoyagerPoliceUnit,Pose);}
+{Super::GetLifetimeReplicatedProps(OutLifetimeProps);DOREPLIFETIME(AVoyagerPoliceUnit,SlotIndex);DOREPLIFETIME(AVoyagerPoliceUnit,bVehicle);DOREPLIFETIME(AVoyagerPoliceUnit,bDrone);DOREPLIFETIME(AVoyagerPoliceUnit,Health);DOREPLIFETIME(AVoyagerPoliceUnit,Trauma);DOREPLIFETIME(AVoyagerPoliceUnit,Tactics);DOREPLIFETIME(AVoyagerPoliceUnit,bMoving);DOREPLIFETIME(AVoyagerPoliceUnit,Pose);}
 void AVoyagerPoliceUnit::OnRep_Kind(){BuildVisuals();}
 void AVoyagerPoliceUnit::OnRep_Pose(){if(!HasAuthority())SetActorLocationAndRotation(Pose.Location,Pose.Rotation,false);}
 void AVoyagerPoliceUnit::BuildVisuals()
 {
     Collision->SetSphereRadius(bDrone?70.f:bVehicle?220.f:85.f);Collision->SetRelativeLocation(FVector(0,0,bDrone?0:bVehicle?60:90));
     if(GetNetMode()==NM_DedicatedServer)return;
-    const int32 Kind=bDrone?2:bVehicle?1:0;
+    const int32 Kind=bDrone?2:bVehicle?1:3+int32(VoyagerArsenal::Weapon(this));
     // SpawnActor calls BeginPlay before Assign. Reassigning a suspect or receiving
     // both replicated kind flags must retain the existing presentation components.
     if(BuiltVisualKind==Kind)return;
@@ -71,7 +73,7 @@ void AVoyagerPoliceUnit::BuildVisuals()
         auto* Component=RiftVisual::Mesh(this,VisualRoot,MakeUniqueObjectName(this,UStaticMeshComponent::StaticClass(),FName(Name)),Shape,At,Scale,Color,Glow);
         Component->ComponentTags.Add(FName(Name));AddInstanceComponent(Component);return Component;
     };
-    const FLinearColor Armor(.045f,.07f,.09f),Steel(.26f,.3f,.34f);
+    const FLinearColor Armor(.045f,.07f,.09f);
     if(bVehicle||bDrone)
     {
         auto Mesh=LoadObject<UStaticMesh>(nullptr,bDrone?TEXT("/Game/Security/SM_SentinelDrone.SM_SentinelDrone"):TEXT("/Game/Security/SM_VesperCruiser.SM_VesperCruiser"));
@@ -105,25 +107,9 @@ void AVoyagerPoliceUnit::BuildVisuals()
             if(IdleClip)Body->PlayAnimation(IdleClip,true);
         }
         UStaticMeshComponent* Gear[]={
-            Part(TEXT("CarbineReceiver"),TEXT("Cube"),FVector(29,18,126),FVector(.60f,.09f,.14f),Armor),
-            Part(TEXT("CarbineBarrel"),TEXT("Cube"),FVector(65,18,129),FVector(.35f,.047f,.05f),Steel),
-            Part(TEXT("CarbineMagazine"),TEXT("Cube"),FVector(32,18,112),FVector(.10f,.08f,.23f),Armor),
             Part(TEXT("BodyArmor"),TEXT("Cube"),FVector(2,0,119),FVector(.23f,.39f,.41f),Armor),
             Part(TEXT("Badge"),TEXT("Cube"),FVector(15,-9,132),FVector(.018f,.07f,.085f),FLinearColor(.65f,.69f,.34f))};
-        // Keep all three carbine pieces together when the officer lets go.
-        auto* Rifle=NewObject<USceneComponent>(this);
-        AddInstanceComponent(Rifle);
-        Rifle->SetupAttachment(VisualRoot);
-        Rifle->SetRelativeLocation(FVector(28,13,133));
-        Rifle->ComponentTags.Add(TEXT("VoyagerWeapon"));
-        Rifle->ComponentTags.Add(TEXT("VoyagerOfficerCarbine"));
-        Rifle->RegisterComponent();
-        for(int32 Index=0;Index<3;++Index)if(Gear[Index])
-            Gear[Index]->AttachToComponent(Rifle,FAttachmentTransformRules::KeepWorldTransform);
-        // Vest, badge and carbine ride the chest bone, so they lean into the run and go down
-        // with the officer instead of hanging where a standing torso was. Their placement is
-        // converted into the bone's frame from the mesh's reference pose, not from whatever
-        // pose the animation has evaluated yet.
+        // Bind the vest and badge in the reference pose.
         static const FName Chest(TEXT("spine02"));
         const USkeletalMesh* BodyMesh=Body?Body->GetSkeletalMeshAsset():nullptr;
         const int32 ChestBone=BodyMesh?BodyMesh->GetRefSkeleton().FindBoneIndex(Chest):INDEX_NONE;
@@ -134,7 +120,7 @@ void AVoyagerPoliceUnit::BuildVisuals()
             for(int32 Bone=ChestBone;Bone!=INDEX_NONE;Bone=Skeleton.GetParentIndex(Bone))
                 ChestInBody=ChestInBody*Skeleton.GetRefBonePose()[Bone];
             const FTransform BodyInRoot=Body->GetRelativeTransform();
-            USceneComponent* Equipment[]={Rifle,Gear[3],Gear[4]};
+            USceneComponent* Equipment[]={Gear[0],Gear[1]};
             for(USceneComponent* Piece:Equipment)
             {
                 if(!Piece)continue;
@@ -143,6 +129,7 @@ void AVoyagerPoliceUnit::BuildVisuals()
                 Piece->SetRelativeTransform(InChest);
             }
         }
+        if(Body)VoyagerGuardKit::Build(Body,TEXT("VoyagerOfficerCarbine"));
     }
 }
 bool AVoyagerPoliceUnit::HasClearSight(const AActor* Observer,const APawn* Target,float Range)
@@ -305,9 +292,10 @@ void AVoyagerPoliceUnit::Tick(float D)
         VisualRoot->SetWorldLocation(FMath::VInterpTo(VisualRoot->GetComponentLocation(),Pose.Location+Hover,D,16.f));
         VisualRoot->SetWorldRotation(FQuat::Slerp(VisualRoot->GetComponentQuat(),Pose.Rotation.Quaternion(),1-FMath::Exp(-D*16.f)));
         if(Health<=0&&Collision->IsCollisionEnabled())Collision->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        if(Body)VoyagerGuardKit::Present(Body);
         if(Body&&(Health>0||!Body->ComponentHasTag(TEXT("VoyagerRagdoll"))))if(auto Instance=Body->GetSingleNodeInstance())
         {
-            UAnimationAsset* Clip=Health<=0?DeathClip.Get():bMoving?RunClip.Get():(Trauma.bDisarmed||Trauma.Reacting())?IdleClip.Get():AimClip.Get();
+            UAnimationAsset* Clip=Health<=0?DeathClip.Get():bMoving?RunClip.Get():VoyagerArsenal::Ready(this)?AimClip.Get():IdleClip.Get();
             if(Clip&&Instance->GetAnimationAsset()!=Clip)Body->PlayAnimation(Clip,Health>0);
             // Imported run cycle travels 210 cm in 0.72 s; pursuit moves at 420 cm/s.
             Instance->SetPlayRate(Health>0&&bMoving?1.44f:1.f);
@@ -334,6 +322,7 @@ void AVoyagerPoliceUnit::Tick(float D)
     if(State->bTransitioning)return;
     if(!bVehicle&&!bDrone&&Trauma.Responding())
     {
+        Tactics.Stop();
         const FVector Before=GetActorLocation();
         // Keep the run cycle between 20 Hz steps instead of toggling idle
         // every render frame. Foot pursuit recomputes velocity on recovery.
@@ -344,13 +333,27 @@ void AVoyagerPoliceUnit::Tick(float D)
         NextRoute=0.f;
         return;
     }
-    if(Trauma.bDisarmed){bMoving=false;Velocity=FVector::ZeroVector;return;}
+    if(Trauma.bDisarmed){Tactics.Stop();bMoving=false;Velocity=FVector::ZeroVector;return;}
     APawn* Target=C->GetPawn();if(!Target)return;
     const bool Visible=CanSee(Target);if(Visible){Law->Contact(C,Target->GetActorLocation());LostContact=0;}else LostContact+=D;
     const FVector Known=PS->LastKnownPosition;const double Distance=FVector::Dist(GetActorLocation(),Known);
     // Cruisers stop outside buildings; officers approach from cover and fan out.
-    if(bDrone)MoveAerial(Known,D);
-    else if(!Visible||Distance>(bVehicle?2200.:1400.+SlotIndex*350.))MoveToward(Known,D);
+    const bool Foot=!bDrone&&!bVehicle;
+    const int32 Now=VoyagerArsenal::Tick(this);
+    const auto& Gun=VoyagerArsenal::Profile(VoyagerArsenal::Weapon(this));
+    if(Foot)
+    {
+        Tactics.bReady=Visible||LostContact<3.f||Tactics.Moving()||Tactics.Mag.reloading(Now);
+        if(Visible)Tactics.Threat=Target->GetPawnViewLocation();
+    }
+    if(Foot&&Tactics.Travel(this,Now,D,360.*Trauma.GaitScale(this)))
+    {
+        bMoving=Tactics.bStrafing;
+        Velocity=FVector::ZeroVector;
+        NextRoute=0.f;
+    }
+    else if(bDrone)MoveAerial(Known,D);
+    else if(!Visible||Distance>(bVehicle?2200.:FMath::Min(Gun.npc_range_cm*.74,1400.+SlotIndex*350.)))MoveToward(Known,D);
     else
     {
         bMoving=false;Velocity=FVector::ZeroVector;
@@ -360,13 +363,31 @@ void AVoyagerPoliceUnit::Tick(float D)
     if(bVehicle||!Visible||(!bDrone&&Cast<AVoyagerShip>(Target))||Trauma.Suppressed(this))return;
     if(!Cast<AVoyagerCharacter>(Target)&&!Cast<AVoyagerShip>(Target))return;
     if(PS->WantedStars<2||Age<NextShot)return;
-    NextShot=Age+FMath::Max(.85f,(bDrone?Law->DroneShotInterval():Law->GroundShotInterval())-PS->WantedStars*.12f);
-    const FVector Up=GetActorUpVector(),Start=GetActorLocation()+Up*(bDrone?-22:132)+GetActorForwardVector()*(bDrone?85:70);
-    const FVector End=Target->GetPawnViewLocation();FHitResult Hit;FCollisionQueryParams Query(SCENE_QUERY_STAT(OfficerFire),false,this);
+    const FVector Up=GetActorUpVector(),End=Target->GetPawnViewLocation();
+    if(Foot)
+    {
+        const FVector Start=GetActorLocation()+Up*140.;
+        if(Tactics.Moving()||FVector::DistSquared(Start,End)>FMath::Square(double(Gun.npc_range_cm))||
+            !Tactics.Mag.fire(Gun,Now))return;
+        const auto& Base=VoyagerArsenal::Profile(EVoyagerItem::Carbine);
+        NextShot=Age+FMath::Max(.65f,Law->GroundShotInterval()*(Gun.cooldown_ticks+Gun.charge_ticks)/
+            (Base.cooldown_ticks+Base.charge_ticks)-PS->WantedStars*.08f);
+        FVector Impact;
+        ++Fired;
+        const bool Connected=VoyagerArsenal::Fire(this,Target,Start,End,Impact,Law->GroundDamage()/Base.npc_damage);
+        if(!IsValid(this))return; // Rescue may synchronously end the pursuit.
+        if(Connected)++Hits;
+        ShotEffect(Start,Impact,false);
+        if(IsValid(Target))Tactics.Reposition(this,Target,SlotIndex,Now);
+        return;
+    }
+    NextShot=Age+FMath::Max(.85f,Law->DroneShotInterval()-PS->WantedStars*.12f);
+    const FVector Start=GetActorLocation()-Up*22.+GetActorForwardVector()*85.;
+    FHitResult Hit;FCollisionQueryParams Query(SCENE_QUERY_STAT(OfficerFire),false,this);
     const bool HitSomething=GetWorld()->LineTraceSingleByChannel(Hit,Start,End,ECC_Visibility,Query);
     ++Fired;ShotEffect(Start,HitSomething?Hit.ImpactPoint:End,false);
     if(HitSomething&&Hit.GetActor()==Target)
-        if(UGameplayStatics::ApplyPointDamage(Target,bDrone?Law->DroneDamage():Law->GroundDamage(),(End-Start).GetSafeNormal(),Hit,nullptr,this,nullptr)>0)++Hits;
+        if(UGameplayStatics::ApplyPointDamage(Target,Law->DroneDamage(),(End-Start).GetSafeNormal(),Hit,nullptr,this,nullptr)>0)++Hits;
 }
 void AVoyagerPoliceUnit::ShotEffect_Implementation(FVector From,FVector To,bool bWarning)
 {if(GetNetMode()!=NM_DedicatedServer){DrawDebugLine(GetWorld(),From,To,bWarning?FColor(90,160,255):FColor(255,155,45),false,bWarning?.75f:.12f,0,bWarning?1.f:4.f);DrawDebugPoint(GetWorld(),From,9,FColor(255,220,140),false,.1f);}}
@@ -378,7 +399,7 @@ float AVoyagerPoliceUnit::TakeDamage(float Damage,const FDamageEvent& Event,ACon
     if(Health<=0||Damage<=0)return 0;
     const float Applied=FMath::Min(Damage,Health);Health-=Applied;ForceNetUpdate();
     if(!bVehicle&&!bDrone)UVoyagerBleed::Record(this,Event,DamageInstigator,Applied,Health,Trauma.Part);
-    if(VoyagerBleed::IsPulse(Event)&&Health>0.f)return Applied;
+    if((VoyagerBleed::IsPulse(Event)||Event.GetTypeID()==FVoyagerVolleyHit::Id)&&Health>0.f)return Applied;
     if(auto Law=AVoyagerLaw::Find(GetWorld()))Law->ReportCrime(DamageInstigator,GetActorLocation(),Health<=0?110:35,Health<=0?TEXT("security unit destroyed"):TEXT("attack on officer"),this);
     if(Health<=0)
     {

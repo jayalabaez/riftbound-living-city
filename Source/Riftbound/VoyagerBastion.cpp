@@ -244,7 +244,7 @@ void AVoyagerBastion::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutL
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME(AVoyagerBastion,Slot);
-    DOREPLIFETIME(AVoyagerBastion,Health);DOREPLIFETIME(AVoyagerBastion,Trauma);
+    DOREPLIFETIME(AVoyagerBastion,Health);DOREPLIFETIME(AVoyagerBastion,Trauma);DOREPLIFETIME(AVoyagerBastion,Tactics);
     DOREPLIFETIME(AVoyagerBastion,MaxHealth);
     DOREPLIFETIME(AVoyagerBastion,Locked);
     DOREPLIFETIME(AVoyagerBastion,ShotPoint);
@@ -327,11 +327,11 @@ void AVoyagerBastion::Cover()
         AddInstanceComponent(Box);
     };
     Block(FVector(0,0,180),FVector(438,438,180),FRotator::ZeroRotator);
-    for(int32 I=0;I<4;++I)
+    for(int32 I=0;I<BarrierCount;++I)
     {
         const FRotator R=BarrierFacing(I);
         const double H=BarrierHeight(I);
-        const FVector At=R.RotateVector(FVector(BarrierDistance,0,H*.5));
+        const FVector At=R.RotateVector(FVector(BarrierDistance(I),0,H*.5));
         Block(At,FVector(57,246,H*.5),R);
     }
 }
@@ -369,9 +369,10 @@ void AVoyagerBastion::Walk(Bastion::Move Move,APawn* Target)
 
 void AVoyagerBastion::Step()
 {
-    const auto& R=IsTower()?Defense().Tower:Defense().Guard;
+    auto R=IsTower()?Defense().Tower:Defense().Guard;
     const auto* State=GetWorld()->GetGameState<AVoyagerState>();
     if(!State||State->bTransitioning||State->SystemSeed!=Voyager::HomeSystem)return;
+    if(!IsTower()&&Trauma.Suppressed(this))Tactics.Stop();
     if(!IsTower()&&Trauma.Responding())
     {
         const FVector Before=Ground;
@@ -385,6 +386,18 @@ void AVoyagerBastion::Step()
     {
         if(Combat.charge_left){Combat.charge_left=0;Locked=nullptr;ForceNetUpdate();}
         bMoving=false;return;
+    }
+    const int32 Now=FMath::FloorToInt((GetWorld()->GetTimeSeconds()-Debt)*20.);
+    if(!IsTower())
+    {
+        const auto& P=VoyagerArsenal::Profile(VoyagerArsenal::Weapon(this));
+        R.damage=P.npc_damage;
+        R.range_cm=P.npc_range_cm;
+        R.charge_ticks=P.charge_ticks;
+        R.cooldown_ticks=P.cooldown_ticks;
+        // Finish the return from cover before starting a new aim lock.
+        if(Tactics.Moving()||!Tactics.Mag.can_fire(Now))
+            Combat.cooldown_left=FMath::Max(Combat.cooldown_left,2);
     }
     const FVector Start=Muzzle();
     APawn* Target=nullptr;
@@ -419,14 +432,39 @@ void AVoyagerBastion::Step()
     }
     if(Target)LastSeen=Target->GetActorLocation();
     const auto Decision=Bastion::step(Combat,R,IsTower(),TargetId,FMath::RoundToInt(FMath::Sqrt(Nearest)));
-    if(!IsTower())Walk(Decision.move,Target);
+    if(!IsTower())
+    {
+        Tactics.bReady=Target||Combat.memory_left>0||Tactics.Moving()||Tactics.Mag.reloading(Now);
+        if(Target)Tactics.Threat=Target->GetPawnViewLocation();
+        if(Tactics.Travel(this,Now,.05f,1.65*R.patrol_cm_s*Trauma.GaitScale(this)))
+        {
+            Ground=GetActorLocation();
+            Heading=GetActorRotation().Yaw;
+            bMoving=Tactics.bStrafing;
+            // Publish each new 20 Hz strafe sample, including its final
+            // position. Keep idle and distant patrol traffic unchanged.
+            if(bMoving&&GetNetMode()!=NM_Standalone)ForceNetUpdate();
+        }
+        else Walk(Decision.move,Target);
+    }
     if(Decision.begin)
     {
         Locked=Target;
         ShotPoint=LastSeen;
         ForceNetUpdate();
     }
-    if(Decision.fire&&Target&&Target==Locked)
+    if(Decision.fire&&Target&&Target==Locked&&!IsTower())
+    {
+        const auto& P=VoyagerArsenal::Profile(VoyagerArsenal::Weapon(this));
+        if(Tactics.Mag.fire(P,Now))
+        {
+            FVector End;
+            VoyagerArsenal::Fire(this,Target,Start,ShotPoint,End);
+            Flash(End,false);
+            if(IsValid(Target))Tactics.Reposition(this,Target,Slot,Now);
+        }
+    }
+    else if(Decision.fire&&Target&&Target==Locked&&IsTower())
     {
         FHitResult Hit;
         const bool Blocked=GetWorld()->LineTraceSingleByChannel(Hit,Start,ShotPoint,ECC_Visibility,Q);
@@ -458,7 +496,9 @@ void AVoyagerBastion::Tick(float D)
     {
         const FVector Up=Voyager::SurfaceNormal(Voyager::HomeSystem,Voyager::BastionPlanet,Ground);
         const FRotator R=Voyager::TangentRotation(Up,FRotator(0,Heading,0).Vector());
-        SetActorLocationAndRotation(FMath::VInterpTo(GetActorLocation(),Ground,D,18.f),FMath::RInterpTo(GetActorRotation(),R,D,14.f));
+        const float Blend=Tactics.bStrafing?36.f:18.f;
+        SetActorLocationAndRotation(FMath::VInterpTo(GetActorLocation(),Ground,D,Blend),
+            FMath::RInterpTo(GetActorRotation(),R,D,Tactics.bReady?27.f:14.f));
     }
     if(GetNetMode()==NM_DedicatedServer)return;
     Visuals.Present(D,false,bMoving,IsCharging(),ShotPoint);
@@ -484,6 +524,7 @@ float AVoyagerBastion::TakeDamage(float Damage,const FDamageEvent& Event,AContro
     if(!IsTower())UVoyagerBleed::Record(this,Event,InstigatorController,float(Result.applied),float(Health),Trauma.Part);
     if(!IsTower()&&Trauma.Reacting())
     {
+        Tactics.Stop();
         Combat.charge_left=0;
         Locked=nullptr;
         bMoving=false;
@@ -508,7 +549,7 @@ float AVoyagerBastion::TakeDamage(float Damage,const FDamageEvent& Event,AContro
 void AVoyagerBastion::DrawBeam(FVector End,float Radius)
 {
     if(!Beam)return;
-    const FVector A=Muzzle(),Delta=End-A;
+    const FVector A=Visuals.Muzzle(Muzzle()),Delta=End-A;
     Beam->SetWorldLocationAndRotation((A+End)*.5,FRotationMatrix::MakeFromZ(Delta.GetSafeNormal()).Rotator());
     Beam->SetWorldScale3D(FVector(Radius,Radius,FMath::Max(1.,Delta.Size())*.01));
     Beam->SetVisibility(true);
@@ -534,5 +575,10 @@ void AVoyagerBastion::Flash_Implementation(FVector End,bool Destruction)
     }
     const bool Blast=Destruction&&IsTower();
     if(auto* Sound=LoadObject<USoundBase>(nullptr,Blast?TEXT("/Game/Audio/S_Explosion.S_Explosion"):TEXT("/Game/Audio/S_Gun.S_Gun")))
-        UGameplayStatics::PlaySoundAtLocation(this,Sound,End,IsTower()?.58f:.26f,IsTower()?.62f:1.1f);
+    {
+        const auto Weapon=VoyagerArsenal::Weapon(this);
+        const float Pitch=IsTower()?.62f:Weapon==EVoyagerItem::Shotgun?.65f:
+            Weapon==EVoyagerItem::Sniper?.76f:Weapon==EVoyagerItem::Pistol?1.23f:1.1f;
+        UGameplayStatics::PlaySoundAtLocation(this,Sound,IsTower()?End:Muzzle(),IsTower()?.58f:.26f,Pitch);
+    }
 }

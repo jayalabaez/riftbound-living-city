@@ -210,6 +210,35 @@ namespace VoyagerTraumaAudit
             Fail(TEXT("MISSING_PATROL"));
         }
 
+        // The free-flight regression needs clearance beyond the target.
+        // A new battery baffle can correctly arrest the body after one metre.
+        // Move only the observer and preserve the original physics thresholds.
+        bool BlastLane(AVoyagerController* PC)
+        {
+            const FVector At=Guard->GetActorLocation(),Up=Guard->GetActorUpVector();
+            const FVector Out=FVector::VectorPlaneProject(Walker->GetActorLocation()-At,Up).GetSafeNormal();
+            const FCollisionQueryParams Q(SCENE_QUERY_STAT(TraumaLaunchLane),false,Guard.Get());
+            const FCollisionObjectQueryParams Walls(ECC_WorldStatic);
+            const FVector Chest=At+Up*123.;
+            auto* World=PC->GetWorld();
+            for(double Offset:{0.,65.,-65.,100.,-100.,135.,-135.,180.})
+            {
+                const FVector Axis=Out.RotateAngleAxis(Offset,Up);
+                const FVector Pole=Voyager::SurfaceNormal(Voyager::HomeSystem,Voyager::BastionPlanet,At+Axis*900.);
+                const FVector Start=Voyager::SurfacePoint(Voyager::HomeSystem,Voyager::BastionPlanet,Pole,94.);
+                if(World->SweepTestByObjectType(Chest,Chest-Axis*700.,FQuat::Identity,Walls,
+                    FCollisionShape::MakeSphere(82.f),Q))continue;
+                if(World->SweepTestByObjectType(Chest,Start+Pole*38.,FQuat::Identity,Walls,
+                    FCollisionShape::MakeSphere(50.f),Q))continue;
+                if(Offset!=0.)Walker->SetActorLocationAndRotation(Start,Voyager::TangentRotation(Pole,-Axis),
+                    false,nullptr,ETeleportType::TeleportPhysics);
+                UE_LOG(LogTemp,Display,TEXT("VOYAGER TRAUMA AUDIT clear launch azimuth=%.0f"),Offset);
+                PC->SetControlRotation((Guard->AimPoint()-Walker->GetPawnViewLocation()).Rotation());
+                return true;
+            }
+            return false;
+        }
+
         // Sweep candidate rays across a small patch of the live pose. Do not
         // write hit results, disable cover or move the actor into the shot.
         bool Aim(uint8 Part,FVector& Dir)const
@@ -432,6 +461,7 @@ namespace VoyagerTraumaAudit
             if(Now-LastShot<.31)return;
             if(Stage==EStep::Chest&&Shots==9)
             {
+                if(!BlastLane(PC))return Fail(TEXT("NO_FREE_LAUNCH_LANE"));
                 Walker->ServerBlast(FVector_NetQuantizeNormal((Guard->AimPoint()-Walker->GetPawnViewLocation()).GetSafeNormal()));
                 Advance(EStep::Blast,Now);
                 return;

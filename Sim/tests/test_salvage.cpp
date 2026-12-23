@@ -16,18 +16,18 @@ LC_TEST(salvage_requires_a_visible_landed_nearby_rifle) {
     LC_CHECK(take(50,40,true,false).action==Transfer::none);
     LC_CHECK(take(120,-1).action==Transfer::none);
     LC_CHECK(take(900,10).action==Transfer::none);
-    LC_CHECK(take(899,10).give_carbine);
+    LC_CHECK(take(899,10).give_weapon);
     LC_CHECK_EQ(take(899,10).cells,18);
 }
 
 LC_TEST(salvage_one_weapon_no_free_refills_or_inventory_overflow) {
     const auto top=claim(supply,25,100,true,true,false,0,true,996);
     LC_CHECK(top.action==Transfer::collect);
-    LC_CHECK_FALSE(top.give_carbine);
+    LC_CHECK_FALSE(top.give_weapon);
     LC_CHECK_EQ(top.cells,3);
     LC_CHECK(claim(supply,25,100,true,true,false,0,true,999).action==Transfer::none);
     const auto gun=claim(supply,25,100,true,true,false,0,false,999);
-    LC_CHECK(gun.give_carbine);
+    LC_CHECK(gun.give_weapon);
     LC_CHECK_EQ(gun.cells,0);
     LC_CHECK(claim(supply,25,100,true,true,false,0,false,-1).action==Transfer::none);
     auto bad=supply;
@@ -39,7 +39,7 @@ LC_TEST(salvage_recovery_needs_time_unblocked_path_and_reach) {
     for (lc::i32 t=0;t<300;++t) {
         const auto r=claim(supply,250+t,95,true,true,true,t,false,0);
         LC_CHECK_EQ(r.action==Transfer::recover,t>=100&&t<220);
-        LC_CHECK_FALSE(r.give_carbine);
+        LC_CHECK_FALSE(r.give_weapon);
         LC_CHECK_EQ(r.cells,0);
     }
     LC_CHECK(claim(supply,201,96,true,true,true,101,false,0).action==Transfer::none);
@@ -56,7 +56,7 @@ LC_TEST(salvage_same_tick_contention_has_one_winner_in_either_order) {
             if(r.action==Transfer::none)continue;
             LC_CHECK_EQ(i,0);
             LC_CHECK_EQ(npc,r.action==Transfer::recover);
-            LC_CHECK_EQ(r.give_carbine,!npc);
+            LC_CHECK_EQ(r.give_weapon,!npc);
             available=false;
             ++winners;
         }

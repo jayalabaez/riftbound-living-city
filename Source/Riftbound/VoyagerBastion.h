@@ -4,6 +4,7 @@
 #include "VoyagerBastionVisuals.h"
 #include "livingcity/world/Bastion.h"
 #include "VoyagerTrauma.h"
+#include "VoyagerArsenal.h"
 #include "VoyagerBastion.generated.h"
 
 class UCapsuleComponent;
@@ -20,9 +21,13 @@ public:
     static FVector Center();
     static double RushClearanceCm();
     // Shared dimensions keep the cover collision aligned with its armour.
-    static FRotator BarrierFacing(int32 Index){return FRotator(0,45.+Index*90.,0);}
-    static double BarrierHeight(int32 Index){return Index%2?210.:100.;}
-    static constexpr double BarrierDistance=1130.;
+    static constexpr int32 BarrierCount=16;
+    static FRotator BarrierFacing(int32 I)
+    {
+        return FRotator(0,I<4?45.+I*90.:I<12?(I-4)*45.:22.5+(I-12)*90.,0);
+    }
+    static double BarrierHeight(int32 I){return I>=4||I%2?210.:100.;}
+    static double BarrierDistance(int32 I){return I<4?1130.:I<12?2180.:3730.;}
     static FVector Site(int32 Index);
     static void ApproachLimits(double DistanceCm,bool Boost,float& Speed,float& Lift,float& Strafe);
     static bool InPatrolZone(const AVoyagerShip* Ship);
@@ -30,6 +35,7 @@ public:
     static FVector StopAtTower(const AVoyagerShip* Ship,const FVector& Start,const FVector& End,bool& Contact,FVector& Normal,bool Roll);
     AVoyagerBastion();
     UPROPERTY(ReplicatedUsing=OnRep_Trauma) FVoyagerTrauma Trauma;
+    UPROPERTY(Replicated) FVoyagerTactics Tactics;
     UFUNCTION() void OnRep_Trauma();
     virtual void BeginPlay() override;
     virtual void Tick(float DeltaSeconds) override;
@@ -41,6 +47,9 @@ public:
     bool IsTower()const{return Slot<3;}
     bool IsCharging()const{return Health>0&&Locked!=nullptr;}
     bool Targeting(const APawn* Pawn)const{return IsCharging()&&Locked.Get()==Pawn;}
+    int32 TacticalMoves() const { return Tactics.Moves; }
+    int32 CoverMoves() const { return Tactics.Covers; }
+    int32 ShotsFired() const { return Tactics.Mag.shots; }
     FVector AimPoint()const;
     double BlastDistance(const FVector& Point)const;
 private:

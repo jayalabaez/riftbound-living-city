@@ -3,6 +3,7 @@
 #include "GameFramework/Actor.h"
 #include "VoyagerLaw.h"
 #include "VoyagerTrauma.h"
+#include "VoyagerArsenal.h"
 #include "VoyagerPolice.generated.h"
 class USphereComponent;
 class USkeletalMeshComponent;
@@ -16,6 +17,7 @@ class RIFTBOUND_API AVoyagerPoliceUnit : public AActor
 public:
     AVoyagerPoliceUnit();
     UPROPERTY(ReplicatedUsing=OnRep_Trauma) FVoyagerTrauma Trauma;
+    UPROPERTY(Replicated) FVoyagerTactics Tactics;
     UFUNCTION() void OnRep_Trauma();
     virtual void BeginPlay() override;
     virtual void Tick(float DeltaSeconds) override;
@@ -28,6 +30,7 @@ public:
     bool IsDrone() const { return bDrone; }
     bool IsVehicle() const { return bVehicle; }
     float GetHealth() const { return Health; }
+    int32 OfficerSlot() const {return SlotIndex;}
     int32 ShotsFired() const { return Fired; }
     int32 HitsLanded() const { return Hits; }
     static bool HasClearSight(const AActor* Observer,const APawn* Target,float Range=26000.f);
@@ -52,7 +55,8 @@ private:
     void MoveToward(const FVector& Target,float D);
     TWeakObjectPtr<AController> SuspectController;
     TArray<FVector> StreetPath;
-    int32 PathCursor=0,SlotIndex=0,Planet=0,Site=0,Fired=0,Hits=0;
+    UPROPERTY(ReplicatedUsing=OnRep_Kind) int32 SlotIndex=0;
+    int32 PathCursor=0,Planet=0,Site=0,Fired=0,Hits=0;
     int32 BuiltVisualKind=INDEX_NONE;
     float Age=0,NextShot=4,NextRoute=0,LostContact=0;
     FVector Velocity=FVector::ZeroVector;

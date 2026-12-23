@@ -4,6 +4,7 @@
 #include "GameFramework/Actor.h"
 #include "VoyagerHomeMotion.h"
 #include "VoyagerTrauma.h"
+#include "VoyagerArsenal.h"
 #include "VoyagerCitizen.generated.h"
 
 class UMaterialInstanceDynamic;
@@ -61,6 +62,7 @@ class RIFTBOUND_API AVoyagerCitizen : public AActor
 public:
     AVoyagerCitizen();
     UPROPERTY(ReplicatedUsing=OnRep_Trauma) FVoyagerTrauma Trauma;
+    UPROPERTY(Replicated) FVoyagerTactics Tactics;
     UFUNCTION() void OnRep_Trauma();
     virtual void BeginPlay() override;
     virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;

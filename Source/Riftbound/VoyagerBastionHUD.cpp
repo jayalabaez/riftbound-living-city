@@ -101,6 +101,8 @@ void AVoyagerHUD::DrawBastion(AVoyagerController* PC,const AVoyagerState* State,
         if(X<93||X>W-93||Y<Top+122||Y>H-96)continue;
         if((!Ship||!Ship->Inside())&&
            (Y>H-239||(X<455&&Y<310)||(X<389&&Y>385)||(X>W-350&&Y<389)))continue;
+        // A distant AA marker must never sit over the close-range sights.
+        if(Walker&&Tower&&FMath::Abs(X-CX)<88.f&&FMath::Abs(Y-H*.5f)<120.f)continue;
         if(!Tower)
         {
             // Nearby soldiers must be visible to the actual camera.
@@ -133,8 +135,10 @@ void AVoyagerHUD::DrawBastion(AVoyagerController* PC,const AVoyagerState* State,
         Box(X-58,Base,116,24,Ink);
         const bool Tracking=Tower&&Ship&&Ship->Missiles&&Ship->Missiles->Target()==*It;
         const float Lock=Tracking?Ship->Missiles->LockFraction():0.f;
-        const TCHAR* Mark=Tracking?(Lock>=1.f?TEXT("Q  FIRE"):TEXT("LOCK")):Tower?TEXT("AA"):TEXT("GUARD");
-        const FString Label=Unarmed?FString(TEXT("DISARMED")):FString::Printf(TEXT("%s    %.0f m"),Mark,Range);
+        const TCHAR* Mark=Tracking?(Lock>=1.f?TEXT("Q  FIRE"):TEXT("LOCK")):Tower?TEXT("AA"):
+            VoyagerHotbar::Label(VoyagerHotbar::WeaponSlot(VoyagerArsenal::Weapon(*It)));
+        const FString Label=Unarmed?FString(TEXT("DISARMED")):
+            !Tower&&VoyagerArsenal::Reload(*It)>=0.f?FString(TEXT("RELOADING")):FString::Printf(TEXT("%s    %.0f m"),Mark,Range);
         Text(Label,X,Base+11,.87f,Tracking||Unarmed?Cool:Mist);
         if(Tracking)Box(X-58,Base,116*Lock,2,Cool);
         Box(X-58,Base+22,116*FMath::Clamp(float(It->Health)/FMath::Max(1,It->MaxHealth),0.f,1.f),3,Tint);

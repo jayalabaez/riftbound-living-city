@@ -237,6 +237,7 @@ namespace
     {
         AActor* Owner=nullptr;
         lc::salvage::Result Award;
+        EVoyagerItem Kind=EVoyagerItem::Count;
     };
     FPickup Nearby(AVoyagerCharacter* Player)
     {
@@ -248,7 +249,7 @@ namespace
         const auto* PS=Player->GetPlayerState<AVoyagerPlayerState>();
         const auto* State=World->GetGameState<AVoyagerState>();
         if(!PS||!State||State->bTransitioning)return Pick;
-        const auto& Rules=Settings();
+        auto Rules=Settings();
         const float Now=Clock(World);
         double Best=double(Rules.reach_cm)+.01;
         for(const auto& Entry:*Entries)
@@ -259,15 +260,18 @@ namespace
             const double Range=FVector::Distance(Player->GetActorLocation(),T->DropAt);
             if(Range>=Best)continue;
             const int32 Age=FMath::FloorToInt((Now-Entry.Time)*20.f);
+            const auto Kind=VoyagerArsenal::Weapon(Owner);
+            if(!VoyagerItems::IsWeapon(Kind))continue;
+            Rules.cells=VoyagerArsenal::Profile(Kind).drop_cells;
             const auto Offer=lc::salvage::claim(Rules,Age,FMath::CeilToInt(Range),true,true,false,0,
-                PS->ItemCount(EVoyagerItem::Carbine)>0,PS->ItemCount(EVoyagerItem::EnergyCell));
+                PS->ItemCount(Kind)>0,PS->ItemCount(EVoyagerItem::EnergyCell));
             if(Offer.action!=lc::salvage::Transfer::collect)continue;
             FCollisionQueryParams Query(SCENE_QUERY_STAT(VoyagerClaim),false,Player);
             Query.AddIgnoredActor(Owner);
             if(World->LineTraceTestByChannel(Player->GetPawnViewLocation(),
                 T->DropAt+Owner->GetActorUpVector()*8.,ECC_Visibility,Query))continue;
             Best=Range;
-            Pick={Owner,Offer};
+            Pick={Owner,Offer,Kind};
         }
         return Pick;
     }
@@ -276,9 +280,10 @@ FString Prompt(AVoyagerCharacter* Player)
 {
     const auto Pick=Nearby(Player);
     if(!Pick.Owner)return FString();
-    if(Pick.Award.give_carbine&&!Pick.Award.cells)return TEXT("E  TAKE PATROL CARBINE");
-    return Pick.Award.give_carbine?FString::Printf(TEXT("E  TAKE CARBINE + %d CELLS"),Pick.Award.cells):
-        FString::Printf(TEXT("E  SALVAGE %d CELLS"),Pick.Award.cells);
+    if(!Pick.Award.give_weapon)return FString::Printf(TEXT("E  SALVAGE %d CELLS"),Pick.Award.cells);
+    FString Label=FString(TEXT("E  TAKE "))+VoyagerHotbar::Label(VoyagerHotbar::WeaponSlot(Pick.Kind));
+    if(Pick.Award.cells)Label+=FString::Printf(TEXT(" + %d CELLS"),Pick.Award.cells);
+    return Label;
 }
 
 bool TryPickup(AVoyagerCharacter* Player)
@@ -291,11 +296,12 @@ bool TryPickup(AVoyagerCharacter* Player)
     const auto Pick=Nearby(Player);
     if(!Pick.Owner)return false;
     auto* T=StateOf(Pick.Owner);
-    if(!T||T->DropTime<=0.f||!PS->GrantSalvage(Pick.Award.give_carbine,Pick.Award.cells))return false;
+    if(!T||T->DropTime<=0.f||!PS->GrantSalvage(Pick.Award.give_weapon?Pick.Kind:EVoyagerItem::Count,Pick.Award.cells))return false;
     T->RetireWeapon(Pick.Owner,false);
-    if(Pick.Award.give_carbine)Player->EquipCarbine();
+    if(Pick.Award.give_weapon)Player->EquipWeapon(Pick.Kind);
     const FString Amount=Pick.Award.cells?FString::Printf(TEXT("+%d energy cells"),Pick.Award.cells):TEXT("Cell pack full");
-    PC->Notify(Pick.Award.give_carbine?FString(TEXT("Patrol carbine equipped  /  9  /  "))+Amount:Amount);
+    PC->Notify(Pick.Award.give_weapon?FString::Printf(TEXT("%s equipped  /  %s  /  %s"),
+        VoyagerItems::Name(Pick.Kind),VoyagerHotbar::Key(VoyagerHotbar::WeaponSlot(Pick.Kind)),*Amount):Amount);
     return true;
 }
 void Stow(AActor* Owner,bool Stowed)
@@ -312,22 +318,8 @@ void Stow(AActor* Owner,bool Stowed)
     FTransform Bind=FTransform::Identity;
     for(int32 I=Joint;I!=INDEX_NONE;I=Bones.GetParentIndex(I))Bind=Bind*Bones.GetRefBonePose()[I];
     const FTransform Shoulder(FRotator(-65,90,0),FVector(-20,-6,129));
-    const bool City=Gun->ComponentHasTag(TEXT("VoyagerCityCarbine"));
-    if(Stowed)
-    {
-        Gun->ComponentTags.Add(Sling);
-        if(City)Gun->AttachToComponent(Body,FAttachmentTransformRules::KeepRelativeTransform,Chest);
-    }
-    else
-    {
-        Gun->ComponentTags.Remove(Sling);
-        if(City&&Body->GetAttachParent())
-        {
-            Gun->AttachToComponent(Body->GetAttachParent(),FAttachmentTransformRules::KeepRelativeTransform);
-            Gun->SetRelativeTransform(Shoulder);
-            return;
-        }
-    }
+    if(Stowed)Gun->ComponentTags.Add(Sling);
+    else Gun->ComponentTags.Remove(Sling);
     const bool Aim=!Stowed&&Gun->ComponentHasTag(TEXT("VoyagerOfficerCarbine"));
     const FTransform Position=Aim?FTransform(FVector(28,13,133)):Shoulder;
     Gun->SetRelativeTransform(Position*FTransform(FRotator(0,-90,0)).Inverse()*Bind.Inverse());

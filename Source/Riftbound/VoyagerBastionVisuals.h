@@ -14,13 +14,13 @@ struct FVoyagerBastionVisuals
 {
     void Build(AActor* Owner,bool Tower,int32 Slot);
     void Present(float DeltaSeconds,bool Dead,bool Moving,bool Charging,const FVector& AimWorld);
+    FVector Muzzle(FVector Fallback) const;
 
 private:
     TWeakObjectPtr<USceneComponent> Column,Turret,Weapon;
     TWeakObjectPtr<USkeletalMeshComponent> Body;
     TWeakObjectPtr<UMaterialInstanceDynamic> Light;
     TStrongObjectPtr<UObject> Clips[4];
-    FTransform ChestSpace=FTransform::Identity;
     float Pulse=0.f;
     bool WasDead=false,WasCharging=false;
     int32 LastPose=INDEX_NONE;

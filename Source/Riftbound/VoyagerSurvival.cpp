@@ -173,21 +173,32 @@ void AVoyagerHUD::DrawBackpack(AVoyagerController* PC)
     Text(TEXT("BACKPACK & CRAFTING"),Left+30,Top+61,1.0f,Mint);
     Text(TEXT("EXPEDITION MINERALS"),Left+870,Top+20,.49f,Muted);
     Text(PS?FString::FromInt(PS->Minerals):TEXT("..."),Left+870,Top+43,1.32f,White);
-    Text(TEXT("E picks up dropped carbines and ammunition. Press 9 to equip the carbine or 2 for the sidearm."),Left+30,Top+113,.62f,Muted,1115);
+    Text(TEXT("E   Recover weapons and cells    /    2   Sidearm    /    Wheel   Cycle gear    /    R   Reload shared 24-cell pack"),Left+30,Top+113,.62f,Muted,1115);
     Rect(Left+30,Top+152,1120,1,Line);
     Text(TEXT("YOUR SUPPLIES"),Left+30,Top+174,.62f,Muted);
     Text(TEXT("RECIPES & ACTIONS  /  PRESS 1-8"),Left+430,Top+174,.62f,Muted);
     for(int32 Index=0;Index<int32(EVoyagerItem::Count);++Index)
     {
-        const float Y=Top+212+Index*43;const int32 Count=PS?PS->ItemCount(EVoyagerItem(Index)):0;
-        Rect(Left+30,Y-7,360,39,Card);Text(VoyagerItems::Name(EVoyagerItem(Index)),Left+43,Y,.68f,White,270);
-        Text(FString::FromInt(Count),Left+337,Y,.71f,Count>0?Mint:Muted,46);
+        const auto Item=EVoyagerItem(Index);
+        const float Y=Top+212+Index*31;const int32 Count=PS?PS->ItemCount(Item):0;
+        Rect(Left+30,Y-4,360,28,Card);
+        if(VoyagerItems::IsWeapon(Item))
+        {
+            Text(VoyagerHotbar::Key(VoyagerHotbar::WeaponSlot(Item)),Left+43,Y,.58f,Count?Mint:Muted);
+            Text(VoyagerItems::Name(Item),Left+72,Y,.58f,Count?White:Muted,206);
+            Text(Count?TEXT("OWNED"):TEXT("MISSING"),Left+304,Y,.49f,Count?Mint:Muted,78);
+        }
+        else
+        {
+            Text(VoyagerItems::Name(Item),Left+43,Y,.58f,White,270);
+            Text(FString::FromInt(Count),Left+337,Y,.58f,Count>0?Mint:Muted,46);
+        }
     }
     static const TCHAR* Names[]={TEXT("1  Eat raw meat"),TEXT("2  Cook a meal"),TEXT("3  Eat cooked meat"),TEXT("4  Craft a medkit"),
         TEXT("5  Use a medkit"),TEXT("6  Craft a demolition charge"),TEXT("7  Attach demolition charge"),TEXT("8  Craft 30 energy cells")};
     static const TCHAR* Details[]={TEXT("1 raw meat  /  +20 nourishment, -8 health"),TEXT("1 raw meat + 1 mineral  /  ship, cafe or residence"),
         TEXT("1 cooked meat  /  +50 nourishment, +8 hydration and health"),TEXT("2 hide + 2 bone + 5 minerals"),TEXT("1 medkit  /  restores up to 35 health"),
-        TEXT("2 bone + 12 minerals"),TEXT("Aim at a building within 30 m  /  3-second fuse, 22 m blast"),TEXT("8 minerals  /  ammunition for sidearm and carbine")};
+        TEXT("2 bone + 12 minerals"),TEXT("Aim at a building within 30 m  /  3-second fuse, 22 m blast"),TEXT("8 minerals  /  ammunition for all weapons")};
     for(int32 Index=0;Index<8;++Index)
     {
         const float Y=Top+208+Index*55;

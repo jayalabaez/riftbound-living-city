@@ -4,6 +4,7 @@
 #include "GameFramework/PlayerController.h"
 #include "VoyagerCityLife.h"
 #include "VoyagerHomeMotion.h"
+#include "VoyagerItems.h"
 #include "VoyagerCharacter.generated.h"
 class UCameraComponent;
 class UAudioComponent;
@@ -44,8 +45,10 @@ public:
     /** Marches the authoritative field from the eye and returns the first solid point within reach. */
     bool FindDigFace(const FVector& Direction,double ReachCm,FVector& OutFace) const;
     void ToggleWeapon();
-    void EquipCarbine();
-    bool IsCarbineEquipped() const { return bWeaponMode&&bCarbine; }
+    void EquipWeapon(EVoyagerItem Weapon);
+    EVoyagerItem EquippedWeapon() const { return bWeaponMode?Loadout:EVoyagerItem::Count; }
+    void EquipCarbine() { EquipWeapon(EVoyagerItem::Carbine); }
+    bool IsCarbineEquipped() const { return EquippedWeapon()==EVoyagerItem::Carbine; }
     UFUNCTION(Server,Reliable) void ServerToggleWeapon();
     UPROPERTY(ReplicatedUsing=OnRep_HeldSupply) int32 HeldSupply=-1;
     UFUNCTION(Server,Reliable) void ServerCycleSupply();
@@ -90,7 +93,7 @@ public:
     UFUNCTION(Server,Reliable) void ServerSprint(bool bValue);
     UFUNCTION(NetMulticast,Unreliable) void MiningBeam(FVector End,bool Success,uint8 Mark);
 private:
-    UPROPERTY(Replicated) bool bCarbine=false;
+    UPROPERTY(Replicated) EVoyagerItem Loadout=EVoyagerItem::Count;
     UPROPERTY(Replicated) FVoyagerHomeMotion HomeMotion;
     UPROPERTY() FVoyagerHomeVisual HomeVisual;
     UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> Suit;
@@ -109,7 +112,7 @@ private:
     bool bSprinting=false;
     bool bBodycam=true;
     float CameraStride=0.f;
-    float NextShot=0,LastServerShot=-10,LastScan=-10,LastTalk=-10;
+    float NextShot=0,LastServerShot=-10,LastShotCadence=0,LastScan=-10,LastTalk=-10;
     float LastEquipmentChange=-1.f;
     void Forward(float Value);
     void Right(float Value);
@@ -210,6 +213,9 @@ private:
     void CityPhoneSeven();
     void CityPhoneEight();
     void SelectCarbine();
+    void SelectShotgun();
+    void SelectSniper();
+    void SelectPistol();
     void CloseCityPhone();
     TWeakObjectPtr<APawn> CityPhonePawn;
     TWeakObjectPtr<APawn> NavigationPawn;

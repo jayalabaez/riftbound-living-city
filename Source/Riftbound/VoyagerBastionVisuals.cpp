@@ -1,5 +1,8 @@
 #include "VoyagerBastionVisuals.h"
 #include "VoyagerHumanMesh.h"
+#include "VoyagerGuardKit.h"
+#include "VoyagerArsenal.h"
+#include "VoyagerItems.h"
 #include "VoyagerBastion.h"
 #include "VoyagerAirframe.h"
 #include "Animation/AnimationAsset.h"
@@ -84,14 +87,14 @@ namespace BastionArt
     void Battery(FBuilder& Base,FBuilder& Mast,FBuilder& Gun,int32 Slot)
     {
         // Ground anchors, recessed ribs, warning lights and split armour.
-        // Batch all four barriers with the wreck that remains after a kill.
-        for(int32 I=0;I<4;++I)
+        // Batch all barriers with the wreck that remains after a kill.
+        for(int32 I=0;I<AVoyagerBastion::BarrierCount;++I)
         {
             const FQuat R=AVoyagerBastion::BarrierFacing(I).Quaternion();
             const double H=AVoyagerBastion::BarrierHeight(I);
             auto Plate=[&](EFinish Finish,double X,double Y,double Z,FVector Size)
             {
-                Base.Block(Finish,R.RotateVector({AVoyagerBastion::BarrierDistance+X,Y,Z}),Size,R);
+                Base.Block(Finish,R.RotateVector({AVoyagerBastion::BarrierDistance(I)+X,Y,Z}),Size,R);
             };
             Plate(Charcoal,0,0,H*.5-5.,{82,470,H+4});
             Plate(Alloy,0,0,12,{114,492,28});
@@ -172,7 +175,7 @@ namespace BastionArt
         }
     }
 
-    void PatrolKit(FBuilder& Vest,FBuilder& Helm,FBuilder& Rifle,int32 Slot)
+    void PatrolKit(FBuilder& Vest,FBuilder& Helm,int32 Slot)
     {
         Band(Vest,Charcoal,{0,0,99},35,{15,17},{17,23},10);
         Band(Vest,Charcoal,{0,0,134},11,{17,23},{10,16},10);
@@ -202,13 +205,75 @@ namespace BastionArt
             Helm.Beam(Alloy,{10,8*S,157},{16,4*S,162},4,4);
         }
         if(Slot%2)Helm.Beam(Charcoal,{-2,12,170},{-5,12,188},1,1);
+    }
+
+    void Firearm(FBuilder& Rifle,EVoyagerItem Kind)
+    {
         // The grip and forward handguard meet the authored Aim pose at
         // (44,13,123) and (52,13,128.5), in the actor's local frame.
+        Rifle.Block(Charcoal,{16,0,-10},{6,4,15},FRotator(-12,0,0).Quaternion());
+        if(Kind==EVoyagerItem::Pistol)
+        {
+            Rifle.Block(Alloy,{22,0,.5},{23,4,5});
+            Rifle.Block(Charcoal,{22,0,-3},{20,4.6,3.5});
+            Rifle.Block(Teal,{14,0,-17},{7,5,2.5});
+            Rifle.Block(Charcoal,{14,0,3.6},{4,3.5,1.5});
+            Rifle.Block(Amber,{31,0,3.6},{2,1.2,1.4});
+            Rifle.Beam(Alloy,{19,0,-10},{25,0,-10},1,1);
+            Rifle.Beam(Alloy,{25,0,-10},{26,0,-4},1,1);
+            for(double S:{-1.,1.})for(int32 I=0;I<5;++I)
+                Rifle.Block(Charcoal,{13.+I*1.2,S*2.,.5},{.6,.5,3},FRotator(-15,0,0).Quaternion());
+            Rifle.Ring(Charcoal,{33,0,.3},5,1.9,1.8,10);
+            Rifle.Ring(Alloy,{38,0,.3},.1,1.8,.95,10);
+            Rifle.Ring(Amber,{38,0,.3},.1,.95,0,10);
+            return;
+        }
         Rifle.Block(Charcoal,{11,0,0},{32,6,9});
         Rifle.Block(Alloy,{-13,0,-2},{18,5,8});
         Rifle.Block(Charcoal,{-21,0,-2},{4,6,12});
-        Rifle.Block(Charcoal,{16,0,-10},{6,4,15},FRotator(-12,0,0).Quaternion());
         Rifle.Block(Teal,{22,0,0},{10,7,8});
+        if(Kind==EVoyagerItem::Shotgun)
+        {
+            // A shrouded twin tube under a vented rib, with a fluted pump.
+            for(double H:{-3.,2.})
+            {
+                Rifle.Ring(Alloy,{26,0,H},43,2.4,2.25,10);
+                Rifle.Ring(Charcoal,{64,0,H},6,2.75,2.7,10);
+                Rifle.Ring(Alloy,{70,0,H},.1,2.7,1.65,10);
+                Rifle.Ring(H>0?Amber:Charcoal,{70,0,H},.1,1.65,0,10);
+            }
+            Rifle.Block(Charcoal,{47,0,5},{42,2,1.4});
+            Rifle.Block(Amber,{66,0,6},{2,1,1});
+            Rifle.Ring(Charcoal,{24,0,-3},18,4.3,4.,10);
+            for(int32 I=0;I<7;++I)Rifle.Ring(Alloy,{26.+2.2*I,0,-3},.8,4.4,4.4,10);
+            for(int32 I=0;I<4;++I)
+                Rifle.Block(Teal,{3.+I*3.6,-3.5,0},{2.4,2.4,7},FRotator(-15,0,0).Quaternion());
+            return;
+        }
+        if(Kind==EVoyagerItem::Sniper)
+        {
+            Rifle.Block(Alloy,{39,0,1},{30,6,7});
+            Rifle.Block(Charcoal,{44,0,4.6},{42,2.8,1.3});
+            Rifle.Block(Charcoal,{8,0,-8},{10,5,12},FRotator(-12,0,0).Quaternion());
+            Rifle.Block(Charcoal,{-12,0,3},{16,6,4});
+            for(double X:{10.,22.})Rifle.Block(Alloy,{X,0,7},{3,4,6});
+            Rifle.Ring(Charcoal,{-2,0,11},31,3.2,3.2,12);
+            Rifle.Ring(Alloy,{27,0,11},6,3.3,5,12);
+            Rifle.Ring(Charcoal,{33,0,11},7,5,5,12);
+            Rifle.Ring(Alloy,{40,0,11},.05,5,3.9,12);
+            Rifle.Ring(Teal,{40,0,11},.05,3.9,0,12);
+            Rifle.Ring(Alloy,{-2,0,11},-.1,3.2,0,12);
+            Rifle.Ring(Charcoal,{53,0,1},33,1.95,1.45,10);
+            Rifle.Ring(Alloy,{79,0,1},12,2.6,2.6,10);
+            Rifle.Ring(Charcoal,{91,0,1},.05,2.6,1.4,10);
+            Rifle.Ring(Amber,{91,0,1},.05,1.4,0,10);
+            for(double S:{-1.,1.})
+            {
+                Rifle.Beam(Charcoal,{47,S*3.,0},{64,S*4.,-4},1.8,1.8);
+                for(int32 I=0;I<6;++I)Rifle.Block(Charcoal,{30.+I*3.,S*3.,1},{2,.4,3});
+            }
+            return;
+        }
         // Keep the same hand anchors but carry the first-person silhouette
         // through to the physical drop. All ribs share the existing sections.
         Rifle.Block(Charcoal,{9,0,5.5},{13,4,3});
@@ -242,9 +307,45 @@ namespace BastionArt
         return Mesh->GetRelativeTransform().Inverse()*Bind.Inverse();
     }
 
-    FTransform WeaponOffset(bool Aimed)
+    UProceduralMeshComponent* Arm(const FKit& Kit,UVoyagerHumanMesh* Mesh,FName Role)
     {
-        return Aimed?FTransform(FVector(28,13,133)):FTransform(FRotator(-65,90,0),FVector(-20,-6,129));
+        const EVoyagerItem Kind=VoyagerArsenal::Weapon(Kit.Owner);
+        FBuilder Rifle;
+        Firearm(Rifle,Kind);
+        const FName Spine(TEXT("spine02"));
+        const auto Bind=BindSpace(Mesh,Spine);
+        auto* Gun=Kit.Mount(Rifle,Mesh,46000.f,Bind,Spine);
+        Gun->ComponentTags.Add(TEXT("VoyagerWeapon"));
+        if(!Role.IsNone())Gun->ComponentTags.Add(Role);
+        Mesh->BindWeapon(Gun,Bind,uint8(Kind));
+        return Gun;
+    }
+}
+
+USceneComponent* VoyagerGuardKit::Build(USkeletalMeshComponent* Body,FName Role)
+{
+    if(auto* Mesh=Cast<UVoyagerHumanMesh>(Body))
+        return BastionArt::Arm(BastionArt::FKit(Mesh->GetOwner(),0),Mesh,Role);
+    return nullptr;
+}
+
+void VoyagerGuardKit::Present(USkeletalMeshComponent* Body)
+{
+    if(auto* Mesh=Cast<UVoyagerHumanMesh>(Body))Mesh->PresentWeapon();
+}
+
+void VoyagerGuardKit::Reskin(USceneComponent* Gun,EVoyagerItem Kind)
+{
+    // A replicated loadout may arrive after BeginPlay. Reuse the same mesh,
+    // materials and drop handle, replacing geometry only on an actual change.
+    using namespace VoyagerDeck::Geometry;
+    auto* Model=CastChecked<UProceduralMeshComponent>(Gun);
+    FBuilder Rifle;
+    BastionArt::Firearm(Rifle,Kind);
+    for(int32 I=0;I<Count;++I)
+    {
+        auto& P=Rifle.Parts[I];
+        if(!P.V.IsEmpty())Model->CreateMeshSection_LinearColor(I,P.V,P.Tri,P.N,P.UV,TArray<FLinearColor>(),P.T,false);
     }
 }
 
@@ -295,15 +396,30 @@ void FVoyagerBastionVisuals::Build(AActor* Owner,bool Tower,int32 Slot)
         const FString Path=FString::Printf(TEXT("/Game/Characters/Import/Guard/CitizenGuard/SkeletalMeshes/CitizenGuardA_CitizenGuard_%s.CitizenGuardA_CitizenGuard_%s"),Names[I],Names[I]);
         Clips[I].Reset(LoadObject<UAnimationAsset>(nullptr,*Path));
     }
-    FBuilder Vest,Helm,Rifle;
-    PatrolKit(Vest,Helm,Rifle,Slot);
+    FBuilder Vest,Helm;
+    PatrolKit(Vest,Helm,Slot);
     const FName Spine(TEXT("spine02")),Head(TEXT("head"));
-    ChestSpace=BindSpace(Mesh,Spine);
-    Kit.Mount(Vest,Mesh,46000.f,ChestSpace,Spine);
+    Kit.Mount(Vest,Mesh,46000.f,BindSpace(Mesh,Spine),Spine);
     Kit.Mount(Helm,Mesh,46000.f,BindSpace(Mesh,Head),Head);
-    Weapon=Kit.Mount(Rifle,Mesh,46000.f,WeaponOffset(false)*ChestSpace,Spine);
-    Weapon->ComponentTags.Add(TEXT("VoyagerWeapon"));
+    Weapon=Arm(Kit,Mesh,NAME_None);
     Present(0.f,false,false,false,FVector::ZeroVector);
+}
+
+FVector FVoyagerBastionVisuals::Muzzle(FVector Fallback) const
+{
+    // The tracer starts at the rendered barrel. Gameplay traces use the
+    // authority's stable eye line and do not depend on animation updates.
+    const auto* Gun=Weapon.Get();
+    if(!Gun||Gun->GetAttachParent()!=Body.Get()||Gun->ComponentHasTag(TEXT("VoyagerSlung")))return Fallback;
+    FVector Tip(58,0,1);
+    switch(VoyagerArsenal::Weapon(Gun->GetOwner()))
+    {
+        case EVoyagerItem::Shotgun:Tip={70,0,2};break;
+        case EVoyagerItem::Sniper:Tip={91,0,1};break;
+        case EVoyagerItem::Pistol:Tip={38,0,.3};break;
+        default:break;
+    }
+    return Gun->GetComponentTransform().TransformPosition(Tip);
 }
 
 void FVoyagerBastionVisuals::Present(float DeltaSeconds,bool Dead,bool Moving,bool Charging,const FVector& AimWorld)
@@ -326,7 +442,8 @@ void FVoyagerBastionVisuals::Present(float DeltaSeconds,bool Dead,bool Moving,bo
     }
     else if(auto* Mesh=Body.Get())
     {
-        const int32 Pose=Dead?Fall:Charging?Ready:Moving?Jog:Rest;
+        VoyagerGuardKit::Present(Mesh);
+        const int32 Pose=Dead?Fall:Moving?Jog:VoyagerArsenal::Ready(Mesh->GetOwner())?Ready:Rest;
         if(Pose!=LastPose)
         {
             if(!Mesh->ComponentHasTag(TEXT("VoyagerRagdoll")))
@@ -336,12 +453,8 @@ void FVoyagerBastionVisuals::Present(float DeltaSeconds,bool Dead,bool Moving,bo
                 if((Pose==Rest||Pose==Jog)&&Clip->GetPlayLength()>.01f)
                     Mesh->SetPosition(FMath::Fmod(Pulse,Clip->GetPlayLength()),false);
             }
-            if(Weapon.IsValid()&&!Weapon->ComponentHasTag(TEXT("VoyagerDroppedWeapon"))&&
-               (Dead||!Weapon->ComponentHasTag(TEXT("VoyagerSlung"))))
-            {
-                Weapon->SetVisibility(!Dead);
-                Weapon->SetRelativeTransform(WeaponOffset(Pose==Ready)*ChestSpace);
-            }
+            if(Dead&&Weapon.IsValid()&&!Weapon->ComponentHasTag(TEXT("VoyagerDroppedWeapon")))
+                Weapon->SetVisibility(false);
             LastPose=Pose;
         }
     }

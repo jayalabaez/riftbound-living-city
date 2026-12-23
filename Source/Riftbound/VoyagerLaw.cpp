@@ -322,7 +322,7 @@ APawn* AVoyagerLaw::GetGuardTarget(const AVoyagerCitizen* Guard) const
 void AVoyagerLaw::TickGuard(AVoyagerCitizen* Guard,float D)
 {
     if(!HasAuthority()||!Guard)return;
-    if(!Guard->IsAlive()||!Guard->IsSecurityGuard()||Guard->Trauma.Suppressed(Guard)){GuardTargets.Remove(Guard);GuardShots.Remove(Guard);return;}
+    if(!Guard->IsAlive()||!Guard->IsSecurityGuard()||Guard->Trauma.Suppressed(Guard)){Guard->Tactics.Stop();GuardTargets.Remove(Guard);GuardShots.Remove(Guard);return;}
     AController* Target=nullptr;double Closest=FMath::Square(20000.);
     for(FConstPlayerControllerIterator It=GetWorld()->GetPlayerControllerIterator();It;++It)
     {
@@ -331,8 +331,21 @@ void AVoyagerLaw::TickGuard(AVoyagerCitizen* Guard,float D)
         const double Distance=FVector::DistSquared(Guard->GetActorLocation(),C->GetPawn()->GetActorLocation());
         if(Distance<Closest&&AVoyagerPoliceUnit::HasClearSight(Guard,C->GetPawn(),20000)){Closest=Distance;Target=C;}
     }
-    if(!Target){GuardTargets.Remove(Guard);GuardShots.Remove(Guard);return;}
+    auto& Tactics=Guard->Tactics;
+    const int32 TickNow=VoyagerArsenal::Tick(Guard);
     const float Now=GetWorld()->GetTimeSeconds();
+    // A passerby crossing the sightline during warning or recovery must
+    // not restart the warning. A hidden suspect never grants a shot.
+    const float* Deadline=GuardShots.Find(Guard);
+    const bool Holding=Deadline&&Now<*Deadline+1.f&&GetGuardTarget(Guard);
+    Tactics.bReady=Target||Holding||Tactics.Moving()||Tactics.Mag.reloading(TickNow);
+    if(Target)Tactics.Threat=Target->GetPawn()->GetPawnViewLocation();
+    const bool Travelling=Tactics.Travel(Guard,TickNow,D,320.*Guard->Trauma.GaitScale(Guard));
+    if(!Target)
+    {
+        if(!Tactics.bReady){GuardTargets.Remove(Guard);GuardShots.Remove(Guard);}
+        return;
+    }
     if(!GuardTargets.Contains(Guard)||GuardTargets[Guard].Get()!=Target)
     {
         GuardTargets.Add(Guard,Target);GuardShots.Add(Guard,Now+InitialWarning);
@@ -340,13 +353,16 @@ void AVoyagerLaw::TickGuard(AVoyagerCitizen* Guard,float D)
     }
     Contact(Target,Target->GetPawn()->GetActorLocation());
     auto PS=Target->GetPlayerState<AVoyagerPlayerState>();auto Pawn=Cast<AVoyagerCharacter>(Target->GetPawn());
-    if(PS->WantedStars<2||Now<GuardShots.FindOrAdd(Guard))return;
-    GuardShots[Guard]=Now+OfficerShotInterval;
+    if(Travelling||PS->WantedStars<2||Now<GuardShots.FindOrAdd(Guard))return;
     const FVector Start=Guard->GetActorLocation()+Guard->GetActorUpVector()*140.f,End=Pawn->GetPawnViewLocation();
-    FHitResult Hit;FCollisionQueryParams Query(SCENE_QUERY_STAT(CivicGuardFire),false,Guard);
-    const bool HitSomething=GetWorld()->LineTraceSingleByChannel(Hit,Start,End,ECC_Visibility,Query);
-    // Reuse a multicast weapon effect so remote players also see guards firing.
-    for(TActorIterator<AVoyagerPoliceUnit> It(GetWorld());It;++It)if(It->TargetController()==Target){It->ShotEffect(Start,HitSomething?Hit.ImpactPoint:End,false);break;}
-    if(GetNetMode()!=NM_DedicatedServer)DrawDebugLine(GetWorld(),Start,HitSomething?Hit.ImpactPoint:End,FColor(255,135,55),false,.13f,0,3.f);
-    if(HitSomething&&Hit.GetActor()==Pawn)UGameplayStatics::ApplyPointDamage(Pawn,OfficerDamage,(End-Start).GetSafeNormal(),Hit,nullptr,Guard,nullptr);
+    const auto& Gun=VoyagerArsenal::Profile(VoyagerArsenal::Weapon(Guard));
+    if(FVector::DistSquared(Start,End)>FMath::Square(double(Gun.npc_range_cm))||!Tactics.Mag.fire(Gun,TickNow))return;
+    const auto& Base=VoyagerArsenal::Profile(EVoyagerItem::Carbine);
+    GuardShots[Guard]=Now+OfficerShotInterval*(Gun.cooldown_ticks+Gun.charge_ticks)/(Base.cooldown_ticks+Base.charge_ticks);
+    FVector Impact;
+    VoyagerArsenal::Fire(Guard,Pawn,Start,End,Impact,OfficerDamage/Base.npc_damage);
+    if(IsValid(Pawn))Tactics.Reposition(Guard,Pawn,Guard->OrdinalIndex(),TickNow);
+    for(TActorIterator<AVoyagerPoliceUnit> It(GetWorld());It;++It)
+        if(It->TargetController()==Target){It->ShotEffect(Start,Impact,false);break;}
+    if(GetNetMode()!=NM_DedicatedServer)DrawDebugLine(GetWorld(),Start,Impact,FColor(255,135,55),false,.13f,0,3.f);
 }

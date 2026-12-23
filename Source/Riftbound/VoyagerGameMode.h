@@ -45,7 +45,7 @@ public:
     int32 ItemCount(EVoyagerItem Item) const;
     bool AddItem(EVoyagerItem Item,int32 Quantity);
     bool TakeItem(EVoyagerItem Item,int32 Quantity);
-    bool GrantSalvage(bool bWeapon,int32 Cells);
+    bool GrantSalvage(EVoyagerItem Weapon,int32 Cells);
     bool GrantHuntLoot(int32 Meat,int32 Hide,int32 Bone);
     UPROPERTY(Replicated) int32 Minerals=0;
     UPROPERTY(Replicated) int32 Discoveries=0;

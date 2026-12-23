@@ -1,5 +1,7 @@
 #include "VoyagerHumanMesh.h"
 #include "VoyagerTrauma.h"
+#include "VoyagerGuardKit.h"
+#include "VoyagerArsenal.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/GameStateBase.h"
@@ -124,8 +126,158 @@ void UVoyagerHumanMesh::FinalizeBoneTransform()
         const auto* Hit=VoyagerTrauma::Find(GetOwner());
         if(Hit&&Hit->Reaction&&(!Hit->bFatal||ComponentHasTag(TEXT("VoyagerWoundTransfer")))&&
            (Hit->DownTime>0.f||Hit->Reaction==lc::injury::pressure))ApplyWound(*Hit);
+        else if(bWeaponReady&&(!Hit||(!Hit->bFatal&&!Hit->bDisarmed&&!Hit->Reacting())))ApplyWeaponPose();
     }
     Super::FinalizeBoneTransform();
+}
+
+void UVoyagerHumanMesh::BindWeapon(USceneComponent* Gun,const FTransform& ChestSpace,uint8 Kind)
+{
+    IntoChest=ChestSpace;
+    CarriedWeapon=Gun;
+    WeaponKind=Kind;
+    PresentWeapon();
+}
+
+void UVoyagerHumanMesh::PresentWeapon()
+{
+    bWeaponReady=false;
+    auto* Gun=CarriedWeapon.Get();
+    if(!Gun)return;
+    const AActor* Host=GetOwner();
+    const auto Kind=VoyagerArsenal::Weapon(Host);
+    if(uint8(Kind)!=WeaponKind)
+    {
+        VoyagerGuardKit::Reskin(Gun,Kind);
+        WeaponKind=uint8(Kind);
+    }
+    if(Gun->GetAttachParent()!=this||Gun->ComponentHasTag(TEXT("VoyagerSlung")))return;
+    ReloadFraction=VoyagerArsenal::Reload(Host);
+    bWeaponReady=VoyagerArsenal::Ready(Host)||ReloadFraction>=0.f;
+    const bool Low=bWeaponReady&&VoyagerArsenal::Moving(Host);
+    FTransform Pose(FRotator(-65,90,0),FVector(-20,-6,129));
+    if(bWeaponReady)
+    {
+        // A low carry while advancing, then tip the receiver in towards the
+        // support hand for the entire magazine change, even during a run.
+        const double T=ReloadFraction;
+        const double Tilt=FMath::SmoothStep(0.,.23,T)*(1.-FMath::SmoothStep(.78,1.,T));
+        const FVector Start=Low?FVector(24,14,128):FVector(28,13,133);
+        Pose=FTransform(FRotator(FMath::Lerp(Low?7.:0.,17.,Tilt),-22.*Tilt,32.*Tilt),
+                        FMath::Lerp(Start,FVector(20,16,125),Tilt));
+    }
+    const FTransform Local=Pose*IntoChest;
+    if(!Gun->GetRelativeTransform().Equals(Local))Gun->SetRelativeTransform(Local);
+}
+
+namespace
+{
+    // All three guard roles share the CitizenGuard bind rig. Cache its
+    // parent chains once, including the twist joints and every finger.
+    struct FGuardRig
+    {
+        TWeakObjectPtr<USkeletalMesh> Asset;
+        int32 Chest=INDEX_NONE,Arm[2][3]{};
+        int8 Segment[Limit]{};
+        FQuat Neutral[4];
+        bool Valid=false;
+
+        void Bind(USkeletalMesh* Mesh)
+        {
+            Asset=Mesh;
+            Valid=false;
+            const auto& Ref=Mesh->GetRefSkeleton();
+            Chest=Ref.FindBoneIndex(TEXT("spine02"));
+            if(Chest==INDEX_NONE||Ref.GetNum()>Limit)return;
+            FTransform Rest[Limit];
+            for(int32 I=0;I<Ref.GetNum();++I)
+            {
+                const int32 Parent=Ref.GetParentIndex(I);
+                Rest[I]=Ref.GetRefBonePose()[I];
+                if(Parent!=INDEX_NONE)Rest[I]=Rest[I]*Rest[Parent];
+                Segment[I]=-1;
+            }
+            const FName Names[2][3]={
+                {TEXT("upperarm01_R"),TEXT("lowerarm01_R"),TEXT("wrist_R")},
+                {TEXT("upperarm01_L"),TEXT("lowerarm01_L"),TEXT("wrist_L")}};
+            for(int32 S=0;S<2;++S)
+            {
+                for(int32 J=0;J<3;++J)
+                {
+                    Arm[S][J]=Ref.FindBoneIndex(Names[S][J]);
+                    if(Arm[S][J]==INDEX_NONE)return;
+                }
+                for(int32 J=0;J<2;++J)
+                {
+                    const int32 Key=S*2+J,Index=Arm[S][J];
+                    Segment[Index]=int8(Key);
+                    const FVector Axis=Rest[Arm[S][J+1]].GetLocation()-Rest[Index].GetLocation();
+                    const auto Basis=FRotationMatrix::MakeFromXY(Axis,FVector::RightVector).ToQuat();
+                    Neutral[Key]=Basis.Inverse()*Rest[Index].GetRotation();
+                }
+            }
+            for(int32 I=0;I<Ref.GetNum();++I)
+                if(Segment[I]<0&&Ref.GetParentIndex(I)!=INDEX_NONE)Segment[I]=Segment[Ref.GetParentIndex(I)];
+            Valid=true;
+        }
+    };
+}
+
+void UVoyagerHumanMesh::ApplyWeaponPose()
+{
+    auto* Gun=CarriedWeapon.Get();
+    if(!Gun||Gun->GetAttachParent()!=this)return;
+    static FGuardRig Rig;
+    auto* GuardModel=GetSkeletalMeshAsset();
+    if(Rig.Asset.Get()!=GuardModel)Rig.Bind(GuardModel);
+    auto& Out=GetEditableComponentSpaceTransforms();
+    if(!Rig.Valid||Out.Num()!=GuardModel->GetRefSkeleton().GetNum())return;
+    const FTransform Torso=IntoChest*Out[Rig.Chest];
+    const FTransform Weapon=Gun->GetRelativeTransform()*Out[Rig.Chest];
+    const auto Kind=EVoyagerItem(WeaponKind);
+    const bool Pistol=Kind==EVoyagerItem::Pistol;
+    FTransform Delta[4];
+    for(int32 S=0;S<2;++S)
+    {
+        // Targets and elbow poles match arm_reach in bootstrap_voyager_characters.py.
+        const auto* Chain=Rig.Arm[S];
+        const FVector Shoulder=Out[Chain[0]].GetLocation();
+        const FVector Elbow=Out[Chain[1]].GetLocation();
+        const FVector Wrist=Out[Chain[2]].GetLocation();
+        const FVector Support=Pistol?FVector(12,-6,-8):FVector(17,-5,-8);
+        FVector Target=Weapon.TransformPosition(S?Support:FVector(9,.5,-4));
+        if(S&&ReloadFraction>=0.f)
+        {
+            // Reach to belt, insert the cell, then return to the handguard.
+            const double T=ReloadFraction;
+            const FVector Belt=Torso.TransformPosition({15,-21,103});
+            const double Well=Kind==EVoyagerItem::Sniper?8.:Pistol?15.:22.;
+            const FVector Cell=Weapon.TransformPosition({Well-6.,-6.,-16.});
+            Target=FMath::Lerp(Target,Belt,FMath::SmoothStep(.05,.35,T));
+            Target=FMath::Lerp(Target,Cell,FMath::SmoothStep(.36,.65,T));
+            Target=FMath::Lerp(Target,Weapon.TransformPosition(Support),FMath::SmoothStep(.71,.93,T));
+        }
+        const double A=(Elbow-Shoulder).Size(),B=(Wrist-Elbow).Size();
+        const FVector Direction=(Target-Shoulder).GetSafeNormal();
+        if(A<1.||B<1.||Direction.IsNearlyZero())return;
+        const double D=FMath::Clamp((Target-Shoulder).Size(),FMath::Abs(A-B)+.1,A+B-.1);
+        const double Along=(A*A-B*B+D*D)/(2.*D);
+        const FVector Pole=Torso.TransformVectorNoScale(S?FVector(.05,-.35,-1.):FVector(-.25,.7,-1.));
+        const FVector Outward=FVector::VectorPlaneProject(Pole,Direction).GetSafeNormal();
+        const FVector Bend=Shoulder+Direction*Along+Outward*FMath::Sqrt(FMath::Max(0.,A*A-Along*Along));
+        const FVector Upper=Bend-Shoulder,Fore=Shoulder+Direction*D-Bend;
+        if(Outward.IsNearlyZero())return;
+        for(int32 J=0;J<2;++J)
+        {
+            const auto& Old=Out[Chain[J]];
+            const int32 Key=S*2+J;
+            const auto Basis=FRotationMatrix::MakeFromXY(J?Fore:Upper,J?-Upper:Fore).ToQuat();
+            const FQuat Q=Basis*Rig.Neutral[Key]*Old.GetRotation().Inverse();
+            Delta[Key]=FTransform(Q,(J?Bend:Shoulder)-Q.RotateVector(Old.GetLocation()));
+        }
+    }
+    for(int32 I=0;I<Out.Num();++I)
+        if(Rig.Segment[I]>=0)Out[I]=Out[I]*Delta[Rig.Segment[I]];
 }
 
 void UVoyagerHumanMesh::ApplyWound(const FVoyagerTrauma& Hit)

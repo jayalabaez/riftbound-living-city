@@ -4,8 +4,8 @@
 #include "Animation/AnimationAsset.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
-#include "Components/StaticMeshComponent.h"
-#include "Engine/StaticMesh.h"
+#include "VoyagerGuardKit.h"
+#include "VoyagerArsenal.h"
 #include "Engine/SkeletalMesh.h"
 #include "Materials/MaterialInstanceDynamic.h"
 
@@ -84,26 +84,10 @@ void AVoyagerCitizen::BuildVisuals()
     }
     if(CharacterAnimations[VoyagerCitizenVisual::Idle])
         CitizenMesh->PlayAnimation(CharacterAnimations[VoyagerCitizenVisual::Idle],true);
-    if(IsSecurityGuard()&&!Trauma.bDisarmed)
+    if(IsSecurityGuard())
     {
-        GuardWeapon=NewObject<USceneComponent>(this,TEXT("GuardCarbine"));GuardWeapon->SetupAttachment(VisualRoot);
-        GuardWeapon->ComponentTags.Add(TEXT("VoyagerWeapon"));
-        GuardWeapon->ComponentTags.Add(TEXT("VoyagerCityCarbine"));
-        GuardWeapon->RegisterComponent();Parts.Add(GuardWeapon);
-        UMaterialInterface* Base=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Materials/M_Surface.M_Surface"));
-        auto Material=Base?UMaterialInstanceDynamic::Create(Base,this):nullptr;
-        if(Material){Material->SetVectorParameterValue(TEXT("Tint"),FLinearColor(.06f,.075f,.09f));Material->SetScalarParameterValue(TEXT("Roughness"),.42f);Materials.Add(Material);}
-        auto Part=[&](FVector Position,FVector Size)
-        {
-            auto MeshPart=NewObject<UStaticMeshComponent>(this);MeshPart->SetupAttachment(GuardWeapon);
-            MeshPart->SetStaticMesh(LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Cube.Cube")));
-            MeshPart->SetRelativeLocation(Position);MeshPart->SetRelativeScale3D(Size/100.f);if(Material)MeshPart->SetMaterial(0,Material);
-            MeshPart->SetCollisionEnabled(ECollisionEnabled::NoCollision);MeshPart->SetCanEverAffectNavigation(false);
-            MeshPart->RegisterComponent();Parts.Add(MeshPart);
-        };
-        Part(FVector(10,0,0),FVector(33,6,9));Part(FVector(-15,0,-2),FVector(20,5,11));
-        Part(FVector(38,0,1),FVector(30,3,3));Part(FVector(16,0,-10),FVector(7,4,16));
-        Part(FVector(12,0,7),FVector(12,4,4));Part(FVector(52,0,1),FVector(5,5,5));
+        GuardWeapon=VoyagerGuardKit::Build(CitizenMesh,TEXT("VoyagerCityCarbine"));
+        if(GuardWeapon)Parts.Add(GuardWeapon);
     }
     bVisualsBuilt=true;bDetailsVisible=true;
     InteractionCapsule->SetRelativeScale3D(FVector(Identity.Scale));
@@ -141,17 +125,16 @@ void AVoyagerCitizen::Animate(float D)
     else VisualRoot->SetWorldLocation(FMath::VInterpTo(VisualRoot->GetComponentLocation(),RenderAt,D,15.f));
     VisualRoot->SetWorldRotation(D<=0.f?Pose.Rotation.Quaternion():
         FQuat::Slerp(VisualRoot->GetComponentQuat(),Pose.Rotation.Quaternion(),1.f-FMath::Exp(-D*13.f)).GetNormalized());
-    if(GuardWeapon&&!GuardWeapon->ComponentHasTag(TEXT("VoyagerDroppedWeapon"))&&
-       !GuardWeapon->ComponentHasTag(TEXT("VoyagerSlung")))
+    const bool Armed=GuardWeapon&&VoyagerArsenal::Ready(this);
+    if(GuardWeapon)
     {
-        GuardWeapon->SetVisibility(IsAlive(),true);
-        // The Aim clip's hands are authored onto this armed placement: see CARBINE_GRIP and
-        // CARBINE_FORE in Scripts/bootstrap_voyager_characters.py. Move them together.
-        GuardWeapon->SetRelativeLocation(Pose.bArmed?FVector(28,13,133):FVector(-15,0,126));
-        GuardWeapon->SetRelativeRotation(Pose.bArmed?FRotator::ZeroRotator:FRotator(-65,90,0));
+        VoyagerGuardKit::Present(CitizenMesh);
+        if(!GuardWeapon->ComponentHasTag(TEXT("VoyagerDroppedWeapon")))
+            GuardWeapon->SetVisibility(IsAlive()&&!Trauma.bDisarmed);
     }
-    const int32 Clip=!IsAlive()?VoyagerCitizenVisual::Death:Pose.bArmed?VoyagerCitizenVisual::Aim:
+    const int32 Clip=!IsAlive()?VoyagerCitizenVisual::Death:
         Speed>185.f?VoyagerCitizenVisual::Run:Speed>12.f?VoyagerCitizenVisual::Walk:
+        Armed?VoyagerCitizenVisual::Aim:
         Pose.Activity==VoyagerCitizenVisual::TalkActivity?VoyagerCitizenVisual::Talk:VoyagerCitizenVisual::Idle;
     if(!CharacterAnimations.IsValidIndex(Clip)||!CharacterAnimations[Clip])return;
     UAnimSingleNodeInstance* Animation=CitizenMesh->GetSingleNodeInstance();

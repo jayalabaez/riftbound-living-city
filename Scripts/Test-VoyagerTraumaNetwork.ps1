@@ -1,8 +1,8 @@
 # Two isolated NullRHI processes run one guest's sidearm shots over loopback.
 [CmdletBinding()]
-param([switch]$Editor,[switch]$Bleed,[ValidateRange(1025,65535)][int]$Port=7846,[switch]$Injury,[switch]$Salvage)
+param([switch]$Editor,[switch]$Bleed,[ValidateRange(1025,65535)][int]$Port=7846,[switch]$Injury,[switch]$Salvage,[switch]$Shotgun)
 $ErrorActionPreference='Stop'
-if(($Injury -and $Bleed) -or ($Salvage -and ($Injury -or $Bleed))){throw 'Use one of -Injury, -Bleed or -Salvage.'}
+if(@($Injury,$Bleed,$Salvage,$Shotgun | Where-Object {$_}).Count -gt 1){throw 'Use one of -Injury, -Bleed, -Salvage or -Shotgun.'}
 $root=Split-Path -Parent $PSScriptRoot
 $dir=Join-Path $root ('Saved\VoyagerTraumaNetAudit\'+[DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss-fff'))
 $exe=Join-Path $root 'Packaged\Riftbound\Windows\Riftbound\Binaries\Win64\Riftbound.exe'
@@ -16,6 +16,7 @@ function Start-TraumaPeer([string]$Name,[string]$Address){
     if($Editor){$flags=@('"'+(Join-Path $root 'Riftbound.uproject')+'"')+$flags}
     if($Bleed){$flags+='-TraumaNetBleed'}
     if($Salvage){$flags+='-TraumaNetSalvage'}
+    if($Shotgun){$flags+='-TraumaNetShotgun'}
     if($Injury){$flags+='-TraumaNetInjury'}
     if($Name -eq 'Host'){$flags+="-port=$Port"}
     Start-Process -FilePath $exe -ArgumentList $flags -WorkingDirectory $root -WindowStyle Hidden -PassThru
@@ -48,6 +49,16 @@ try{
     }
     $a=Read-TraumaPeer 'Host'
     $b=Read-TraumaPeer 'Client'
+    if($Shotgun){
+        if($a -notmatch 'VOYAGER TRAUMA NET HOST DEPLOY slot=4' -or
+           ([regex]::Matches($b,'VOYAGER TRAUMA NET CLIENT FIRED slot=4')).Count -ne 1 -or
+           $a -notmatch 'VOYAGER TRAUMA NET HOST SHOTGUN PASS equipped=1 shotguns=1 cells=12 reward=12 host=0' -or
+           $b -notmatch 'VOYAGER TRAUMA NET CLIENT SHOTGUN PASS equipped=1 shotguns=1 cells=12 reward=12 requests=2'){
+            throw "Network shotgun pickup missing or inconsistent. Inspect $dir"
+        }
+        Write-Host 'Both peers confirmed one equipped shotgun and 12 cells from two guest interactions. Host inventory unchanged.'
+        return
+    }
     if($Salvage){
         if($a -notmatch 'VOYAGER TRAUMA NET HOST SALVAGE PASS rifles=1 cells=18 host=0' -or
            $b -notmatch 'VOYAGER TRAUMA NET CLIENT SALVAGE PASS rifles=1 cells=18 requests=2'){

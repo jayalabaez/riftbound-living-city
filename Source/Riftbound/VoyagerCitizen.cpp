@@ -1,4 +1,5 @@
 #include "VoyagerCitizen.h"
+#include "VoyagerVolley.h"
 #include "VoyagerBleed.h"
 #include "VoyagerCityPlan.h"
 #include "VoyagerResidential.h"
@@ -161,7 +162,7 @@ void AVoyagerCitizen::EndPlay(const EEndPlayReason::Type EndPlayReason)
 
 void AVoyagerCitizen::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
-    Super::GetLifetimeReplicatedProps(OutLifetimeProps);DOREPLIFETIME(AVoyagerCitizen,Identity);DOREPLIFETIME(AVoyagerCitizen,Pose);DOREPLIFETIME(AVoyagerCitizen,Health);DOREPLIFETIME(AVoyagerCitizen,Trauma);DOREPLIFETIME(AVoyagerCitizen,DeathTime);DOREPLIFETIME(AVoyagerCitizen,HomeMotion);
+    Super::GetLifetimeReplicatedProps(OutLifetimeProps);DOREPLIFETIME(AVoyagerCitizen,Identity);DOREPLIFETIME(AVoyagerCitizen,Pose);DOREPLIFETIME(AVoyagerCitizen,Health);DOREPLIFETIME(AVoyagerCitizen,Trauma);DOREPLIFETIME(AVoyagerCitizen,Tactics);DOREPLIFETIME(AVoyagerCitizen,DeathTime);DOREPLIFETIME(AVoyagerCitizen,HomeMotion);
 }
 
 void AVoyagerCitizen::OnRep_Identity() { if(HasActorBegunPlay()&&Identity.bInitialized)BuildVisuals(); }
@@ -609,6 +610,45 @@ void AVoyagerCitizen::Simulate(float D)
     }
     const float Time=float(SynchronizedTime());const FVector Position=PathPosition;
     const FVector Up=Voyager::SurfaceNormal(Identity.System,Identity.Planet,Position);
+    if(Identity.Role==4)
+    {
+        if(auto Law=AVoyagerLaw::Find(GetWorld()))
+        {
+            Law->TickGuard(this,D);
+            const bool Armed=Tactics.bReady;
+            if(Pose.bArmed!=Armed){Pose.bArmed=Armed;ForceNetUpdate();}
+            if(Armed)
+            {
+                HomeMotion={};
+                ConversationPartner.Reset();ConversationUntil=0.f;Pose.Activity=Investigate;
+                const FVector Before=Pose.Location;
+                Pose.Location=GetActorLocation();
+                // Every successive sidestep must preserve a direct return to
+                // the pedestrian route. Reject corner cuts at the first step.
+                if(Tactics.bStrafing)
+                {
+                    const FVector Lift=Up*90.;
+                    const FCollisionQueryParams Query(SCENE_QUERY_STAT(GuardRoute),false,this);
+                    if(FVector::DistSquared(Position,Pose.Location)>FMath::Square(900.)||
+                        GetWorld()->SweepTestByObjectType(Position+Lift,Pose.Location+Lift,
+                            FQuat::FindBetweenNormals(FVector::UpVector,Up),FCollisionObjectQueryParams(ECC_WorldStatic),
+                            FCollisionShape::MakeCapsule(29.f,73.f),Query))
+                    {
+                        Tactics.Move=lc::arsenal::Move::idle;
+                        Tactics.bStrafing=false;
+                        SetActorLocation(Before);
+                        Pose.Location=Before;
+                    }
+                }
+                PassingOffset=Pose.Location-PathPosition;
+                Pose.Velocity=(Pose.Location-Before)/FMath::Max(D,.001f);
+                Pose.GaitDistance+=float(FVector::Distance(Before,Pose.Location));
+                Pose.ServerTime=Time;
+                Pose.Rotation=Voyager::TangentRotation(Up,Tactics.Threat-Pose.Location);
+                SetActorRotation(Pose.Rotation);return;
+            }
+        }
+    }
     // Sidewalk lanes use at most 40 cm. Retrace a longer escape before
     // advancing the original route so a corner cannot drag us through a wall.
     if(PassingOffset.SizeSquared()>41.*41.)
@@ -635,26 +675,6 @@ void AVoyagerCitizen::Simulate(float D)
         {
             Pose.ServerTime=Time; Pose.Velocity=FVector::ZeroVector;
             return;
-        }
-    }
-    if(Identity.Role==4)
-    {
-        if(auto Law=AVoyagerLaw::Find(GetWorld()))
-        {
-            Law->TickGuard(this,D);
-            const bool Armed=Law->IsGuardEngaged(this);
-            if(Pose.bArmed!=Armed){Pose.bArmed=Armed;ForceNetUpdate();}
-            if(Armed)
-            {
-                ConversationPartner.Reset();ConversationUntil=0.f;Pose.Activity=Investigate;
-                Pose.Velocity=FVector::ZeroVector;Pose.ServerTime=Time;
-                if(auto Target=Law->GetGuardTarget(this))
-                {
-                    const FVector Facing=FVector::VectorPlaneProject(Target->GetActorLocation()-GetActorLocation(),Up).GetSafeNormal();
-                    if(!Facing.IsNearlyZero())Pose.Rotation=Voyager::TangentRotation(Up,Facing);
-                }
-                SetActorRotation(Pose.Rotation);return;
-            }
         }
     }
     if(Pose.bAlarmed&&Time>=AlarmUntil)
@@ -1065,6 +1085,7 @@ float AVoyagerCitizen::TakeDamage(float Damage,const FDamageEvent& Event,AContro
     if(!IsAlive()||Damage<=0)return 0.f;
     const float Applied=FMath::Min(Health,Damage);Health-=Applied;
     UVoyagerBleed::Record(this,Event,DamageInstigator,Applied,Health,Trauma.Part);
+    if(IsAlive()&&Event.GetTypeID()==FVoyagerVolleyHit::Id)return Applied;
     if(bCityLifeBound&&CityLife.IsValid())
     {
         PendingDamageId=CityLife->ApplyCitizenDamage(Identity.System,Identity.Planet,Identity.Site,Identity.Ordinal,
