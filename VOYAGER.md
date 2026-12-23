@@ -4,6 +4,14 @@ An original procedural space-adventure prototype made in Unreal Engine 5.8.2. Be
 
 ## Play
 
+**[Play Ember Bastion.cmd](Play%20Ember%20Bastion.cmd)** takes your current expedition to **Eos c**, the second planet in Asterion. You start in your ship above the volcanic north pole, outside cannon range. The launcher changes your starting location and uses the normal expedition save. To approach under your own power, select Eos c with **Tab** in Asterion, use **J** to cruise to orbit, then descend with **Ctrl**. **M** shows the three batteries and their surviving patrols.
+
+* Clear three anti-air towers and six armed guards. Watch for a red beam and **ANTI-AIR LOCK** inside 900 m. Each gun takes two seconds to charge. Strafe with **A/D** after it locks, break sight or back out of range. Towers ignore parked ships. The ship limits thrust on the approach so there is time to aim.
+* Aim at a turret. **LMB** fires lasers and **RMB** launches a heavy blaster bolt. If you brought the Peregrine, hold aim until **Q FIRE** appears, then press **Q** to launch a seeker. Missiles can lock before you enter cannon range.
+* Descend with **Ctrl** over a clear patch. Brake with **S**, release thrust below 10 m, then press **E** at less than 5 m/s to land and exit. Two soldiers patrol each site. Draw your sidearm with **V**, fire with **LMB**, and reload with **R**. The armored barriers and wrecks can block shots. Keep moving between shots. The central 90 m around the recovery point is clear of infantry attacks.
+* Away from the bastion, a fighter can intercept flights between 150 m and 3.6 km above Eos. Descending below 150 m breaks pursuit. Clear all nine defenders to secure the planet and stop these patrols. Ordinary orbital corsairs remain independent. To race near the pole while the guns are active, climb to 1,027 m or fly at least 1.6 km from the bastion before starting Skyline Rush. Racing does not stop hostile fire.
+* A destroyed tower pays 45 minerals and a guard pays 12 to the player who lands the final hit. The host saves defeated defenders. Damage to surviving enemies resets when the site unloads. Attacking the garrison carries no crime penalty. Other laws still apply.
+
 **[Play Skyline Rush.cmd](Play%20Skyline%20Rush.cmd)** starts in a hover over the garden planet in your current system, with a course ready. It changes your starting planet and uses the normal expedition save. To race where you are instead, point your ship toward open sky below 3 km, outside the hangar, and press **R** from the pilot seat. **R** cancels a live run. On foot it still reloads.
 
 * Aim the white sight at the first gold circle. Hold **W** and steer with the mouse. Use **Space** to take off if parked. The 65-second clock starts when you fly through gate one. You have 90 seconds to line up.

@@ -2,6 +2,7 @@
 // The pilot steers from live gate coordinates. Flight, timing and rewards
 // use the same paths as a normal standalone run.
 #include "VoyagerRush.h"
+#include "VoyagerBastion.h"
 #include "VoyagerCharacter.h"
 #include "VoyagerData.h"
 #include "VoyagerGameMode.h"
@@ -74,7 +75,8 @@ namespace VoyagerRushAudit
             }
             else if (Voyager::Biome(Seed,Planet)!=0 || Voyager::IsCityPlanet(Seed,Planet)) return Fail(TEXT("NOT_GARDEN"));
             const FVector Up = FVector(-65000., -13000., Voyager::PlanetRadius(Seed,Planet)).GetSafeNormal();
-            StartPosition = Voyager::SurfacePoint(Seed, Planet, Up, 10000.);
+            const double Height = Voyager::IsHostilePlanet(Seed,Planet)?AVoyagerBastion::RushClearanceCm():10000.;
+            StartPosition = Voyager::SurfacePoint(Seed, Planet, Up, Height);
             if (Quick && !Craft->GetActorLocation().Equals(StartPosition,100.)) return Fail(TEXT("QUICK_POSITION"));
             if (!Quick) Craft->ResetFlight(StartPosition, Voyager::TangentRotation(Up), false);
             Craft->SetFlightTestInput(0,0,false);

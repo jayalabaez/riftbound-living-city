@@ -3163,3 +3163,67 @@ measured 58.9 FPS over 1,462 flight frames, 18.6 ms p95 and 21.1 ms worst.
 This measures wall time between game frames, including cockpit instruments
 and world streaming. It excludes warmup, screenshot stalls and save readback.
 The two-peer loopback check covers one gate and abort, not a full co-op race.
+
+## D-098 - Ember Bastion and Eos airspace (2026-12-23)
+
+**Problem.** Eos c has a volcanic landscape and a standard orbital arrival
+but no organized surface threat. Repurposing police would require an active
+crime, implicate ordinary citizens and let wanted decay clear the encounter.
+Scattering permanent towers around a sphere would also add idle work.
+
+**Decision.** Keep system 700001, planet 1, existing seeds and save addresses.
+Put three batteries with two human guards each on the protected north
+landing plateau below the existing cruise destination. Reserve the sites
+from foliage, mineral and wildlife placement. Leave a safe recovery clearing.
+One atmospheric interceptor can reuse a free corsair slot in remote airspace.
+It uses the existing gun telegraph and terrain constraint. Orbital corsairs
+still operate when the outpost falls.
+
+An Eos Cinder Line regression showed the old 100 m race start could
+leave a stationary pilot exposed to three salvos while arming a course.
+An occupied approach now requires altitude or distance to arm a race.
+The Eos flight fixture starts 100 m above the gun envelope with the
+garrison active. Racing does not suppress damage or sight tests.
+
+The host streams the nine slots once for all pilots, entering at 2.6 km
+and retiring at 3.2 km. The view uses double-precision positions, one
+articulated mesh assembly per gun section and existing animated guard rigs.
+Only occupied sites incur AI, visibility and collision work. Ship collision
+sweeps the nearby towers. The normal landing footprint rejects blocked sites.
+At the bastion, the flight envelope reduces manual thrust near the weapons.
+Tuning, site offsets and ranges are in `Content/CityData/ember_bastion.json`.
+
+`lc::bastion` decides 20 Hz fire cadence, pursuit, loss of contact and
+one-time defeat rewards. The host supplies range, sight tests and movement.
+A shot goes to the position observed when charging started. Moving out of
+its path, hiding behind solid cover, landing or leaving range can prevent a
+hit. Only an authoritative impact changes player or structure health. Hits
+on a hostile unit do not route through civilian crime reporting.
+
+**Tradeoffs.** Nine defeat bits in a tagged save field and game state
+survive streaming and system travel. Older saves default to an intact base.
+Survivors recover when unloaded. Cleared towers leave cover and no target.
+The encounter is shared, while the pilot or explorer credited with each
+defeat receives the minerals. Guest cargo follows existing session rules.
+The site is hand positioned. It does not simulate occupation of every
+square kilometre. Invalid settings disable spawning and log an error.
+
+**Regression checks.** `Scripts/Test-VoyagerBastion.ps1` drives a ship
+through a lock, withdrawal and counterattack. It disembarks the pilot
+beside a guard, fires the sidearm, and reads back a partial save. It then
+applies direct damage to the remaining slots and checks the final save and
+duplicate rewards. A second process reopens the same profile and
+checks three inactive wrecks, no guards and the expected cargo. Add `-NoCaptures` for the frame sample without screenshots
+or `-Headless -Sortie` for the Peregrine seeker and wilderness intercept.
+`Scripts/Test-VoyagerBastionNetwork.ps1` exercises a guest attacking a tower
+on a listen server. Each run uses disposable profiles.
+
+**Local verification.** UE 5.8.2 Windows Development on the RX 7900 XT.
+At 1600 x 900, High, 60 FPS cap, sound off, the scripted combat interval
+without screenshots sampled 642 frames at 58.9 FPS, p95 18.8 ms and
+maximum 21.6 ms. With six screenshot requests the run averaged 55.1 FPS
+and the slowest frame took 216.3 ms. Timings cover the exchange and
+disembarkation at fixed test positions, excluding initial streaming,
+load and the forced final save. Both runs restored three wrecks and
+207 minerals in a new process. The Eos quick-start slalom completed
+all eight gates in the headless test.

@@ -1,4 +1,5 @@
 #include "VoyagerRush.h"
+#include "VoyagerBastion.h"
 #include "VoyagerCharacter.h"
 #include "VoyagerGameMode.h"
 #include "VoyagerShip.h"
@@ -281,6 +282,17 @@ void UVoyagerRush::ServerToggle_Implementation()
     auto* Ship=Cast<AVoyagerShip>(PC->GetPawn());
     auto* PS=PC->GetPlayerState<AVoyagerPlayerState>();
     if(!Ship||Ship->GetController()!=PC||!PS)return;
+    // Racing never grants immunity. A pilot hovering inside the batteries
+    // needs the threat HUD, and a chance to climb before starting the timer.
+    if(const auto* State=GetWorld()->GetGameState<AVoyagerState>();
+        State&&Voyager::IsHostilePlanet(State->SystemSeed,Ship->NearestPlanetIndex())&&
+        (State->BastionMask&7)!=7&&FVector::Distance(Ship->GetActorLocation(),AVoyagerBastion::Center())<160000.&&
+        Ship->SurfaceAltitude()+1.<AVoyagerBastion::RushClearanceCm())
+    {
+        PC->Notify(FString::Printf(TEXT("Active batteries. Climb to %.0f m or fly clear before racing."),
+            AVoyagerBastion::RushClearanceCm()*.01));
+        return;
+    }
     if(!CanEnter(Ship))
     {
         PC->Notify(TEXT("Skyline Rush requires manual flight below 3 km, outside the hangar."));

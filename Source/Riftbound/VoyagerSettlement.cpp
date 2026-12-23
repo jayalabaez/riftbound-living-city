@@ -1,4 +1,5 @@
 #include "VoyagerSettlement.h"
+#include "VoyagerBastion.h"
 #include "VoyagerHollowLayout.h"
 #include "VoyagerLifts.h"
 #include "VoyagerResidential.h"
@@ -1489,6 +1490,7 @@ FString AVoyagerSettlement::SiteName(int32 System, int32 Planet, int32 Site)
 }
 bool AVoyagerSettlement::IsWithinSite(int32 System, int32 Planet, FVector UnitDirection, double PaddingCm)
 {
+    if(Voyager::IsHostilePlanet(System,Planet)&&AVoyagerBastion::Reserved(UnitDirection,PaddingCm))return true;
     if(Voyager::IsCityPlanet(System,Planet))
         return VoyagerMetropolis::Developed(UnitDirection.GetSafeNormal(),PaddingCm);
     const int32 Count=Voyager::CitySiteCount(System,Planet);

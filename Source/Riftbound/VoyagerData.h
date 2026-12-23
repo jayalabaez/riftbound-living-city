@@ -7,6 +7,8 @@ namespace Voyager
     // Reserved destination: additive to existing expeditions, never rerolls their worlds.
     constexpr int32 HomeSystem=700001;
     constexpr int32 HomePlanet=0;
+    constexpr int32 BastionPlanet=1;
+    inline bool IsHostilePlanet(int32 System,int32 Planet){return System==HomeSystem&&Planet==BastionPlanet;}
     inline bool IsCityPlanet(int32 System,int32 Planet){return System==HomeSystem&&Planet==HomePlanet;}
     inline uint32 Hash(uint32 Value){Value^=Value>>16;Value*=0x7feb352d;Value^=Value>>15;Value*=0x846ca68b;return Value^(Value>>16);}
     inline int32 PlanetSeed(int32 System,int32 Planet){return int32(Hash(uint32(System)*7919u+uint32(Planet)*104729u+4829u)&0x7fffffff);}

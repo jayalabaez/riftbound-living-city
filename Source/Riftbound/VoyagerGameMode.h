@@ -15,6 +15,7 @@ class AVoyagerCharacter;
 class AVoyagerShip;
 class AVoyagerWorld;
 class AVoyagerHangar;
+class AVoyagerBastion;
 
 UCLASS()
 class RIFTBOUND_API AVoyagerState : public AGameStateBase
@@ -27,6 +28,7 @@ public:
     UPROPERTY(Replicated) int32 PlanetIndex=0;
     UPROPERTY(Replicated) int32 Mode=0;
     UPROPERTY(Replicated) int32 Revision=0;
+    UPROPERTY(Replicated) int32 BastionMask=0;
     UPROPERTY(Replicated) bool bTransitioning=false;
     UPROPERTY(Replicated) bool bWormholeTransit=false;
     UPROPERTY(Replicated) bool bReturnTransit=false;
@@ -84,6 +86,7 @@ public:
     int32 Schema() const{return IsUnmarked()?5:WrittenSchema;}
     // An explicit player reset increments this; ordinary launches never wipe a world.
     UPROPERTY() int32 AsterionResetSerial=0;
+    UPROPERTY() int32 BastionMask=0;
     UPROPERTY() uint8 ActiveShipModel=0;
     void ResetAsterion();
     UPROPERTY() TArray<int32> Items=VoyagerItems::StartingInventory();
@@ -154,6 +157,9 @@ private:
     bool bPendingWarp=false;
     bool bLoadedHost=false;
     float PirateTimer=2.f;
+    void StreamBastion(float D);
+    float BastionCheck=0;
+    TWeakObjectPtr<AVoyagerBastion> Defenders[9];
     TFuture<FVoyagerEncodedSave> SaveEncoding;
     TFuture<bool> SaveWriting;
     bool bSaveRequested=false,bEndingPlay=false,bSaveSystemPrimed=false,bSaveReadOnly=false;

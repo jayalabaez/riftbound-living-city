@@ -9,6 +9,7 @@
 #include "VoyagerDestruction.h"
 #include "VoyagerCharacter.h"
 #include "VoyagerRush.h"
+#include "VoyagerBastion.h"
 #include "VoyagerGameMode.h"
 #include "VoyagerWorld.h"
 #include "VoyagerSettlement.h"
@@ -569,6 +570,14 @@ void AVoyagerShip::SimulateMove(const FVoyagerFlightMove& Move,bool bPermitTrave
         const float Blend=float(1.0-FMath::Exp(-Altitude/500000.0));
         float Maximum=PortFlight?(Move.bBoost?21500.f:9700.f):CombatGear?VoyagerAerobatics::Settings().CombatSpeed:
             Move.bBoost?FMath::Lerp(20000.f,2000000.f,Blend):FMath::Lerp(6000.f,800000.f,Blend);
+        float LiftMaximum=PortFlight?(Move.bBoost?6500.f:2650.f):CombatGear?VoyagerAerobatics::Settings().CombatLateral:
+            Move.bBoost?FMath::Lerp(4000.f,800000.f,Blend):FMath::Lerp(1800.f,120000.f,Blend);
+        float StrafeMaximum=PortFlight?3050.f:CombatGear?VoyagerAerobatics::Settings().CombatLateral:FMath::Lerp(2500.f,90000.f,Blend)*(IsInterceptor()?1.4f:1.f);
+        if(Voyager::IsHostilePlanet(State->SystemSeed,Planet)&&State->BastionMask!=AVoyagerBastion::All&&Altitude<300000.)
+        {
+            const double Distance=FVector::Distance(Start,AVoyagerBastion::Center());
+            if(Distance<260000.)AVoyagerBastion::ApproachLimits(Distance,Move.bBoost,Maximum,LiftMaximum,StrafeMaximum);
+        }
         // Meter thrust on a live course. Normal altitude scaling can otherwise
         // carry a ship across several rings in less than a second above a valley.
         // Use the same envelope for local prediction and authoritative moves.
@@ -589,9 +598,6 @@ void AVoyagerShip::SimulateMove(const FVoyagerFlightMove& Move,bool bPermitTrave
             else Speed=FMath::Max(0.f,Speed-(35.f+Voyager::AtmosphereDensity(Altitude)*350.f)*D);
             Speed=FMath::Clamp(Speed,0.f,Maximum);
         }
-        const float LiftMaximum=PortFlight?(Move.bBoost?6500.f:2650.f):CombatGear?VoyagerAerobatics::Settings().CombatLateral:
-            Move.bBoost?FMath::Lerp(4000.f,800000.f,Blend):FMath::Lerp(1800.f,120000.f,Blend);
-        const float StrafeMaximum=PortFlight?3050.f:CombatGear?VoyagerAerobatics::Settings().CombatLateral:FMath::Lerp(2500.f,90000.f,Blend)*(IsInterceptor()?1.4f:1.f);
         Velocity=Orientation.GetForwardVector()*Speed+Orientation.GetRightVector()*Move.Strafe*StrafeMaximum+Up*Move.Lift*LiftMaximum;
         // Automatic reentry braking is an altitude envelope, not a collision trigger
         // or scene switch. It limits the radial descent to50m/s near the surface.
@@ -619,6 +625,8 @@ void AVoyagerShip::SimulateMove(const FVoyagerFlightMove& Move,bool bPermitTrave
         Position=ConstrainHollow(this,Start,Position,bCityContact,CityNormal,bAerobatic);
     else if(Altitude<60000.0||Voyager::FlightAltitude(State->SystemSeed,Planet,Position)<60000.0)
         Position=ConstrainSettlementSegment(GetWorld(),this,Start,Position,bCityContact,CityNormal,bAerobatic);
+    if(Voyager::IsHostilePlanet(State->SystemSeed,Planet)&&Altitude<6000.&&FVector::DistSquared(Start,AVoyagerBastion::Center())<FMath::Square(58000.))
+        Position=AVoyagerBastion::StopAtTower(this,Start,Position,bCityContact,CityNormal,bAerobatic);
     if(bAerobatic&&(bCityContact||bContact))
     {
         Maneuver.Kind=0;
@@ -1141,6 +1149,18 @@ void AVoyagerShip::ServerShoot_Implementation()
         const float Alignment=FVector::DotProduct(To/Distance,Direction);
         if(Alignment>BestAlignment){BestAlignment=Alignment;End=It->GetActorLocation();}
     }
+    // Give gun heads the same narrow aim assist as ships. A final muzzle
+    // trace below still respects cover, the column and intervening targets.
+    if(!Cast<AVoyagerBastion>(SightHit.GetActor()))
+        for(TActorIterator<AVoyagerBastion> It(GetWorld());It;++It)
+        {
+            if(!It->IsTower()||It->Health<=0)continue;
+            const FVector To=It->AimPoint()-Sight;
+            const double Distance=To.Size();
+            if(Distance>100000.||Distance<400.)continue;
+            const float Alignment=float(To.Dot(Direction)/Distance);
+            if(Alignment>BestAlignment){BestAlignment=Alignment;End=It->AimPoint();}
+        }
     FHitResult Hit;bool bHit=GetWorld()->LineTraceSingleByChannel(Hit,Start,End+(End-Start).GetSafeNormal()*40.f,ECC_Visibility,Query);
     if(bHit)
     {
@@ -1243,10 +1263,12 @@ void AVoyagerPirate::OnRep_Pose()
 AVoyagerShip* AVoyagerPirate::FindTarget() const
 {
     AVoyagerShip* Best=nullptr;
+    const bool Intercept=ActorHasTag(TEXT("BastionWing"));
     double Distance=FMath::Square(250000.);
     for(TActorIterator<AVoyagerShip> It(GetWorld());It;++It)
     {
-        if(!It->GetController()||It->Hull<=0||It->bLanded||It->bCruising||It->SurfaceAltitude()<Voyager::AtmosphereHeight)continue;
+        if(!It->GetController()||It->Hull<=0||It->bLanded||It->bCruising)continue;
+        if(Intercept ? !AVoyagerBastion::InPatrolZone(*It) : It->SurfaceAltitude()<Voyager::AtmosphereHeight)continue;
         if(const auto* State=GetWorld()->GetGameState<AVoyagerState>();State&&VoyagerHollow::Near(State->SystemSeed,It->GetActorLocation()))continue;
         const double Candidate=FVector::DistSquared(It->GetActorLocation(),GetActorLocation());
         if(Candidate<Distance){Distance=Candidate;Best=*It;}
@@ -1275,7 +1297,8 @@ void AVoyagerPirate::Tick(float DeltaSeconds)
     const FVector Start=GetActorLocation();
     const FCollisionQueryParams Query(SCENE_QUERY_STAT(CorsairLaser),false,this);
     MissileTime-=DeltaSeconds;
-    if(MissileTime<=0&&Target->Missiles->TrackCorsair(*this,*Target,DeltaSeconds))
+    const bool Intercept=ActorHasTag(TEXT("BastionWing"));
+    if(!Intercept&&MissileTime<=0&&Target->Missiles->TrackCorsair(*this,*Target,DeltaSeconds))
         MissileTime=VoyagerGear::Settings().Corsair.Reload;
     FireTime-=DeltaSeconds;
     if(AttackTarget)
@@ -1290,7 +1313,8 @@ void AVoyagerPirate::Tick(float DeltaSeconds)
         FHitResult Hit;
         const bool Blocked=GetWorld()->LineTraceSingleByChannel(Hit,Start,AimPoint,ECC_Visibility,Query);
         BeamEffect(Blocked?Hit.ImpactPoint:AimPoint,false);
-        if(Blocked&&IsValid(Mark)&&Hit.GetActor()==Mark&&Mark->GetController()&&!Mark->bLanded&&!Mark->bCruising)
+        if(Blocked&&IsValid(Mark)&&Hit.GetActor()==Mark&&Mark->GetController()&&!Mark->bLanded&&!Mark->bCruising&&
+           (!Intercept||AVoyagerBastion::InPatrolZone(Mark)))
             UGameplayStatics::ApplyDamage(Mark,14.f,nullptr,this,nullptr);
         return;
     }
@@ -1310,7 +1334,7 @@ void AVoyagerPirate::Tick(float DeltaSeconds)
     const FVector Goal=((Desired-Start)*1.55+Target->GetVelocity()).GetClampedToMaxSize(25000.);
     PursuitVelocity=FMath::VInterpTo(PursuitVelocity,Goal,D,4.f);
     bool bContact=false;
-    SetActorLocation(ConstrainFlightSegment(State->SystemSeed,Start,Start+PursuitVelocity*D,bContact),false);
+    SetActorLocation(ConstrainFlightSegment(State->SystemSeed,Start,Start+PursuitVelocity*D,bContact,Intercept?3500.:160.),false);
     const FRotator Aim=(Position-GetActorLocation()).Rotation();
     SetActorRotation(FMath::RInterpTo(GetActorRotation(),Aim,D,4.f));
     Pose.Location=GetActorLocation();Pose.Rotation=GetActorRotation();

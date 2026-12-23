@@ -1,5 +1,6 @@
 #include "VoyagerMissileRack.h"
 #include "VoyagerShip.h"
+#include "VoyagerBastion.h"
 #include "VoyagerAerobatics.h"
 #include "VoyagerCharacter.h"
 #include "VoyagerData.h"
@@ -17,9 +18,16 @@
 
 namespace
 {
+    FVector SeekerAim(const AActor* Contact)
+    {
+        if(const auto* Unit=Cast<AVoyagerBastion>(Contact))return Unit->AimPoint();
+        return Contact->GetActorLocation();
+    }
+
     bool HostileContact(const AActor* Contact,const AController* Pilot)
     {
         if(!IsValid(Contact)||!Pilot)return false;
+        if(const auto* Unit=Cast<AVoyagerBastion>(Contact))return Unit->IsTower()&&Unit->Health>0;
         if(const auto* Raider=Cast<AVoyagerPirate>(Contact))return Raider->Hull>0;
         if(const auto* Patrol=Cast<AVoyagerPatrolShip>(Contact))
             return Patrol->Hull>0&&!Patrol->bSearching&&Patrol->TargetController()==Pilot;
@@ -69,14 +77,14 @@ bool UVoyagerMissileRack::Visible(const AVoyagerShip& Ship,AActor* Contact,bool 
 {
     if(!HostileContact(Contact,Ship.GetController()))return false;
     const auto& T=VoyagerGear::Settings().Seeker;
-    const FVector Origin=Ship.GetActorLocation(),Offset=Contact->GetActorLocation()-Origin;
+    const FVector Origin=Ship.GetActorLocation(),Offset=SeekerAim(Contact)-Origin;
     const double Squared=Offset.SizeSquared();
     if(Squared>FMath::Square(T.Range)||Squared<FMath::Square(T.MinRange))return false;
     Alignment=Ship.GetActorForwardVector().Dot(Offset.GetSafeNormal());
     if(Alignment<FMath::Cos(FMath::DegreesToRadians(Retain?T.RetainCone:T.Cone)))return false;
     FHitResult Hit;
     FCollisionQueryParams Query(SCENE_QUERY_STAT(VoyagerLock),false,&Ship);
-    return GetWorld()->LineTraceSingleByChannel(Hit,Origin,Contact->GetActorLocation(),ECC_Visibility,Query)
+    return GetWorld()->LineTraceSingleByChannel(Hit,Origin,SeekerAim(Contact),ECC_Visibility,Query)
         &&Hit.GetActor()==Contact;
 }
 
@@ -122,6 +130,7 @@ void UVoyagerMissileRack::Update(AVoyagerShip& Ship,float Delta)
             }
             Track.bCloseCombat=Close&&Ship.SurfaceAltitude()>=Voyager::AtmosphereHeight;
             if(Acquire)for(TActorIterator<AVoyagerPatrolShip> It(GetWorld());It;++It)Consider(*It);
+            if(Acquire)for(TActorIterator<AVoyagerBastion> It(GetWorld());It;++It)Consider(*It);
             if(!Best||Best!=Track.Contact)
             {
                 ClearTrack();
@@ -180,7 +189,7 @@ bool AVoyagerSeeker::Launch(AVoyagerShip& Ship,AActor* Victim,bool Port)
 {
     if(!Ship.HasAuthority()||!HostileContact(Victim,Ship.GetController()))return false;
     const FVector Origin=Ship.GetActorTransform().TransformPosition({183.,Port?-318.:318.,-76.});
-    const FVector Aim=(Victim->GetActorLocation()-Origin).GetSafeNormal();
+    const FVector Aim=(SeekerAim(Victim)-Origin).GetSafeNormal();
     const FTransform At(Aim.Rotation(),Origin);
     auto* Missile=Ship.GetWorld()->SpawnActorDeferred<AVoyagerSeeker>(StaticClass(),At,&Ship,&Ship,
         ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
@@ -298,7 +307,7 @@ void AVoyagerSeeker::Tick(float DeltaSeconds)
         if(!Pose.bBallistic)
         {
             if(Pose.bDiverted)Decoy+=Drift*Dt;
-            const FVector Offset=(Pose.bDiverted?Decoy:Victim->GetActorLocation())-Pose.Position;
+            const FVector Offset=(Pose.bDiverted?Decoy:SeekerAim(Victim))-Pose.Position;
             const FVector Velocity=Pose.bDiverted?Drift:Victim->GetVelocity();
             const double Lead=FMath::Min(.7,Offset.Size()/Pose.Speed);
             const FVector Aim=(Offset+Velocity*Lead).GetSafeNormal();

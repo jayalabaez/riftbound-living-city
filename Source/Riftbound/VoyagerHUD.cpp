@@ -1,5 +1,6 @@
 #include "VoyagerHUD.h"
 #include "VoyagerRush.h"
+#include "VoyagerBastion.h"
 #include "VoyagerHollowLayout.h"
 #include "VoyagerHollowRooms.h"
 #include "VoyagerHollow.h"
@@ -45,6 +46,8 @@ void AVoyagerHUD::DrawHUD()
     if(PC->bNavigationOpen&&!State->bTransitioning)
     {
         DrawNavigation(PC);
+        if(Pawn&&Voyager::IsHostilePlanet(State->SystemSeed,Voyager::NearestPlanet(State->SystemSeed,Pawn->GetActorLocation())))
+            DrawBastion(PC,State,S,MissileThreat?143.f:98.f,true);
         if(MissileThreat)DrawMissileWarning(PC,Ship,S);
         return;
     }
@@ -115,6 +118,13 @@ void AVoyagerHUD::DrawHUD()
     };
     // Leave the lens and the flight path clear on both sides of the cockpit glass.
     const int32 System=State->SystemSeed;
+    const bool Bastion=Pawn&&Voyager::IsHostilePlanet(System,NearestPlanet);
+    const bool Contested=(State->BastionMask&AVoyagerBastion::All)!=AVoyagerBastion::All;
+    const auto ShowBastion=[&](float Top,bool WarningsOnly=false)
+    {
+        if(Bastion&&!State->bTransitioning&&!PC->bMenuVisible&&!PC->bCityPhoneVisible&&!PC->bBackpackVisible)
+            DrawBastion(PC,State,S,Top,WarningsOnly);
+    };
     if(State->bTransitioning&&State->bWormholeTransit)
     {
         Center((State->bReturnTransit?TEXT("RETURN    /    "):TEXT("TRANSIT    /    "))+State->TransitionLabel,
@@ -234,14 +244,16 @@ void AVoyagerHUD::DrawHUD()
        !Ship->bCruising&&PC->Rush&&PC->Rush->Showing())
     {
         DrawRush(PC,Ship,S);
+        ShowBastion(MissileThreat?301.f:185.f,true);
         if(MissileThreat)DrawMissileWarning(PC,Ship,S);
         return;
     }
     const bool PilotFighter=Flying&&Ship->IsInterceptor()&&!Ship->WalkingDeck()&&!PC->bMenuVisible&&!PC->bCityPhoneVisible;
-    if(PilotFighter&&(MissileThreat||Ship->InDogfight()||Ship->Missiles->Target()||Ship->Missiles->ReadyIn()>0||
+    if(PilotFighter&&(MissileThreat||Ship->InDogfight()||(!Bastion&&(Ship->Missiles->Target()||Ship->Missiles->ReadyIn()>0))||
        Ship->ManeuverKind()||Ship->ManeuverReadyIn()>0))
     {
         DrawDogfight(PC,Ship,S,System);
+        ShowBastion(147.f);
         return;
     }
     if(MissileThreat&&!PC->bMenuVisible&&!PC->bCityPhoneVisible)DrawMissileWarning(PC,Ship,S);
@@ -296,7 +308,8 @@ void AVoyagerHUD::DrawHUD()
     {
         const bool Walk=Ship->WalkingDeck();
         const float Mid=VW*.5f;
-        const FString Nav=Voyager::PlanetName(State->SystemSeed,Ship->TargetPlanet).ToUpper();
+        const FString Nav=Voyager::PlanetName(State->SystemSeed,Ship->TargetPlanet).ToUpper()+
+            (Voyager::IsHostilePlanet(System,Ship->TargetPlanet)?(Contested?TEXT(" / HOSTILE"):TEXT(" / SECURED")):TEXT(""));
         const FString Location=Ship->bCruising?TEXT("AUTO  /  ")+Nav:Voyager::PlanetName(State->SystemSeed,NearestPlanet).ToUpper();
         const FString Integrity=FString::Printf(TEXT("HULL %.0f   /   SHIELD %.0f"),Ship->Hull,Ship->Shield);
         const FString Telemetry=FString::Printf(TEXT("%.2f KM   /   %.0f M/S"),AltitudeKm,DisplayedSpeedCm*.01);
@@ -341,6 +354,7 @@ void AVoyagerHUD::DrawHUD()
         if(Voyager::IsCityPlanet(State->SystemSeed,NearestPlanet)&&!AVoyagerHangar::Inside(Position))
             Text(bSpace?TEXT("T   VESPER HOLLOW"):TEXT("K   DOCK AT HANGAR"),VW-(Walk?274:193),Walk?90:50,.5f,Mint);
         FlareStatus(Walk?39:24,Walk?90:67);
+        ShowBastion(MissileThreat?151.f:16.f);
         if(!MissileThreat&&PC->NoticeTime>0&&!PC->Notice.IsEmpty())Center(PC->Notice,Mid,91,.57f,White,800);
         if(Ship->DamageFeedback>0||Ship->Hull<35)Center(TEXT("HULL ALERT"),Mid,124,.65f,Red);
         if(Expedition&&Expedition->WantedStars>0)Text(FString::Printf(TEXT("WANTED   %d"),Expedition->WantedStars),VW-270,115,.54f,Amber);
@@ -436,12 +450,13 @@ void AVoyagerHUD::DrawHUD()
     }
     if(Pawn&&AltitudeKm<20.0)
     {
-        const FVector SiteUp=AVoyagerSettlement::SiteDirection(State->SystemSeed,NearestPlanet,NearbySite);
+        const FVector SiteUp=Bastion?FVector::UpVector:AVoyagerSettlement::SiteDirection(State->SystemSeed,NearestPlanet,NearbySite);
         const FVector Site=Voyager::SurfacePoint(State->SystemSeed,NearestPlanet,SiteUp,4500.0);
         const double Distance=FVector::Dist(Position,Site)/100.0;
-        Text(FString::Printf(TEXT("%s  /  %.1f km"),*AVoyagerSettlement::SiteName(State->SystemSeed,NearestPlanet,NearbySite),Distance/1000.0),34,228,.49f,Amber);
+        if(Bastion)Text(FString::Printf(TEXT("EMBER BASTION    /    %s    /    %.1f km"),Contested?TEXT("HOSTILE"):TEXT("SECURED"),Distance/1000.),34,228,.49f,Contested?Red:Mint);
+        else Text(FString::Printf(TEXT("%s  /  %.1f km"),*AVoyagerSettlement::SiteName(State->SystemSeed,NearestPlanet,NearbySite),Distance/1000.0),34,228,.49f,Amber);
         FVector2D Projected;
-        if(Distance<20000.0&&PC->ProjectWorldLocationToScreen(Site,Projected,true))
+        if(!Bastion&&Distance<20000.0&&PC->ProjectWorldLocationToScreen(Site,Projected,true))
         {
             const float X=Projected.X/S,Y=Projected.Y/S;
             if(X>375&&X<VW-360&&Y>230&&Y<VH-270)
@@ -759,6 +774,7 @@ void AVoyagerHUD::DrawHUD()
             if (I == Target) { Rect(42, Y - 3, 317, 28, FLinearColor(.06f, .25f, .23f, .8f)); Rect(42, Y - 3, 2, 28, Mint); }
             Text(FString::Printf(TEXT("%02d"), I + 1), 52, Y, .57f, I == Target ? Mint : Muted);
             Text(Voyager::PlanetName(State->SystemSeed, I), 88, Y, .64f, I == Target ? White : Muted);
+            if(Voyager::IsHostilePlanet(System,I))Text(Contested?TEXT("HOSTILE"):TEXT("SECURED"),211,Y+2,.43f,Contested?Red:Mint);
             if (I == NearestPlanet) Text(TEXT("LOCAL"), 290, Y + 2, .43f, Mint);
         }
 
@@ -785,6 +801,13 @@ void AVoyagerHUD::DrawHUD()
             Action = TEXT("CRUISE TO ") + Voyager::PlanetName(State->SystemSeed, Target).ToUpper();
             SubAction = TEXT("Continuous flight to 90 km altitude  /  J cancel cruise");
         }
+        else if (Bastion&&Contested&&AltitudeKm<3.&&FVector::DistSquared(Position,AVoyagerBastion::Center())<FMath::Square(260000.))
+        {
+            const bool Guns=(State->BastionMask&7)!=7;
+            Action=Guns?TEXT("LMB   LASERS     /     RMB   BLASTER"):TEXT("CTRL   DESCEND     /     S   BRAKE");
+            SubAction=Guns?TEXT("Aim for the turret heads. Strafe after the lock warning."):
+                TEXT("Land below 10 m and 5 m/s with E. Draw your sidearm with V.");
+        }
         else if (!bSpace)
         {
             Action = bReentry ? TEXT("REENTRY    /    CTRL  DESCEND    /    S  BRAKE") : TEXT("SPACE  CLIMB    /    CTRL  DESCEND");
@@ -799,7 +822,7 @@ void AVoyagerHUD::DrawHUD()
 
         // A destination marker is useful in transit. Hide a selected local
         // planet's center below your feet while flying through its atmosphere.
-        if (Target != NearestPlanet || bSpace)
+        if ((Target != NearestPlanet || bSpace)&&(!Bastion||bSpace||Ship->bCruising||AltitudeKm>3.||!Contested))
         {
             FVector2D Projected;
             const bool bVisible = PC->ProjectWorldLocationToScreen(Destination, Projected, true);
@@ -821,12 +844,13 @@ void AVoyagerHUD::DrawHUD()
                 PX = (XMin + XMax) * .5f + DX * Factor;
                 PY = (YMin + YMax) * .5f + DY * Factor;
             }
-            const FLinearColor Marker = Ship->bCruising ? Mint : White;
+            const bool HostileTarget=Voyager::IsHostilePlanet(System,Target)&&Contested;
+            const FLinearColor Marker = HostileTarget?Red:Ship->bCruising ? Mint : White;
             Stroke(PX, PY - 12, PX + 12, PY, Marker, 1.5f);
             Stroke(PX + 12, PY, PX, PY + 12, Marker, 1.5f);
             Stroke(PX, PY + 12, PX - 12, PY, Marker, 1.5f);
             Stroke(PX - 12, PY, PX, PY - 12, Marker, 1.5f);
-            Center(Voyager::PlanetName(State->SystemSeed, Target).ToUpper(), PX, PY + 24, .71f, Marker);
+            Center(Voyager::PlanetName(State->SystemSeed, Target).ToUpper()+(HostileTarget?TEXT("  /  HOSTILE"):TEXT("")), PX, PY + 24, .71f, Marker);
             Center(FString::Printf(TEXT("%.1f km TO SURFACE"), SurfaceDistance / 100000.0), PX, PY + 51, .52f, Muted);
             Center(FString::Printf(TEXT("DIAMETER %.0f km"), Voyager::PlanetRadius(State->SystemSeed, Target) * 2.0 / 100000.0), PX, PY + 72, .46f, Muted);
         }
@@ -918,6 +942,7 @@ void AVoyagerHUD::DrawHUD()
         Rect(VW - 5, 0, 5, VH, DamageTint);
     }
 
+    ShowBastion(MissileThreat||Wanted||NearbyPirates?142.f:23.f);
     if(PC->bCityPhoneVisible)DrawCityPhone(PC);
     else DrawCityGuide(PC);
 

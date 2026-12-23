@@ -1,4 +1,5 @@
 #include "VoyagerDestruction.h"
+#include "VoyagerBastion.h"
 #include "VoyagerLifts.h"
 #include "livingcity/world/LiftTransit.h"
 #include "VoyagerExcavationField.h"
@@ -1206,6 +1207,12 @@ void AVoyagerDestruction::Explode(FVector Center,AController* DamageInstigator,c
     }
     for(TActorIterator<AActor> It(GetWorld());It;++It)
     {
+        if(auto* Defender=Cast<AVoyagerBastion>(*It))
+        {
+            const double Distance=Defender->BlastDistance(Center);
+            if(Distance<Radius)UGameplayStatics::ApplyDamage(Defender,float(Profile.PawnDamage*(1.-Distance/Radius)),DamageInstigator,this,nullptr);
+            continue;
+        }
         if(!(Cast<AVoyagerCharacter>(*It)||Cast<AVoyagerCitizen>(*It)||Cast<AVoyagerAnimal>(*It)||Cast<AVoyagerPatrolShip>(*It)||Cast<AVoyagerShip>(*It)||Cast<AVoyagerPoliceUnit>(*It)))continue;
         const double Distance=FVector::Dist(Center,It->GetActorLocation());if(Distance<Radius)
             UGameplayStatics::ApplyDamage(*It,float(Profile.PawnDamage*(1-Distance/Radius)),DamageInstigator,this,nullptr);

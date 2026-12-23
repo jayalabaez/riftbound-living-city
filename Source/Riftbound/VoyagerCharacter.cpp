@@ -29,6 +29,7 @@
 #include "VoyagerData.h"
 #include "VoyagerItemVisuals.h"
 #include "VoyagerRush.h"
+#include "VoyagerBastion.h"
 #include "VoyagerGear.h"
 #include "VoyagerMovement.h"
 #include "ProceduralMeshComponent.h"
@@ -715,7 +716,7 @@ void AVoyagerCharacter::ServerMine_Implementation(FVector_NetQuantizeNormal Dire
     const float Range=bWeaponMode?120000.f:1800.f;
     bool bHit=GetWorld()->LineTraceSingleByChannel(Hit,Start,Start+Direction*Range,ECC_Visibility,Q);bool Success=false;
     AActor* Victim=Hit.GetActor();
-    if(Victim&&(Cast<AVoyagerResource>(Victim)||Cast<AVoyagerCitizen>(Victim)||(bWeaponMode&&(Cast<AVoyagerAnimal>(Victim)||Cast<AVoyagerPoliceUnit>(Victim)||Cast<AVoyagerPatrolShip>(Victim)||Cast<AVoyagerPirate>(Victim)))))
+    if(Victim&&(Cast<AVoyagerResource>(Victim)||Cast<AVoyagerCitizen>(Victim)||(bWeaponMode&&(Cast<AVoyagerBastion>(Victim)||Cast<AVoyagerAnimal>(Victim)||Cast<AVoyagerPoliceUnit>(Victim)||Cast<AVoyagerPatrolShip>(Victim)||Cast<AVoyagerPirate>(Victim)))))
         Success=UGameplayStatics::ApplyPointDamage(Victim,bWeaponMode?34.f:20.f,Direction,Hit,Controller,this,nullptr)>0;
     if(bWeaponMode&&(Cast<AVoyagerSettlement>(Victim)||Cast<AVoyagerLifts>(Victim)))if(auto Damage=AVoyagerDestruction::Find(GetWorld()))Success=Damage->DamageHit(Hit,80.f,Controller);
     // The tool cuts trees and rock; the sidearm knocks down whatever else it lands on.
@@ -1359,7 +1360,14 @@ void AVoyagerCharacter::ToggleWeapon(){if(CanAct()){bMining=false;ServerToggleWe
 void AVoyagerCharacter::ServerToggleWeapon_Implementation()
 {
     if(!CanAct())return;HeldSupply=-1;OnRep_HeldSupply();bWeaponMode=!bWeaponMode;ForceNetUpdate();
-    if(auto PC=Cast<AVoyagerController>(Controller))PC->Notify(bWeaponMode?TEXT("PULSE SIDEARM / LMB fire. Attacking residents or patrols raises your wanted level. V returns to extraction."):TEXT("EXTRACTION TOOL / LMB mine. V equips pulse sidearm."));
+    if(auto PC=Cast<AVoyagerController>(Controller))
+    {
+        const auto* State=GetWorld()->GetGameState<AVoyagerState>();
+        if(bWeaponMode&&State&&State->SystemSeed==Voyager::HomeSystem&&State->BastionMask!=AVoyagerBastion::All&&
+            FVector::DistSquared(GetActorLocation(),AVoyagerBastion::Center())<FMath::Square(300000.))
+            PC->Notify(TEXT("PULSE SIDEARM / LMB fire, R reload. No bounty for engaging the bastion guards."));
+        else PC->Notify(bWeaponMode?TEXT("PULSE SIDEARM / LMB fire. Attacking residents or patrols raises your wanted level. V returns to extraction."):TEXT("EXTRACTION TOOL / LMB mine. V equips pulse sidearm."));
+    }
 }
 float AVoyagerCharacter::TakeDamage(float Damage,const FDamageEvent& Event,AController* DamageInstigator,AActor* Causer)
 {

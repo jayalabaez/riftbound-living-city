@@ -1,5 +1,6 @@
 #include "VoyagerGameMode.h"
 #include "VoyagerRush.h"
+#include "VoyagerBastion.h"
 #include "VoyagerCityfall.h"
 #include "VoyagerCityPlan.h"
 #include "VoyagerLaw.h"
@@ -30,7 +31,7 @@ namespace
 {
     bool IsVoyagerTest()
     {
-        static const TCHAR* Flags[]={TEXT("VoyagerRushAudit"),TEXT("VoyagerHollowAudit"),TEXT("VoyagerWildAudit"),TEXT("VoyagerHangarAudit"),TEXT("VoyagerDogfightAudit"),TEXT("VoyagerDeckAudit"),TEXT("VoyagerLiftAudit"),TEXT("VoyagerUXAudit"),TEXT("VoyagerMetroNetAudit"),TEXT("VoyagerMetroAudit"),TEXT("VoyagerCityfallAudit"),TEXT("VoyagerHomeAudit"),TEXT("VoyagerSafetyAudit"),TEXT("VoyagerBenchmark"),TEXT("VoyagerPoliceAudit"),TEXT("VoyagerHuntAudit"),TEXT("VoyagerCosmosAudit"),TEXT("VoyagerDestructionAudit"),TEXT("VoyagerSurvivalAudit"),
+        static const TCHAR* Flags[]={TEXT("VoyagerBastionAudit"),TEXT("VoyagerRushAudit"),TEXT("VoyagerHollowAudit"),TEXT("VoyagerWildAudit"),TEXT("VoyagerHangarAudit"),TEXT("VoyagerDogfightAudit"),TEXT("VoyagerDeckAudit"),TEXT("VoyagerLiftAudit"),TEXT("VoyagerUXAudit"),TEXT("VoyagerMetroNetAudit"),TEXT("VoyagerMetroAudit"),TEXT("VoyagerCityfallAudit"),TEXT("VoyagerHomeAudit"),TEXT("VoyagerSafetyAudit"),TEXT("VoyagerBenchmark"),TEXT("VoyagerPoliceAudit"),TEXT("VoyagerHuntAudit"),TEXT("VoyagerCosmosAudit"),TEXT("VoyagerDestructionAudit"),TEXT("VoyagerSurvivalAudit"),
             TEXT("VoyagerCityLifeAudit"),TEXT("VoyagerCrimeAudit"),TEXT("VoyagerBuildingAudit"),TEXT("VoyagerRealismAudit"),TEXT("VoyagerAITest"),TEXT("LivingCityIsolationAudit"),
             TEXT("VoyagerCityNetAudit"),TEXT("VoyagerCityAudit"),TEXT("VoyagerLifeAudit"),TEXT("VoyagerTest"),TEXT("VoyagerNetTest"),TEXT("VoyagerSurfaceAudit"),TEXT("VoyagerGearAudit"),TEXT("VoyagerReplicationAudit"),TEXT("VoyagerExcavationAudit"),TEXT("VoyagerBreakageAudit")};
         for(const TCHAR* Flag:Flags)if(FParse::Param(FCommandLine::Get(),Flag))return true;
@@ -38,6 +39,7 @@ namespace
     }
     int32 ArrivalPlanet(int32 System,int32 SavedPlanet)
     {
+        if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerBastionVisit")))return Voyager::BastionPlanet;
         int32 AuditPlanet=0;
         if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerRushAudit"))&&FParse::Value(FCommandLine::Get(),TEXT("RushPlanet="),AuditPlanet))
             return FMath::Clamp(AuditPlanet,0,4);
@@ -54,7 +56,7 @@ namespace
         if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerHomeAudit")))return TEXT("Voyager-Automation-Home");
         if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerSafetyAudit")))return TEXT("Voyager-Automation-Safety");
         if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerBenchmark")))return TEXT("Voyager-Automation-Benchmark");
-        static const TCHAR* NewAudits[]={TEXT("Rush"),TEXT("Hollow"),TEXT("Wild"),TEXT("Hangar"),TEXT("Dogfight"),TEXT("Deck"),TEXT("Lift"),TEXT("UX"),TEXT("Police"),TEXT("Hunt"),TEXT("Cosmos"),TEXT("Destruction"),TEXT("Survival"),TEXT("CityLife"),TEXT("Surface"),TEXT("Gear"),TEXT("Replication"),TEXT("Excavation"),TEXT("Breakage"),TEXT("Cityfall")};
+        static const TCHAR* NewAudits[]={TEXT("Bastion"),TEXT("Rush"),TEXT("Hollow"),TEXT("Wild"),TEXT("Hangar"),TEXT("Dogfight"),TEXT("Deck"),TEXT("Lift"),TEXT("UX"),TEXT("Police"),TEXT("Hunt"),TEXT("Cosmos"),TEXT("Destruction"),TEXT("Survival"),TEXT("CityLife"),TEXT("Surface"),TEXT("Gear"),TEXT("Replication"),TEXT("Excavation"),TEXT("Breakage"),TEXT("Cityfall")};
         for(const TCHAR* Audit:NewAudits)if(FParse::Param(FCommandLine::Get(),*FString::Printf(TEXT("Voyager%sAudit"),Audit)))return FString::Printf(TEXT("Voyager-Automation-%s"),Audit);
         if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerNetTest")))return TEXT("Voyager-Automation-Network");
         // D-051: a siege run keeps its own slot; the expedition's is never touched by it.
@@ -80,7 +82,7 @@ AVoyagerState::AVoyagerState(){bReplicates=true;SetNetUpdateFrequency(10);}
 void AVoyagerState::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
-    DOREPLIFETIME(AVoyagerState,SystemSeed);DOREPLIFETIME(AVoyagerState,PlanetIndex);DOREPLIFETIME(AVoyagerState,Mode);DOREPLIFETIME(AVoyagerState,Revision);
+    DOREPLIFETIME(AVoyagerState,SystemSeed);DOREPLIFETIME(AVoyagerState,PlanetIndex);DOREPLIFETIME(AVoyagerState,Mode);DOREPLIFETIME(AVoyagerState,Revision);DOREPLIFETIME(AVoyagerState,BastionMask);
     DOREPLIFETIME(AVoyagerState,bWormholeTransit);
     DOREPLIFETIME(AVoyagerState,bReturnTransit);
     DOREPLIFETIME(AVoyagerState,bTransitioning);DOREPLIFETIME(AVoyagerState,TransitionTime);DOREPLIFETIME(AVoyagerState,TransitionLabel);
@@ -149,8 +151,11 @@ void AVoyagerGameMode::InitGame(const FString& MapName,const FString& Options,FS
     // The direct visit starts aboard a ship. Do not spawn a temporary
     // falling surface pawn while the world and the pilot's ship initialize.
     if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerHollowVisit"))||
+       FParse::Param(FCommandLine::Get(),TEXT("VoyagerBastionVisit"))||
        FParse::Param(FCommandLine::Get(),TEXT("VoyagerRushVisit")))bStartPlayersAsSpectators=true;
-    if(!IsVoyagerTest()&&!FParse::Param(FCommandLine::Get(),TEXT("VoyagerFresh")))LoadedSave=Cast<UVoyagerSave>(UGameplayStatics::LoadGameFromSlot(SaveSlot(),0));
+    const bool ReplayBastion=FParse::Param(FCommandLine::Get(),TEXT("VoyagerBastionAudit"))&&
+        FParse::Param(FCommandLine::Get(),TEXT("BastionReload"))&&SaveSlot()==TEXT("Voyager-Automation-Bastion");
+    if((!IsVoyagerTest()||ReplayBastion)&&!FParse::Param(FCommandLine::Get(),TEXT("VoyagerFresh")))LoadedSave=Cast<UVoyagerSave>(UGameplayStatics::LoadGameFromSlot(SaveSlot(),0));
     if(LoadedSave && (LoadedSave->bInvalidCityPayload || LoadedSave->WrittenSchema>UVoyagerSave::CurrentSchema))
     {
         bSaveReadOnly=true;
@@ -181,12 +186,16 @@ void AVoyagerGameMode::BeginPlay()
     }
     if(LoadedSave&&State){State->SystemSeed=FMath::Max(1,LoadedSave->SystemSeed);State->PlanetIndex=FMath::Clamp(LoadedSave->PlanetIndex,0,4);CapturedBuildingDamage=LoadedSave->BuildingDamage;CapturedBroken=LoadedSave->Broken;}
     if(State&&((!LoadedSave&&!IsVoyagerTest())||FParse::Param(FCommandLine::Get(),TEXT("VoyagerHomeBase")))){State->SystemSeed=Voyager::HomeSystem;State->PlanetIndex=Voyager::HomePlanet;State->Mode=0;}
+    if(State&&LoadedSave)State->BastionMask=LoadedSave->BastionMask&AVoyagerBastion::All;
+    if(State&&FParse::Param(FCommandLine::Get(),TEXT("VoyagerBastionVisit")))
+    {State->SystemSeed=Voyager::HomeSystem;State->PlanetIndex=Voyager::BastionPlanet;State->Mode=0;}
     if(State&&FParse::Param(FCommandLine::Get(),TEXT("VoyagerHollowVisit")))
     {State->SystemSeed=Voyager::HomeSystem;State->PlanetIndex=Voyager::HomePlanet;State->Mode=1;}
     if(State)State->PlanetIndex=ValidSavedCustody(LoadedSave)?LoadedSave->JailPlanet:ArrivalPlanet(State->SystemSeed,State->PlanetIndex);
     // Excavation records restore before the world builds, so the first patches already know them.
     if(auto* Excavation=UVoyagerExcavationSubsystem::Find(GetWorld())){Excavation->RestoreFrom(LoadedSave,State?State->SystemSeed:1);Excavation->CaptureSaveInput(CapturedExcavation);}
     HostModel=LoadedSave&&LoadedSave->ActiveShipModel<AVoyagerShip::ModelCount?LoadedSave->ActiveShipModel:0;
+    if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerBastionAudit"))&&FParse::Param(FCommandLine::Get(),TEXT("BastionSortie")))HostModel=3;
     WorldBuilder=GetWorld()->SpawnActor<AVoyagerWorld>(FVector::ZeroVector,FRotator::ZeroRotator);
     GetWorld()->SpawnActor<AVoyagerLaw>();
     if(auto Destruction=GetWorld()->SpawnActor<AVoyagerDestruction>())Destruction->RestoreFrom(LoadedSave);
@@ -216,6 +225,7 @@ AActor* AVoyagerGameMode::ChoosePlayerStart_Implementation(AController* Player)
     int32 System=LoadedSave?FMath::Max(1,LoadedSave->SystemSeed):1;
     if(IsVoyagerTest()){int32 AuditSeed=1;if(FParse::Value(FCommandLine::Get(),TEXT("VoyagerAuditSeed="),AuditSeed))System=FMath::Max(1,AuditSeed);}
     if((!LoadedSave&&!IsVoyagerTest())||FParse::Param(FCommandLine::Get(),TEXT("VoyagerHomeBase")))System=Voyager::HomeSystem;
+    if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerBastionVisit")))System=Voyager::HomeSystem;
     const int32 Planet=ValidSavedCustody(LoadedSave)?LoadedSave->JailPlanet:ArrivalPlanet(System,LoadedSave?FMath::Clamp(LoadedSave->PlanetIndex,0,4):0);
     if(Starts.IsEmpty())for(int32 I=0;I<4;++I)
     {
@@ -246,6 +256,19 @@ void AVoyagerGameMode::PostLogin(APlayerController* NewPlayer)
     {
         if(!PlayerRef.IsValid())return;auto PC=PlayerRef.Get();auto Ship=ShipFor(PC);auto State=GetGameState<AVoyagerState>();
         if(!IsValid(Ship))return;
+        if(State&&FParse::Param(FCommandLine::Get(),TEXT("VoyagerBastionVisit"))&&Voyager::IsHostilePlanet(State->SystemSeed,State->PlanetIndex))
+        {
+            if(APawn* Old=PC->GetPawn())if(Old!=Ship){PC->UnPossess();Old->Destroy();}
+            const FVector Start=AVoyagerBastion::Center()+FVector(-65000.,(Ships.Num()-1)*3900.,96000.);
+            int32 Target=0;
+            while(Target<2&&(State->BastionMask&(1<<Target)))++Target;
+            const FVector Aim=AVoyagerBastion::Site(Target)+FVector(0,0,2700);
+            Ship->ResetFlight(Start,FRotationMatrix::MakeFromXZ(Aim-Start,FVector::UpVector).Rotator(),false);
+            PC->Possess(Ship);
+            Tell(PC,State->BastionMask==AVoyagerBastion::All?TEXT("Ember Bastion secured."):
+                TEXT("EMBER BASTION  /  W to approach. Strafe when the towers lock. LMB lasers, RMB blaster."));
+            return;
+        }
         // Direct quick start is opt-in like Vesper Hollow. The pilot enters
         // a hover with a full approach window and keeps their normal cargo.
         if(State&&FParse::Param(FCommandLine::Get(),TEXT("VoyagerRushVisit")))
@@ -253,7 +276,8 @@ void AVoyagerGameMode::PostLogin(APlayerController* NewPlayer)
             if(APawn* Old=PC->GetPawn())if(Old!=Ship){PC->UnPossess();Old->Destroy();}
             const int32 System=State->SystemSeed,Planet=State->PlanetIndex;
             const FVector Up=FVector(-65000.,-13000.+(Ships.Num()-1)*4500.,Voyager::PlanetRadius(System,Planet)).GetSafeNormal();
-            Ship->ResetFlight(Voyager::SurfacePoint(System,Planet,Up,10000.),Voyager::TangentRotation(Up),false);
+            const double Height=Voyager::IsHostilePlanet(System,Planet)?AVoyagerBastion::RushClearanceCm():10000.;
+            Ship->ResetFlight(Voyager::SurfacePoint(System,Planet,Up,Height),Voyager::TangentRotation(Up),false);
             PC->Possess(Ship);
             if(auto* Pilot=Cast<AVoyagerController>(PC))
             {
@@ -519,20 +543,43 @@ void AVoyagerGameMode::Tick(float D)
         const FVector Position=PC->GetPawn()->GetActorLocation();State->PlanetIndex=Voyager::NearestPlanet(State->SystemSeed,Position);
         State->Mode=Voyager::SurfaceAltitude(State->SystemSeed,State->PlanetIndex,Position)>=Voyager::AtmosphereHeight?1:0;break;
     }
+    StreamBastion(D);
     PirateTimer-=D;if(PirateTimer<=0){SpawnPirates();PirateTimer=20;}
 }
 void AVoyagerGameMode::ClearPirates(){for(TActorIterator<AVoyagerPirate> It(GetWorld());It;++It)It->Destroy();}
 void AVoyagerGameMode::SpawnPirates()
 {
     int32 Occupied=0,Remaining=3;
+    bool Deployed=false;
     for(TActorIterator<AVoyagerPirate> It(GetWorld());It;++It)
     {
+        Deployed|=It->ActorHasTag(TEXT("BastionWing"));
         Occupied|=1<<It->Lane();
         if(--Remaining==0)return;
     }
     for(FConstPlayerControllerIterator It=GetWorld()->GetPlayerControllerIterator();It;++It)
     {
-        auto Ship=Cast<AVoyagerShip>(It->Get()->GetPawn());if(!Ship||Ship->SurfaceAltitude()<Voyager::AtmosphereHeight||Ship->bCruising)continue;
+        auto Ship=Cast<AVoyagerShip>(It->Get()->GetPawn());if(!Ship||Ship->bCruising)continue;
+        if(Ship->SurfaceAltitude()<Voyager::AtmosphereHeight)
+        {
+            if(Deployed||!AVoyagerBastion::InPatrolZone(Ship))continue;
+            // Use a single existing corsair slot, on a tangent to the sphere
+            // so an inbound dive cannot put the intercept under the terrain.
+            const FVector At=Ship->GetActorLocation();
+            const FVector Up=Voyager::SurfaceNormal(Voyager::HomeSystem,Voyager::BastionPlanet,At);
+            const FQuat Frame=Voyager::TangentRotation(Up,Ship->GetActorForwardVector()).Quaternion();
+            const FVector Offset=Frame.RotateVector({27700.,-8100.,5600.});
+            if(Voyager::FlightAltitude(Voyager::HomeSystem,Voyager::BastionPlanet,At+Offset)<6000.)continue;
+            if(auto* Interceptor=GetWorld()->SpawnActor<AVoyagerPirate>(At+Offset,(-Offset).Rotation()))
+            {
+                int32 Lane=0;
+                while(Occupied&(1<<Lane))++Lane;
+                Interceptor->Tags.Add(TEXT("BastionWing"));
+                Interceptor->AssignLane(Lane,Frame);
+                Tell(It->Get(),TEXT("EOS INTERCEPTOR   /   Drop below 150 m or destroy the patrol."));
+            }
+            break;
+        }
         if(const auto* State=GetGameState<AVoyagerState>();State&&VoyagerHollow::Near(State->SystemSeed,Ship->GetActorLocation(),1100000.))continue;
         // One lead, two staggered wingmen. Replace only a missing lane.
         const FVector Stations[]={{17100,0,1000},{19500,-8500,-3250},{22100,9700,4000}};
@@ -602,6 +649,7 @@ bool AVoyagerGameMode::StartSave(bool bWaitForCommands,AVoyagerCityLife* SaveSou
     auto Save=Cast<UVoyagerSave>(UGameplayStatics::CreateSaveGameObject(UVoyagerSave::StaticClass()));if(!Save)return false;
     Save->WrittenSchema=UVoyagerSave::CurrentSchema;
     Save->ActiveShipModel=HostModel;
+    Save->BastionMask=State->BastionMask;
     Save->AsterionResetSerial=LoadedSave?LoadedSave->AsterionResetSerial:0;
     TUniqueFunction<TArray<FVoyagerCityArchive>()> Encode;
     if(auto CityLife=SaveSource?SaveSource:AVoyagerCityLife::Find(GetWorld()))

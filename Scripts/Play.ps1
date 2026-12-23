@@ -6,6 +6,7 @@ param(
     [switch]$CityVisit,
     [switch]$NatureVisit,
     [switch]$RushVisit,
+    [switch]$BastionVisit,
     [switch]$HomeBase,
     [switch]$HollowVisit,
     [switch]$ResetAsterion,
@@ -58,6 +59,7 @@ if ($useStandalone) {
     $gameExe = $editor
     $working = $projectRoot
 }
+if ($BastionVisit -and $Game -eq 'Voyager' -and $Mode -ne 'Join') { $launchArgs += '-VoyagerBastionVisit' }
 if ($RushVisit -and $Game -eq 'Voyager' -and $Mode -ne 'Join') { $launchArgs += @('-VoyagerNatureVisit','-VoyagerRushVisit') }
 if ($DefaultQueues) { $launchArgs += '-RiftDefaultQueues' }
 elseif ($Game -eq 'Voyager') { $launchArgs += @(& (Join-Path $PSScriptRoot 'Get-VoyagerGraphicsArgs.ps1')) }
