@@ -1,5 +1,6 @@
 #include "VoyagerHUD.h"
 #include "VoyagerSuitImpact.h"
+#include "VoyagerDroppedWeapon.h"
 #include "VoyagerRush.h"
 #include "VoyagerBastion.h"
 #include "VoyagerHollowLayout.h"
@@ -106,14 +107,15 @@ void AVoyagerHUD::DrawHUD()
     };
     auto DrawQuickSlots=[&]()
     {
-        const float SlotW=76,Gap=6,Left=VW*.5f-(VoyagerHotbar::Count*(SlotW+Gap)-Gap)*.5f,Top=VH-78;
-        for(int32 I=0;I<VoyagerHotbar::Count;++I)
+        const int32 Slots=Expedition&&Expedition->ItemCount(EVoyagerItem::Carbine)>0?VoyagerHotbar::Count:VoyagerHotbar::CarbineSlot;
+        const float Gap=6,SlotW=FMath::Min(76.f,(VW-686.f)/Slots-Gap),Left=VW*.5f-(Slots*(SlotW+Gap)-Gap)*.5f,Top=VH-78;
+        for(int32 I=0;I<Slots;++I)
         {
             const float X=Left+I*(SlotW+Gap);const bool Selected=Explorer->QuickSlot()==I;
             const int32 Item=VoyagerHotbar::Item(I),Count=Item>=0&&Expedition?Expedition->ItemCount(EVoyagerItem(Item)):0;
             Panel(X,Top,SlotW,49);if(Selected)Rect(X,Top+46,SlotW,3,Mint);
             Text(FString::FromInt(I+1),X+5,Top+3,.45f,Selected?Mint:Muted);
-            Center(VoyagerHotbar::Label(I),X+SlotW*.5f,Top+18,.43f,(Item<0||Count>0)?White:Muted);
+            Center(VoyagerHotbar::Label(I),X+SlotW*.5f,Top+18,.43f,(Item<0||Count>0)?White:Muted,SlotW-4.f);
             if(Item>=0)Text(FString::FromInt(Count),X+SlotW-24,Top+2,.46f,Count>0?Mint:Muted);
         }
     };
@@ -233,6 +235,8 @@ void AVoyagerHUD::DrawHUD()
                     break;
                 }
             }
+            if(!Explorer->InHomeAction())
+                if(const FString Drop=VoyagerDroppedWeapon::Prompt(Explorer);!Drop.IsEmpty())Hint=Drop;
             DrawQuickSlots();
         }
         const float Y=VH-(Explorer?161:68);
@@ -455,6 +459,8 @@ void AVoyagerHUD::DrawHUD()
         }
         Panel(32,VH-78,210,43);
         Text(FString::Printf(TEXT("SUIT  %03d     /     %02d   CELLS"),FMath::CeilToInt(Explorer->Health),PC->Magazine),46,VH-68,.62f,White);
+        if(const FString Drop=VoyagerDroppedWeapon::Prompt(Explorer);!Drop.IsEmpty())
+            Center(Drop,X,VH-68,.66f,Mint,580);
         ShowBastion(23.f,true);
         return;
     }
@@ -689,12 +695,13 @@ void AVoyagerHUD::DrawHUD()
         }
 
         Panel(VW - 322, VH - 155, 290, 109);
-        const bool Held=Explorer->HeldSupply>=0&&Explorer->HeldSupply<int32(EVoyagerItem::Count);
+        const bool Held=Explorer->HeldSupply>=0&&Explorer->HeldSupply<VoyagerItems::SupplyCount;
+        const bool Carbine=Explorer->IsCarbineEquipped();
         const auto Supply=EVoyagerItem(Explorer->HeldSupply);
-        Text(Held?VoyagerItems::Name(Supply):Explorer->bWeaponMode?TEXT("PULSE SIDEARM   /   ALT AIM"):TEXT("TERRAIN MULTITOOL"), VW - 305, VH - 140, .57f, Muted);
-        const bool Usable=Held&&(Supply==EVoyagerItem::RawMeat||Supply==EVoyagerItem::CookedMeat||Supply==EVoyagerItem::Medkit||Supply==EVoyagerItem::DemolitionCharge);
-        Text(Held?(Usable?TEXT("LMB USE / Q NEXT"):TEXT("I CRAFT / Q NEXT")):Explorer->bWeaponMode?TEXT("LMB FIRE / RMB BLAST"):TEXT("LMB EXTRACT / V ARM"), VW - 305, VH - 111, .82f, White);
-        const FString BlastState = Explorer->BlasterReadyIn() > 0 ? FString::Printf(TEXT("BLAST %.1f s"), Explorer->BlasterReadyIn()) : FString(TEXT("BLAST READY"));
+        Text(Held?VoyagerItems::Name(Supply):Carbine?TEXT("PATROL CARBINE   /   AUTO"):Explorer->bWeaponMode?TEXT("PULSE SIDEARM   /   ALT AIM"):TEXT("TERRAIN MULTITOOL"), VW - 305, VH - 140, .57f, Muted);
+        const bool Usable=Held&&(Supply==EVoyagerItem::RawMeat||Supply==EVoyagerItem::CookedMeat||Supply==EVoyagerItem::Medkit||Supply==EVoyagerItem::DemolitionCharge||Supply==EVoyagerItem::EnergyCell);
+        Text(Held?(Usable?TEXT("LMB USE / Q NEXT"):TEXT("I CRAFT / Q NEXT")):Carbine?TEXT("LMB FIRE / RMB AIM"):Explorer->bWeaponMode?TEXT("LMB FIRE / RMB BLAST"):TEXT("LMB EXTRACT / V ARM"), VW - 305, VH - 111, .82f, White);
+        const FString BlastState = Carbine ? FString(TEXT("2 SIDEARM")) : Explorer->BlasterReadyIn() > 0 ? FString::Printf(TEXT("BLAST %.1f s"), Explorer->BlasterReadyIn()) : FString(TEXT("BLAST READY"));
         Text(Held?FString::Printf(TEXT("%d IN PACK   /   V SIDEARM"),Expedition?Expedition->ItemCount(Supply):0):Explorer->bWeaponMode?(PC->ReloadRemaining>0?FString::Printf(TEXT("RELOADING  %.1f s"),PC->ReloadRemaining):FString::Printf(TEXT("%02d / %03d CELLS   %s"),PC->Magazine,Expedition?Expedition->ItemCount(EVoyagerItem::EnergyCell):0,*BlastState)):TEXT("F SCAN / I PACK / Q EQUIP"), VW - 305, VH - 76, .55f, Mint);
 
         Action = TEXT("EXPLORE  /  SCAN  /  COLLECT");
@@ -943,6 +950,15 @@ void AVoyagerHUD::DrawHUD()
     }
     if(Explorer)if(auto* Metro=AVoyagerMetro::Find(GetWorld())){const FString Transit=Metro->Prompt(Explorer);if(!Transit.IsEmpty()){Action=Transit;SubAction=TEXT("SOUTH GATE / NORTH GATE  -  CAPITAL LINE");}}
     if(Explorer)if(auto* Lift=AVoyagerLifts::ForPawn(Explorer)){Action=Lift->Prompt(Explorer);SubAction=TEXT("TWIN PASSENGER LIFTS / APARTMENTS AND SERVICES");}
+    if(Explorer&&!Siege&&!Explorer->InHomeAction()&&!PC->bMenuVisible&&!PC->bCityPhoneVisible&&!State->bTransitioning)
+    {
+        const FString Drop=VoyagerDroppedWeapon::Prompt(Explorer);
+        if(!Drop.IsEmpty())
+        {
+            Action=Drop;
+            SubAction=TEXT("9  CARBINE     /     2  SIDEARM     /     R  RELOAD");
+        }
+    }
     const bool AtHome=Voyager::IsCityPlanet(State->SystemSeed,NearestPlanet);
     if (!Action.IsEmpty())
     {
@@ -980,7 +996,7 @@ void AVoyagerHUD::DrawHUD()
     {
         DrawQuickSlots();
     }
-    const FString Footer = Ship&&Ship->IsInterceptor() ? TEXT("Z / X ROLL     C LOOP     Q GUIDED MISSILE     LMB / RMB FIRE     SHIFT BOOST     V COCKPIT     G CABIN     TAB TARGET     J CRUISE     B OUTBOUND     Y RETURN") : Ship ? TEXT("V COCKPIT   G WALK INSIDE   WASD THRUST   SHIFT BOOST   SPACE / CTRL VERTICAL   LMB / RMB FIRE   TAB TARGET   J CRUISE   B OUTBOUND   Y RETURN   H NEXT STAR") : TEXT("WASD MOVE   SHIFT SPRINT   SPACE JUMP / HOLD JETPACK   E INTERACT   1-8 / WHEEL EQUIP   LMB USE   R RELOAD   I PACK   P PHONE");
+    const FString Footer = Ship&&Ship->IsInterceptor() ? TEXT("Z / X ROLL     C LOOP     Q GUIDED MISSILE     LMB / RMB FIRE     SHIFT BOOST     V COCKPIT     G CABIN     TAB TARGET     J CRUISE     B OUTBOUND     Y RETURN") : Ship ? TEXT("V COCKPIT   G WALK INSIDE   WASD THRUST   SHIFT BOOST   SPACE / CTRL VERTICAL   LMB / RMB FIRE   TAB TARGET   J CRUISE   B OUTBOUND   Y RETURN   H NEXT STAR") : TEXT("WASD MOVE   SHIFT SPRINT   SPACE JUMP / HOLD JETPACK   E INTERACT   1-9 / WHEEL EQUIP   LMB USE   R RELOAD   I PACK   P PHONE");
     Center((Explorer?TEXT("L RECALL     "):FString())+(AtHome?FString(TEXT("K HANGAR     ")):FString())+Footer, CX, VH - 27, .48f, Muted);
 
     if (Ship && Ship->DamageFeedback > 0)

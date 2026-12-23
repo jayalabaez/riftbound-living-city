@@ -7,9 +7,12 @@ constexpr u8 extremities=0x3e;
 struct Rules {
     i32 head_pct, arm_pct, leg_pct, blast_pct;
     i32 limp_ticks, interrupt_ticks, limp_pct, blast_sever_min;
+    i32 citizen_hp=100, officer_hp=110;
 };
 constexpr bool valid(Rules r) {
-    return r.head_pct>=100 && r.head_pct<=500 && r.arm_pct>=10 && r.arm_pct<=150 &&
+    return r.head_pct>100 && r.head_pct>r.arm_pct && r.head_pct>r.leg_pct &&
+        r.head_pct<=500 && r.arm_pct>=10 && r.arm_pct<=150 &&
+        r.citizen_hp>=100 && r.citizen_hp<=500 && r.officer_hp>=100 && r.officer_hp<=500 &&
         r.leg_pct>=10 && r.leg_pct<=150 && r.blast_pct>=50 && r.blast_pct<=500 &&
         r.limp_ticks>=0 && r.limp_ticks<=200 && r.interrupt_ticks>=0 && r.interrupt_ticks<=40 &&
         r.limp_pct>=10 && r.limp_pct<=100 && r.blast_sever_min>=1 && r.blast_sever_min<=1000;
@@ -19,12 +22,15 @@ struct Result {
     u8 detached=0;
     i32 limp=0, interrupt=0;
 };
-constexpr Result resolve(const Rules& r,i32 hp,i32 power,u8 region,u8 removed,bool blast) {
+constexpr Result resolve(const Rules& r,i32 hp,i32 power,u8 region,u8 removed,bool blast,bool citizen=false) {
     if(!valid(r)||power<=0||power>100000||region>right_leg||hp<0)return {};
     const bool leg=region==left_leg||region==right_leg;
     const bool arm=region==left_arm||region==right_arm;
     const i32 pct=blast?r.blast_pct:region==head?r.head_pct:leg?r.leg_pct:arm?r.arm_pct:100;
-    const i32 raw=(power*pct+50)/100;
+    // City records store health as 0..100. Convert incoming combat damage
+    // once, before the lethal threshold. Blood loss uses the native scale.
+    const i32 scale=citizen?r.citizen_hp:100;
+    const i32 raw=(power*pct+scale/2)/scale;
     if(!raw)return {};
     const i32 applied=raw<hp?raw:hp;
     if(raw<hp)return {applied,0,leg?r.limp_ticks:0,arm?r.interrupt_ticks:0};

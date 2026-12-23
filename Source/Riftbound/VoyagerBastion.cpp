@@ -372,7 +372,7 @@ void AVoyagerBastion::Step()
     const auto& R=IsTower()?Defense().Tower:Defense().Guard;
     const auto* State=GetWorld()->GetGameState<AVoyagerState>();
     if(!State||State->bTransitioning||State->SystemSeed!=Voyager::HomeSystem)return;
-    if(!IsTower()&&Trauma.Reacting())
+    if(!IsTower()&&Trauma.Responding())
     {
         const FVector Before=Ground;
         Trauma.Respond(this,.05f);

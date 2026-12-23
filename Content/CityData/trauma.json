@@ -1,5 +1,7 @@
 {
-  "head_pct": 325,
+  "head_pct": 420,
+  "citizen_hp": 125,
+  "officer_hp": 140,
   "arm_pct": 70,
   "leg_pct": 80,
   "blast_pct": 260,

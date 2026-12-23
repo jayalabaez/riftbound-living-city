@@ -196,7 +196,7 @@ namespace VoyagerTraumaAudit
         {
             for(TActorIterator<AVoyagerBastion> It(PC->GetWorld());It;++It)
             {
-                if(It->Slot!=Slot||It->Health!=90)continue;
+                if(It->Slot!=Slot||It->Health!=125)continue;
                 Guard=*It;
                 const FVector At=Guard->GetActorLocation();
                 const FVector Out=(At-AVoyagerBastion::Site((Slot-3)/2)).GetSafeNormal2D();
@@ -309,7 +309,7 @@ namespace VoyagerTraumaAudit
                 if(!Walker->bWeaponMode)Walker->ToggleWeapon();
                 Ammo=PC->Magazine;
                 Cells=PS->ItemCount(EVoyagerItem::EnergyCell);
-                if(!Walker->bWeaponMode||Ammo<8||Cells<12)return Fail(TEXT("EQUIP"));
+                if(!Walker->bWeaponMode||Ammo<9||Cells<13)return Fail(TEXT("EQUIP"));
                 Approach(PC,3,EStep::Head,Now);
                 return;
             }
@@ -356,7 +356,7 @@ namespace VoyagerTraumaAudit
                 UE_LOG(LogTemp,Display,TEXT("VOYAGER TRAUMA AUDIT CHAOS kills=%d peak_awake=%d blast_peak_cm=%.1f travel_cm=%.1f tilt_deg=%.1f"),
                     PhysicsKills,AwakePeak,BlastPeak,BlastTravel,BlastTilt);
                 if(PhysicsKills==3&&(BlastPeak<120.||BlastTravel<100.||BlastTilt<32.))return Fail(TEXT("BLAST_MOTION"));
-                if(Shots!=8||PC->Magazine!=Ammo-Shots||PS->ItemCount(EVoyagerItem::EnergyCell)!=Cells-Shots-4)
+                if(Shots!=9||PC->Magazine!=Ammo-Shots||PS->ItemCount(EVoyagerItem::EnergyCell)!=Cells-Shots-4)
                     return Fail(TEXT("AMMUNITION"));
                 if(Frames.Num()>1)
                 {
@@ -410,7 +410,7 @@ namespace VoyagerTraumaAudit
             }
 
             if(Age<.33)return;
-            const uint8 Part=Stage==EStep::Head?1:Stage==EStep::Chest?(Shots==7?2:0):4;
+            const uint8 Part=Stage==EStep::Head?1:Stage==EStep::Chest?(Shots==8?2:0):4;
             FVector Dir;
             if(!Aim(Part,Dir))
             {
@@ -430,7 +430,7 @@ namespace VoyagerTraumaAudit
                 if(Age<.83||FScreenshotRequest::IsScreenshotRequested())return;
             }
             if(Now-LastShot<.31)return;
-            if(Stage==EStep::Chest&&Shots==8)
+            if(Stage==EStep::Chest&&Shots==9)
             {
                 Walker->ServerBlast(FVector_NetQuantizeNormal((Guard->AimPoint()-Walker->GetPawnViewLocation()).GetSafeNormal()));
                 Advance(EStep::Blast,Now);
@@ -476,10 +476,10 @@ namespace VoyagerTraumaAudit
                     if(Guard->Trauma.GaitScale(Guard.Get())>=1.f)return Fail(TEXT("GAIT"));
                     return;
                 }
-                if(Shots!=6||Guard->Trauma.SeverMask!=16)return Fail(TEXT("LEG_SEVER"));
+                if(Shots!=7||Guard->Trauma.SeverMask!=16)return Fail(TEXT("LEG_SEVER"));
                 ConfirmKill(State,PS);
                 if(Stage==EStep::Done)return;
-                UE_LOG(LogTemp,Display,TEXT("VOYAGER TRAUMA AUDIT PASS leg damage=27 shots=4"));
+                UE_LOG(LogTemp,Display,TEXT("VOYAGER TRAUMA AUDIT PASS leg damage=27 shots=5"));
                 Advance(EStep::Third,Now);
                 return;
             }

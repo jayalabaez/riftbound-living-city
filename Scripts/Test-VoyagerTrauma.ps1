@@ -61,11 +61,11 @@ if($Stress){
 if($body -match 'VOYAGER TRAUMA AUDIT FAIL|GPU timeout|DXGI_ERROR_DEVICE|Fatal error|Ensure condition failed|: Error:|LogMaterial: Warning:' -or
     $body -notmatch 'VOYAGER TRAUMA AUDIT PASS head fatal=1' -or
     $body -notmatch 'VOYAGER TRAUMA AUDIT PASS postmortem rewards=1' -or
-    $body -notmatch 'VOYAGER TRAUMA AUDIT PASS leg damage=27 shots=4' -or
+    $body -notmatch 'VOYAGER TRAUMA AUDIT PASS leg damage=27 shots=5' -or
     $body -notmatch 'VOYAGER TRAUMA AUDIT PASS torso damage=34' -or
     $body -notmatch 'VOYAGER TRAUMA AUDIT PASS arm damage=24 interrupt=1' -or
     $body -notmatch 'VOYAGER TRAUMA AUDIT PASS blast mask=62' -or
-    $body -notmatch 'VOYAGER TRAUMA AUDIT COMPLETE kills=3 mask=168 shots=8 cells=12 minerals=36 save=1'){
+    $body -notmatch 'VOYAGER TRAUMA AUDIT COMPLETE kills=3 mask=168 shots=9 cells=13 minerals=36 save=1'){
     throw "Precision hit checks failed. Inspect $log"
 }
 if(!$Headless){

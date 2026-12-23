@@ -4,7 +4,7 @@
     "reward": 45, "patrol_cm_s": 0, "memory_ticks": 0
   },
   "guard": {
-    "hp": 90, "damage": 9, "range_cm": 8000, "charge_ticks": 13, "cooldown_ticks": 29,
+    "hp": 125, "damage": 9, "range_cm": 8000, "charge_ticks": 13, "cooldown_ticks": 29,
     "reward": 12, "patrol_cm_s": 210, "memory_ticks": 80
   },
   "guard_sight_cm": 14000,

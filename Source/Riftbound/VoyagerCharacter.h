@@ -44,6 +44,8 @@ public:
     /** Marches the authoritative field from the eye and returns the first solid point within reach. */
     bool FindDigFace(const FVector& Direction,double ReachCm,FVector& OutFace) const;
     void ToggleWeapon();
+    void EquipCarbine();
+    bool IsCarbineEquipped() const { return bWeaponMode&&bCarbine; }
     UFUNCTION(Server,Reliable) void ServerToggleWeapon();
     UPROPERTY(ReplicatedUsing=OnRep_HeldSupply) int32 HeldSupply=-1;
     UFUNCTION(Server,Reliable) void ServerCycleSupply();
@@ -88,6 +90,7 @@ public:
     UFUNCTION(Server,Reliable) void ServerSprint(bool bValue);
     UFUNCTION(NetMulticast,Unreliable) void MiningBeam(FVector End,bool Success,uint8 Mark);
 private:
+    UPROPERTY(Replicated) bool bCarbine=false;
     UPROPERTY(Replicated) FVoyagerHomeMotion HomeMotion;
     UPROPERTY() FVoyagerHomeVisual HomeVisual;
     UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> Suit;
@@ -206,6 +209,7 @@ private:
     void CityPhoneSix();
     void CityPhoneSeven();
     void CityPhoneEight();
+    void SelectCarbine();
     void CloseCityPhone();
     TWeakObjectPtr<APawn> CityPhonePawn;
     TWeakObjectPtr<APawn> NavigationPawn;

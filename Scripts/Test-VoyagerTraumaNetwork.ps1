@@ -1,8 +1,8 @@
 # Two isolated NullRHI processes run one guest's sidearm shots over loopback.
 [CmdletBinding()]
-param([switch]$Editor,[switch]$Bleed,[ValidateRange(1025,65535)][int]$Port=7846,[switch]$Injury)
+param([switch]$Editor,[switch]$Bleed,[ValidateRange(1025,65535)][int]$Port=7846,[switch]$Injury,[switch]$Salvage)
 $ErrorActionPreference='Stop'
-if($Injury -and $Bleed){throw 'Choose either -Injury or -Bleed for this run.'}
+if(($Injury -and $Bleed) -or ($Salvage -and ($Injury -or $Bleed))){throw 'Use one of -Injury, -Bleed or -Salvage.'}
 $root=Split-Path -Parent $PSScriptRoot
 $dir=Join-Path $root ('Saved\VoyagerTraumaNetAudit\'+[DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss-fff'))
 $exe=Join-Path $root 'Packaged\Riftbound\Windows\Riftbound\Binaries\Win64\Riftbound.exe'
@@ -15,6 +15,7 @@ function Start-TraumaPeer([string]$Name,[string]$Address){
         '-ExecCmds="t.MaxFPS 60, voyager.Gore 2"',('-UserDir="'+$profile+'"'),('-abslog="'+$dir+'\'+$Name+'.log"'))
     if($Editor){$flags=@('"'+(Join-Path $root 'Riftbound.uproject')+'"')+$flags}
     if($Bleed){$flags+='-TraumaNetBleed'}
+    if($Salvage){$flags+='-TraumaNetSalvage'}
     if($Injury){$flags+='-TraumaNetInjury'}
     if($Name -eq 'Host'){$flags+="-port=$Port"}
     Start-Process -FilePath $exe -ArgumentList $flags -WorkingDirectory $root -WindowStyle Hidden -PassThru
@@ -47,8 +48,16 @@ try{
     }
     $a=Read-TraumaPeer 'Host'
     $b=Read-TraumaPeer 'Client'
+    if($Salvage){
+        if($a -notmatch 'VOYAGER TRAUMA NET HOST SALVAGE PASS rifles=1 cells=18 host=0' -or
+           $b -notmatch 'VOYAGER TRAUMA NET CLIENT SALVAGE PASS rifles=1 cells=18 requests=2'){
+            throw "Guest pickup missing or inconsistent. Inspect $dir"
+        }
+        Write-Host 'Network salvage passed. Two guest interactions, one rifle, 18 cells and no grant to the host.'
+        return
+    }
     if($Injury){
-        $expected='INJURY PASS leg_hp=57 arm_hp=(\d+) crawl=1 rise=1 aid=2 disarmed=1 cells=2 reward=0'
+        $expected='INJURY PASS leg_hp=92 arm_hp=(\d+) crawl=1 rise=1 aid=2 disarmed=1 cells=2 reward=0'
         $hostResult=[regex]::Match($a,('VOYAGER TRAUMA NET HOST '+$expected))
         $guestResult=[regex]::Match($b,('VOYAGER TRAUMA NET CLIENT '+$expected))
         if(!$hostResult.Success -or !$guestResult.Success -or
@@ -60,13 +69,13 @@ try{
         return
     }
     if($Bleed){
-        if($a -notmatch 'VOYAGER TRAUMA NET HOST RESOLVED slot=3 ammo=2 reward=12' -or
-           $a -notmatch 'VOYAGER TRAUMA NET HOST BLEED PASS serial=3 mask=8 hp=0 host=0 guest=12' -or
-           ([regex]::Matches($b,'VOYAGER TRAUMA NET CLIENT FIRED slot=3')).Count -ne 2 -or
-           $b -notmatch 'VOYAGER TRAUMA NET CLIENT BLEED PASS serial=3 mask=8 hp=0 guest=12 shots=2'){
+        if($a -notmatch 'VOYAGER TRAUMA NET HOST RESOLVED slot=3 ammo=3 reward=12' -or
+           $a -notmatch 'VOYAGER TRAUMA NET HOST BLEED PASS serial=4 mask=8 hp=0 host=0 guest=12' -or
+           ([regex]::Matches($b,'VOYAGER TRAUMA NET CLIENT FIRED slot=3')).Count -ne 3 -or
+           $b -notmatch 'VOYAGER TRAUMA NET CLIENT BLEED PASS serial=4 mask=8 hp=0 guest=12 shots=3'){
             throw "Guest bleed result missing or inconsistent. Inspect $dir"
         }
-        Write-Host "Network bleeding passed. Host and guest saw the drain and subsequent death. Guest spent two cells and received 12 minerals."
+        Write-Host "Network bleeding passed. Host and guest saw the drain and subsequent death. Guest spent three cells and received 12 minerals."
         return
     }
     if($a -notmatch 'VOYAGER TRAUMA NET HOST RESOLVED slot=3 ammo=1 reward=12' -or

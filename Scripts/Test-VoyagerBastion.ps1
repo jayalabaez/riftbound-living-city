@@ -60,7 +60,7 @@ if($body -match 'VOYAGER BASTION AUDIT FAIL|GPU timeout|DXGI_ERROR_DEVICE|Fatal 
     $body -notmatch 'VOYAGER BASTION AUDIT PASS tower minerals=45\b' -or
     $body -notmatch 'VOYAGER BASTION AUDIT PASS infantry health=' -or
     $body -notmatch 'VOYAGER BASTION AUDIT COMPLETE mask=511 minerals=207 wanted=0 save=1' -or
-    $body -notmatch 'VOYAGER BASTION AUDIT PASS partial mask=(9|17) minerals=57 shots=3 wanted=0 save=1'){
+    $body -notmatch 'VOYAGER BASTION AUDIT PASS partial mask=(9|17) minerals=57 shots=4 wanted=0 save=1'){
     throw "Bastion failed. Inspect $log"
 }
 if(!$Headless -and $body -notmatch 'VOYAGER BASTION AUDIT frames=[1-9]\d*'){throw "Missing frame samples. Inspect $log"}

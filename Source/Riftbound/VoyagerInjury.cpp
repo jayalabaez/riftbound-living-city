@@ -1,5 +1,6 @@
 #include "VoyagerTrauma.h"
 #include "VoyagerBleed.h"
+#include "VoyagerDroppedWeapon.h"
 #include "VoyagerCitizen.h"
 #include "VoyagerData.h"
 #include "Engine/World.h"
@@ -99,7 +100,7 @@ void FVoyagerTrauma::StartResponse(AActor* Owner,FVector Origin,float Now)
     Threat=Origin.ContainsNaN()||Origin.IsNearlyZero()||FVector::DistSquared(At,Origin)<100.?
         At-FVector(Incoming)*700.:Origin;
     bSevere=Pending;
-    bDisarmed|=Injury::arm(Part);
+    RearmAt=0.f;
     bSheltered=false;
     const auto Next=Injury::struck(Part,Down,Injury::Phase(Reaction));
     if(Next==Injury::fall&&Reaction!=Injury::fall)
@@ -117,7 +118,7 @@ void FVoyagerTrauma::StartResponse(AActor* Owner,FVector Origin,float Now)
 
 bool FVoyagerTrauma::Respond(AActor* Owner,float Dt)
 {
-    if(!Reacting()||!Owner->HasAuthority())return false;
+    if(!Responding()||!Owner->HasAuthority())return false;
     const auto& R=ResponseRules();
     MotionDebt=FMath::Min(MotionDebt+Dt,.2f);
     if(MotionDebt<.0499f)return false;
@@ -126,6 +127,42 @@ bool FVoyagerTrauma::Respond(AActor* Owner,float Dt)
     const float Now=Owner->GetWorld()->GetTimeSeconds();
     const int32 Ticks=FMath::Max(0,FMath::FloorToInt((Now-PhaseTime)*20.f+.01f));
     const FRetreat Scene(Owner);
+    if(Retrieving())
+    {
+        // The owner stays at cover during the grace period. Follow the
+        // previously swept retreat back towards the original firing point.
+        const auto& Loot=VoyagerDroppedWeapon::Settings();
+        const int32 Elapsed=FMath::Max(0,FMath::FloorToInt((Now-RearmAt)*20.f));
+        if(Elapsed<Loot.grace_ticks)return true;
+        if(Elapsed>=Loot.grace_ticks+Loot.return_ticks)
+        {
+            RearmAt=0.f;
+            return true;
+        }
+        const FVector Here=Owner->GetActorLocation();
+        const int32 Cm=FMath::CeilToInt(FVector::Distance(Here,DropAt));
+        const int32 Age=FMath::FloorToInt((Now-DropTime)*20.f);
+        const bool Close=Cm<=Loot.recovery_cm;
+        const bool Clear=Close&&!Scene.Occluded(DropAt+Scene.Up*8.,Here,false);
+        if(lc::salvage::claim(Loot,Age,Cm,true,Clear,true,Elapsed,false,0).action==lc::salvage::Transfer::recover)
+        {
+            RetireWeapon(Owner,true);
+            return true;
+        }
+        const bool NearStart=FVector::DistSquared(Here,ReleasePoint)<40.*40.;
+        const FVector Delta=FVector::VectorPlaneProject((NearStart?DropAt:ReleasePoint)-Here,Scene.Up);
+        const FVector Heading=Delta.GetSafeNormal();
+        if(!Heading.IsNearlyZero())
+        {
+            FVector Next=Here+Heading*FMath::Min(Delta.Size(),double(D*R.flee_cm_s));
+            if(Scene.Floor(Next,29.)&&Scene.Free(Here,Next,false))
+            {
+                const FQuat Goal=Voyager::TangentRotation(Scene.Up,Heading).Quaternion();
+                Owner->SetActorLocationAndRotation(Next,FQuat::Slerp(Owner->GetActorQuat(),Goal,1.-FMath::Exp(-D*9.)).GetNormalized(),false);
+            }
+        }
+        return true;
+    }
     const bool Down=Prone();
     bool Arrived=false;
     if(Reaction==Injury::crawl||Reaction==Injury::flee||Reaction==Injury::fall)
@@ -158,7 +195,11 @@ bool FVoyagerTrauma::Respond(AActor* Owner,float Dt)
     {
         Reaction=Result.phase;
         PhaseTime=Now;
-        if(!Reaction){DownTime=0.f;bSheltered=false;LowerSide=0;}
+        if(!Reaction)
+        {
+            DownTime=0.f;bSheltered=false;LowerSide=0;
+            if(DropTime>0.f)RearmAt=Now;
+        }
         Owner->ForceNetUpdate();
     }
     return true; // A response step completed, including the final recovery step.

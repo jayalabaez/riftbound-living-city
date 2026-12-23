@@ -1,5 +1,6 @@
 #include "VoyagerCharacter.h"
 #include "VoyagerBodyTrace.h"
+#include "VoyagerDroppedWeapon.h"
 #include "VoyagerSidearmView.h"
 #include "VoyagerSuitImpact.h"
 #include "VoyagerHollowLayout.h"
@@ -123,7 +124,7 @@ void AVoyagerCharacter::BeginPlay()
 }
 UVoyagerMovementComponent* AVoyagerCharacter::GetVoyagerMovement() const{return Cast<UVoyagerMovementComponent>(GetCharacterMovement());}
 void AVoyagerCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const{Super::GetLifetimeReplicatedProps(OutLifetimeProps);    DOREPLIFETIME_CONDITION(AVoyagerCharacter,DigProgressPermille,COND_OwnerOnly);
-DOREPLIFETIME(AVoyagerCharacter,HomeMotion);DOREPLIFETIME(AVoyagerCharacter,Health);DOREPLIFETIME(AVoyagerCharacter,bWeaponMode);DOREPLIFETIME(AVoyagerCharacter,HeldSupply);DOREPLIFETIME_CONDITION(AVoyagerCharacter,bJetpackFlame,COND_SkipOwner);}
+DOREPLIFETIME(AVoyagerCharacter,HomeMotion);DOREPLIFETIME(AVoyagerCharacter,Health);DOREPLIFETIME(AVoyagerCharacter,bWeaponMode);DOREPLIFETIME(AVoyagerCharacter,bCarbine);DOREPLIFETIME(AVoyagerCharacter,HeldSupply);DOREPLIFETIME_CONDITION(AVoyagerCharacter,bJetpackFlame,COND_SkipOwner);}
 bool AVoyagerCharacter::CanAct() const
 {
     if(Health<=0||InHomeAction())return false;
@@ -168,7 +169,7 @@ void AVoyagerCharacter::FireBlaster()
     if(!CanAct())return;
     auto* PC=Cast<AVoyagerController>(Controller);if(PC&&PC->bCityPhoneVisible)return;
     if(!bWeaponMode||HeldSupply>=0){if(PC)PC->Notify(TEXT("V arms the sidearm. RMB then fires an explosive blaster bolt."));return;}
-    if(GetWorld()->GetTimeSeconds()<NextBlast)return;
+    if(IsCarbineEquipped()||GetWorld()->GetTimeSeconds()<NextBlast)return;
     NextBlast=GetWorld()->GetTimeSeconds()+VoyagerGear::Settings().Sidearm.Cooldown;
     ServerBlast(GetBaseAimRotation().Vector());
 }
@@ -179,7 +180,7 @@ void AVoyagerCharacter::ServerBlast_Implementation(FVector_NetQuantizeNormal Dir
 {
     if(AVoyagerCityfall::Find(GetWorld()))return;        // D-051: a siege has its launcher; the explorer's blaster stays home
     const VoyagerGear::FBolt& Bolt=VoyagerGear::Settings().Sidearm;
-    if(!CanAct()||!bWeaponMode||HeldSupply>=0||Direction.ContainsNaN()||!FMath::IsNearlyEqual(Direction.SizeSquared(),1.f,.02f))return;
+    if(!CanAct()||!bWeaponMode||bCarbine||HeldSupply>=0||Direction.ContainsNaN()||!FMath::IsNearlyEqual(Direction.SizeSquared(),1.f,.02f))return;
     // A little latency tolerance, never a faster rate than the reviewed cooldown allows.
     const float Now=GetWorld()->GetTimeSeconds();if(Now-LastServerBlast<Bolt.Cooldown*.85f)return;
     auto* PC=Cast<AVoyagerController>(Controller);auto* PS=GetPlayerState<AVoyagerPlayerState>();if(!PC||!PS)return;
@@ -211,11 +212,12 @@ void AVoyagerCharacter::ServerUseHeldSupply_Implementation(int32 ExpectedItem)
 {
     // Q, V and held-use share this actor's ordered RPC channel. A stale client
     // selection cannot consume an item after the authority has changed tools.
-    if(!CanAct()||ExpectedItem!=HeldSupply||HeldSupply<0||HeldSupply>=int32(EVoyagerItem::Count))return;
+    if(!CanAct()||ExpectedItem!=HeldSupply||HeldSupply<0||HeldSupply>=VoyagerItems::SupplyCount)return;
     auto PC=Cast<AVoyagerController>(Controller);auto PS=GetPlayerState<AVoyagerPlayerState>();
     if(!PC||!PS)return;
     if(PS->ItemCount(EVoyagerItem(HeldSupply))<=0){RefreshHeldSupply();return;}
     static constexpr uint8 Actions[]={1,3,0,0,5,7,0};
+    static_assert(UE_ARRAY_COUNT(Actions)==VoyagerItems::SupplyCount);
     if(HeldSupply==int32(EVoyagerItem::EnergyCell)){HeldSupply=-1;bWeaponMode=true;OnRep_HeldSupply();ForceNetUpdate();PC->ServerReload();return;}
     if(Actions[HeldSupply])PC->ServerSurvivalAction(Actions[HeldSupply]);
     else PC->Notify(TEXT("Craft with this supply in I / backpack. Q cycles equipment; V equips the sidearm."));
@@ -224,7 +226,7 @@ void AVoyagerCharacter::ServerCycleSupply_Implementation()
 {
     if(!CanAct())return;auto PS=GetPlayerState<AVoyagerPlayerState>();if(!PS)return;
     const float Now=GetWorld()->GetTimeSeconds();if(Now-LastEquipmentChange<.2f)return;LastEquipmentChange=Now;
-    const int32 Count=int32(EVoyagerItem::Count);
+    const int32 Count=VoyagerItems::SupplyCount;
     int32 Next=-1;
     for(int32 Index=HeldSupply+1;Index<Count;++Index)if(PS->ItemCount(EVoyagerItem(Index))>0){Next=Index;break;}
     HeldSupply=Next;bWeaponMode=false;bMining=false;OnRep_HeldSupply();ForceNetUpdate();
@@ -232,16 +234,36 @@ void AVoyagerCharacter::ServerCycleSupply_Implementation()
 }
 int32 AVoyagerCharacter::QuickSlot() const
 {
+    if(IsCarbineEquipped())return VoyagerHotbar::CarbineSlot;
     if(HeldSupply<0)return bWeaponMode?1:0;
     for(int32 I=2;I<VoyagerHotbar::Count;++I)if(VoyagerHotbar::Item(I)==HeldSupply)return I;
     return INDEX_NONE;
+}
+void AVoyagerCharacter::EquipCarbine()
+{
+    const auto* PS=GetPlayerState<AVoyagerPlayerState>();
+    if(!HasAuthority()||!CanAct()||!PS||PS->ItemCount(EVoyagerItem::Carbine)!=1||AVoyagerCityfall::Find(GetWorld()))return;
+    // Both weapons draw from the same chambered cells. Changing equipment
+    // never refills a magazine or skips a reload.
+    HeldSupply=-1;
+    bCarbine=true;
+    bWeaponMode=true;
+    OnRep_HeldSupply();
+    ForceNetUpdate();
 }
 void AVoyagerCharacter::ServerSelectQuickSlot_Implementation(int32 Slot)
 {
     if(!CanAct()||Slot<0||Slot>=VoyagerHotbar::Count)return;
     auto* PS=GetPlayerState<AVoyagerPlayerState>();auto* PC=Cast<AVoyagerController>(Controller);
     const int32 Item=VoyagerHotbar::Item(Slot);
+    if(Item==int32(EVoyagerItem::Carbine))
+    {
+        if(PS&&PS->ItemCount(EVoyagerItem::Carbine)==1)EquipCarbine();
+        else if(PC&&!AVoyagerCityfall::Find(GetWorld()))PC->Notify(TEXT("Recover a patrol carbine from a dropped weapon with E."));
+        return;
+    }
     if(Item>=0&&(!PS||PS->ItemCount(EVoyagerItem(Item))<=0)){if(PC)PC->Notify(TEXT("That quick slot is empty. Find supplies or craft them in I / backpack."));return;}
+    if(Item==-2)bCarbine=false;
     bMining=false;HeldSupply=Item>=0?Item:-1;bWeaponMode=Item==-2;
     OnRep_HeldSupply();ForceNetUpdate();
 }
@@ -265,15 +287,17 @@ void AVoyagerController::CycleQuickSlot(int32 Step)
 }
 void AVoyagerCharacter::RefreshHeldSupply()
 {
-    if(!HasAuthority()||HeldSupply<0)return;
+    if(!HasAuthority())return;
     auto PS=GetPlayerState<AVoyagerPlayerState>();
+    if(bCarbine&&(!PS||PS->ItemCount(EVoyagerItem::Carbine)!=1)){bCarbine=false;ForceNetUpdate();}
+    if(HeldSupply<0)return;
     if(!PS||PS->ItemCount(EVoyagerItem(HeldSupply))<=0){HeldSupply=-1;OnRep_HeldSupply();ForceNetUpdate();}
 }
 void AVoyagerCharacter::OnRep_HeldSupply()
 {
     bMining=false;
     if(SupplyVisual){SupplyVisual->DestroyComponent();SupplyVisual=nullptr;}
-    if(HeldSupply<0||HeldSupply>=int32(EVoyagerItem::Count)||GetNetMode()==NM_DedicatedServer)return;
+    if(HeldSupply<0||HeldSupply>=VoyagerItems::SupplyCount||GetNetMode()==NM_DedicatedServer)return;
     SupplyVisual=VoyagerItemVisuals::Build(this,Camera,EVoyagerItem(HeldSupply));
     if(!SupplyVisual)return;
     SupplyVisual->SetRelativeLocation(FVector(60,18,-20));SupplyVisual->SetRelativeRotation(FRotator(0,-20,-8));
@@ -325,7 +349,8 @@ void AVoyagerCharacter::Tick(float D)
         if(!CanAct())bMining=false;
         // D-051: in a siege the trigger follows the held weapon's cadence; the authority checks it again.
         const AVoyagerCityfall* Siege=bWeaponMode?AVoyagerCityfall::Find(GetWorld()):nullptr;
-        const float ShotInterval=Siege?FMath::Max(.04f,Siege->FireIntervalSeconds(GetPlayerState())):.22f;
+        const float ShotInterval=Siege?FMath::Max(.04f,Siege->FireIntervalSeconds(GetPlayerState())):
+            IsCarbineEquipped()?VoyagerGear::Settings().CarbineInterval:.22f;
         if(bMining&&GetWorld()->TimeSeconds>NextShot){NextShot=GetWorld()->TimeSeconds+ShotInterval;ServerMine(GetBaseAimRotation().Vector());}
         const float Bob=FMath::Sin(GetWorld()->TimeSeconds*10)*FMath::Min(GetVelocity().Size2D()/620.f,1.f);
         FireKick=FMath::Max(0.f,FireKick-D);
@@ -343,12 +368,12 @@ void AVoyagerCharacter::Tick(float D)
         const bool Armed=Pilot&&bWeaponMode&&!Siege&&HeldSupply<0&&CanAct()&&!Pilot->bCityPhoneVisible&&
             !Pilot->bBackpackVisible&&!Pilot->bNavigationOpen&&!InHomeAction();
         const bool Focus=Armed&&Pilot->ReloadRemaining<=0&&(Pilot->IsInputKeyDown(EKeys::LeftAlt)||
-            Pilot->IsInputKeyDown(EKeys::MiddleMouseButton));
+            Pilot->IsInputKeyDown(EKeys::MiddleMouseButton)||(bCarbine&&Pilot->IsInputKeyDown(EKeys::RightMouseButton)));
         const float Wide=bBodycam?100.f:90.f;
         Camera->SetFieldOfView(FMath::FInterpTo(Camera->FieldOfView,Focus?50.f:Wide,D,15.f));
         const float Aim=Armed?FMath::Clamp((Wide-Camera->FieldOfView)/(Wide-50.f),0.f,1.f):0.f;
         const float Reload=Armed&&Pilot->ReloadRemaining>0?1.f-Pilot->ReloadRemaining/1.4f:0.f;
-        VoyagerSidearmView::Update(this,Camera,Aim,Kick,Reload,Pilot?Pilot->Magazine:0,Armed);
+        VoyagerSidearmView::Update(this,Camera,Aim,Kick,Reload,Pilot?Pilot->Magazine:0,Armed,bCarbine);
         if(bBodycam&&CanAct()&&!Armed)
             Camera->AddAdditiveOffset(FTransform(FRotator(0,0,FMath::Sin(CameraStride*.5f)*.38f*Gait),
                 FVector(0,FMath::Sin(CameraStride*.5f)*.65f*Gait,FMath::Sin(CameraStride)*1.05f*Gait)),0.f);
@@ -630,7 +655,11 @@ void AVoyagerCharacter::ServerInteract_Implementation()
         return;
     }
     if(!CanAct())return;
-    if(auto* Siege=AVoyagerCityfall::Find(GetWorld()))if(Siege->TryRevive(this)||Siege->TryLoot(this))return;
+    if(auto* Siege=AVoyagerCityfall::Find(GetWorld()))
+    {
+        if(Siege->TryRevive(this)||Siege->TryLoot(this))return;
+    }
+    else if(VoyagerDroppedWeapon::TryPickup(this))return;
     if(auto* Lift=AVoyagerLifts::ForPawn(this);Lift&&Lift->TryInteract(this))return;
     const auto* StationState=GetWorld()->GetGameState<AVoyagerState>();
     if(StationState&&VoyagerHollow::Near(StationState->SystemSeed,GetActorLocation()))
@@ -718,11 +747,13 @@ void AVoyagerCharacter::ServerMine_Implementation(FVector_NetQuantizeNormal Dire
         if(CanAct()&&!Direction.ContainsNaN()&&FMath::IsNearlyEqual(Direction.SizeSquared(),1.f,.02f))Siege->Fire(this,FVector(Direction));
         return;
     }
-    if(!CanAct()||Direction.ContainsNaN()||!FMath::IsNearlyEqual(Direction.SizeSquared(),1.f,.02f)||GetWorld()->TimeSeconds-LastServerShot<.19f)return;
+    const bool Carbine=IsCarbineEquipped();
+    const float Interval=Carbine?VoyagerGear::Settings().CarbineInterval:.19f;
+    if(!CanAct()||Direction.ContainsNaN()||!FMath::IsNearlyEqual(Direction.SizeSquared(),1.f,.02f)||GetWorld()->TimeSeconds-LastServerShot<Interval)return;
     if(bWeaponMode)
     {
         auto PC=Cast<AVoyagerController>(Controller);auto PS=GetPlayerState<AVoyagerPlayerState>();
-        if(!PC||!PS||PC->ReloadRemaining>0)return;
+        if(!PC||!PS||PC->ReloadRemaining>0||(Carbine&&PS->ItemCount(EVoyagerItem::Carbine)!=1))return;
         if(PC->Magazine<=0){PC->ServerReload();return;}
         if(!PS->TakeItem(EVoyagerItem::EnergyCell,1)){PC->Notify(TEXT("No energy cells. Open I and craft ammunition with minerals."));return;}
         --PC->Magazine;PC->ForceNetUpdate();
@@ -735,11 +766,12 @@ void AVoyagerCharacter::ServerMine_Implementation(FVector_NetQuantizeNormal Dire
         GetWorld()->LineTraceSingleByChannel(Hit,Start,End,ECC_Visibility,Q);
     bool Success=false;
     AActor* Victim=Hit.GetActor();
+    const float PointDamage=Carbine?VoyagerGear::Settings().CarbineDamage:bWeaponMode?34.f:20.f;
     if(Victim&&(Cast<AVoyagerResource>(Victim)||Cast<AVoyagerCitizen>(Victim)||(bWeaponMode&&(Cast<AVoyagerBastion>(Victim)||Cast<AVoyagerAnimal>(Victim)||Cast<AVoyagerPoliceUnit>(Victim)||Cast<AVoyagerPatrolShip>(Victim)||Cast<AVoyagerPirate>(Victim)))))
-        Success=UGameplayStatics::ApplyPointDamage(Victim,bWeaponMode?34.f:20.f,Direction,Hit,Controller,this,nullptr)>0;
+        Success=UGameplayStatics::ApplyPointDamage(Victim,PointDamage,Direction,Hit,Controller,this,nullptr)>0;
     if(bWeaponMode&&(Cast<AVoyagerSettlement>(Victim)||Cast<AVoyagerLifts>(Victim)))if(auto Damage=AVoyagerDestruction::Find(GetWorld()))Success=Damage->DamageHit(Hit,80.f,Controller);
     // The tool cuts trees and rock; the sidearm knocks down whatever else it lands on.
-    if(bHit&&!Success)if(auto* Breakage=AVoyagerBreakage::Find(GetWorld()))Success=Breakage->DamageHit(Hit,bWeaponMode?34.f:20.f,Controller);
+    if(bHit&&!Success)if(auto* Breakage=AVoyagerBreakage::Find(GetWorld()))Success=Breakage->DamageHit(Hit,PointDamage,Controller);
     // D-048 A1 S7: the tool digs. With nothing, terrain or something far hit, the authoritative
     // field is marched from the eye; the first solid point within 4.5 m is the dig face.
     FVector Beam=bHit?Hit.ImpactPoint:Start+Direction*Range;
@@ -803,7 +835,7 @@ void AVoyagerCharacter::MiningBeam_Implementation(FVector End,bool Success,uint8
         if(auto* HitSound=LoadObject<USoundBase>(nullptr,TEXT("/Game/Audio/S_Hit.S_Hit")))
             UGameplayStatics::PlaySound2D(this,HitSound,Mark==3?.21f:.11f,Mark==3?.87f:1.23f);
     if(auto Sound=LoadObject<USoundBase>(nullptr,TEXT("/Game/Audio/S_Gun.S_Gun")))
-        UGameplayStatics::PlaySoundAtLocation(this,Sound,Start,Gun?.32f:.12f,Gun?1.05f:1.8f);
+        UGameplayStatics::PlaySoundAtLocation(this,Sound,Start,Gun?.32f:.12f,IsCarbineEquipped()?.83f:Gun?1.05f:1.8f);
 }
 
 AVoyagerController::AVoyagerController()
@@ -902,6 +934,7 @@ void AVoyagerController::SetupInputComponent()
     InputComponent->BindKey(EKeys::Six,IE_Pressed,this,&AVoyagerController::CityPhoneSix);
     InputComponent->BindKey(EKeys::Seven,IE_Pressed,this,&AVoyagerController::CityPhoneSeven);
     InputComponent->BindKey(EKeys::Eight,IE_Pressed,this,&AVoyagerController::CityPhoneEight);
+    InputComponent->BindKey(EKeys::Nine,IE_Pressed,this,&AVoyagerController::SelectCarbine);
     InputComponent->BindKey(EKeys::BackSpace,IE_Pressed,this,&AVoyagerController::CloseConversation);
 }
 void AVoyagerController::Notify_Implementation(const FString& Message){Notice=Message;NoticeTime=8.f;}
@@ -920,6 +953,7 @@ void AVoyagerController::ServerReload_Implementation()
 }
 void AVoyagerController::ShowConversation_Implementation(AVoyagerCitizen* Citizen,const FString& Speech)
 {ConversationTarget=Citizen;ConversationSpeech=Speech;ConversationTime=20.f;UVoyagerLocalAI::EnrichConversation(this,Citizen,Speech);}
+void AVoyagerController::SelectCarbine(){SelectQuickSlot(VoyagerHotbar::CarbineSlot);}
 void AVoyagerController::TalkGreeting(){if(!bCityPhoneVisible&&ConversationTime<=0){SelectQuickSlot(0);return;}if(bCityPhoneVisible){CityPhoneAction(1);return;}if(ConversationTime>0)if(auto* Explorer=Cast<AVoyagerCharacter>(GetPawn()))Explorer->ServerTalk(0);}
 void AVoyagerController::TalkLife(){if(!bCityPhoneVisible&&ConversationTime<=0){SelectQuickSlot(1);return;}if(bCityPhoneVisible){CityPhoneAction(2);return;}if(ConversationTime>0)if(auto* Explorer=Cast<AVoyagerCharacter>(GetPawn()))Explorer->ServerTalk(1);}
 void AVoyagerController::TalkDirections(){if(!bCityPhoneVisible&&ConversationTime<=0){SelectQuickSlot(2);return;}if(bCityPhoneVisible){CityPhoneAction(3);return;}if(ConversationTime>0)if(auto* Explorer=Cast<AVoyagerCharacter>(GetPawn()))Explorer->ServerTalk(2);}
@@ -1394,7 +1428,7 @@ void AVoyagerController::RunSurfaceAudit(float D)
 void AVoyagerCharacter::ToggleWeapon(){if(CanAct()){bMining=false;ServerToggleWeapon();}}
 void AVoyagerCharacter::ServerToggleWeapon_Implementation()
 {
-    if(!CanAct())return;HeldSupply=-1;OnRep_HeldSupply();bWeaponMode=!bWeaponMode;ForceNetUpdate();
+    if(!CanAct())return;HeldSupply=-1;OnRep_HeldSupply();bCarbine=false;bWeaponMode=!bWeaponMode;ForceNetUpdate();
     if(auto PC=Cast<AVoyagerController>(Controller))
     {
         const auto* State=GetWorld()->GetGameState<AVoyagerState>();

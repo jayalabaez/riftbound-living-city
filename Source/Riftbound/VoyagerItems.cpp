@@ -8,6 +8,7 @@ bool AVoyagerPlayerState::AddItem(EVoyagerItem Item,int32 Quantity)
 {
     const int32 Index=int32(Item);
     if(!HasAuthority()||Index<0||Index>=int32(EVoyagerItem::Count)||Quantity<=0||Quantity>999||ItemCount(Item)>999-Quantity)return false;
+    if(Item==EVoyagerItem::Carbine&&(Quantity!=1||ItemCount(Item)!=0))return false;
     Items.SetNum(int32(EVoyagerItem::Count));Items[Index]+=Quantity;ForceNetUpdate();
     if(auto GM=GetWorld()->GetAuthGameMode<AVoyagerGameMode>())GM->SaveExpedition();return true;
 }
@@ -16,6 +17,17 @@ bool AVoyagerPlayerState::TakeItem(EVoyagerItem Item,int32 Quantity)
     if(!HasAuthority()||Quantity<=0||ItemCount(Item)<Quantity)return false;
     Items[int32(Item)]-=Quantity;ForceNetUpdate();
     if(auto GM=GetWorld()->GetAuthGameMode<AVoyagerGameMode>())GM->SaveExpedition();return true;
+}
+bool AVoyagerPlayerState::GrantSalvage(bool bWeapon,int32 Cells)
+{
+    if(!HasAuthority()||Cells<0||Cells>999||(!bWeapon&&!Cells)||
+        (bWeapon&&ItemCount(EVoyagerItem::Carbine)!=0)||ItemCount(EVoyagerItem::EnergyCell)>999-Cells)return false;
+    Items.SetNumZeroed(int32(EVoyagerItem::Count));
+    if(bWeapon)Items[int32(EVoyagerItem::Carbine)]=1;
+    Items[int32(EVoyagerItem::EnergyCell)]+=Cells;
+    ForceNetUpdate();
+    if(auto* GM=GetWorld()->GetAuthGameMode<AVoyagerGameMode>())GM->SaveExpedition();
+    return true;
 }
 bool AVoyagerPlayerState::GrantHuntLoot(int32 Meat,int32 Hide,int32 Bone)
 {

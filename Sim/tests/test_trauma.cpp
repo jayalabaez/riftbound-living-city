@@ -1,22 +1,23 @@
 #include "TestFramework.h"
 #include "livingcity/world/Trauma.h"
 #include <limits>
+#include <initializer_list>
 
 namespace {
 using namespace lc::trauma;
 
 // Reference tuning in Content/CityData/trauma.json. Frame timing and effect
 // presentation do not participate in these point and blast damage decisions.
-constexpr Rules tuning{325,70,80,260,44,10,52,95};
+constexpr Rules tuning{420,70,80,260,44,10,52,95,125,140};
 
 constexpr bool inert(Result r) {
     return r.damage == 0 && r.detached == 0 && r.limp == 0 && r.interrupt == 0;
 }
 
 LC_TEST(trauma_sidearm_damage_tracks_region_and_rounds_half_up) {
-    constexpr lc::i32 expected[] = {34,111,24,24,27,27};
+    constexpr lc::i32 expected[] = {34,143,24,24,27,27};
     for (lc::u8 region = torso; region <= right_leg; ++region) {
-        const auto r = resolve(tuning, 120, 34, region, 0, false);
+        const auto r = resolve(tuning, 150, 34, region, 0, false);
         LC_CHECK_EQ(r.damage, expected[region]);
         LC_CHECK_EQ(r.detached, 0);
         LC_CHECK_EQ(r.limp, region == left_leg || region == right_leg ? 44 : 0);
@@ -25,17 +26,59 @@ LC_TEST(trauma_sidearm_damage_tracks_region_and_rounds_half_up) {
     LC_CHECK_EQ(resolve(tuning, 90, 5, right_arm, 0, false).damage, 4);
 }
 
+LC_TEST(trauma_raised_hp_keeps_head_hits_lethal_and_city_records_normalized) {
+    for (const auto hp : {125, tuning.officer_hp}) {
+        const auto precise = resolve(tuning, hp, 34, head, 0, false);
+        LC_CHECK_EQ(precise.damage, hp);
+        LC_CHECK_EQ(precise.detached, 2);
+        LC_CHECK(resolve(tuning, hp, 34, torso, 0, false).damage * 3 < hp);
+    }
+    constexpr lc::i32 expected[] = {27,100,19,19,22,22};
+    for (lc::u8 region = torso; region <= right_leg; ++region) {
+        const auto result = resolve(tuning, 100, 34, region, 0, false, true);
+        LC_CHECK_EQ(result.damage, expected[region]);
+        LC_CHECK_EQ(result.detached, region == head ? 2 : 0);
+    }
+    const auto blast = resolve(tuning, 100, 41, torso, 0, true, true);
+    LC_CHECK_EQ(blast.damage, 85);
+    LC_CHECK_EQ(blast.detached, 0);
+    auto bad = tuning;
+    bad.head_pct = 100;
+    LC_CHECK_FALSE(valid(bad));
+    bad.head_pct = bad.arm_pct = 120;
+    LC_CHECK_FALSE(valid(bad));
+    // Verify malformed data at compile time as well as the accepted minimum.
+    // Constant evaluation must return before the health scale is used.
+    constexpr auto no_health = [] {
+        auto r = tuning;
+        r.citizen_hp = 0;
+        return r;
+    }();
+    static_assert(!valid(no_health));
+    static_assert(inert(resolve(no_health, 100, 34, torso, 0, false, true)));
+    for (lc::i32 health = 1; health <= 100; ++health) {
+        bad = tuning;
+        bad.citizen_hp = health;
+        const auto r = resolve(bad, 100, 34, torso, 0, false, true);
+        if (health < 100) { LC_CHECK(inert(r)); }
+        else { LC_CHECK_EQ(r.damage, 34); }
+    }
+    bad = tuning;
+    bad.officer_hp = 501;
+    LC_CHECK_FALSE(valid(bad));
+}
+
 LC_TEST(trauma_repeated_leg_hits_limp_before_a_single_terminal_loss) {
-    lc::i32 hp = 90;
-    for (int i = 0; i < 3; ++i) {
+    lc::i32 hp = 125;
+    for (int i = 0; i < 4; ++i) {
         const auto r = resolve(tuning, hp, 34, left_leg, 0, false);
         hp -= r.damage;
         LC_CHECK_EQ(r.limp, 44);
         LC_CHECK_EQ(r.detached, 0);
     }
-    LC_CHECK_EQ(hp, 9);
+    LC_CHECK_EQ(hp, 17);
     const auto final_hit = resolve(tuning, hp, 34, left_leg, 0, false);
-    LC_CHECK_EQ(final_hit.damage, 9);
+    LC_CHECK_EQ(final_hit.damage, 17);
     LC_CHECK_EQ(final_hit.detached, 16);
     LC_CHECK_EQ(final_hit.limp, 0);
     LC_CHECK_EQ(final_hit.interrupt, 0);
@@ -113,6 +156,6 @@ LC_TEST(trauma_invalid_requests_and_malformed_tuning_have_no_effect) {
         LC_CHECK(inert(resolve(r, 90, 34, left_arm, 0, false)));
         LC_CHECK(inert(resolve(r, 0, 25, torso, 0, true)));
     }
-    LC_CHECK_EQ(resolve(tuning, 1000000, 100000, head, 0, false).damage, 325000);
+    LC_CHECK_EQ(resolve(tuning, 1000000, 100000, head, 0, false).damage, 420000);
 }
 } // namespace

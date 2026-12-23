@@ -589,7 +589,7 @@ void AVoyagerCitizen::Simulate(float D)
         CityLifeRefreshRemaining=.8f+float(Identity.Ordinal%5)*.04f;
         RefreshCityLife();if(!IsAlive())return;
     }
-    if(Trauma.Reacting())
+    if(Trauma.Responding())
     {
         HomeMotion={};
         ConversationPartner.Reset();
@@ -602,11 +602,9 @@ void AVoyagerCitizen::Simulate(float D)
         Pose.ServerTime=float(SynchronizedTime());
         Pose.Velocity=(Pose.Location-Before)/FMath::Max(D,.001f);
         Pose.GaitDistance+=float(FVector::Distance(Pose.Location,Before));
-        if(!Trauma.Reacting())
-        {
-            // Return to the same validated route along the short escape segment.
-            PassingOffset=Pose.Location-PathPosition;
-        }
+        // Keep the displacement even if a player takes the rifle between
+        // updates while this guard is already running back to it.
+        PassingOffset=Pose.Location-PathPosition;
         return;
     }
     const float Time=float(SynchronizedTime());const FVector Position=PathPosition;

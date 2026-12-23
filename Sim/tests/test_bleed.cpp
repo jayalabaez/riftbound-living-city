@@ -22,7 +22,7 @@ LC_TEST(bleed_is_finite_and_respects_injury_site) {
     }
 }
 
-LC_TEST(bleed_two_chest_shots_drain_remaining_guard_hp_once) {
+LC_TEST(bleed_two_chest_shots_drain_a_wounded_target_once) {
     Bleeding w;
     LC_CHECK(injure(w,rules,34,torso,false));
     LC_CHECK(injure(w,rules,34,torso,false));
@@ -35,6 +35,22 @@ LC_TEST(bleed_two_chest_shots_drain_remaining_guard_hp_once) {
     LC_CHECK_EQ(pulse(w,rules,0,0),0);
     LC_CHECK_EQ(w.left,0);
     LC_CHECK_EQ(pulse(w,rules,90,90),0);
+}
+
+LC_TEST(bleed_three_chest_shots_drain_a_full_guard_before_treatment) {
+    Bleeding w;
+    lc::i32 hp=125;
+    for(int shot=0;shot<3;++shot) {
+        LC_CHECK(injure(w,rules,34,torso,false));
+        hp-=34;
+    }
+    LC_CHECK_EQ(hp,23);
+    for(const auto expected:{15,7,0}) {
+        hp-=pulse(w,rules,hp,hp);
+        LC_CHECK_EQ(hp,expected);
+    }
+    LC_CHECK_EQ(pulse(w,rules,0,0),0);
+    LC_CHECK_EQ(w.left,0);
 }
 
 LC_TEST(bleed_refreshes_and_caps_at_one_wound) {

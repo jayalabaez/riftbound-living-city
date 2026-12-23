@@ -4,6 +4,7 @@
 #include "VoyagerBodyTrace.h"
 #include "VoyagerCharacter.h"
 #include "VoyagerData.h"
+#include "VoyagerDroppedWeapon.h"
 #include "VoyagerGameMode.h"
 #include "VoyagerShip.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -17,7 +18,7 @@ namespace VoyagerTraumaNetAudit
 {
     constexpr int32 GuardSlot=3;
     constexpr int32 Killed=1<<GuardSlot;
-    enum class EStage : uint8 { Wait,Park,Exit,Place,Arm,Aim,Replicate,Confirm,Done };
+    enum class EStage : uint8 { Wait,Park,Exit,Place,Arm,Aim,Replicate,Collect,Confirm,Done };
 
     struct FRun
     {
@@ -29,6 +30,15 @@ namespace VoyagerTraumaNetAudit
         bool Fell=false,Crawled=false,LegAid=false,Rose=false,Retreated=false,ArmAid=false;
         int32 LegHP=0,ArmHP=0;
         bool SawDrain=false;
+        const bool Salvage=FParse::Param(FCommandLine::Get(),TEXT("TraumaNetSalvage"));
+        bool Sent=false;
+
+        bool Received(AVoyagerController* PC,AVoyagerPlayerState* PS,AVoyagerCharacter* Pawn,AVoyagerBastion* Guard)const
+        {
+            return !Guard->Trauma.DropTime&&Guard->Trauma.bDisarmed&&Fatal(Guard)&&
+                PC->Magazine==Rounds-1&&PS->ItemCount(EVoyagerItem::Carbine)==1&&Pawn->IsCarbineEquipped()&&
+                PS->ItemCount(EVoyagerItem::EnergyCell)==Cells+17&&PS->Minerals==12;
+        }
         void Advance(EStage Next,double Now){Stage=Next;Since=Now;}
         void Complete()
         {
@@ -49,14 +59,14 @@ namespace VoyagerTraumaNetAudit
         bool Fatal(AVoyagerBastion* Guard)const
         {
             const auto& T=Guard->Trauma;
-            if(Bleeding)return !Guard->Health&&!Guard->IsCharging()&&T.Serial==3&&T.SeverMask==0&&T.Part==0&&
+            if(Bleeding)return !Guard->Health&&!Guard->IsCharging()&&T.Serial==4&&T.SeverMask==0&&T.Part==0&&
                 T.bFatal&&!T.bBlast&&!HeadHidden(Guard)&&T.Incoming.IsNearlyZero()&&SawDrain;
             return !Guard->Health&&!Guard->IsCharging()&&T.Serial==1&&T.SeverMask==2&&T.Part==1&&
                 T.bFatal&&!T.bBlast&&HeadHidden(Guard);
         }
         bool Settled(AVoyagerController* Shooter,AVoyagerPlayerState* PS,AVoyagerState* State,AVoyagerBastion* Guard)const
         {
-            const int32 Cost=Bleeding?2:1;
+            const int32 Cost=Bleeding?3:1;
             return Fatal(Guard)&&State->BastionMask==Killed&&PS->Minerals==12&&!PS->WantedStars&&
                 Shooter->Magazine==Rounds-Cost&&PS->ItemCount(EVoyagerItem::EnergyCell)==Cells-Cost;
         }
@@ -77,7 +87,7 @@ namespace VoyagerTraumaNetAudit
                 Crawled|=Fell&&T.Prone()&&T.Reaction==lc::injury::crawl;
                 LegAid|=Crawled&&T.Prone()&&T.Treating();
                 if(T.Reacting())return;
-                if(!LegAid||Guard->Health!=57||Shooter->Magazine!=Rounds-1||
+                if(!LegAid||Guard->Health!=92||Shooter->Magazine!=Rounds-1||
                     PS->ItemCount(EVoyagerItem::EnergyCell)!=Cells-1)return Fail(TEXT("LEG_RECOVERY"));
                 LegHP=Guard->Health;
                 Rose=true;
@@ -114,6 +124,7 @@ namespace VoyagerTraumaNetAudit
             if(HostPS->Minerals||HostPS->WantedStars||HostShip->Shield<100.f||HostShip->Hull<100.f)
                 return Fail(TEXT("HOST_AFFECTED"));
 
+            if(Salvage&&HostPS->ItemCount(EVoyagerItem::Carbine))return Fail(TEXT("HOST_GOT_GUEST_DROP"));
             if(Stage==EStage::Confirm)
             {
                 if(Injury)return ConfirmInjury(Guard,State,Now);
@@ -121,7 +132,13 @@ namespace VoyagerTraumaNetAudit
                 // and disconnect. Its controller may already have gone away.
                 if(State->BastionMask!=Killed||!Fatal(Guard))return Fail(TEXT("HOST_RESET"));
                 if(Now-Since<4.)return;
-                if(Bleeding){UE_LOG(LogTemp,Display,TEXT("VOYAGER TRAUMA NET HOST BLEED PASS serial=3 mask=8 hp=0 host=0 guest=12"));}
+                if(Salvage)
+                {
+                    if(Guard->Trauma.DropTime)return Fail(TEXT("HOST_DUPLICATE_DROP"));
+                    UE_LOG(LogTemp,Display,TEXT("VOYAGER TRAUMA NET HOST SALVAGE PASS rifles=1 cells=18 host=0"));
+                    return Complete();
+                }
+                if(Bleeding){UE_LOG(LogTemp,Display,TEXT("VOYAGER TRAUMA NET HOST BLEED PASS serial=4 mask=8 hp=0 host=0 guest=12"));}
                 else {UE_LOG(LogTemp,Display,TEXT("VOYAGER TRAUMA NET HOST PASS serial=1 sever=2 hidden=1 mask=8 hp=0 host=0 guest=12"));}
                 return Complete();
             }
@@ -159,6 +176,12 @@ namespace VoyagerTraumaNetAudit
                 }
                 auto* Walker=Cast<AVoyagerCharacter>(Pawn);
                 if(!Walker||Walker->Health<=0)return Fail(TEXT("GUEST_PAWN"));
+                if(Stage==EStage::Collect)
+                {
+                    if(Received(Guest,PS,Walker,Guard))Advance(EStage::Confirm,Now);
+                    else if(Now-Since>8.)return Fail(TEXT("HOST_SALVAGE_MISSING"));
+                    return;
+                }
                 if(Stage==EStage::Place)
                 {
                     if(Now-Since<.4)return;
@@ -187,7 +210,7 @@ namespace VoyagerTraumaNetAudit
                     {
                         if(Guard->Trauma.Part||Guard->Trauma.bFatal||PS->Minerals||State->BastionMask)
                             return Fail(TEXT("EARLY_CREDIT"));
-                        if(Guard->Health<22&&Guard->Trauma.Serial==2)SawDrain=true;
+                        if(Guard->Health<23&&Guard->Trauma.Serial==3)SawDrain=true;
                         return;
                     }
                     if(!Settled(Guest,PS,State,Guard))
@@ -196,6 +219,23 @@ namespace VoyagerTraumaNetAudit
                             Guard->Health,int32(Guard->Trauma.Part),int32(Guard->Trauma.Serial),int32(Guard->Trauma.SeverMask),
                             int32(HeadHidden(Guard)),State->BastionMask,PS->Minerals,Guest->Magazine);
                         return Fail(TEXT("AUTHORITY_RESULT"));
+                    }
+                    if(Salvage)
+                    {
+                        if(!Guard->Trauma.DropTime)return Fail(TEXT("MISSING_FATAL_DROP"));
+                        if(World->GetTimeSeconds()-Guard->Trauma.DropTime<1.35f)return;
+                        const FVector At=Guard->Trauma.DropAt;
+                        const FVector Out=(At-Guard->GetActorLocation()).GetSafeNormal2D();
+                        const FVector Up=Voyager::SurfaceNormal(Voyager::HomeSystem,Voyager::BastionPlanet,At+Out*115.);
+                        const FVector Start=Voyager::SurfacePoint(Voyager::HomeSystem,Voyager::BastionPlanet,Up,94.);
+                        const auto Facing=Voyager::TangentRotation(Up,-Out);
+                        Walker->GetCharacterMovement()->StopMovementImmediately();
+                        Walker->SetActorLocationAndRotation(Start,Facing,false,nullptr,ETeleportType::TeleportPhysics);
+                        Walker->GetCharacterMovement()->SetMovementMode(MOVE_Falling);
+                        Guest->ClientSetLocation(Start,Facing);
+                        Walker->ForceNetUpdate();
+                        Advance(EStage::Collect,Now);
+                        return;
                     }
                     UE_LOG(LogTemp,Display,TEXT("VOYAGER TRAUMA NET HOST RESOLVED slot=3 ammo=%d reward=12"),Rounds-Guest->Magazine);
                     Advance(EStage::Confirm,Now);
@@ -231,12 +271,13 @@ namespace VoyagerTraumaNetAudit
                     Now-Since<1.||Guard->IsCharging())return;
                 Rounds=PC->Magazine;
                 Cells=PS->ItemCount(EVoyagerItem::EnergyCell);
-                if(Rounds<1||Cells<1)return Fail(TEXT("NO_AMMO"));
+                const int32 Required=Bleeding?3:Injury?2:1;
+                if(Rounds<Required||Cells<Required)return Fail(TEXT("NO_AMMO"));
                 Advance(EStage::Aim,Now);
             }
             if(Stage==EStage::Aim)
             {
-                if(Now-Since<(Fired?.36:.2)||((!Fired||Injury)&&Guard->IsCharging())||!Walker->GetCharacterMovement()->IsMovingOnGround())return;
+                if(Now-Since<(Fired?(Bleeding?.23:.36):.2)||((!Fired||Injury)&&Guard->IsCharging())||!Walker->GetCharacterMovement()->IsMovingOnGround())return;
                 auto* Mesh=Guard->FindComponentByClass<USkeletalMeshComponent>();
                 if(!Mesh)return Fail(TEXT("MISSING_MESH"));
                 // A client-side trace finds the direction of the live pose.
@@ -262,14 +303,14 @@ namespace VoyagerTraumaNetAudit
                 Walker->ServerMine(FVector_NetQuantizeNormal(Dir));
                 UE_LOG(LogTemp,Display,TEXT("VOYAGER TRAUMA NET CLIENT FIRED slot=3"));
                 ++Fired;
-                Advance(Bleeding&&Fired==1?EStage::Aim:EStage::Replicate,Now);
+                Advance(Bleeding&&Fired<3?EStage::Aim:EStage::Replicate,Now);
                 return;
             }
             if(Stage==EStage::Replicate)
             {
                 if(Injury)return InjuryState(PC,PS,State,Guard,Now);
-                if(Bleeding&&Guard->Health>0&&Guard->Health<22&&Guard->Trauma.Serial==2)SawDrain=true;
-                if(Settled(PC,PS,State,Guard))Advance(EStage::Confirm,Now);
+                if(Bleeding&&Guard->Health>0&&Guard->Health<23&&Guard->Trauma.Serial==3)SawDrain=true;
+                if(Settled(PC,PS,State,Guard))Advance(Salvage?EStage::Collect:EStage::Confirm,Now);
                 else if(Now-Since>5.)
                 {
                     UE_LOG(LogTemp,Error,TEXT("VOYAGER TRAUMA NET mismatch hp=%d part=%d serial=%d sever=%d hidden=%d mask=%d minerals=%d magazine=%d"),
@@ -278,11 +319,31 @@ namespace VoyagerTraumaNetAudit
                     return Fail(TEXT("REPLICATION"));
                 }
             }
+            if(Stage==EStage::Collect)
+            {
+                if(Now-Since>8.)return Fail(TEXT("CLIENT_SALVAGE_MISSING"));
+                if(!Sent&&Walker->GetCharacterMovement()->IsMovingOnGround()&&!VoyagerDroppedWeapon::Prompt(Walker).IsEmpty())
+                {
+                    // Two reliable interactions in one frame. The server should consume the rifle exactly once.
+                    Walker->ServerInteract();
+                    Walker->ServerInteract();
+                    Sent=true;
+                }
+                if(Sent&&Received(PC,PS,Walker,Guard))Advance(EStage::Confirm,Now);
+                return;
+            }
             if(Stage==EStage::Confirm&&Now-Since>.75)
             {
+                if(Salvage)
+                {
+                    if(!Received(PC,PS,Walker,Guard)||!VoyagerDroppedWeapon::Prompt(Walker).IsEmpty())
+                        return Fail(TEXT("DUPLICATE_LOOT"));
+                    UE_LOG(LogTemp,Display,TEXT("VOYAGER TRAUMA NET CLIENT SALVAGE PASS rifles=1 cells=18 requests=2"));
+                    return Complete();
+                }
                 if(Injury)return ConfirmInjury(Guard,State,Now);
                 if(!Settled(PC,PS,State,Guard))return Fail(TEXT("CLIENT_RESET"));
-                if(Bleeding){UE_LOG(LogTemp,Display,TEXT("VOYAGER TRAUMA NET CLIENT BLEED PASS serial=3 mask=8 hp=0 guest=12 shots=2"));}
+                if(Bleeding){UE_LOG(LogTemp,Display,TEXT("VOYAGER TRAUMA NET CLIENT BLEED PASS serial=4 mask=8 hp=0 guest=12 shots=3"));}
                 else {UE_LOG(LogTemp,Display,TEXT("VOYAGER TRAUMA NET CLIENT PASS serial=1 sever=2 hidden=1 mask=8 hp=0 guest=12 shots=1"));}
                 Complete();
             }

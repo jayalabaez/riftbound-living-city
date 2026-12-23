@@ -1,0 +1,9 @@
+{
+  "cells": 18,
+  "reach_cm": 220,
+  "recovery_cm": 95,
+  "settle_ticks": 16,
+  "grace_ticks": 100,
+  "return_ticks": 120,
+  "lifetime_ticks": 900
+}

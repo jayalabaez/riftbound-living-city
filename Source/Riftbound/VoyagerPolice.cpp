@@ -37,7 +37,7 @@ void AVoyagerPoliceUnit::BeginPlay()
 {Super::BeginPlay();Pose.Location=GetActorLocation();Pose.Rotation=GetActorRotation();VisualRoot->SetWorldLocationAndRotation(Pose.Location,Pose.Rotation);BuildVisuals();}
 void AVoyagerPoliceUnit::Assign(AController* Target,bool Vehicle,int32 Slot)
 {
-    SuspectController=Target;bVehicle=Vehicle;SlotIndex=Slot;Health=bDrone?80.f:Vehicle?250.f:110.f;
+    SuspectController=Target;bVehicle=Vehicle;SlotIndex=Slot;Health=bDrone?80.f:Vehicle?250.f:float(VoyagerTrauma::OfficerHealth());
     if(auto State=GetWorld()->GetGameState<AVoyagerState>())
     {
         Planet=Voyager::NearestPlanet(State->SystemSeed,GetActorLocation());double Best=TNumericLimits<double>::Max();
@@ -332,7 +332,7 @@ void AVoyagerPoliceUnit::Tick(float D)
     auto State=GetWorld()->GetGameState<AVoyagerState>();
     if(!C||!PS||!Law||PS->WantedStars<=0||Law->IsJailed(C)||!State){Destroy();return;}
     if(State->bTransitioning)return;
-    if(!bVehicle&&!bDrone&&Trauma.Reacting())
+    if(!bVehicle&&!bDrone&&Trauma.Responding())
     {
         const FVector Before=GetActorLocation();
         // Keep the run cycle between 20 Hz steps instead of toggling idle

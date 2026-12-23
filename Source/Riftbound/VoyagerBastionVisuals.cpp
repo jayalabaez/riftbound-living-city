@@ -209,10 +209,28 @@ namespace BastionArt
         Rifle.Block(Charcoal,{-21,0,-2},{4,6,12});
         Rifle.Block(Charcoal,{16,0,-10},{6,4,15},FRotator(-12,0,0).Quaternion());
         Rifle.Block(Teal,{22,0,0},{10,7,8});
-        Rifle.Block(Teal,{11,0,6},{13,4,4});
-        Rifle.Ring(Alloy,{27,0,1},23,2.8,1.9,8);
-        Rifle.Ring(Charcoal,{47,0,1},6,3.,3.,8);
-        Rifle.Ring(Amber,{53,0,1},.3,3.,0.,8);
+        // Keep the same hand anchors but carry the first-person silhouette
+        // through to the physical drop. All ribs share the existing sections.
+        Rifle.Block(Charcoal,{9,0,5.5},{13,4,3});
+        Rifle.Ring(Alloy,{26,0,1},15,3.7,3.3,10);
+        Rifle.Beam(Charcoal,{28,0,-1},{24,0,-10},4.2,4.3);
+        Rifle.Block(Charcoal,{25,0,4.4},{29,2.9,1.1});
+        for(int32 I=0;I<8;++I)
+            Rifle.Block(Alloy,{16.+I*2.8,0,5.1},{1.1,3.6,.55});
+        for(double S:{-1.,1.})
+        {
+            Rifle.Beam(Alloy,{-3,S*2.,2},{-19,S*2.,1},1.2,1.2);
+            Rifle.Block(Alloy,{8.,S*3.05,.25},{12,.35,4.7});
+            Rifle.Block(Charcoal,{10.,S*3.27,1.1},{5,.24,1.2});
+            for(int32 I=0;I<5;++I)
+                Rifle.Block(Charcoal,{28.+I*2.36,S*3.27,1.},{1,.57,2.44},FRotator(-23,0,0).Quaternion());
+        }
+        Rifle.Ring(Alloy,{41,0,1},9.4,1.6,1.44,10);
+        for(int32 I=0;I<4;++I)Rifle.Ring(Charcoal,{42.+I*1.27,0,1},.66,1.99,1.97,10);
+        Rifle.Ring(Teal,{48.7,0,1},.9,1.53,1.53,10);
+        Rifle.Ring(Charcoal,{50,0,1},8.,2.29,2.06,10);
+        Rifle.Ring(Alloy,{58,0,1},.01,2.06,1.37,10);
+        Rifle.Ring(Amber,{58,0,1},.01,1.37,0.,10);
     }
 
     FTransform BindSpace(const USkeletalMeshComponent* Mesh,FName Name)

@@ -10,9 +10,13 @@ namespace
 {
     using namespace VoyagerDeck::Geometry;
     const FName FrameName(TEXT("PulseSidearm"));
+    const FName RifleName(TEXT("PatrolCarbine"));
     const FName SlideName(TEXT("PulseCarriage"));
     const FName MeterName(TEXT("PulseCounter"));
+    const FName RifleSlideName(TEXT("PatrolCarriage"));
+    const FName RifleMeterName(TEXT("PatrolCounter"));
     constexpr double MuzzleX=29.35;
+    constexpr double RifleMuzzle=58.;
     constexpr int32 Capacity=24;
 
     UProceduralMeshComponent* Find(USceneComponent* Parent,FName Name)
@@ -131,6 +135,50 @@ namespace
         }
     }
 
+    // The patrol barrel, vented shroud, folding butt and supporting arm
+    // share the receiver sections. No additional per-part draws or ticks.
+    void RifleKit(FBuilder& B)
+    {
+        Sweep(B,Charcoal,{15,0,0,3.15,2.5,.65},{41,0,0,2.74,2.85,.8},true);
+        Sweep(B,Ivory,{17,0,.34,3.32,2.62,.8},{34,0,.34,3.28,2.35,.8},true);
+        B.Block(Alloy,{28,0,2.99},{24,2.7,.55});
+        for(int32 I=0;I<12;++I)
+            B.Block(Charcoal,{17.7+I*1.91,0,3.44},{1.19,3.83,.49});
+        for(double S:{-1.,1.})
+        {
+            for(int32 I=0;I<7;++I)
+                B.Block(Charcoal,{19.+I*2.18,S*3.3,.57},{.98,.32,2.51},FRotator(-23,0,0).Quaternion());
+            B.Beam(Teal,{17,S*3.22,-1.42},{34,S*3.16,-1.19},.65,.44);
+            B.Beam(Alloy,{3.,S*2.37,-2.25},{-13.,S*2.37,-4.4},.68,1.15);
+        }
+        B.Block(Seat,{-13.52,0,-6.7},{2.4,5.45,7.2},FRotator(-8,0,0).Quaternion());
+        B.Block(Alloy,{-.24,0,-2.5},{1.2,5.87,1.24});
+        B.Ring(Alloy,{41,0,0},9.4,1.6,1.44,16);
+        for(int32 I=0;I<4;++I)
+            B.Ring(Charcoal,{42.+I*1.27,0,0},.66,1.99,1.97,16);
+        B.Ring(Teal,{48.7,0,0},.9,1.53,1.53,16);
+        B.Ring(Charcoal,{50,0,0},8.,2.29,2.06,16);
+        B.Ring(Alloy,{RifleMuzzle,0,0},.01,2.06,1.37,16);
+        B.Ring(Charcoal,{RifleMuzzle,0,0},-2.48,1.37,1.14,16,true);
+        B.Ring(Ice,{RifleMuzzle-2.48,0,0},.01,1.14,0.,16);
+        B.Block(Alloy,{39.,0,4.23},{1.32,.52,2.94});
+        B.Block(Amber,{38.31,0,5.46},{.25,.58,.48});
+
+        // Sleeved forearm and glove wrapped around an angled forward grip.
+        B.Beam(Charcoal,{28,0,-2.36},{23.5,0,-12.47},4.29,4.48);
+        Sweep(B,Seat,{-7,-28,-22,5.36,6.54,2.5},{16,-9,-12,5.29,5.21,2.31},true);
+        Sweep(B,Alloy,{13,-11.2,-12.95,5.68,5.88,2.44},{16,-9,-12,5.87,5.53,2.54},true);
+        Sweep(B,Seat,{16,-9,-12,4.85,4.91,2.35},{25,-3.43,-7,3.6,4.64,1.83},true);
+        B.Beam(Seat,{21.7,-5.14,-5.8},{28.52,-3.46,-1.83},2.97,2.71);
+        for(int32 I=0;I<4;++I)
+        {
+            const double X=29.12-I*.84,Z=-4.38-I*1.93;
+            B.Beam(Seat,{X-5.,-4.,Z},{X,-2.,Z},2.16,2.12);
+            B.Beam(Seat,{X,-2.,Z},{X,2.,Z},2.08,2.1);
+            B.Beam(Seat,{X,2.,Z},{X-2.18,3.09,Z},2.12,2.14);
+        }
+    }
+
     void Carriage(FBuilder& B)
     {
         const FProfile Rear={0,0,.28,2.98,2.34,.5},Breech={2.11,0,.35,3.4,2.77,.74};
@@ -172,12 +220,12 @@ namespace
         return Material;
     }
 
-    UProceduralMeshComponent* Build(AActor* Owner,USceneComponent* Camera)
+    UProceduralMeshComponent* Build(AActor* Owner,USceneComponent* Camera,bool Carbine)
     {
         if(VoyagerTraumaFX::Level()==2)VoyagerFragments::Preload();
         UMaterialInstanceDynamic* Surface[Count]{};
-        Surface[Ivory]=Finish(Owner,TEXT("HullPaint"),{.57f,.67f,.66f});
-        Surface[Teal]=Finish(Owner,TEXT("Livery"),{.85f,.192f,.021f});
+        Surface[Ivory]=Finish(Owner,TEXT("HullPaint"),Carbine?FLinearColor(.13f,.19f,.24f):FLinearColor(.57f,.67f,.66f));
+        Surface[Teal]=Finish(Owner,TEXT("Livery"),Carbine?FLinearColor(.035f,.43f,.51f):FLinearColor(.85f,.192f,.021f));
         Surface[Charcoal]=Finish(Owner,TEXT("DarkPanels"),{.026f,.039f,.051f});
         Surface[Alloy]=Finish(Owner,TEXT("BrushedMetal"),{.23f,.29f,.32f});
         Surface[Seat]=Finish(Owner,TEXT("Interior"),{.094f,.105f,.111f});
@@ -210,11 +258,13 @@ namespace
             return View;
         };
         FBuilder Fixed,Slide,Readout;
-        Lower(Fixed);Barrel(Fixed);Sight(Fixed);
+        Lower(Fixed);
+        if(Carbine)RifleKit(Fixed);else Barrel(Fixed);
+        Sight(Fixed);
         Carriage(Slide);
-        auto* Frame=Attach(FrameName,Camera,Fixed);
-        auto* Upper=Attach(SlideName,Frame,Slide);
-        auto* Meter=Attach(MeterName,Upper,Readout);
+        auto* Frame=Attach(Carbine?RifleName:FrameName,Camera,Fixed);
+        auto* Upper=Attach(Carbine?RifleSlideName:SlideName,Frame,Slide);
+        auto* Meter=Attach(Carbine?RifleMeterName:MeterName,Upper,Readout);
         Meter->SetMaterial(0,Finish(Owner,TEXT("Instrument"),{.06f,1.f,.71f},1.5f));
         return Frame;
     }
@@ -253,19 +303,22 @@ namespace
     }
 }
 
-void Update(AActor* Owner,USceneComponent* Camera,float Focus,float Kick,float Reload,int32 Ammo,bool Visible)
+void Update(AActor* Owner,USceneComponent* Camera,float Focus,float Kick,float Reload,int32 Ammo,bool Visible,bool Carbine)
 {
     if(!IsValid(Owner)||!IsValid(Camera)||Owner->GetNetMode()==NM_DedicatedServer)return;
-    auto* Frame=Find(Camera,FrameName);
+    // Create each view model only on first use. Switching weapons reuses it.
+    if(auto* Other=Find(Camera,Carbine?FrameName:RifleName);Other&&Other->GetVisibleFlag())
+        Other->SetVisibility(false,true);
+    auto* Frame=Find(Camera,Carbine?RifleName:FrameName);
     if(!Visible)
     {
         if(Frame&&Frame->GetVisibleFlag())Frame->SetVisibility(false,true);
         return;
     }
-    if(!Frame)Frame=Build(Owner,Camera);
+    if(!Frame)Frame=Build(Owner,Camera,Carbine);
     if(!Frame->GetVisibleFlag())Frame->SetVisibility(true,true);
     const double Aim=FMath::SmoothStep(0.,1.,double(Focus));
-    const double Travel=FMath::Clamp(double(Kick),0.,1.);
+    const double Travel=FMath::Clamp(double(Kick),0.,1.)*(Carbine?.71:1.);
     const double Cycle=FMath::Sin(UE_PI*FMath::Clamp(double(Reload),0.,1.));
     const double Sway=(1.-Aim)*FMath::Clamp(Owner->GetVelocity().Size()/580.,0.,1.);
     const double Phase=Owner->GetWorld()->GetTimeSeconds()*9.;
@@ -275,16 +328,18 @@ void Update(AActor* Owner,USceneComponent* Camera,float Focus,float Kick,float R
     const double Pitch=FMath::Lerp(2.45,0.,Aim)+Travel*(5.1-3.3*Aim)+Cycle*10.;
     const FRotator Rotation(Pitch,-6.*(1.-Aim)-Cycle*8.,3.5*(1.-Aim)+Travel*1.9-Cycle*39.);
     Frame->SetRelativeLocationAndRotation(Grip+Shift,Rotation);
-    if(auto* Slide=Find(Frame,SlideName))
+    if(auto* Slide=Find(Frame,Carbine?RifleSlideName:SlideName))
     {
         Slide->SetRelativeLocation(FVector(-1.65*Travel-2.*Cycle*Cycle,0,0));
-        if(auto* Meter=Find(Slide,MeterName))Digits(Meter,Ammo);
+        if(auto* Meter=Find(Slide,Carbine?RifleMeterName:MeterName))Digits(Meter,Ammo);
     }
 }
 
 FVector Muzzle(AActor* Owner,USceneComponent* Camera)
 {
     if(!IsValid(Camera))return IsValid(Owner)?Owner->GetActorLocation():FVector::ZeroVector;
+    if(auto* Rifle=Find(Camera,RifleName);Rifle&&Rifle->GetVisibleFlag())
+        return Rifle->GetComponentTransform().TransformPosition(FVector(RifleMuzzle,0,0));
     if(auto* Frame=Find(Camera,FrameName);Frame&&Frame->GetVisibleFlag())
         return Frame->GetComponentTransform().TransformPosition(FVector(MuzzleX,0,0));
     return Camera->GetComponentTransform().TransformPosition(FVector(61,12,-13));

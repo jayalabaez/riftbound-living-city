@@ -1,4 +1,4 @@
-# Fire three normal rounds at two real Bastion patrols, then withdraw.
+# Fire four normal rounds at two real Bastion patrols, then withdraw.
 # NullRHI is the default to verify that blood loss does not require rendering.
 [CmdletBinding()]
 param(
@@ -41,10 +41,10 @@ try{
 }
 $body=Get-Content -Raw -LiteralPath $log
 if($body -match 'VOYAGER BLEED AUDIT FAIL|GPU timeout|DXGI_ERROR_DEVICE|Fatal error|Ensure condition failed|: Error:|LogMaterial: Warning:' -or
-    $body -notmatch 'VOYAGER BLEED AUDIT PASS direct shots=3 hp=56,22' -or
+    $body -notmatch 'VOYAGER BLEED AUDIT PASS direct shots=4 hp=91,23' -or
     ([regex]::Matches($body,'VOYAGER BLEED AUDIT pulse slot=3 ')).Count -notin 1,2,3 -or
-    ([regex]::Matches($body,'VOYAGER BLEED AUDIT pulse slot=5 ')).Count -ne 4 -or
-    $body -notmatch 'VOYAGER BLEED AUDIT COMPLETE treated_hp=(47|50|53) fatal_hp=0 reward=12 mask=32 shots=3 save=1'){
+    ([regex]::Matches($body,'VOYAGER BLEED AUDIT pulse slot=5 ')).Count -ne 3 -or
+    $body -notmatch 'VOYAGER BLEED AUDIT COMPLETE treated_hp=(82|85|88) fatal_hp=0 reward=12 mask=32 shots=4 save=1'){
     throw "Bleed checks failed. Inspect $log"
 }
 [regex]::Matches($body,'VOYAGER BLEED AUDIT [^\r\n]+') | ForEach-Object { Write-Host $_.Value }

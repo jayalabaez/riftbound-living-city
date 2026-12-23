@@ -281,7 +281,8 @@ namespace VoyagerSurvivalAudit
             static const TCHAR* GeometryChecks[]={TEXT("ITEM_GEOMETRY_RAW_MEAT"),TEXT("ITEM_GEOMETRY_COOKED_MEAT"),
                 TEXT("ITEM_GEOMETRY_HIDE"),TEXT("ITEM_GEOMETRY_BONE"),TEXT("ITEM_GEOMETRY_MEDKIT"),
                 TEXT("ITEM_GEOMETRY_DEMOLITION_CHARGE"),TEXT("ITEM_GEOMETRY_ENERGY_CELL")};
-            for(int32 Item=0;Item<int32(EVoyagerItem::Count);++Item)
+            static_assert(UE_ARRAY_COUNT(GeometryChecks)==VoyagerItems::SupplyCount);
+            for(int32 Item=0;Item<VoyagerItems::SupplyCount;++Item)
             {
                 FString Failure;
                 if(!VoyagerItemVisuals::ValidateGeometry(EVoyagerItem(Item),Failure))

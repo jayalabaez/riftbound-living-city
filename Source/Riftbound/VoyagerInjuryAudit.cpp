@@ -59,7 +59,7 @@ namespace VoyagerInjuryAudit
         {
             for(TActorIterator<AVoyagerBastion> It(PC->GetWorld());It;++It)
             {
-                if(It->Slot!=Slot||It->Health!=90)continue;
+                if(It->Slot!=Slot||It->Health!=125)continue;
                 Guard=*It;
                 const FVector At=Guard->GetActorLocation();
                 const FVector Out=(At-AVoyagerBastion::Site((Slot-3)/2)).GetSafeNormal2D();
@@ -179,7 +179,7 @@ namespace VoyagerInjuryAudit
                 PC->SetControlRotation(Dir.Rotation());
                 Walker->ServerMine(FVector_NetQuantizeNormal(Dir));
                 ++Shots;
-                if(Guard->Health!=(Leg?63:66)||Hit.Part!=(Leg?4:2)||Hit.bFatal)return Fail(TEXT("DIRECT_HIT"));
+                if(Guard->Health!=(Leg?98:101)||Hit.Part!=(Leg?4:2)||Hit.bFatal)return Fail(TEXT("DIRECT_HIT"));
                 Stage=Leg?EStep::Leg:EStep::Arm;
                 Since=Now;
                 return;
@@ -249,10 +249,10 @@ namespace VoyagerInjuryAudit
                 }
             }
             if(Age<(Leg?7.95:6.2)||FScreenshotRequest::IsScreenshotRequested())return;
-            // Wait past the fifth deadline. A natural clot would leave 53 or
-            // 61 HP respectively. Earlier treatment must save at least one pulse.
+            // Wait past the fifth deadline. A natural clot would leave 88 or
+            // 96 HP respectively. Earlier treatment must save at least one pulse.
             const int32 HP=Guard->Health;
-            const int32 Loss=(Leg?63:66)-HP;
+            const int32 Loss=(Leg?98:101)-HP;
             UE_LOG(LogTemp,Display,TEXT("VOYAGER INJURY AUDIT slot=%d hp=%d loss=%d aid=%d travel_cm=%.1f covered=%d hip_cm=%.1f head_cm=%.1f grip_cm=%.1f..%.1f"),
                 int32(Guard->Slot),HP,Loss,int32(Aid),Travel,int32(Cover),LowHip,LowHead,GripLow,GripHigh);
             if(!Aid||Loss<=0||Loss>=(Leg?10:5)||Guard->FindComponentByClass<UVoyagerBleed>()||Hit.Treating())

@@ -44,6 +44,8 @@ const FSettings& Settings()
             Read(Prefix+TEXT("_crater_radius_cm"),B.Blast.CraterRadius,0.f,2000.f);
         };
         Bolt(TEXT("sidearm_blaster"),S.Sidearm);Bolt(TEXT("ship_blaster"),S.Ship);
+        Read(TEXT("carbine_damage"),S.CarbineDamage,1.f,120.f);
+        Read(TEXT("carbine_interval_seconds"),S.CarbineInterval,.1f,.5f);
         Read(TEXT("seeker_range_m"),S.Seeker.Range,200.0f,2500.0f,100.0f);
         Read(TEXT("seeker_minimum_m"),S.Seeker.MinRange,15.0f,100.0f,100.0f);
         Read(TEXT("seeker_capture_degrees"),S.Seeker.Cone,3.0f,25.0f);

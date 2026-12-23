@@ -1,4 +1,4 @@
-// Two nearby patrols receive the same sidearm wound. Only one is hit twice.
+// Two nearby patrols receive the same sidearm wound. Only one is hit three times.
 // Watch the guards after withdrawing. Never write their health or death state.
 #include "VoyagerBastion.h"
 #include "VoyagerBodyTrace.h"
@@ -14,13 +14,13 @@
 namespace VoyagerBleedAudit
 {
     constexpr int32 ClotSlot=3, FatalSlot=5, Award=12;
-    enum class EStage : uint8 { Park, Exit, Single, Double, Watch, Done };
+    enum class EStage : uint8 { Park, Exit, Single, Triple, Watch, Done };
 
     struct FPatient
     {
         TWeakObjectPtr<AVoyagerBastion> Guard;
         double FirstShot=0.;
-        int32 Previous=90, Pulses=0;
+        int32 Previous=125, DirectHP=0, Pulses=0;
         bool AppliedPressure=false;
 
         bool Sample(double Now)
@@ -33,7 +33,7 @@ namespace VoyagerBleedAudit
             const double Age=Now-FirstShot;
             // Allow scheduling jitter without accepting an instant bonus hit.
             const double Due=1.1+Pulses;
-            if(!FirstShot||Age<Due-.2||Age>Due+.5||HP!=FMath::Max(0,Previous-(Multiple?6:3)))return false;
+            if(!FirstShot||Age<Due-.2||Age>Due+.5||HP!=FMath::Max(0,Previous-(Multiple?8:3)))return false;
             ++Pulses;
             Previous=HP;
             UE_LOG(LogTemp,Display,TEXT("VOYAGER BLEED AUDIT pulse slot=%d time=%.3f hp=%d"),int32(Guard->Slot),Age,HP);
@@ -44,7 +44,7 @@ namespace VoyagerBleedAudit
     struct FRun
     {
         EStage Stage=EStage::Park;
-        FPatient Single,Double;
+        FPatient Single,Triple;
         TWeakObjectPtr<AVoyagerCharacter> Walker;
         double Since=0.,LastTry=0.;
         int32 Magazine=0,Cells=0,Shots=0,Balance=0;
@@ -123,22 +123,22 @@ namespace VoyagerBleedAudit
                 if(!Walker->bWeaponMode)Walker->ToggleWeapon();
                 Magazine=PC->Magazine;
                 Cells=PS->ItemCount(EVoyagerItem::EnergyCell);
-                if(!Walker->bWeaponMode||Magazine<3||Cells<3)return Fail(TEXT("EQUIP"));
+                if(!Walker->bWeaponMode||Magazine<4||Cells<4)return Fail(TEXT("EQUIP"));
                 for(TActorIterator<AVoyagerBastion> It(PC->GetWorld());It;++It)
                 {
                     if(It->Slot==ClotSlot)Single.Guard=*It;
-                    if(It->Slot==FatalSlot)Double.Guard=*It;
+                    if(It->Slot==FatalSlot)Triple.Guard=*It;
                 }
-                if(!Single.Guard.IsValid()||!Double.Guard.IsValid())return Fail(TEXT("MISSING_GUARD"));
+                if(!Single.Guard.IsValid()||!Triple.Guard.IsValid())return Fail(TEXT("MISSING_GUARD"));
                 Stage=EStage::Single;
                 Approach(PC,Single,Now);
                 return;
             }
             if(!Walker.IsValid()||PC->GetPawn()!=Walker.Get()||Walker->Health<=0)return Fail(TEXT("PILOT"));
-            if(!Single.Sample(Now)||!Double.Sample(Now))return Fail(TEXT("DRAIN_AMOUNT_OR_TIME"));
-            const bool Killed=Double.Guard->Health==0;
-            if(Single.Guard->Trauma.bFatal||Single.Guard->Trauma.SeverMask||Double.Guard->Trauma.SeverMask||
-               Double.Guard->Trauma.bFatal!=Killed||Double.Guard->Trauma.bBlast)
+            if(!Single.Sample(Now)||!Triple.Sample(Now))return Fail(TEXT("DRAIN_AMOUNT_OR_TIME"));
+            const bool Killed=Triple.Guard->Health==0;
+            if(Single.Guard->Trauma.bFatal||Single.Guard->Trauma.SeverMask||Triple.Guard->Trauma.SeverMask||
+               Triple.Guard->Trauma.bFatal!=Killed||Triple.Guard->Trauma.bBlast)
                 return Fail(TEXT("DEATH_CLASSIFICATION"));
             if(State->BastionMask!=(Killed?(1<<FatalSlot):0)||PS->Minerals!=Balance+(Killed?Award:0))
                 return Fail(TEXT("REWARD_OR_MASK"));
@@ -148,7 +148,7 @@ namespace VoyagerBleedAudit
             if(Stage!=EStage::Watch)
             {
                 if(Now-Since<.6||Now-LastTry<.31)return;
-                auto& Patient=Stage==EStage::Single?Single:Double;
+                auto& Patient=Stage==EStage::Single?Single:Triple;
                 FVector Dir;
                 if(!TorsoRay(Patient.Guard.Get(),Dir))return;
                 LastTry=Now;
@@ -157,26 +157,27 @@ namespace VoyagerBleedAudit
                 ++Shots;
                 if(!Patient.FirstShot)Patient.FirstShot=Now;
                 Patient.Previous-=34;
+                Patient.DirectHP=Patient.Previous;
                 if(Patient.Guard->Health!=Patient.Previous||Patient.Guard->Trauma.Part!=0||Patient.Guard->Trauma.bFatal)
                     return Fail(TEXT("NONFATAL_TORSO_HIT"));
                 if(Shots==1)
                 {
-                    Stage=EStage::Double;
-                    Approach(PC,Double,Now);
+                    Stage=EStage::Triple;
+                    Approach(PC,Triple,Now);
                 }
-                if(Shots<3)return;
+                if(Shots<4)return;
                 const FVector Pole=AVoyagerBastion::Center();
-                Place(PC,Pole+FVector(-4000,0,0),Double.Guard->GetActorLocation()-Pole);
+                Place(PC,Pole+FVector(-4000,0,0),Triple.Guard->GetActorLocation()-Pole);
                 Walker->ToggleWeapon();
                 Stage=EStage::Watch;
                 Since=Now;
-                UE_LOG(LogTemp,Display,TEXT("VOYAGER BLEED AUDIT PASS direct shots=3 hp=%d,%d"),Single.Guard->Health,Double.Guard->Health);
+                UE_LOG(LogTemp,Display,TEXT("VOYAGER BLEED AUDIT PASS direct shots=4 hp=%d,%d"),Single.DirectHP,Triple.DirectHP);
                 return;
             }
 
             // Wait beyond the end of both wounds. Extra ticks or rewards fail above.
             if(Now-Since<7.)return;
-            if(!Single.AppliedPressure||Single.Pulses<1||Single.Pulses>3||Single.Guard->Health!=56-Single.Pulses*3||Double.Pulses!=4||!Killed||Double.Guard->IsCharging())
+            if(!Single.AppliedPressure||Single.Pulses<1||Single.Pulses>3||Single.Guard->Health!=91-Single.Pulses*3||Triple.Pulses!=3||!Killed||Triple.Guard->IsCharging())
                 return Fail(TEXT("CLOT_OR_DELAYED_KILL"));
             if(!GM->SaveExpedition(true))return Fail(TEXT("SAVE"));
             const auto* Save=Cast<UVoyagerSave>(UGameplayStatics::LoadGameFromSlot(TEXT("Voyager-Automation-Bleed"),0));
@@ -184,7 +185,7 @@ namespace VoyagerBleedAudit
                 Save->Items!=PS->Items||Save->SystemSeed!=State->SystemSeed||Save->PlanetIndex!=State->PlanetIndex)
                 return Fail(TEXT("READBACK"));
             UE_LOG(LogTemp,Display,TEXT("VOYAGER BLEED AUDIT COMPLETE treated_hp=%d fatal_hp=%d reward=%d mask=%d shots=%d save=1"),
-                   Single.Guard->Health,Double.Guard->Health,PS->Minerals-Balance,State->BastionMask,Shots);
+                   Single.Guard->Health,Triple.Guard->Health,PS->Minerals-Balance,State->BastionMask,Shots);
             Stage=EStage::Done;
             FPlatformMisc::RequestExit(false);
         }

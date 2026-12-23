@@ -88,6 +88,15 @@ void AVoyagerHUD::DrawBastion(AVoyagerController* PC,const AVoyagerState* State,
         FVector2D Point;
         if(!PC->ProjectWorldLocationToScreen(Target,Point,true))continue;
         Point/=S;
+        // A label anchored on the torso hid the weapon and head at close range.
+        // Move the badge above the silhouette and leave the sight picture clear.
+        const bool Close=Walker&&!Tower&&Range<18.;
+        if(Close)
+        {
+            const FVector Over=It->GetActorLocation()+It->GetActorUpVector()*(It->Trauma.Prone()?86.:198.);
+            if(!PC->ProjectWorldLocationToScreen(Over,Point,true))continue;
+            Point/=S;
+        }
         const float X=Point.X,Y=Point.Y;
         if(X<93||X>W-93||Y<Top+122||Y>H-96)continue;
         if((!Ship||!Ship->Inside())&&
@@ -100,9 +109,10 @@ void AVoyagerHUD::DrawBastion(AVoyagerController* PC,const AVoyagerState* State,
             if(GetWorld()->LineTraceSingleByChannel(Hit,Eye,Target,ECC_Visibility,Params)&&Hit.GetActor()!=*It)continue;
         }
         SawThreat=true;
-        const FLinearColor Tint=Locked?Hot:Tower?Copper:Hot;
+        const bool Unarmed=!Tower&&It->Trauma.bDisarmed;
+        const FLinearColor Tint=Unarmed?Cool:Tower?Copper:Hot;
         const float R=Tower?21.f:13.f;
-        for(float Side:{-1.f,1.f})
+        if(!Close)for(float Side:{-1.f,1.f})
         {
             const float A=X+Side*R,B=Y-Side*R;
             for(float Thickness:{4.f,2.f})
@@ -119,12 +129,13 @@ void AVoyagerHUD::DrawBastion(AVoyagerController* PC,const AVoyagerState* State,
             if(FMath::Abs(Placed[I].X-X)<124.&&FMath::Abs(Placed[I].Y-Y)<42.)Crowded=true;
         if(Crowded||PlacedCount>=9)continue;
         Placed[PlacedCount++]=Point;
-        const float Base=Y-R-31;
+        const float Base=Y-(Close?26.f:R+31.f);
         Box(X-58,Base,116,24,Ink);
         const bool Tracking=Tower&&Ship&&Ship->Missiles&&Ship->Missiles->Target()==*It;
         const float Lock=Tracking?Ship->Missiles->LockFraction():0.f;
         const TCHAR* Mark=Tracking?(Lock>=1.f?TEXT("Q  FIRE"):TEXT("LOCK")):Tower?TEXT("AA"):TEXT("GUARD");
-        Text(FString::Printf(TEXT("%s    %.0f m"),Mark,Range),X,Base+11,.87f,Tracking?Cool:Mist);
+        const FString Label=Unarmed?FString(TEXT("DISARMED")):FString::Printf(TEXT("%s    %.0f m"),Mark,Range);
+        Text(Label,X,Base+11,.87f,Tracking||Unarmed?Cool:Mist);
         if(Tracking)Box(X-58,Base,116*Lock,2,Cool);
         Box(X-58,Base+22,116*FMath::Clamp(float(It->Health)/FMath::Max(1,It->MaxHealth),0.f,1.f),3,Tint);
     }

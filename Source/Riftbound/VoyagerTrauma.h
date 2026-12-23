@@ -26,6 +26,14 @@ struct FVoyagerTrauma
 
     // Phase changes use server time. A hit never depends on local animation or Chaos.
     UPROPERTY() bool bDisarmed=false;
+    // A single instance of the carried weapon. A positive timestamp means
+    // it is on the ground. Disarmed without a timestamp means it is gone.
+    UPROPERTY() FVector DropAt=FVector::ZeroVector;
+    UPROPERTY() float DropTime=0.f;
+    bool Retrieving()const{return DropTime>0.f&&bDisarmed&&!bFatal&&!Reacting()&&RearmAt>0.f;}
+    bool Responding()const{return Reacting()||Retrieving();}
+    void ReleaseWeapon(AActor* Owner,float Now);
+    void RetireWeapon(AActor* Owner,bool Recovered);
     UPROPERTY() uint8 LowerSide=0;
     UPROPERTY() uint8 Reaction=0;
     UPROPERTY() float PhaseTime=0.f;
@@ -47,6 +55,9 @@ private:
     void StartResponse(AActor* Owner,FVector Origin,float Now);
     FVector Threat=FVector::ZeroVector;
     FVector Escape=FVector::ZeroVector;
+    FVector ReleasePoint=FVector::ZeroVector;
+    float RearmAt=0.f,ShownDrop=0.f;
+    bool bShownDisarmed=false;
     float MotionDebt=0.f;
     uint8 ShownReaction=0;
     bool bSevere=false;
@@ -62,6 +73,7 @@ private:
 
 namespace VoyagerTrauma
 {
+    int32 OfficerHealth();
     void Blast(AActor* Target,FVector Center,float Radius,float BaseDamage,AController* Instigator,AActor* Source);
     const FVoyagerTrauma* Find(const AActor* Owner);
 }

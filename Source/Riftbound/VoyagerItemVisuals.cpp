@@ -30,7 +30,7 @@ namespace VoyagerItemVisuals
 
         bool IsValid(EVoyagerItem Item)
         {
-            return int32(Item) >= 0 && int32(Item) < int32(EVoyagerItem::Count);
+            return int32(Item) >= 0 && int32(Item) < VoyagerItems::SupplyCount;
         }
 
         void Triangle(FSection& Section, const FVector& A, const FVector& B, const FVector& C)
@@ -296,7 +296,7 @@ namespace VoyagerItemVisuals
         TestTrue(TEXT("Native Unreal box winding passes item validation"),Check(Reference,FVector(1),Failure));
         Swap(Box.Triangles[1],Box.Triangles[2]);
         TestFalse(TEXT("A reversed native face fails item validation"),Check(Reference,FVector(1),Failure));
-        for(int32 Item=0;Item<int32(EVoyagerItem::Count);++Item)
+        for(int32 Item=0;Item<VoyagerItems::SupplyCount;++Item)
             TestTrue(VoyagerItems::Name(EVoyagerItem(Item)),ValidateGeometry(EVoyagerItem(Item),Failure));
         return true;
     }

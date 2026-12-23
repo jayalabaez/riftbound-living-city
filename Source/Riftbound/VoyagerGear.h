@@ -42,6 +42,7 @@ namespace VoyagerGear
     struct FSettings
     {
         FBolt Sidearm, Ship;
+        float CarbineDamage=40.f,CarbineInterval=.14f;
         FJetpack Jetpack;
         FSeeker Seeker;
         FCorsair Corsair;

@@ -1,4 +1,6 @@
 {
+  "carbine_damage": 40,
+  "carbine_interval_seconds": 0.14,
   "sidearm_blaster_speed_m_s": 90,
   "sidearm_blaster_flight_seconds": 3,
   "sidearm_blaster_cooldown_seconds": 0.7,

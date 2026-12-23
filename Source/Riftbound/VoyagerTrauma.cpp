@@ -30,6 +30,7 @@ namespace
             if(FFileHelper::LoadFileToString(Raw,*(FPaths::ProjectContentDir()/TEXT("CityData/trauma.json")))&&
                 FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Raw),Row)&&Row&&
                 Row->TryGetNumberField(TEXT("head_pct"),R.head_pct)&&Row->TryGetNumberField(TEXT("arm_pct"),R.arm_pct)&&
+                Row->TryGetNumberField(TEXT("citizen_hp"),R.citizen_hp)&&Row->TryGetNumberField(TEXT("officer_hp"),R.officer_hp)&&
                 Row->TryGetNumberField(TEXT("leg_pct"),R.leg_pct)&&Row->TryGetNumberField(TEXT("blast_pct"),R.blast_pct)&&
                 Row->TryGetNumberField(TEXT("limp_ticks"),R.limp_ticks)&&Row->TryGetNumberField(TEXT("interrupt_ticks"),R.interrupt_ticks)&&
                 Row->TryGetNumberField(TEXT("limp_pct"),R.limp_pct)&&Row->TryGetNumberField(TEXT("blast_sever_min"),R.blast_sever_min)&&
@@ -51,6 +52,8 @@ namespace
         return Mesh->GetBoneIndex(Names[Index])!=INDEX_NONE?Names[Index]:Alternate[Index];
     }
 }
+
+int32 VoyagerTrauma::OfficerHealth(){return WoundRules().officer_hp;}
 
 const FVoyagerTrauma* VoyagerTrauma::Find(const AActor* Owner)
 {
@@ -101,6 +104,7 @@ float FVoyagerTrauma::Resolve(AActor* Owner,float Damage,float Health,const FDam
             FallDirection=-Owner->GetActorForwardVector();
             bFatal=true;
             bBlast=false;
+            ReleaseWeapon(Owner,Time);
             if(++Serial==0)++Serial;
             Owner->ForceNetUpdate();
             Present(Owner);
@@ -123,7 +127,8 @@ float FVoyagerTrauma::Resolve(AActor* Owner,float Damage,float Health,const FDam
     }
     else Dir=Contact-static_cast<const FRadialDamageEvent&>(Event).Origin;
     if(Dir.ContainsNaN()||Contact.ContainsNaN())return 0;
-    const auto Result=lc::trauma::resolve(R,FMath::CeilToInt(Health),FMath::RoundToInt(FMath::Min(Damage,100000.f)),Region,SeverMask,Radial);
+    const auto Result=lc::trauma::resolve(R,FMath::CeilToInt(Health),FMath::RoundToInt(FMath::Min(Damage,100000.f)),
+        Region,SeverMask,Radial,Owner->IsA<AVoyagerCitizen>());
     // A follow-up torso hit can disturb a fallen body without health,
     // crime or reward consequences.
     if(!Result.damage&&!Result.detached&&!(bFatal&&Point&&Region==0))return 0;
@@ -138,6 +143,7 @@ float FVoyagerTrauma::Resolve(AActor* Owner,float Damage,float Health,const FDam
         Time=Now;
         bFatal=Health<=Result.damage;
         if(bFatal){FallDirection=Incoming;FallPart=Part;}
+        if(bFatal||lc::injury::arm(Part))ReleaseWeapon(Owner,Now);
     }
     if(!bFatal)
     {
@@ -165,10 +171,12 @@ bool FVoyagerTrauma::Suppressed(const AActor* Owner)const
 void FVoyagerTrauma::Present(AActor* Owner)
 {
     if(!Active()||Owner->GetNetMode()==NM_DedicatedServer)return;
-    if(!Seen.IsValid()||ShownReaction!=Reaction||Presented!=Serial)
+    if(!Seen.IsValid()||ShownReaction!=Reaction||Presented!=Serial||bShownDisarmed!=bDisarmed||ShownDrop!=DropTime)
     {
-        if(bDisarmed)VoyagerDroppedWeapon::Drop(Owner);
-        else if(!bFatal)VoyagerDroppedWeapon::Stow(Owner,Prone()||Treating());
+        if(bDisarmed||bShownDisarmed)VoyagerDroppedWeapon::Synchronize(Owner);
+        bShownDisarmed=bDisarmed;
+        ShownDrop=DropTime;
+        if(!bDisarmed&&!bFatal)VoyagerDroppedWeapon::Stow(Owner,Prone()||Treating());
         ShownReaction=Reaction;
     }
     if(Presented==Serial&&bSettled&&Seen.IsValid())return;
