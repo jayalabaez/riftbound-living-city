@@ -48,7 +48,7 @@ void AVoyagerPoliceUnit::Assign(AController* Target,bool Vehicle,int32 Slot)
 void AVoyagerPoliceUnit::AssignDrone(AController* Target,int32 Slot)
 {bDrone=true;Assign(Target,false,Slot);}
 void AVoyagerPoliceUnit::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
-{Super::GetLifetimeReplicatedProps(OutLifetimeProps);DOREPLIFETIME(AVoyagerPoliceUnit,bVehicle);DOREPLIFETIME(AVoyagerPoliceUnit,bDrone);DOREPLIFETIME(AVoyagerPoliceUnit,Health);DOREPLIFETIME(AVoyagerPoliceUnit,bMoving);DOREPLIFETIME(AVoyagerPoliceUnit,Pose);}
+{Super::GetLifetimeReplicatedProps(OutLifetimeProps);DOREPLIFETIME(AVoyagerPoliceUnit,bVehicle);DOREPLIFETIME(AVoyagerPoliceUnit,bDrone);DOREPLIFETIME(AVoyagerPoliceUnit,Health);DOREPLIFETIME(AVoyagerPoliceUnit,Trauma);DOREPLIFETIME(AVoyagerPoliceUnit,bMoving);DOREPLIFETIME(AVoyagerPoliceUnit,Pose);}
 void AVoyagerPoliceUnit::OnRep_Kind(){BuildVisuals();}
 void AVoyagerPoliceUnit::OnRep_Pose(){if(!HasAuthority())SetActorLocationAndRotation(Pose.Location,Pose.Rotation,false);}
 void AVoyagerPoliceUnit::BuildVisuals()
@@ -227,7 +227,7 @@ void AVoyagerPoliceUnit::MoveToward(const FVector& Target,float D)
         if(StreetPath.IsValidIndex(PathCursor))Aim=StreetPath[PathCursor];
     }
     const FVector Delta=FVector::VectorPlaneProject(Aim-GetActorLocation(),Up);
-    const float Speed=bVehicle?1900.f:420.f;
+    const float Speed=bVehicle?1900.f:420.f*Trauma.GaitScale(this);
     const FVector Step=Delta.GetSafeNormal()*FMath::Min(Delta.Size(),double(Speed*FMath::Min(D,.1f)));
     FVector Next=GetActorLocation()+Step;
     FCollisionQueryParams Query(SCENE_QUERY_STAT(PoliceStreetMotion),false,this);
@@ -297,6 +297,7 @@ void AVoyagerPoliceUnit::Tick(float D)
             if(Clip&&Instance->GetAnimationAsset()!=Clip)Body->PlayAnimation(Clip,Health>0);
             // Imported run cycle travels 210 cm in 0.72 s; pursuit moves at 420 cm/s.
             Instance->SetPlayRate(Health>0&&bMoving?1.44f:1.f);
+            if(Trauma.Active())Trauma.Present(this);
         }
     }
     if(!HasAuthority())return;
@@ -329,7 +330,7 @@ void AVoyagerPoliceUnit::Tick(float D)
         SetActorRotation(Voyager::TangentRotation(Voyager::SurfaceNormal(State->SystemSeed,Planet,GetActorLocation()),Known-GetActorLocation()));
     }
     Pose.Location=GetActorLocation();Pose.Rotation=GetActorRotation();
-    if(bVehicle||!Visible||(!bDrone&&Cast<AVoyagerShip>(Target)))return;
+    if(bVehicle||!Visible||(!bDrone&&Cast<AVoyagerShip>(Target))||Trauma.Suppressed(this))return;
     if(!Cast<AVoyagerCharacter>(Target)&&!Cast<AVoyagerShip>(Target))return;
     if(PS->WantedStars<2||Age<NextShot)return;
     NextShot=Age+FMath::Max(.85f,(bDrone?Law->DroneShotInterval():Law->GroundShotInterval())-PS->WantedStars*.12f);
@@ -342,9 +343,12 @@ void AVoyagerPoliceUnit::Tick(float D)
 }
 void AVoyagerPoliceUnit::ShotEffect_Implementation(FVector From,FVector To,bool bWarning)
 {if(GetNetMode()!=NM_DedicatedServer){DrawDebugLine(GetWorld(),From,To,bWarning?FColor(90,160,255):FColor(255,155,45),false,bWarning?.75f:.12f,0,bWarning?1.f:4.f);DrawDebugPoint(GetWorld(),From,9,FColor(255,220,140),false,.1f);}}
+void AVoyagerPoliceUnit::OnRep_Trauma(){Trauma.Present(this);}
 float AVoyagerPoliceUnit::TakeDamage(float Damage,const FDamageEvent& Event,AController* DamageInstigator,AActor* Causer)
 {
-    if(!HasAuthority()||Health<=0||!FMath::IsFinite(Damage)||Damage<=0)return 0;
+    if(!HasAuthority()||!FMath::IsFinite(Damage)||Damage<=0)return 0;
+    if(!bVehicle&&!bDrone)Damage=Trauma.Resolve(this,Damage,Health,Event);
+    if(Health<=0||Damage<=0)return 0;
     const float Applied=FMath::Min(Damage,Health);Health-=Applied;ForceNetUpdate();
     if(auto Law=AVoyagerLaw::Find(GetWorld()))Law->ReportCrime(DamageInstigator,GetActorLocation(),Health<=0?110:35,Health<=0?TEXT("security unit destroyed"):TEXT("attack on officer"),this);
     if(Health<=0){bMoving=false;SetActorEnableCollision(false);if(bVehicle)SetActorRotation(GetActorRotation()+FRotator(0,0,82));Pose.Rotation=GetActorRotation();SetLifeSpan(15.f);}

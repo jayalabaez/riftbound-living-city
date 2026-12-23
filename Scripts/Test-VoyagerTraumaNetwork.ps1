@@ -1,0 +1,58 @@
+# Two isolated NullRHI processes run one guest's precision sidearm hit over loopback.
+[CmdletBinding()]
+param([switch]$Editor,[ValidateRange(1025,65535)][int]$Port=7846)
+$ErrorActionPreference='Stop'
+$root=Split-Path -Parent $PSScriptRoot
+$dir=Join-Path $root ('Saved\VoyagerTraumaNetAudit\'+[DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss-fff'))
+$exe=Join-Path $root 'Packaged\Riftbound\Windows\Riftbound\Binaries\Win64\Riftbound.exe'
+if($Editor){$exe='C:\Program Files\Epic Games\UE_5.8\Engine\Binaries\Win64\UnrealEditor-Cmd.exe'}
+function Start-TraumaPeer([string]$Name,[string]$Address){
+    $profile=Join-Path $dir $Name
+    [IO.Directory]::CreateDirectory($profile)|Out-Null
+    $flags=@($Address,'-game','-NullRHI','-nosound','-unattended','-NoSplash','-NoVoyagerLocalAI',
+        '-VoyagerTraumaAudit','-VoyagerTraumaNet','-VoyagerBastionVisit','-VoyagerAuditSeed=700001',
+        '-ExecCmds="t.MaxFPS 60, voyager.Gore 2"',('-UserDir="'+$profile+'"'),('-abslog="'+$dir+'\'+$Name+'.log"'))
+    if($Editor){$flags=@('"'+(Join-Path $root 'Riftbound.uproject')+'"')+$flags}
+    if($Name -eq 'Host'){$flags+="-port=$Port"}
+    Start-Process -FilePath $exe -ArgumentList $flags -WorkingDirectory $root -WindowStyle Hidden -PassThru
+}
+function Read-TraumaPeer([string]$Name){
+    $path=Join-Path $dir "$Name.log"
+    if(!(Test-Path -LiteralPath $path)){return ''}
+    $stream=[IO.File]::Open($path,'Open','Read',([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+    $reader=[IO.StreamReader]::new($stream)
+    try{$reader.ReadToEnd()}finally{$reader.Dispose()}
+}
+$server=$null
+$client=$null
+$timer=[Diagnostics.Stopwatch]::StartNew()
+Write-Host "Trauma multiplayer evidence $dir"
+try{
+    $server=Start-TraumaPeer 'Host' '/Game/Maps/Forest?game=/Script/Riftbound.VoyagerGameMode?listen'
+    while($timer.Elapsed.TotalSeconds -lt 145){
+        $a=Read-TraumaPeer 'Host'
+        $b=Read-TraumaPeer 'Client'
+        if(($a+$b) -match 'VOYAGER TRAUMA NET FAIL|Fatal error|Ensure condition failed|Assertion failed|: Error:'){
+            throw "Host or client failure. Inspect $dir"
+        }
+        if(!$client -and $a -match 'VOYAGER READY'){$client=Start-TraumaPeer 'Client' "127.0.0.1:$Port"}
+        if($server.HasExited -and (!$client -or $client.HasExited)){break}
+        Start-Sleep -Milliseconds 350
+    }
+    if(!$client -or !$client.HasExited -or !$server.HasExited -or $server.ExitCode -ne 0 -or $client.ExitCode -ne 0){
+        throw "Network precision test timed out or exited abnormally. Inspect $dir"
+    }
+    $a=Read-TraumaPeer 'Host'
+    $b=Read-TraumaPeer 'Client'
+    if($a -notmatch 'VOYAGER TRAUMA NET HOST RESOLVED slot=3 ammo=1 reward=12' -or
+       $a -notmatch 'VOYAGER TRAUMA NET HOST PASS serial=1 sever=2 hidden=1 mask=8 hp=0 host=0 guest=12' -or
+       ([regex]::Matches($b,'VOYAGER TRAUMA NET CLIENT FIRED slot=3')).Count -ne 1 -or
+       $b -notmatch 'VOYAGER TRAUMA NET CLIENT PASS serial=1 sever=2 hidden=1 mask=8 hp=0 guest=12 shots=1'){
+        throw "Guest precision result missing or inconsistent. Inspect $dir"
+    }
+    Write-Host "Precision network passed. Both peers saw a single fatal head hit on guard 3. Guest lost one cell and received 12 minerals. Host unaffected."
+}finally{
+    foreach($process in $client,$server){
+        if($process -and !$process.HasExited){Stop-Process -InputObject $process -Force; $process.WaitForExit(10000)|Out-Null}
+    }
+}

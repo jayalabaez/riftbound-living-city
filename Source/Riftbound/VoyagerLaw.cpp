@@ -322,7 +322,7 @@ APawn* AVoyagerLaw::GetGuardTarget(const AVoyagerCitizen* Guard) const
 void AVoyagerLaw::TickGuard(AVoyagerCitizen* Guard,float D)
 {
     if(!HasAuthority()||!Guard)return;
-    if(!Guard->IsAlive()||!Guard->IsSecurityGuard()){GuardTargets.Remove(Guard);GuardShots.Remove(Guard);return;}
+    if(!Guard->IsAlive()||!Guard->IsSecurityGuard()||Guard->Trauma.Suppressed(Guard)){GuardTargets.Remove(Guard);GuardShots.Remove(Guard);return;}
     AController* Target=nullptr;double Closest=FMath::Square(20000.);
     for(FConstPlayerControllerIterator It=GetWorld()->GetPlayerControllerIterator();It;++It)
     {

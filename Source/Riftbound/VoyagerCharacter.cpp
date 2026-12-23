@@ -1,4 +1,7 @@
 #include "VoyagerCharacter.h"
+#include "VoyagerBodyTrace.h"
+#include "VoyagerSidearmView.h"
+#include "VoyagerSuitImpact.h"
 #include "VoyagerHollowLayout.h"
 #include "VoyagerHollowRooms.h"
 #include "VoyagerHollow.h"
@@ -82,6 +85,7 @@ AVoyagerCharacter::AVoyagerCharacter(const FObjectInitializer& ObjectInitializer
 {
     PrimaryActorTick.bCanEverTick=true;bReplicates=true;SetNetUpdateFrequency(40);
     GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Visibility,ECR_Block);
+    CreateDefaultSubobject<UVoyagerSuitImpact>(TEXT("SuitImpact"));
     GetCapsuleComponent()->InitCapsuleSize(34,88);GetCharacterMovement()->MaxWalkSpeed=620;GetCharacterMovement()->JumpZVelocity=570;GetCharacterMovement()->AirControl=.4f;
     Camera=CreateDefaultSubobject<UCameraComponent>(TEXT("ExplorerCamera"));Camera->SetupAttachment(GetRootComponent());Camera->SetRelativeLocation(FVector(0,0,64));Camera->bUsePawnControlRotation=true;Camera->FieldOfView=90;
     Tool=CreateDefaultSubobject<USceneComponent>(TEXT("MultiTool"));Tool->SetupAttachment(Camera);Tool->SetRelativeLocation(FVector(42,20,-18));Tool->SetRelativeScale3D(FVector(.55f));
@@ -166,7 +170,7 @@ void AVoyagerCharacter::FireBlaster()
     if(!bWeaponMode||HeldSupply>=0){if(PC)PC->Notify(TEXT("V arms the sidearm. RMB then fires an explosive blaster bolt."));return;}
     if(GetWorld()->GetTimeSeconds()<NextBlast)return;
     NextBlast=GetWorld()->GetTimeSeconds()+VoyagerGear::Settings().Sidearm.Cooldown;
-    ServerBlast(Camera->GetForwardVector());
+    ServerBlast(GetBaseAimRotation().Vector());
 }
 void AVoyagerCharacter::NextSiegeWeapon(){if(CanAct()&&AVoyagerCityfall::Find(GetWorld()))ServerSiegeSelect(1);}
 void AVoyagerCharacter::PreviousSiegeWeapon(){if(CanAct()&&AVoyagerCityfall::Find(GetWorld()))ServerSiegeSelect(-1);}
@@ -188,8 +192,8 @@ void AVoyagerCharacter::ServerBlast_Implementation(FVector_NetQuantizeNormal Dir
 }
 void AVoyagerCharacter::Forward(float V){if(CanAct())AddMovementInput(GetActorForwardVector(),V);}
 void AVoyagerCharacter::Right(float V){if(CanAct())AddMovementInput(GetActorRightVector(),V);}
-void AVoyagerCharacter::Turn(float V){if(InHomeAction())return;if(auto PC=Cast<AVoyagerController>(Controller);PC&&!PC->bMenuVisible&&!PC->bCityPhoneVisible)AddControllerYawInput(V*.85f);}
-void AVoyagerCharacter::Look(float V){if(InHomeAction())return;if(auto PC=Cast<AVoyagerController>(Controller);PC&&!PC->bMenuVisible&&!PC->bCityPhoneVisible)AddControllerPitchInput(V*.85f);}
+void AVoyagerCharacter::Turn(float V){if(InHomeAction())return;if(auto PC=Cast<AVoyagerController>(Controller);PC&&!PC->bMenuVisible&&!PC->bCityPhoneVisible)AddControllerYawInput(V*.85f*FMath::Clamp((Camera->FieldOfView-20.f)/70.f,.4f,1.f));}
+void AVoyagerCharacter::Look(float V){if(InHomeAction())return;if(auto PC=Cast<AVoyagerController>(Controller);PC&&!PC->bMenuVisible&&!PC->bCityPhoneVisible)AddControllerPitchInput(V*.85f*FMath::Clamp((Camera->FieldOfView-20.f)/70.f,.4f,1.f));}
 void AVoyagerCharacter::StartMine(){
     if(!CanAct())return;
     if(auto PC=Cast<AVoyagerController>(Controller);PC&&PC->bCityPhoneVisible)return;
@@ -297,7 +301,7 @@ void AVoyagerCharacter::Tick(float D)
         const FVector Up=(VoyagerHollow::Near(PlanetState->SystemSeed,GetActorLocation())?FVector::UpVector:Voyager::SurfaceNormal(PlanetState->SystemSeed,Planet,GetActorLocation()));
         GetCharacterMovement()->SetGravityDirection(-Up);
         if(IsLocallyControlled()||HasAuthority())SetActorRotation(Voyager::TangentRotation(Up,GetActorForwardVector()));
-        if(IsLocallyControlled())Tool->SetVisibility(HeldSupply<0&&(bMining||MiningFeedback>.05f),true);
+        if(IsLocallyControlled())Tool->SetVisibility(HeldSupply<0&&(!bWeaponMode||AVoyagerCityfall::Find(GetWorld()))&&(bMining||MiningFeedback>.05f),true);
     }
     if(HasAuthority()&&PlanetState&&VoyagerHollow::Near(PlanetState->SystemSeed,GetActorLocation())&&
         GetActorLocation().Z<VoyagerHollow::Origin.Z-2500.)
@@ -322,9 +326,12 @@ void AVoyagerCharacter::Tick(float D)
         // D-051: in a siege the trigger follows the held weapon's cadence; the authority checks it again.
         const AVoyagerCityfall* Siege=bWeaponMode?AVoyagerCityfall::Find(GetWorld()):nullptr;
         const float ShotInterval=Siege?FMath::Max(.04f,Siege->FireIntervalSeconds(GetPlayerState())):.22f;
-        if(bMining&&GetWorld()->TimeSeconds>NextShot){NextShot=GetWorld()->TimeSeconds+ShotInterval;ServerMine(Camera->GetForwardVector());}
+        if(bMining&&GetWorld()->TimeSeconds>NextShot){NextShot=GetWorld()->TimeSeconds+ShotInterval;ServerMine(GetBaseAimRotation().Vector());}
         const float Bob=FMath::Sin(GetWorld()->TimeSeconds*10)*FMath::Min(GetVelocity().Size2D()/620.f,1.f);
-        Tool->SetRelativeLocation(FVector(42,20+Bob*.6f,-18+Bob*.8f));
+        FireKick=FMath::Max(0.f,FireKick-D);
+        const float Kick=FMath::Sin(UE_PI*FMath::Sqrt(FireKick/.14f));
+        Tool->SetRelativeLocation(FVector(42-5*Kick,20+Bob*.6f,-18+Bob*.8f+Kick*2));
+        Tool->SetRelativeRotation(FRotator(Kick*8.,0.,-Kick*2.));
         // A local camera treatment only: authoritative movement and aiming stay intact.
         // Distance-driven gait stops immediately when standing still, including on
         // remote spherical worlds where world-XY velocity is not the walking plane.
@@ -332,14 +339,23 @@ void AVoyagerCharacter::Tick(float D)
         const float Gait=GetCharacterMovement()->IsMovingOnGround()?FMath::Clamp(Speed/620.f,0.f,1.f):0.f;
         CameraStride+=D*Speed*.015f;
         Camera->ClearAdditiveOffset();
-        Camera->SetFieldOfView(FMath::FInterpTo(Camera->FieldOfView,bBodycam?100.f:90.f,D,5.f));
-        if(bBodycam&&CanAct())
+        const auto* Pilot=Cast<AVoyagerController>(Controller);
+        const bool Armed=Pilot&&bWeaponMode&&!Siege&&HeldSupply<0&&CanAct()&&!Pilot->bCityPhoneVisible&&
+            !Pilot->bBackpackVisible&&!Pilot->bNavigationOpen&&!InHomeAction();
+        const bool Focus=Armed&&Pilot->ReloadRemaining<=0&&(Pilot->IsInputKeyDown(EKeys::LeftAlt)||
+            Pilot->IsInputKeyDown(EKeys::MiddleMouseButton));
+        const float Wide=bBodycam?100.f:90.f;
+        Camera->SetFieldOfView(FMath::FInterpTo(Camera->FieldOfView,Focus?50.f:Wide,D,15.f));
+        const float Aim=Armed?FMath::Clamp((Wide-Camera->FieldOfView)/(Wide-50.f),0.f,1.f):0.f;
+        const float Reload=Armed&&Pilot->ReloadRemaining>0?1.f-Pilot->ReloadRemaining/1.4f:0.f;
+        VoyagerSidearmView::Update(this,Camera,Aim,Kick,Reload,Pilot?Pilot->Magazine:0,Armed);
+        if(bBodycam&&CanAct()&&!Armed)
             Camera->AddAdditiveOffset(FTransform(FRotator(0,0,FMath::Sin(CameraStride*.5f)*.38f*Gait),
                 FVector(0,FMath::Sin(CameraStride*.5f)*.65f*Gait,FMath::Sin(CameraStride)*1.05f*Gait)),0.f);
         auto& Lens=Camera->PostProcessSettings;
         Lens.bOverride_VignetteIntensity=true;Lens.VignetteIntensity=bBodycam?.25f:.12f;
         Lens.bOverride_SceneFringeIntensity=true;Lens.SceneFringeIntensity=bBodycam?.12f:0.f;
-        Lens.bOverride_FilmGrainIntensity=true;Lens.FilmGrainIntensity=bBodycam?.035f:0.f;
+        Lens.bOverride_FilmGrainIntensity=true;Lens.FilmGrainIntensity=bBodycam&&!Armed?.035f:0.f;
     }
     if(HasAuthority())
     {
@@ -714,7 +730,10 @@ void AVoyagerCharacter::ServerMine_Implementation(FVector_NetQuantizeNormal Dire
     LastServerShot=GetWorld()->TimeSeconds;FVector Start=GetActorLocation()+GetActorUpVector()*64;FHitResult Hit;FCollisionQueryParams Q(SCENE_QUERY_STAT(VoyagerMine),true,this);
     for(TActorIterator<AVoyagerCitizenManager> It(GetWorld());It;++It)It->ReportDisturbance(Start);
     const float Range=bWeaponMode?120000.f:1800.f;
-    bool bHit=GetWorld()->LineTraceSingleByChannel(Hit,Start,Start+Direction*Range,ECC_Visibility,Q);bool Success=false;
+    const FVector End=Start+Direction.GetSafeNormal()*Range;
+    bool bHit=bWeaponMode?VoyagerBodyTrace::Trace(GetWorld(),Hit,Start,End,Q):
+        GetWorld()->LineTraceSingleByChannel(Hit,Start,End,ECC_Visibility,Q);
+    bool Success=false;
     AActor* Victim=Hit.GetActor();
     if(Victim&&(Cast<AVoyagerResource>(Victim)||Cast<AVoyagerCitizen>(Victim)||(bWeaponMode&&(Cast<AVoyagerBastion>(Victim)||Cast<AVoyagerAnimal>(Victim)||Cast<AVoyagerPoliceUnit>(Victim)||Cast<AVoyagerPatrolShip>(Victim)||Cast<AVoyagerPirate>(Victim)))))
         Success=UGameplayStatics::ApplyPointDamage(Victim,bWeaponMode?34.f:20.f,Direction,Hit,Controller,this,nullptr)>0;
@@ -761,14 +780,30 @@ void AVoyagerCharacter::ServerMine_Implementation(FVector_NetQuantizeNormal Dire
         }
         else if(DigWork>0&&GetWorld()->TimeSeconds-LastDigTime>.6f){DigWork=0;DigProgressPermille=0;}
     }
-    MiningBeam(Beam,Success);
+    uint8 Mark=0;
+    if(bWeaponMode&&IsValid(Victim))
+        if(const auto* Wound=VoyagerTrauma::Find(Victim);Wound&&Wound->Active())
+        {
+            if(Success)Mark=Wound->bFatal?3:Wound->Part==1?2:1;
+            else if(Wound->bFatal)Mark=4;
+        }
+    MiningBeam(Beam,Success,Mark);
 }
-void AVoyagerCharacter::MiningBeam_Implementation(FVector End,bool Success)
+void AVoyagerCharacter::MiningBeam_Implementation(FVector End,bool Success,uint8 Mark)
 {
     if(GetNetMode()==NM_DedicatedServer)return;
-    FVector Start=IsLocallyControlled()?Tool->GetComponentLocation()+Camera->GetForwardVector()*30:GetActorLocation()+GetActorUpVector()*64;
-    DrawDebugLine(GetWorld(),Start,End,Success?FColor(255,191,95):FColor(76,255,198),false,.16f,0,2.8f);MiningFeedback=Success?.2f:0;
-    if(auto Sound=LoadObject<USoundBase>(nullptr,TEXT("/Game/Audio/S_Gun.S_Gun")))UGameplayStatics::PlaySoundAtLocation(this,Sound,Start,.12f,1.8f);
+    FVector Start=GetPawnViewLocation();
+    if(IsLocallyControlled())Start=bWeaponMode?VoyagerSidearmView::Muzzle(this,Camera):Tool->GetComponentLocation()+Camera->GetForwardVector()*30;
+    ImpactMark=Mark;
+    const bool Gun=bWeaponMode;
+    if(Gun)FireKick=.14f;
+    DrawDebugLine(GetWorld(),Start,End,Gun?FColor(255,196,113):Success?FColor(255,191,95):FColor(76,255,198),false,Gun?.045f:.16f,0,Gun?.65f:2.8f);
+    MiningFeedback=Success?.2f:0;
+    if(Gun&&Mark&&IsLocallyControlled())
+        if(auto* HitSound=LoadObject<USoundBase>(nullptr,TEXT("/Game/Audio/S_Hit.S_Hit")))
+            UGameplayStatics::PlaySound2D(this,HitSound,Mark==3?.21f:.11f,Mark==3?.87f:1.23f);
+    if(auto Sound=LoadObject<USoundBase>(nullptr,TEXT("/Game/Audio/S_Gun.S_Gun")))
+        UGameplayStatics::PlaySoundAtLocation(this,Sound,Start,Gun?.32f:.12f,Gun?1.05f:1.8f);
 }
 
 AVoyagerController::AVoyagerController()
@@ -1379,6 +1414,14 @@ float AVoyagerCharacter::TakeDamage(float Damage,const FDamageEvent& Event,ACont
         if(auto* Life=AVoyagerCityLife::Find(GetWorld()))Life->WakeAtHome(Controller);
     HomeMotion={};
     const float Applied=FMath::Min(Health,Damage);Health-=Applied;ForceNetUpdate();
+    if(Causer&&Causer!=this&&Health>0.f)
+        if(auto* Cue=FindComponentByClass<UVoyagerSuitImpact>())
+        {
+            const FVector From=Event.IsOfType(FPointDamageEvent::ClassID)?
+                -FVector(static_cast<const FPointDamageEvent&>(Event).ShotDirection):Causer->GetActorLocation()-GetActorLocation();
+            if(!From.IsNearlyZero()&&!From.ContainsNaN())
+                Cue->Report(From.GetSafeNormal(),uint8(FMath::Clamp(FMath::RoundToInt(Applied),1,255)));
+        }
     if(auto Life=AVoyagerCityLife::Find(GetWorld()))Life->ApplyPlayerDamage(Controller,Applied,Health);
     if(Health<=0)if(auto GM=GetWorld()->GetAuthGameMode<AVoyagerGameMode>())GM->RecoverExplorer(this);
     return Applied;

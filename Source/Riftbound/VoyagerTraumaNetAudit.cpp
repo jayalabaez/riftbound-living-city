@@ -1,0 +1,245 @@
+// One remote shooter, one ordinary sidearm RPC. No test damage or hit
+// information crosses the network. Both peers check the final presentation.
+#include "VoyagerBastion.h"
+#include "VoyagerBodyTrace.h"
+#include "VoyagerCharacter.h"
+#include "VoyagerData.h"
+#include "VoyagerGameMode.h"
+#include "VoyagerShip.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "Misc/CommandLine.h"
+
+namespace VoyagerTraumaNetAudit
+{
+    constexpr int32 GuardSlot=3;
+    constexpr int32 Killed=1<<GuardSlot;
+    enum class EStage : uint8 { Wait,Park,Exit,Place,Arm,Aim,Replicate,Confirm,Done };
+
+    struct FRun
+    {
+        EStage Stage=EStage::Wait;
+        double Since=0.,LastAttempt=0.;
+        int32 Rounds=0,Cells=0;
+        void Advance(EStage Next,double Now){Stage=Next;Since=Now;}
+        void Complete()
+        {
+            Stage=EStage::Done;
+            FPlatformMisc::RequestExit(false);
+        }
+        void Fail(const TCHAR* Why)
+        {
+            UE_LOG(LogTemp,Error,TEXT("VOYAGER TRAUMA NET FAIL stage=%d reason=%s"),int32(Stage),Why);
+            Complete();
+        }
+
+        static bool HeadHidden(AVoyagerBastion* Guard)
+        {
+            auto* Mesh=Guard->FindComponentByClass<USkeletalMeshComponent>();
+            return Mesh&&Mesh->IsBoneHiddenByName(TEXT("head"));
+        }
+        static bool Fatal(AVoyagerBastion* Guard)
+        {
+            const auto& T=Guard->Trauma;
+            return !Guard->Health&&!Guard->IsCharging()&&T.Serial==1&&T.SeverMask==2&&T.Part==1&&
+                T.bFatal&&!T.bBlast&&HeadHidden(Guard);
+        }
+        bool Settled(AVoyagerController* Shooter,AVoyagerPlayerState* PS,AVoyagerState* State,AVoyagerBastion* Guard)const
+        {
+            return Fatal(Guard)&&State->BastionMask==Killed&&PS->Minerals==12&&!PS->WantedStars&&
+                Shooter->Magazine==Rounds-1&&PS->ItemCount(EVoyagerItem::EnergyCell)==Cells-1;
+        }
+
+        void Host(AVoyagerController* PC,AVoyagerState* State,AVoyagerBastion* Guard,double Now)
+        {
+            const auto* HostPS=PC->GetPlayerState<AVoyagerPlayerState>();
+            const auto* HostShip=Cast<AVoyagerShip>(PC->GetPawn());
+            if(!HostPS||!HostShip)return;
+            if(HostPS->Minerals||HostPS->WantedStars||HostShip->Shield<100.f||HostShip->Hull<100.f)
+                return Fail(TEXT("HOST_AFFECTED"));
+
+            if(Stage==EStage::Confirm)
+            {
+                // Leave time for the guest to observe normal property updates
+                // and disconnect. Its controller may already have gone away.
+                if(State->BastionMask!=Killed||!Fatal(Guard))return Fail(TEXT("HOST_RESET"));
+                if(Now-Since<4.)return;
+                UE_LOG(LogTemp,Display,TEXT("VOYAGER TRAUMA NET HOST PASS serial=1 sever=2 hidden=1 mask=8 hp=0 host=0 guest=12"));
+                return Complete();
+            }
+            auto* World=PC->GetWorld();
+            auto* GM=World->GetAuthGameMode<AVoyagerGameMode>();
+            if(!GM)return;
+            for(FConstPlayerControllerIterator It=World->GetPlayerControllerIterator();It;++It)
+            {
+                auto* Guest=Cast<AVoyagerController>(It->Get());
+                if(!Guest||Guest->IsLocalController())continue;
+                auto* PS=Guest->GetPlayerState<AVoyagerPlayerState>();
+                APawn* Pawn=Guest->GetPawn();
+                if(!Pawn||!PS||Guest->AcknowledgedPawn!=Pawn)return;
+                if(PS->WantedStars||PS->Minerals>12)return Fail(TEXT("GUEST_LAW_OR_PRIZE"));
+                if(auto* Ship=Cast<AVoyagerShip>(Pawn))
+                {
+                    if(Stage==EStage::Wait)
+                    {
+                        if(State->BastionMask||PS->Minerals||Guard->Health!=Guard->MaxHealth||
+                            Guard->Trauma.Serial||HeadHidden(Guard))return Fail(TEXT("INITIAL_STATE"));
+                        Advance(EStage::Park,Now);
+                    }
+                    else if(Stage==EStage::Park&&Now-Since>2.)
+                    {
+                        Ship->ResetFlight(AVoyagerBastion::Center()+FVector(0,0,160),FRotator::ZeroRotator,true);
+                        Advance(EStage::Exit,Now);
+                    }
+                    else if(Stage==EStage::Exit&&Now-Since>1.6&&Now-LastAttempt>.5)
+                    {
+                        LastAttempt=Now;
+                        GM->LeaveShip(Ship);
+                        if(Cast<AVoyagerCharacter>(Guest->GetPawn()))Advance(EStage::Place,Now);
+                    }
+                    return;
+                }
+                auto* Walker=Cast<AVoyagerCharacter>(Pawn);
+                if(!Walker||Walker->Health<=0)return Fail(TEXT("GUEST_PAWN"));
+                if(Stage==EStage::Place)
+                {
+                    if(Now-Since<.4)return;
+                    // The guard continues its normal patrol until it sees the
+                    // guest on the open side of its tower. It stops to aim.
+                    const FVector At=Guard->GetActorLocation();
+                    const FVector Out=(At-AVoyagerBastion::Site(0)).GetSafeNormal2D();
+                    const FVector Up=Voyager::SurfaceNormal(Voyager::HomeSystem,Voyager::BastionPlanet,At+Out*430.);
+                    const FVector Start=Voyager::SurfacePoint(Voyager::HomeSystem,Voyager::BastionPlanet,Up,91.);
+                    const FRotator Facing=Voyager::TangentRotation(Up,-Out);
+                    Walker->GetCharacterMovement()->StopMovementImmediately();
+                    Walker->SetActorLocationAndRotation(Start,Facing,false,nullptr,ETeleportType::TeleportPhysics);
+                    Walker->GetCharacterMovement()->SetMovementMode(MOVE_Falling);
+                    Guest->ClientSetLocation(Start,Facing);
+                    Guest->ClientSetRotation(Facing,true);
+                    Walker->ForceNetUpdate();
+                    UE_LOG(LogTemp,Display,TEXT("VOYAGER TRAUMA NET HOST DEPLOY slot=3"));
+                    Rounds=Guest->Magazine;
+                    Cells=PS->ItemCount(EVoyagerItem::EnergyCell);
+                    Advance(EStage::Replicate,Now);
+                }
+                else if(Stage==EStage::Replicate&&Guard->Health<Guard->MaxHealth)
+                {
+                    if(!Settled(Guest,PS,State,Guard))
+                    {
+                        UE_LOG(LogTemp,Error,TEXT("VOYAGER TRAUMA NET authority hp=%d part=%d serial=%d sever=%d hidden=%d mask=%d minerals=%d magazine=%d"),
+                            Guard->Health,int32(Guard->Trauma.Part),int32(Guard->Trauma.Serial),int32(Guard->Trauma.SeverMask),
+                            int32(HeadHidden(Guard)),State->BastionMask,PS->Minerals,Guest->Magazine);
+                        return Fail(TEXT("AUTHORITY_RESULT"));
+                    }
+                    UE_LOG(LogTemp,Display,TEXT("VOYAGER TRAUMA NET HOST RESOLVED slot=3 ammo=1 reward=12"));
+                    Advance(EStage::Confirm,Now);
+                }
+                return;
+            }
+        }
+
+        void Client(AVoyagerController* PC,AVoyagerState* State,AVoyagerBastion* Guard,double Now)
+        {
+            auto* PS=PC->GetPlayerState<AVoyagerPlayerState>();
+            auto* Walker=Cast<AVoyagerCharacter>(PC->GetPawn());
+            if(!Walker||!Walker->IsLocallyControlled()||!PS)return;
+            if(PS->WantedStars||PS->Minerals>12||Walker->Health<=0)return Fail(TEXT("CLIENT_STATE"));
+            if(Stage==EStage::Wait)
+            {
+                if(!Walker->GetCharacterMovement()->IsMovingOnGround()||
+                    FVector::DistSquared(Guard->GetActorLocation(),Walker->GetActorLocation())>FMath::Square(650.))return;
+                auto* Mesh=Guard->FindComponentByClass<USkeletalMeshComponent>();
+                if(!Mesh||Mesh->GetBoneIndex(TEXT("head"))==INDEX_NONE)return;
+                if(HeadHidden(Guard)||Guard->Trauma.Serial||State->BastionMask||PS->Minerals)return Fail(TEXT("PRE_HIT_STATE"));
+                Walker->DisableInput(PC);
+                PC->SetIgnoreLookInput(true);
+                PC->SetIgnoreMoveInput(true);
+                if(!Walker->bWeaponMode)Walker->ToggleWeapon();
+                UE_LOG(LogTemp,Display,TEXT("VOYAGER TRAUMA NET CLIENT ON FOOT"));
+                Advance(EStage::Arm,Now);
+                return;
+            }
+            if(Stage==EStage::Arm)
+            {
+                if(!Walker->bWeaponMode||!Walker->GetCharacterMovement()->IsMovingOnGround()||
+                    Now-Since<1.||Guard->IsCharging())return;
+                Rounds=PC->Magazine;
+                Cells=PS->ItemCount(EVoyagerItem::EnergyCell);
+                if(Rounds<1||Cells<1)return Fail(TEXT("NO_AMMO"));
+                Advance(EStage::Aim,Now);
+            }
+            if(Stage==EStage::Aim)
+            {
+                if(Now-Since<.2||Guard->IsCharging()||!Walker->GetCharacterMovement()->IsMovingOnGround())return;
+                auto* Mesh=Guard->FindComponentByClass<USkeletalMeshComponent>();
+                if(!Mesh)return Fail(TEXT("MISSING_MESH"));
+                // A client-side trace finds the direction of the live pose.
+                // ServerMine receives only that direction. It must independently
+                // resolve the same body region from its own pose and occluders.
+                const FVector Eye=Walker->GetPawnViewLocation();
+                const FVector Head=Mesh->GetBoneLocation(TEXT("head"))+Guard->GetActorUpVector()*3.;
+                const FVector Dir=(Head-Eye).GetSafeNormal();
+                PC->SetControlRotation(Dir.Rotation());
+                FCollisionQueryParams Q(SCENE_QUERY_STAT(TraumaNetSight),true,Walker);
+                FHitResult Hit;
+                if(!VoyagerBodyTrace::Trace(PC->GetWorld(),Hit,Eye,Eye+Dir*120000.,Q)||
+                    Hit.GetActor()!=Guard||VoyagerBodyTrace::Part(Hit)!=1)return;
+                if(FVector::DistSquared(Head,Mesh->GetBoneLocation(TEXT("head"))+Guard->GetActorUpVector()*3.)>4.)return;
+                Walker->ServerMine(FVector_NetQuantizeNormal(Dir));
+                UE_LOG(LogTemp,Display,TEXT("VOYAGER TRAUMA NET CLIENT FIRED slot=3"));
+                Advance(EStage::Replicate,Now);
+                return;
+            }
+            if(Stage==EStage::Replicate)
+            {
+                if(Settled(PC,PS,State,Guard))Advance(EStage::Confirm,Now);
+                else if(Now-Since>5.)
+                {
+                    UE_LOG(LogTemp,Error,TEXT("VOYAGER TRAUMA NET mismatch hp=%d part=%d serial=%d sever=%d hidden=%d mask=%d minerals=%d magazine=%d"),
+                       Guard->Health,int32(Guard->Trauma.Part),int32(Guard->Trauma.Serial),int32(Guard->Trauma.SeverMask),
+                       int32(HeadHidden(Guard)),State->BastionMask,PS->Minerals,PC->Magazine);
+                    return Fail(TEXT("REPLICATION"));
+                }
+            }
+            if(Stage==EStage::Confirm&&Now-Since>.75)
+            {
+                if(!Settled(PC,PS,State,Guard))return Fail(TEXT("CLIENT_RESET"));
+                UE_LOG(LogTemp,Display,TEXT("VOYAGER TRAUMA NET CLIENT PASS serial=1 sever=2 hidden=1 mask=8 hp=0 guest=12 shots=1"));
+                Complete();
+            }
+        }
+    };
+
+    void Tick(UWorld* World,ELevelTick,float)
+    {
+        static const bool Enabled=FParse::Param(FCommandLine::Get(),TEXT("VoyagerTraumaAudit"))&&
+            FParse::Param(FCommandLine::Get(),TEXT("VoyagerTraumaNet"));
+        if(!Enabled||!World||!World->IsGameWorld())return;
+        const auto Mode=World->GetNetMode();
+        if(Mode!=NM_ListenServer&&Mode!=NM_Client)return;
+        static FRun Run;
+        if(Run.Stage==EStage::Done)return;
+        const double Now=FPlatformTime::Seconds();
+        if(!Run.Since)Run.Since=Now;
+        if(Now-Run.Since>40.)return Run.Fail(TEXT("TIMEOUT"));
+        auto* PC=Cast<AVoyagerController>(World->GetFirstPlayerController());
+        auto* State=World->GetGameState<AVoyagerState>();
+        if(!PC||!PC->IsLocalController()||!State||State->SystemSeed!=Voyager::HomeSystem)return;
+        for(TActorIterator<AVoyagerBastion> It(World);It;++It)
+        {
+            if(It->Slot!=GuardSlot||It->MaxHealth<=0)continue;
+            if(Mode==NM_ListenServer)Run.Host(PC,State,*It,Now);
+            else Run.Client(PC,State,*It,Now);
+            return;
+        }
+    }
+
+    struct FRegistration
+    {
+        FDelegateHandle Handle;
+        FRegistration(){Handle=FWorldDelegates::OnWorldPostActorTick.AddStatic(&Tick);}
+        ~FRegistration(){FWorldDelegates::OnWorldPostActorTick.Remove(Handle);}
+    } Registration;
+}

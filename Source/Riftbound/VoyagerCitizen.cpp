@@ -160,7 +160,7 @@ void AVoyagerCitizen::EndPlay(const EEndPlayReason::Type EndPlayReason)
 
 void AVoyagerCitizen::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {
-    Super::GetLifetimeReplicatedProps(OutLifetimeProps);DOREPLIFETIME(AVoyagerCitizen,Identity);DOREPLIFETIME(AVoyagerCitizen,Pose);DOREPLIFETIME(AVoyagerCitizen,Health);DOREPLIFETIME(AVoyagerCitizen,DeathTime);DOREPLIFETIME(AVoyagerCitizen,HomeMotion);
+    Super::GetLifetimeReplicatedProps(OutLifetimeProps);DOREPLIFETIME(AVoyagerCitizen,Identity);DOREPLIFETIME(AVoyagerCitizen,Pose);DOREPLIFETIME(AVoyagerCitizen,Health);DOREPLIFETIME(AVoyagerCitizen,Trauma);DOREPLIFETIME(AVoyagerCitizen,DeathTime);DOREPLIFETIME(AVoyagerCitizen,HomeMotion);
 }
 
 void AVoyagerCitizen::OnRep_Identity() { if(HasActorBegunPlay()&&Identity.bInitialized)BuildVisuals(); }
@@ -694,6 +694,7 @@ void AVoyagerCitizen::Simulate(float D)
     const int32 NextNode=Route[RouteCursor];const FVector Destination=Navigation[NextNode].Position;
     const FVector Delta=Destination-Position;const double Distance=Delta.Size();
     float Speed=Pose.bAlarmed?(Identity.Role==4?320.f:390.f):(Identity.Role==5?170.f:135.f);
+    Speed*=Trauma.GaitScale(this);
     // Identity controls cadence. Anticipate corners, but keep a continuous
     // pace through an intermediate waypoint on the same stretch of pavement.
     if(!Pose.bAlarmed)
@@ -813,7 +814,11 @@ void AVoyagerCitizen::Tick(float DeltaSeconds)
         MovementAccumulator+=DeltaSeconds;const float Interval=NearestViewerDistance<18000.f?.05f:.10f;
         if(MovementAccumulator>=Interval){const float D=FMath::Min(MovementAccumulator,.2f);MovementAccumulator=0;Simulate(D);}
     }
-    if(GetNetMode()!=NM_DedicatedServer)Animate(DeltaSeconds);
+    if(GetNetMode()!=NM_DedicatedServer)
+    {
+        Animate(DeltaSeconds);
+        if(Trauma.Active())Trauma.Present(this);
+    }
 }
 
 AVoyagerCitizenManager::AVoyagerCitizenManager()
@@ -1004,10 +1009,13 @@ void AVoyagerCitizen::OnRep_Health()
 {
     if(!IsAlive())InteractionCapsule->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 }
+void AVoyagerCitizen::OnRep_Trauma(){Trauma.Present(this);}
 float AVoyagerCitizen::TakeDamage(float Damage,const FDamageEvent& Event,AController* DamageInstigator,AActor* Causer)
 {
-    if(!HasAuthority()||!IsAlive()||!FMath::IsFinite(Damage)||Damage<=0)return 0.f;
+    if(!HasAuthority()||!FMath::IsFinite(Damage)||Damage<=0)return 0.f;
     if(auto State=GetWorld()->GetGameState<AVoyagerState>())if(State->bTransitioning)return 0.f;
+    Damage=Trauma.Resolve(this,Damage,Health,Event);
+    if(!IsAlive()||Damage<=0)return 0.f;
     const float Applied=FMath::Min(Health,Damage);Health-=Applied;
     if(bCityLifeBound&&CityLife.IsValid())
     {

@@ -12,7 +12,7 @@
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
 
-static TAutoConsoleVariable<int32> CVarVoyagerGore(TEXT("voyager.Gore"), 2, TEXT("Cityfall gore: 0 off, 1 reduced, 2 full."), ECVF_Default);
+static TAutoConsoleVariable<int32> CVarVoyagerGore(TEXT("voyager.Gore"), 2, TEXT("Human and Cityfall impacts: 0 off, 1 reduced, 2 full."), ECVF_Default);
 
 namespace
 {

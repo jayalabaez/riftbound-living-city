@@ -10,6 +10,7 @@
 #include "VoyagerCharacter.h"
 #include "VoyagerRush.h"
 #include "VoyagerBastion.h"
+#include "VoyagerBodyTrace.h"
 #include "VoyagerGameMode.h"
 #include "VoyagerWorld.h"
 #include "VoyagerSettlement.h"
@@ -1132,9 +1133,10 @@ void AVoyagerShip::ServerShoot_Implementation()
     const FVector Sight=WeaponSight();const FVector Direction=GetActorForwardVector();
     FVector End=Sight+Direction*100000.f;
     FHitResult SightHit;FCollisionQueryParams Query(SCENE_QUERY_STAT(VoyagerLaser),false,this);
-    if(GetWorld()->LineTraceSingleByChannel(SightHit,Sight,End,ECC_Visibility,Query))End=SightHit.ImpactPoint;
+    if(VoyagerBodyTrace::Trace(GetWorld(),SightHit,Sight,End,Query))End=SightHit.ImpactPoint;
+    const bool AimedAtPerson=VoyagerTrauma::Find(SightHit.GetActor())!=nullptr;
     // A modest targeting cone keeps fast-moving fighters hittable with mouse flight.
-    AVoyagerPirate* Assisted=nullptr;float BestAlignment=.9982f;
+    AVoyagerPirate* Assisted=nullptr;float BestAlignment=AimedAtPerson?2.f:.9982f;
     for(TActorIterator<AVoyagerPirate> It(GetWorld());It;++It)
     {
         const FVector To=It->GetActorLocation()-Sight;const float Distance=To.Size();if(Distance>100000.f||Distance<400.f||It->Hull<=0)continue;
@@ -1161,7 +1163,7 @@ void AVoyagerShip::ServerShoot_Implementation()
             const float Alignment=float(To.Dot(Direction)/Distance);
             if(Alignment>BestAlignment){BestAlignment=Alignment;End=It->AimPoint();}
         }
-    FHitResult Hit;bool bHit=GetWorld()->LineTraceSingleByChannel(Hit,Start,End+(End-Start).GetSafeNormal()*40.f,ECC_Visibility,Query);
+    FHitResult Hit;bool bHit=VoyagerBodyTrace::Trace(GetWorld(),Hit,Start,End+(End-Start).GetSafeNormal()*40.f,Query);
     if(bHit)
     {
         End=Hit.ImpactPoint;float Damage=20.f;if(auto PS=GetPlayerState<AVoyagerPlayerState>())Damage+=PS->Upgrades*5.f;

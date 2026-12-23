@@ -1,6 +1,7 @@
 // Scripted encounters on a disposable standalone expedition. Initial poses
 // are fixed. All attacks, lock timers, disembarking and rewards use gameplay.
 #include "VoyagerBastion.h"
+#include "VoyagerSuitImpact.h"
 #include "VoyagerCharacter.h"
 #include "VoyagerData.h"
 #include "VoyagerGameMode.h"
@@ -278,6 +279,8 @@ namespace VoyagerBastionAudit
                     {
                         if(Guard->Targeting(Walker.Get())&&Guard->IsCharging())Alert=true;
                         if(!Alert||Walker->Health>=InitialHealth||Elapsed<.75)return;
+                        const auto* Cue=Walker->FindComponentByClass<UVoyagerSuitImpact>();
+                        if(!Cue||Cue->Power<=0.f||!Cue->Direction.IsNormalized())return Fail(TEXT("SUIT_IMPACT"));
                         UE_LOG(LogTemp,Display,TEXT("VOYAGER BASTION AUDIT PASS infantry health=%.1f slot=%d"),Walker->Health,int32(Guard->Slot));
                         Capture(TEXT("Soldier"));
                         Advance(EStep::Sidearm,Now);

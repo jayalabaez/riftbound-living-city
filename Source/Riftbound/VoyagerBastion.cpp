@@ -237,7 +237,7 @@ void AVoyagerBastion::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutL
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME(AVoyagerBastion,Slot);
-    DOREPLIFETIME(AVoyagerBastion,Health);
+    DOREPLIFETIME(AVoyagerBastion,Health);DOREPLIFETIME(AVoyagerBastion,Trauma);
     DOREPLIFETIME(AVoyagerBastion,MaxHealth);
     DOREPLIFETIME(AVoyagerBastion,Locked);
     DOREPLIFETIME(AVoyagerBastion,ShotPoint);
@@ -290,7 +290,7 @@ void AVoyagerBastion::OnRep_Health()
     Turret->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     if(Beam)Beam->SetVisibility(false);
     if(GetNetMode()!=NM_DedicatedServer)Visuals.Present(0.f,true,false,false,FVector::ZeroVector);
-    SetActorTickEnabled(false);
+    SetActorTickEnabled(!IsTower()&&Trauma.Active()&&GetNetMode()!=NM_DedicatedServer);
 }
 
 FVector AVoyagerBastion::AimPoint()const{return GetActorLocation()+GetActorUpVector()*(IsTower()?2700.:115.);}
@@ -339,7 +339,7 @@ void AVoyagerBastion::Walk(Bastion::Move Move,APawn* Target)
     if(Move!=Bastion::Move::hold&&Dir.SizeSquared()>FMath::Square(55.))
     {
         const auto& Rules=Defense().Guard;
-        const double StepSize=Rules.patrol_cm_s*.05*(PatrolRoute?1.:2.);
+        const double StepSize=Rules.patrol_cm_s*.05*(PatrolRoute?1.:2.)*Trauma.GaitScale(this);
         const FVector Post=Site((Slot-3)/2);
         FCollisionQueryParams Q(SCENE_QUERY_STAT(BastionWalk),false,this);
         for(double Offset:{0.,60.,-60.,100.,-100.})
@@ -364,6 +364,11 @@ void AVoyagerBastion::Step()
     const auto& R=IsTower()?Defense().Tower:Defense().Guard;
     const auto* State=GetWorld()->GetGameState<AVoyagerState>();
     if(!State||State->bTransitioning||State->SystemSeed!=Voyager::HomeSystem)return;
+    if(!IsTower()&&Trauma.Suppressed(this))
+    {
+        if(Combat.charge_left){Combat.charge_left=0;Locked=nullptr;ForceNetUpdate();}
+        bMoving=false;return;
+    }
     const FVector Start=Muzzle();
     APawn* Target=nullptr;
     int32 TargetId=-1;
@@ -410,7 +415,7 @@ void AVoyagerBastion::Step()
         const bool Blocked=GetWorld()->LineTraceSingleByChannel(Hit,Start,ShotPoint,ECC_Visibility,Q);
         const bool Connected=Blocked&&Hit.GetActor()==Target;
         Flash(Blocked?Hit.ImpactPoint:ShotPoint,false);
-        if(Connected)UGameplayStatics::ApplyDamage(Target,float(R.damage),nullptr,this,nullptr);
+        if(Connected)UGameplayStatics::ApplyPointDamage(Target,float(R.damage),(ShotPoint-Start).GetSafeNormal(),Hit,nullptr,this,nullptr);
     }
     if(Combat.charge_left==0&&Locked)
     {
@@ -422,7 +427,11 @@ void AVoyagerBastion::Step()
 void AVoyagerBastion::Tick(float D)
 {
     Super::Tick(D);
-    if(Health<=0)return;
+    if(Health<=0)
+    {
+        if(Trauma.Active())Trauma.Present(this);
+        return;
+    }
     if(HasAuthority())
     {
         Debt=FMath::Min(.25f,Debt+D);
@@ -436,6 +445,7 @@ void AVoyagerBastion::Tick(float D)
     }
     if(GetNetMode()==NM_DedicatedServer)return;
     Visuals.Present(D,false,bMoving,IsCharging(),ShotPoint);
+    if(Trauma.Active())Trauma.Present(this);
     FlashLeft=FMath::Max(0.f,FlashLeft-D);
     if(FlashLeft<=0.f&&Beam)
     {
@@ -444,11 +454,14 @@ void AVoyagerBastion::Tick(float D)
     }
 }
 
-float AVoyagerBastion::TakeDamage(float Damage,const FDamageEvent&,AController* InstigatorController,AActor*)
+void AVoyagerBastion::OnRep_Trauma(){Trauma.Present(this);}
+float AVoyagerBastion::TakeDamage(float Damage,const FDamageEvent& Event,AController* InstigatorController,AActor*)
 {
-    if(!HasAuthority()||Health<=0||!FMath::IsFinite(Damage)||Damage<.5f)return 0;
+    if(!HasAuthority()||!FMath::IsFinite(Damage)||Damage<.5f)return 0;
     auto* State=GetWorld()->GetGameState<AVoyagerState>();
-    if(!State||State->bTransitioning||State->SystemSeed!=Voyager::HomeSystem||(State->BastionMask&(1<<Slot)))return 0;
+    if(!State||State->bTransitioning||State->SystemSeed!=Voyager::HomeSystem)return 0;
+    if(!IsTower())Damage=Trauma.Resolve(this,Damage,Health,Event);
+    if(Health<=0||(State->BastionMask&(1<<Slot)))return 0;
     const auto Result=Bastion::hit(Combat,IsTower()?Defense().Tower:Defense().Guard,FMath::RoundToInt(FMath::Min(100000.f,Damage)));
     Health=Combat.hp;
     if(Result.killed)

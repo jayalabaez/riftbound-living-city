@@ -3,6 +3,7 @@
 #include "GameFramework/Actor.h"
 #include "VoyagerBastionVisuals.h"
 #include "livingcity/world/Bastion.h"
+#include "VoyagerTrauma.h"
 #include "VoyagerBastion.generated.h"
 
 class UCapsuleComponent;
@@ -28,6 +29,8 @@ public:
     static bool Reserved(FVector Direction,double Padding);
     static FVector StopAtTower(const AVoyagerShip* Ship,const FVector& Start,const FVector& End,bool& Contact,FVector& Normal,bool Roll);
     AVoyagerBastion();
+    UPROPERTY(ReplicatedUsing=OnRep_Trauma) FVoyagerTrauma Trauma;
+    UFUNCTION() void OnRep_Trauma();
     virtual void BeginPlay() override;
     virtual void Tick(float DeltaSeconds) override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;

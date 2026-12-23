@@ -2,6 +2,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "VoyagerLaw.h"
+#include "VoyagerTrauma.h"
 #include "VoyagerPolice.generated.h"
 class USphereComponent;
 class USkeletalMeshComponent;
@@ -14,6 +15,8 @@ class RIFTBOUND_API AVoyagerPoliceUnit : public AActor
     GENERATED_BODY()
 public:
     AVoyagerPoliceUnit();
+    UPROPERTY(ReplicatedUsing=OnRep_Trauma) FVoyagerTrauma Trauma;
+    UFUNCTION() void OnRep_Trauma();
     virtual void BeginPlay() override;
     virtual void Tick(float DeltaSeconds) override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;

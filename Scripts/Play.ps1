@@ -7,6 +7,7 @@ param(
     [switch]$NatureVisit,
     [switch]$RushVisit,
     [switch]$BastionVisit,
+    [switch]$Firefight,
     [switch]$HomeBase,
     [switch]$HollowVisit,
     [switch]$ResetAsterion,
@@ -58,6 +59,12 @@ if ($useStandalone) {
     if($HollowVisit -and $Game -eq 'Voyager' -and $Mode -ne 'Join'){$launchArgs+='-VoyagerHollowVisit'}
     $gameExe = $editor
     $working = $projectRoot
+}
+if ($Firefight) {
+    if ($Game -ne 'Voyager' -or $Mode -ne 'Solo') { throw 'Firefight is a solo Voyager start.' }
+    $profile = Join-Path $projectRoot 'Saved\Firefight'
+    [IO.Directory]::CreateDirectory($profile) | Out-Null
+    $launchArgs += @('-VoyagerFirefight', ('-UserDir="'+$profile+'"'))
 }
 if ($BastionVisit -and $Game -eq 'Voyager' -and $Mode -ne 'Join') { $launchArgs += '-VoyagerBastionVisit' }
 if ($RushVisit -and $Game -eq 'Voyager' -and $Mode -ne 'Join') { $launchArgs += @('-VoyagerNatureVisit','-VoyagerRushVisit') }

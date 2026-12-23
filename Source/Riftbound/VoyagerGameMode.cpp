@@ -31,7 +31,7 @@ namespace
 {
     bool IsVoyagerTest()
     {
-        static const TCHAR* Flags[]={TEXT("VoyagerBastionAudit"),TEXT("VoyagerRushAudit"),TEXT("VoyagerHollowAudit"),TEXT("VoyagerWildAudit"),TEXT("VoyagerHangarAudit"),TEXT("VoyagerDogfightAudit"),TEXT("VoyagerDeckAudit"),TEXT("VoyagerLiftAudit"),TEXT("VoyagerUXAudit"),TEXT("VoyagerMetroNetAudit"),TEXT("VoyagerMetroAudit"),TEXT("VoyagerCityfallAudit"),TEXT("VoyagerHomeAudit"),TEXT("VoyagerSafetyAudit"),TEXT("VoyagerBenchmark"),TEXT("VoyagerPoliceAudit"),TEXT("VoyagerHuntAudit"),TEXT("VoyagerCosmosAudit"),TEXT("VoyagerDestructionAudit"),TEXT("VoyagerSurvivalAudit"),
+        static const TCHAR* Flags[]={TEXT("VoyagerTraumaAudit"),TEXT("VoyagerBastionAudit"),TEXT("VoyagerRushAudit"),TEXT("VoyagerHollowAudit"),TEXT("VoyagerWildAudit"),TEXT("VoyagerHangarAudit"),TEXT("VoyagerDogfightAudit"),TEXT("VoyagerDeckAudit"),TEXT("VoyagerLiftAudit"),TEXT("VoyagerUXAudit"),TEXT("VoyagerMetroNetAudit"),TEXT("VoyagerMetroAudit"),TEXT("VoyagerCityfallAudit"),TEXT("VoyagerHomeAudit"),TEXT("VoyagerSafetyAudit"),TEXT("VoyagerBenchmark"),TEXT("VoyagerPoliceAudit"),TEXT("VoyagerHuntAudit"),TEXT("VoyagerCosmosAudit"),TEXT("VoyagerDestructionAudit"),TEXT("VoyagerSurvivalAudit"),
             TEXT("VoyagerCityLifeAudit"),TEXT("VoyagerCrimeAudit"),TEXT("VoyagerBuildingAudit"),TEXT("VoyagerRealismAudit"),TEXT("VoyagerAITest"),TEXT("LivingCityIsolationAudit"),
             TEXT("VoyagerCityNetAudit"),TEXT("VoyagerCityAudit"),TEXT("VoyagerLifeAudit"),TEXT("VoyagerTest"),TEXT("VoyagerNetTest"),TEXT("VoyagerSurfaceAudit"),TEXT("VoyagerGearAudit"),TEXT("VoyagerReplicationAudit"),TEXT("VoyagerExcavationAudit"),TEXT("VoyagerBreakageAudit")};
         for(const TCHAR* Flag:Flags)if(FParse::Param(FCommandLine::Get(),Flag))return true;
@@ -39,7 +39,7 @@ namespace
     }
     int32 ArrivalPlanet(int32 System,int32 SavedPlanet)
     {
-        if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerBastionVisit")))return Voyager::BastionPlanet;
+        if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerBastionVisit"))||FParse::Param(FCommandLine::Get(),TEXT("VoyagerFirefight")))return Voyager::BastionPlanet;
         int32 AuditPlanet=0;
         if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerRushAudit"))&&FParse::Value(FCommandLine::Get(),TEXT("RushPlanet="),AuditPlanet))
             return FMath::Clamp(AuditPlanet,0,4);
@@ -51,12 +51,13 @@ namespace
     }
     FString SaveSlot()
     {
+        if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerFirefight")))return TEXT("Voyager-Firefight");
         if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerMetroNetAudit")))return TEXT("Voyager-Automation-MetroNetwork");
         if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerMetroAudit")))return TEXT("Voyager-Automation-Metro");
         if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerHomeAudit")))return TEXT("Voyager-Automation-Home");
         if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerSafetyAudit")))return TEXT("Voyager-Automation-Safety");
         if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerBenchmark")))return TEXT("Voyager-Automation-Benchmark");
-        static const TCHAR* NewAudits[]={TEXT("Bastion"),TEXT("Rush"),TEXT("Hollow"),TEXT("Wild"),TEXT("Hangar"),TEXT("Dogfight"),TEXT("Deck"),TEXT("Lift"),TEXT("UX"),TEXT("Police"),TEXT("Hunt"),TEXT("Cosmos"),TEXT("Destruction"),TEXT("Survival"),TEXT("CityLife"),TEXT("Surface"),TEXT("Gear"),TEXT("Replication"),TEXT("Excavation"),TEXT("Breakage"),TEXT("Cityfall")};
+        static const TCHAR* NewAudits[]={TEXT("Trauma"),TEXT("Bastion"),TEXT("Rush"),TEXT("Hollow"),TEXT("Wild"),TEXT("Hangar"),TEXT("Dogfight"),TEXT("Deck"),TEXT("Lift"),TEXT("UX"),TEXT("Police"),TEXT("Hunt"),TEXT("Cosmos"),TEXT("Destruction"),TEXT("Survival"),TEXT("CityLife"),TEXT("Surface"),TEXT("Gear"),TEXT("Replication"),TEXT("Excavation"),TEXT("Breakage"),TEXT("Cityfall")};
         for(const TCHAR* Audit:NewAudits)if(FParse::Param(FCommandLine::Get(),*FString::Printf(TEXT("Voyager%sAudit"),Audit)))return FString::Printf(TEXT("Voyager-Automation-%s"),Audit);
         if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerNetTest")))return TEXT("Voyager-Automation-Network");
         // D-051: a siege run keeps its own slot; the expedition's is never touched by it.
@@ -155,7 +156,8 @@ void AVoyagerGameMode::InitGame(const FString& MapName,const FString& Options,FS
        FParse::Param(FCommandLine::Get(),TEXT("VoyagerRushVisit")))bStartPlayersAsSpectators=true;
     const bool ReplayBastion=FParse::Param(FCommandLine::Get(),TEXT("VoyagerBastionAudit"))&&
         FParse::Param(FCommandLine::Get(),TEXT("BastionReload"))&&SaveSlot()==TEXT("Voyager-Automation-Bastion");
-    if((!IsVoyagerTest()||ReplayBastion)&&!FParse::Param(FCommandLine::Get(),TEXT("VoyagerFresh")))LoadedSave=Cast<UVoyagerSave>(UGameplayStatics::LoadGameFromSlot(SaveSlot(),0));
+    if((!IsVoyagerTest()||ReplayBastion)&&!FParse::Param(FCommandLine::Get(),TEXT("VoyagerFresh"))&&
+       !FParse::Param(FCommandLine::Get(),TEXT("VoyagerFirefight")))LoadedSave=Cast<UVoyagerSave>(UGameplayStatics::LoadGameFromSlot(SaveSlot(),0));
     if(LoadedSave && (LoadedSave->bInvalidCityPayload || LoadedSave->WrittenSchema>UVoyagerSave::CurrentSchema))
     {
         bSaveReadOnly=true;
@@ -256,6 +258,23 @@ void AVoyagerGameMode::PostLogin(APlayerController* NewPlayer)
     {
         if(!PlayerRef.IsValid())return;auto PC=PlayerRef.Get();auto Ship=ShipFor(PC);auto State=GetGameState<AVoyagerState>();
         if(!IsValid(Ship))return;
+        if(State&&FParse::Param(FCommandLine::Get(),TEXT("VoyagerFirefight"))&&Voyager::IsHostilePlanet(State->SystemSeed,State->PlanetIndex))
+        {
+            if(auto* Walker=Cast<AVoyagerCharacter>(PC->GetPawn()))
+            {
+                // Start just inside the safe perimeter facing the first emplacement.
+                const FVector Forward=(AVoyagerBastion::Site(0)-AVoyagerBastion::Center()).GetSafeNormal2D();
+                const FVector Up=Voyager::SurfaceNormal(State->SystemSeed,State->PlanetIndex,AVoyagerBastion::Center()+Forward*8000.);
+                const FRotator Facing=Voyager::TangentRotation(Up,Forward);
+                Walker->SetActorLocationAndRotation(Voyager::SurfacePoint(State->SystemSeed,State->PlanetIndex,Up,102.),Facing,false,nullptr,ETeleportType::TeleportPhysics);
+                PC->SetControlRotation(Facing);
+                PC->ClientSetRotation(Facing,true);
+                if(!Walker->bWeaponMode)Walker->ToggleWeapon();
+                Tell(PC,TEXT("FIREFIGHT  /  Advance toward the tower. Hold Alt to aim. LMB fire, RMB blast, R reload."));
+                UE_LOG(LogTemp,Display,TEXT("VOYAGER FIREFIGHT READY armed=%d mask=%d slot=%s"),int32(Walker->bWeaponMode),int32(State->BastionMask),*SaveSlot());
+                return;
+            }
+        }
         if(State&&FParse::Param(FCommandLine::Get(),TEXT("VoyagerBastionVisit"))&&Voyager::IsHostilePlanet(State->SystemSeed,State->PlanetIndex))
         {
             if(APawn* Old=PC->GetPawn())if(Old!=Ship){PC->UnPossess();Old->Destroy();}

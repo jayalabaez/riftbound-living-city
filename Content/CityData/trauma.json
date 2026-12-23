@@ -1,0 +1,10 @@
+{
+  "head_pct": 325,
+  "arm_pct": 70,
+  "leg_pct": 80,
+  "blast_pct": 260,
+  "limp_ticks": 44,
+  "interrupt_ticks": 10,
+  "limp_pct": 52,
+  "blast_sever_min": 40
+}

@@ -315,7 +315,11 @@ void FVoyagerBastionVisuals::Present(float DeltaSeconds,bool Dead,bool Moving,bo
                 if((Pose==Rest||Pose==Jog)&&Clip->GetPlayLength()>.01f)
                     Mesh->SetPosition(FMath::Fmod(Pulse,Clip->GetPlayLength()),false);
             }
-            if(Weapon.IsValid())Weapon->SetRelativeTransform(WeaponOffset(Pose==Ready)*ChestSpace);
+            if(Weapon.IsValid())
+            {
+                Weapon->SetVisibility(!Dead);
+                Weapon->SetRelativeTransform(WeaponOffset(Pose==Ready)*ChestSpace);
+            }
             LastPose=Pose;
         }
     }

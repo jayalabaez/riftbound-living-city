@@ -1,4 +1,5 @@
 #include "VoyagerHUD.h"
+#include "VoyagerSuitImpact.h"
 #include "VoyagerRush.h"
 #include "VoyagerBastion.h"
 #include "VoyagerHollowLayout.h"
@@ -416,6 +417,48 @@ void AVoyagerHUD::DrawHUD()
         }
     }
 
+    // Orient a short arc toward the actual incoming shot, including while aiming.
+    if(Explorer&&!State->bTransitioning)
+        if(const auto* Cue=Explorer->FindComponentByClass<UVoyagerSuitImpact>())
+        {
+            const double Age=SampleTime-Cue->Time;
+            if(Age>=0.&&Age<.68&&Cue->Power>0.f)
+            {
+                const FVector Up=Explorer->GetActorUpVector();
+                const FVector Front=FVector::VectorPlaneProject(PC->GetControlRotation().Vector(),Up).GetSafeNormal();
+                const double Angle=FMath::Atan2(Cue->Direction.Dot(Up.Cross(Front)),Cue->Direction.Dot(Front));
+                const double Radius=108.+Age*36.;
+                const float Fade=1.f-float(Age/.68);
+                auto Point=[&](double A){return FVector2D(VW*.5+Radius*FMath::Sin(A),VH*.5-Radius*FMath::Cos(A));};
+                for(int32 J=-9;J<9;++J)
+                {
+                    const auto A=Point(Angle+J*.045),B=Point(Angle+(J+1)*.045);
+                    const float T=1.f-FMath::Abs(J+.5f)/9.f;
+                    Stroke(A.X,A.Y,B.X,B.Y,FLinearColor(1.f,.105f,.033f,Fade*(.25f+.75f*T)),1.5f+T*(3.f+5.f*Cue->Power));
+                }
+            }
+        }
+
+    // Precision aim uses the optical sight and a small hit indicator. Keep
+    // movement cues and the energy count, clear the navigation panels.
+    if(Explorer&&Explorer->bWeaponMode&&Explorer->Camera->FieldOfView<72.f&&!PC->bMenuVisible&&
+        !PC->bCityPhoneVisible&&!PC->bBackpackVisible&&!PC->bNavigationOpen&&!State->bTransitioning)
+    {
+        const float X=VW*.5f,Y=VH*.5f;
+        Rect(X-2,Y-2,4,4,FLinearColor(.01f,.02f,.025f,.72f));
+        Rect(X-1,Y-1,2,2,Mint);
+        if(Explorer->MiningFeedback>0&&Explorer->ImpactMark)
+        {
+            const FLinearColor Color=Explorer->ImpactMark==3?Red:White;
+            for(float A:{-1.f,1.f})for(float B:{-1.f,1.f})
+                Stroke(X+A*6,Y+B*6,X+A*13,Y+B*13,Color,2.f);
+        }
+        Panel(32,VH-78,210,43);
+        Text(FString::Printf(TEXT("SUIT  %03d     /     %02d   CELLS"),FMath::CeilToInt(Explorer->Health),PC->Magazine),46,VH-68,.62f,White);
+        ShowBastion(23.f,true);
+        return;
+    }
+
     // Keep the center of the view clear: navigation and expedition data live on the edges.
     Panel(16,16,420,AltitudeKm<20.0?266:213);
     Rect(32, 30, 3, 61, Mint);
@@ -557,6 +600,13 @@ void AVoyagerHUD::DrawHUD()
     Stroke(CX, CY - 14, CX, CY - 6, Reticle, 1.5f);
     Stroke(CX, CY + 6, CX, CY + 14, Reticle, 1.5f);
     Rect(CX - 1, CY - 1, 2, 2, Reticle);
+    if(Explorer&&Explorer->bWeaponMode&&Explorer->ImpactMark&&Explorer->MiningFeedback>0)
+    {
+        const FLinearColor Cue=Explorer->ImpactMark==3?Red:Explorer->ImpactMark==2?Amber:White;
+        const float R=8.f+18.f*(.2f-Explorer->MiningFeedback);
+        for(float X:{-1.f,1.f})for(float Y:{-1.f,1.f})
+            Stroke(CX+R*X,CY+R*Y,CX+(R+6)*X,CY+(R+6)*Y,Cue,2.f);
+    }
 
     FString Action, SubAction;
     // D-051: a siege draws the survivor's shield, health, weapon, team and the director's word.
@@ -641,7 +691,7 @@ void AVoyagerHUD::DrawHUD()
         Panel(VW - 322, VH - 155, 290, 109);
         const bool Held=Explorer->HeldSupply>=0&&Explorer->HeldSupply<int32(EVoyagerItem::Count);
         const auto Supply=EVoyagerItem(Explorer->HeldSupply);
-        Text(Held?VoyagerItems::Name(Supply):Explorer->bWeaponMode?TEXT("PULSE SIDEARM"):TEXT("TERRAIN MULTITOOL"), VW - 305, VH - 140, .57f, Muted);
+        Text(Held?VoyagerItems::Name(Supply):Explorer->bWeaponMode?TEXT("PULSE SIDEARM   /   ALT AIM"):TEXT("TERRAIN MULTITOOL"), VW - 305, VH - 140, .57f, Muted);
         const bool Usable=Held&&(Supply==EVoyagerItem::RawMeat||Supply==EVoyagerItem::CookedMeat||Supply==EVoyagerItem::Medkit||Supply==EVoyagerItem::DemolitionCharge);
         Text(Held?(Usable?TEXT("LMB USE / Q NEXT"):TEXT("I CRAFT / Q NEXT")):Explorer->bWeaponMode?TEXT("LMB FIRE / RMB BLAST"):TEXT("LMB EXTRACT / V ARM"), VW - 305, VH - 111, .82f, White);
         const FString BlastState = Explorer->BlasterReadyIn() > 0 ? FString::Printf(TEXT("BLAST %.1f s"), Explorer->BlasterReadyIn()) : FString(TEXT("BLAST READY"));

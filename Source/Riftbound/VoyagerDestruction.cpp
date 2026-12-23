@@ -1207,6 +1207,11 @@ void AVoyagerDestruction::Explode(FVector Center,AController* DamageInstigator,c
     }
     for(TActorIterator<AActor> It(GetWorld());It;++It)
     {
+        if(VoyagerTrauma::Find(*It))
+        {
+            VoyagerTrauma::Blast(*It,Center,Radius,Profile.PawnDamage,DamageInstigator,this);
+            continue;
+        }
         if(auto* Defender=Cast<AVoyagerBastion>(*It))
         {
             const double Distance=Defender->BlastDistance(Center);

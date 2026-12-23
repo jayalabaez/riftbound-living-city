@@ -4,6 +4,12 @@ An original procedural space-adventure prototype made in Unreal Engine 5.8.2. Be
 
 ## Play
 
+**[Play Firefight.cmd](Play%20Firefight.cmd)** starts a fresh solo fight on foot at Ember Bastion on Eos c. Your sidearm is ready. Press **W** toward the tower to leave the recovery zone. Restart this shortcut to reset the encounter. It uses a separate profile and leaves your expedition alone.
+
+* **V** draws or stows the sidearm in ordinary exploration. Hold **Left Alt** or **middle mouse** to steady the sight. **LMB** fires, **R** reloads and **RMB** launches an explosive bolt costing four energy cells. Aim away from your feet. The blast can hurt you too.
+* Shoot a leg to slow a pursuer or an arm to interrupt an armed NPC. A head hit deals the most damage. Torso shots are easier to land. Gaps between limbs and solid cover matter. A short red arc points toward an incoming hit. A white hit marker confirms a hit and a red one confirms a kill.
+* **Graphic violence** is on by default. Fatal hits to a head, arm or leg sever that part. A strong lethal blast can sever multiple parts. Fresh bodies respond to follow-up hits for up to 12 seconds without additional rewards. Blood loss is a visual effect. In the development console, enter `voyager.Gore 1` for reduced blood, `voyager.Gore 0` to disable blood and visible dismemberment, or `voyager.Gore 2` for full effects. These local settings apply to new impacts and do not change damage.
+
 **[Play Ember Bastion.cmd](Play%20Ember%20Bastion.cmd)** takes your current expedition to **Eos c**, the second planet in Asterion. You start in your ship above the volcanic north pole, outside cannon range. The launcher changes your starting location and uses the normal expedition save. To approach under your own power, select Eos c with **Tab** in Asterion, use **J** to cruise to orbit, then descend with **Ctrl**. **M** shows the three batteries and their surviving patrols.
 
 * Clear three anti-air towers and six armed guards. Watch for a red beam and **ANTI-AIR LOCK** inside 900 m. Each gun takes two seconds to charge. Strafe with **A/D** after it locks, break sight or back out of range. Towers ignore parked ships. The ship limits thrust on the approach so there is time to aim.

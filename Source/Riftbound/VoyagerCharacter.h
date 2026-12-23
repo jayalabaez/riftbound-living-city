@@ -57,6 +57,8 @@ public:
     UPROPERTY(Replicated) float Health=100;
     float ScanPulse=0;
     float MiningFeedback=0;
+    float FireKick=0.f;
+    uint8 ImpactMark=0;
     bool IsBodycamEnabled() const { return bBodycam; }
     void ToggleBodycam();
     UFUNCTION(Server,Reliable) void ServerEnterDeck();
@@ -84,7 +86,7 @@ public:
     /** Remote players see the jetpack exhaust; the owner reads the fuel gauge. */
     UPROPERTY(Replicated) bool bJetpackFlame=false;
     UFUNCTION(Server,Reliable) void ServerSprint(bool bValue);
-    UFUNCTION(NetMulticast,Unreliable) void MiningBeam(FVector End,bool Success);
+    UFUNCTION(NetMulticast,Unreliable) void MiningBeam(FVector End,bool Success,uint8 Mark);
 private:
     UPROPERTY(Replicated) FVoyagerHomeMotion HomeMotion;
     UPROPERTY() FVoyagerHomeVisual HomeVisual;
