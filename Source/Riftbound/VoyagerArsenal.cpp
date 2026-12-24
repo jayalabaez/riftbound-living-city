@@ -1,6 +1,7 @@
 #include "VoyagerArsenal.h"
 #include "VoyagerBastion.h"
 #include "VoyagerCitizen.h"
+#include "VoyagerCharacter.h"
 #include "VoyagerPolice.h"
 #include "Engine/World.h"
 #include "GameFramework/GameStateBase.h"
@@ -77,6 +78,11 @@ namespace VoyagerArsenal
     EVoyagerItem Weapon(const AActor* Owner)
     {
         using E=EVoyagerItem;
+        if(const auto* Explorer=Cast<AVoyagerCharacter>(Owner))
+        {
+            if(!Explorer->bWeaponMode)return E::Count;
+            return Explorer->EquippedWeapon()==E::Count?E::Pistol:Explorer->EquippedWeapon();
+        }
         if(const auto* B=Cast<AVoyagerBastion>(Owner))
         {
             constexpr E Loadout[]={E::Carbine,E::Shotgun,E::Carbine,E::Sniper,E::Pistol,E::Shotgun};
@@ -95,17 +101,20 @@ namespace VoyagerArsenal
     int32 Tick(const AActor* Owner){return FMath::FloorToInt(ServerSeconds(Owner)*20.);}
     bool Ready(const AActor* Owner)
     {
+        if(const auto* Explorer=Cast<AVoyagerCharacter>(Owner))return Explorer->Health>0&&Explorer->bWeaponMode&&!Explorer->InHomeAction();
         const auto* S=StateFor(Owner);
         const auto* T=S&&S->bReady?VoyagerTrauma::Find(Owner):nullptr;
         return T&&!T->Suppressed(Owner);
     }
     bool Moving(const AActor* Owner)
     {
+        if(const auto* Explorer=Cast<AVoyagerCharacter>(Owner))return !Explorer->GetVelocity().IsNearlyZero(25.f);
         const auto* S=StateFor(Owner);
         return S&&S->bStrafing;
     }
     float Reload(const AActor* Owner)
     {
+        if(const auto* Explorer=Cast<AVoyagerCharacter>(Owner))return Explorer->WeaponReloadProgress();
         const auto* S=StateFor(Owner);
         if(!S||S->ReloadEnd<=0.f||!Ready(Owner))return -1.f;
         const double Left=S->ReloadEnd-ServerSeconds(Owner);

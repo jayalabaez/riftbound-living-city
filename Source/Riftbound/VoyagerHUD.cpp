@@ -140,6 +140,55 @@ void AVoyagerHUD::DrawHUD()
             VW*.5f,VH-63,.57f,White);
         return;
     }
+    // The resident owns the lower third. Skip unrelated map and targeting
+    // passes during ordinary conversation, but keep danger visible.
+    if(Explorer&&PC->ConversationTime>0&&PC->ConversationTarget.IsValid()&&!State->bTransitioning&&
+       (!PC->bMenuVisible||PC->IsAskingQuestion()))
+    {
+        const bool Asking=PC->IsAskingQuestion();
+        const float BoxWidth=FMath::Min(890.f,VW-100.f),Left=(VW-BoxWidth)*.5f,Top=VH-(Asking?364.f:254.f);
+        Panel(Left,Top,BoxWidth,202);
+        Rect(Left,Top,3,202,Mint);
+        const auto* Speaker=PC->ConversationTarget.Get();
+        Text(Speaker->DisplayName(),Left+26,Top+17,.78f,White);
+        float NameWidth=0,NameHeight=0;
+        GetTextSize(Speaker->DisplayName(),NameWidth,NameHeight,GEngine->GetMediumFont(),.78f*S*1.8f);
+        Text(Speaker->RoleName().ToUpper(),Left+46+NameWidth/S,Top+21,.52f,Mint);
+        TArray<FString> Words;
+        PC->ConversationSpeech.ParseIntoArrayWS(Words);
+        FString CurrentLine;
+        float Y=Top+54;
+        const float Size=PC->ConversationSpeech.Len()>190?.62f:.71f;
+        for(const FString& Word:Words)
+        {
+            const FString Candidate=CurrentLine.IsEmpty()?Word:CurrentLine+TEXT(" ")+Word;
+            float TW=0,TH=0;
+            GetTextSize(Candidate,TW,TH,GEngine->GetMediumFont(),Size*S*1.8f);
+            if(TW>(BoxWidth-52)*S&&!CurrentLine.IsEmpty())
+            { Text(CurrentLine,Left+26,Y,Size,White);Y+=24;CurrentLine=Word; }
+            else CurrentLine=Candidate;
+        }
+        if(!CurrentLine.IsEmpty())Text(CurrentLine,Left+26,Y,Size,White);
+        Rect(Left+26,Top+156,BoxWidth-52,1,Line);
+        if(Asking)
+        {
+            Text(TEXT("ASK ABOUT  /  WORK    HOME    SUPPLIES    SHIPS    EXPLORATION"),Left+26,Top+173,.5f,Mint);
+            Text(FString::Printf(TEXT("%.0f s"),PC->ConversationTime),Left+BoxWidth-70,Top+172,.53f,Muted);
+        }
+        else
+        {
+            Text(TEXT("1  GREET       2  DAILY LIFE       3  LOCAL ADVICE       4  ASK A QUESTION"),Left+26,Top+171,.57f,Mint);
+            Text(TEXT("BACKSPACE  END"),Left+BoxWidth-152,Top+172,.49f,Muted);
+        }
+        if(Explorer->Health<100.f||(Expedition&&Expedition->WantedStars))
+        {
+            Panel(25,25,320,50);
+            Text(FString::Printf(TEXT("HEALTH  %.0f"),Explorer->Health),42,41,.60f,White);
+            if(Expedition&&Expedition->WantedStars)
+                Text(FString::Printf(TEXT("WANTED  %d"),Expedition->WantedStars),192,41,.60f,Amber);
+        }
+        return;
+    }
     if(!PC->bMenuVisible&&!PC->bCityPhoneVisible&&!State->bTransitioning&&(Explorer||Ship)&&
        (VoyagerHollow::Near(System,Position)||(Ship&&Ship->HollowCourse())))
     {
@@ -571,7 +620,7 @@ void AVoyagerHUD::DrawHUD()
     Text(FString::Printf(TEXT("%03d"), Expedition ? Expedition->Discoveries : 0), Right + 157, 65, 1.16f, Mint);
     Text(TEXT("MINERALS"), Right + 17, 102, .48f, Muted);
     Text(TEXT("DISCOVERIES"), Right + 158, 102, .48f, Muted);
-    Text(TEXT("P  CITY PHONE   /   ESC  MANUAL   /   F5  SAVE"), Right + 3, 142, .46f, Muted);
+    Text(Explorer?TEXT("P  PHONE    F6  VIEW    ESC  MANUAL    F5  SAVE"):TEXT("P  CITY PHONE   /   ESC  MANUAL   /   F5  SAVE"), Right + 3, 142, .46f, Muted);
 
     const bool Wanted=Expedition&&Expedition->WantedStars>0;
     if(Wanted&&MissileThreat)
@@ -740,10 +789,10 @@ void AVoyagerHUD::DrawHUD()
         const FString BlastState = LootGun ? FString(TEXT("R RELOAD")) : Explorer->BlasterReadyIn() > 0 ? FString::Printf(TEXT("BLAST %.1f s"), Explorer->BlasterReadyIn()) : FString(TEXT("BLAST READY"));
         Text(Held?FString::Printf(TEXT("%d IN PACK   /   V SIDEARM"),Expedition?Expedition->ItemCount(Supply):0):Explorer->bWeaponMode?(PC->ReloadRemaining>0?FString::Printf(TEXT("RELOADING  %.1f s"),PC->ReloadRemaining):FString::Printf(TEXT("%02d / %03d CELLS   %s"),PC->Magazine,Expedition?Expedition->ItemCount(EVoyagerItem::EnergyCell):0,*BlastState)):TEXT("F SCAN / I PACK / Q EQUIP"), VW - 305, VH - 76, .55f, Mint);
 
-        if(!Explorer->bWeaponMode)
+        if(!Explorer->bWeaponMode&&!Explorer->ExternalViewActive())
         {
             Action = TEXT("EXPLORE  /  SCAN  /  COLLECT");
-            SubAction = TEXT("WASD move   -   SHIFT sprint   -   SPACE jump, hold to jetpack   -   C camera");
+            SubAction = TEXT("WASD move   -   SHIFT sprint   -   SPACE jump, hold to jetpack   -   F6 view   -   C lens");
         }
         float NearestShip = TNumericLimits<float>::Max();
         AVoyagerShip* ParkedShip = nullptr;
@@ -777,6 +826,7 @@ void AVoyagerHUD::DrawHUD()
             }
             SX = FMath::Clamp(SX, 110.f, VW - 110.f);
             SY = FMath::Clamp(SY, 230.f, VH - 270.f);
+            if(SX<505.f&&SY<395.f)SX=505.f;
             Stroke(SX - 8, SY + 6, SX, SY - 8, Mint, 1.5f);
             Stroke(SX, SY - 8, SX + 8, SY + 6, Mint, 1.5f);
             Stroke(SX + 8, SY + 6, SX - 8, SY + 6, Mint, 1.5f);
@@ -1007,29 +1057,11 @@ void AVoyagerHUD::DrawHUD()
         Center(Action, CX, Top+17, .77f, Mint, ActionWidth - 28);
         Center(SubAction, CX, Top+50, .48f, White, ActionWidth - 28);
     }
-    if(Explorer&&PC->ConversationTime>0&&PC->ConversationTarget.IsValid())
+    if (PC->NoticeTime > 0 && !PC->Notice.IsEmpty())
     {
-        const float BoxWidth=FMath::Min(860.f,VW-100.f),Left=CX-BoxWidth*.5f,Top=VH-378;
-        Panel(Left,Top,BoxWidth,204);
-        Text(PC->ConversationTarget->DisplayName()+TEXT("  /  ")+PC->ConversationTarget->RoleName(),Left+22,Top+16,.70f,Amber);
-        TArray<FString> Words;PC->ConversationSpeech.ParseIntoArrayWS(Words);
-        FString CurrentLine;float Y=Top+51;
-        for(const FString& Word:Words)
-        {
-            const FString Candidate=CurrentLine.IsEmpty()?Word:CurrentLine+TEXT(" ")+Word;
-            float TW=0,TH=0;GetTextSize(Candidate,TW,TH,GEngine->GetMediumFont(),.62f*S*1.8f);
-            if(TW>(BoxWidth-44)*S&&!CurrentLine.IsEmpty())
-            {Text(CurrentLine,Left+22,Y,.62f,White);Y+=25;CurrentLine=Word;}
-            else CurrentLine=Candidate;
-        }
-        if(!CurrentLine.IsEmpty())Text(CurrentLine,Left+22,Y,.62f,White);
-        Text(TEXT("1  GREET     2  DAILY LIFE     3  LOCAL ADVICE"),Left+22,Top+148,.52f,Mint);
-        Text(TEXT("BACKSPACE  END CONVERSATION     /     WALK AWAY TO LEAVE"),Left+22,Top+178,.43f,Muted);
-    }
-    else if (PC->NoticeTime > 0 && !PC->Notice.IsEmpty())
-    {
-        Panel(CX - 360, VH - 226, 720, 52);
-        Center(PC->Notice, CX, VH - 210, .69f, White, 684);
+        const float Y=Explorer&&Explorer->ExternalViewActive()?36.f:VH-226.f;
+        Panel(CX - 360, Y, 720, 52);
+        Center(PC->Notice, CX, Y+16.f, .69f, White, 684);
     }
     if(Explorer&&!PC->bMenuVisible&&PC->ConversationTime<=0)
     {

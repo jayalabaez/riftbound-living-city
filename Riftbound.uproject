@@ -10,6 +10,7 @@
     { "Name": "LivingCityEditor", "Type": "Editor", "LoadingPhase": "Default" }
   ],
   "Plugins": [
+    { "Name": "RiftboundACE", "Enabled": true },
     { "Name": "AndroidFileServer", "Enabled": false },
     { "Name": "PythonScriptPlugin", "Enabled": true },
     { "Name": "EditorScriptingUtilities", "Enabled": true },

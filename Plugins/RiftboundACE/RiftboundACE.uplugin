@@ -1,0 +1,13 @@
+{
+    "FileVersion": 3,
+    "Version": 1,
+    "VersionName": "1.0",
+    "FriendlyName": "Riftbound • ACE Game Agent lexical retrieval",
+    "Description": "Riftbound's CPU integration of NVIDIA Game Agent SDK BM25 for citizen questions.",
+    "Category": "AI",
+    "CreatedBy": "Riftbound",
+    "CanContainContent": false,
+    "Modules": [
+        { "Name": "RiftboundACE", "Type": "Runtime", "LoadingPhase": "PreDefault" }
+    ]
+}

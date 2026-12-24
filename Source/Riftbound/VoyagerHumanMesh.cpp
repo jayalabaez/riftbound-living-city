@@ -5,6 +5,7 @@
 #include "Engine/SkeletalMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/GameStateBase.h"
+#include "GameFramework/Pawn.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Serialization/MemoryReader.h"
@@ -127,8 +128,19 @@ void UVoyagerHumanMesh::FinalizeBoneTransform()
         if(Hit&&Hit->Reaction&&(!Hit->bFatal||ComponentHasTag(TEXT("VoyagerWoundTransfer")))&&
            (Hit->DownTime>0.f||Hit->Reaction==lc::injury::pressure))ApplyWound(*Hit);
         else if(bWeaponReady&&(!Hit||(!Hit->bFatal&&!Hit->bDisarmed&&!Hit->Reacting())))ApplyWeaponPose();
+        else if(Attention.Active&&!bWeaponReady&&Hit&&!Hit->bFatal&&!Hit->Responding())
+            Attention.Apply(*GetSkeletalMeshAsset(),GetEditableComponentSpaceTransforms());
     }
     Super::FinalizeBoneTransform();
+}
+
+void UVoyagerHumanMesh::PresentAttention(float Delta,double Time,uint32 Seed,bool Talking,bool Walking,
+                                        const APawn* Partner,float ReplyRemaining,int32 ReplyCharacters)
+{
+    // Keep all directions in the mesh's radial frame. An observer without
+    // a local conversation partner follows the replicated body heading.
+    const FVector Target=Partner?GetComponentTransform().InverseTransformPosition(Partner->GetPawnViewLocation()):FVector::ZeroVector;
+    Attention.Sample(Delta,Time,Seed,Talking,Walking,Target,ReplyRemaining,ReplyCharacters);
 }
 
 void UVoyagerHumanMesh::BindWeapon(USceneComponent* Gun,const FTransform& ChestSpace,uint8 Kind)

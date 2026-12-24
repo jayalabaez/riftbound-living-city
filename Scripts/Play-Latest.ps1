@@ -31,7 +31,9 @@ $stampPath = Join-Path $root 'Packaged\Riftbound\Windows\PackagedFrom.txt'
 
 function Get-NewestInput {
     $newest = (Get-Item -LiteralPath (Join-Path $root 'Riftbound.uproject')).LastWriteTimeUtc
-    foreach ($folder in @('Source','Content','Config')) {
+    $descriptor = Get-Item -LiteralPath (Join-Path $root 'Plugins/RiftboundACE/RiftboundACE.uplugin')
+    if ($descriptor.LastWriteTimeUtc -gt $newest) { $newest = $descriptor.LastWriteTimeUtc }
+    foreach ($folder in @('Source','Content','Config','Plugins/RiftboundACE/Source','Plugins/RiftboundACE/ThirdParty')) {
         $path = Join-Path $root $folder
         if (-not (Test-Path -LiteralPath $path)) { continue }
         $latest = Get-ChildItem -LiteralPath $path -Recurse -File -ErrorAction SilentlyContinue |

@@ -3301,3 +3301,59 @@ Windows D3D12 package on the RX 7900 XT and 7800X3D, 1600 x 900 High, 60 FPS cap
 | Eight active ragdolls | 682 | 58.73 | 18.06 | 19.20 | — |
 
 The guest and listen host agreed on the shotgun pickup including 12 cells after duplicate requests. The host's pack stayed unchanged. The original precision, bleeding, carbine pickup and injury network tests passed on loopback. Local checks also covered Firefight startup, all three effects levels, police, crime, survival, Bastion clearance and save reload.
+
+## D-104 - Local citizen questions and the explorer body (2026-12-23)
+
+Residents needed to answer questions about real places, while the explorer needed
+a body visible to both the local player and crewmates. The development machine
+runs Unreal 5.8.2 and a Radeon RX 7900 XT. [NVIDIA's ACE downloads](https://developer.nvidia.com/ace-for-games)
+list older engine builds for their Unreal plugins. The [full Game Agent SDK](https://github.com/NVIDIA/game-agent-sdk#requirements)
+targets Ampere or later and CUDA. No engine downgrade, remote inference or CUDA
+runtime is required by the game.
+
+RiftboundACE is a project plugin. It compiles the unmodified Apache-licensed CPU
+BM25 implementation from NVIDIA Game Agent SDK into an isolated Unreal module.
+See Plugins/RiftboundACE/ThirdParty/GameAgentSDK/ORIGIN.md for revision and scope.
+The adapter indexes 19 authored English question topics once per process. Only
+the local submit path tokenizes input, bounded at 160 characters. Short pronoun
+questions also have explicit rules because stop-word removal can discard the
+whole question. No free text reaches the network, logs or a language model.
+A zero score has an explicit fallback. Retrieval can confuse ambiguous wording.
+A request for a personal fact reads the same city view used by the resident.
+Only service requests inspect nearby doors, bounded by one district's 60 plots.
+The server still enforces topic range, life state, distance, cooldown and line
+of sight. Questions cannot execute actions. The three original shortcuts remain.
+Ollama can rephrase greetings asynchronously. The game cancels pending
+rephrasing on follow-up, exit and timeout. Questions work with Ollama disabled.
+
+The explorer uses the existing character mesh component with the project's
+humanoid rig, plus procedural gear bound to the chest and head. Remote players
+reuse weapon, movement and thrust data and receive one reload deadline per
+reload. There is no replicated camera or per-bone stream. The local shoulder
+view costs one radius sweep and at most one convergence trace per active frame.
+First-person aiming, compressed camera clearance and home fixtures override it.
+Collision and actions still originate from the capsule and eye position.
+The shoulder preference resets when a new on-foot pawn is created.
+
+Nearby citizens add procedural gaze, listening and syllable-like jaw motion
+to existing clips within 14 m in the closest crowd tier. Wounds, alarm,
+household actions and weapons take priority. These rigs have no eyelid controls.
+The mouth timing follows reply length. This is text dialogue without Audio2Face,
+voice synthesis or microphone capture. The airborne explorer holds an existing
+stride pose. The active animation budget excludes the hidden local body in
+ordinary first person and skips gear creation on a dedicated server.
+
+Regression coverage lives in Scripts/Test-VoyagerPresence.ps1, the client
+question exchange in Scripts/Test-VoyagerCityNetwork.ps1 and the optional
+model and fallback checks in Scripts/Test-VoyagerRealism.ps1 -AI.
+
+**Local verification.** UE 5.8.2 editor and Win64 Development built. The packaged
+Asterion test on the RX 7900 XT used D3D12, 1600 x 900, High and a 60 FPS cap.
+The separate run without captures sampled 834 frames at 58.78 FPS, 18.33 ms p95
+and 26.68 ms max. The 26 topic fixtures took 0.747 ms total on a warm index.
+The patrol combat route measured 58.79 FPS over 1,130 frames, 18.23 ms p95
+and 21.72 ms max. These are short local samples. The two-process headless
+co-op run verified an answer to the guest's question and a return to street
+activity. The 24-check rendered home audit and 15-check headless realism
+audit passed, including the optional Ollama response (9.44 s), cache replay
+and disabled fallback. The primary expedition save hash did not change.

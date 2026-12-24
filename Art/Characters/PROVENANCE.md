@@ -109,3 +109,14 @@ stores root translation in centimetres and local unit quaternions in
 Unreal coordinates. The runtime mirrors the authored left-side reactions
 for right-side wounds. No external animation library or motion capture
 was used.
+
+## Voyager explorer and conversation overlays
+
+The explorer reuses the CitizenGuard skeletal mesh and existing idle, walk,
+run, aim and household clips from this pipeline. The helmet, harness, tanks
+and exhaust are original runtime geometry in VoyagerExplorerView.cpp using
+the existing ship finishes. Carried equipment reuses the game's own gear.
+VoyagerAttention.cpp adds procedural head, eye and jaw motion to existing
+joints. No new character likenesses, motion captures or voice recordings
+were imported. The separate NVIDIA CPU text index has its own license and
+revision in Plugins/RiftboundACE/ThirdParty/GameAgentSDK.

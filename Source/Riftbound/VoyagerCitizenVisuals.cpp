@@ -1,5 +1,6 @@
 #include "VoyagerCitizen.h"
 #include "VoyagerHumanMesh.h"
+#include "VoyagerCharacter.h"
 #include "Animation/AnimSingleNodeInstance.h"
 #include "Animation/AnimationAsset.h"
 #include "Components/CapsuleComponent.h"
@@ -7,6 +8,7 @@
 #include "VoyagerGuardKit.h"
 #include "VoyagerArsenal.h"
 #include "Engine/SkeletalMesh.h"
+#include "Engine/World.h"
 #include "Materials/MaterialInstanceDynamic.h"
 
 namespace VoyagerCitizenVisual
@@ -98,6 +100,10 @@ void AVoyagerCitizen::Animate(float D)
 {
     if(!bVisualsBuilt||!CitizenMesh)return;
     const double Time=SynchronizedTime();
+    auto* Human=Cast<UVoyagerHumanMesh>(CitizenMesh);
+    const bool Close=Human&&CrowdTier==0&&NearestViewerDistance<1400.f&&IsAlive()&&
+        !HomeMotion.Active()&&!Pose.bAlarmed&&!Pose.bArmed&&!Trauma.Responding()&&!Trauma.bDisarmed;
+    if(Human&&!Close)Human->ClearAttention();
     if(HomeMotion.Active() && IsAlive() && !Pose.bAlarmed && !Pose.bArmed && NearestViewerDistance<4400.f)
     {
         const TCHAR* Variant=Identity.Role==4?TEXT("Guard"):(Identity.Seed%3==0?TEXT("Female"):TEXT("Male"));
@@ -136,6 +142,31 @@ void AVoyagerCitizen::Animate(float D)
         Speed>185.f?VoyagerCitizenVisual::Run:Speed>12.f?VoyagerCitizenVisual::Walk:
         Armed?VoyagerCitizenVisual::Aim:
         Pose.Activity==VoyagerCitizenVisual::TalkActivity?VoyagerCitizenVisual::Talk:VoyagerCitizenVisual::Idle;
+    if(Close)
+    {
+        if(Armed||Clip==VoyagerCitizenVisual::Run)Human->ClearAttention();
+        else
+        {
+            const bool Talking=Clip==VoyagerCitizenVisual::Talk;
+            const APawn* Partner=Talking?ConversationPartner.Get():nullptr;
+            float Remaining=0.f;
+            int32 Characters=0;
+            // Only the actual interlocutor receives the dialogue RPC. Other
+            // observers use the replicated facing, never their own camera.
+            if(Talking)
+            {
+                auto* PC=Cast<AVoyagerController>(GetWorld()->GetFirstPlayerController());
+                if(PC&&PC->IsLocalController()&&PC->ConversationTarget==this&&PC->ConversationTime>0.f)
+                {
+                    Partner=PC->GetPawn();
+                    Remaining=PC->ConversationTime;
+                    Characters=PC->ConversationSpeech.Len();
+                }
+            }
+            Human->PresentAttention(D,Time,uint32(Identity.Seed),Talking,Clip==VoyagerCitizenVisual::Walk,
+                                    Partner,Remaining,Characters);
+        }
+    }
     if(!CharacterAnimations.IsValidIndex(Clip)||!CharacterAnimations[Clip])return;
     UAnimSingleNodeInstance* Animation=CitizenMesh->GetSingleNodeInstance();
     if(!Animation)return;
@@ -153,17 +184,9 @@ void AVoyagerCitizen::Animate(float D)
     }
     else
     {
-        // A stable tempo and phase per person. When idle outdoors, turn toward
-        // nearby activity occasionally. Never steer an aimed weapon or a conversation.
+        // The face now turns separately so glances leave the feet planted.
         const double Rate=.88+.015*(Identity.Seed%17);
         Position=float(FMath::Fmod(Time*Rate+double(Identity.Seed%109)*.37,double(Length)));
-        if(Clip==VoyagerCitizenVisual::Idle && !Pose.bAlarmed && !IsIndoors() && CrowdTier==0)
-        {
-            const double Phase=Time*Rate+Identity.Seed%91;
-            const double Look=FMath::Max(0.,FMath::Sin(Phase*.69)) * FMath::Sin(Phase*.31);
-            const FQuat Glance=Pose.Rotation.Quaternion()*FQuat(FVector::UpVector,Look*.44);
-            VisualRoot->SetWorldRotation(FQuat::Slerp(VisualRoot->GetComponentQuat(),Glance,1.-FMath::Exp(-D*11.)).GetNormalized());
-        }
     }
     // Authoritative gait distance and death timestamp keep all clients on the
     // same skinned pose without replicating bones or simulating local ragdolls.

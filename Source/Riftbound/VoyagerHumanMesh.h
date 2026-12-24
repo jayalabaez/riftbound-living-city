@@ -1,6 +1,7 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "VoyagerAttention.h"
 #include "VoyagerHumanMesh.generated.h"
 
 // AnimationSingleNode drives locomotion. Apply upper-body and wound overlays
@@ -13,7 +14,13 @@ public:
     virtual void FinalizeBoneTransform() override;
     void BindWeapon(USceneComponent* Gun,const FTransform& ChestSpace,uint8 Kind);
     void PresentWeapon();
+    void ClearAttention() { Attention.Reset(); }
+    void PresentAttention(float Delta,double Time,uint32 Seed,bool Talking,bool Walking,
+                          const APawn* Partner,float ReplyRemaining,int32 ReplyCharacters);
+    bool IsAttending() const { return Attention.Attending; }
+    float JawOpeningDegrees() const { return Attention.JawDegrees; }
 private:
+    FVoyagerAttention Attention;
     void ApplyWound(const struct FVoyagerTrauma& Hit);
     void ApplyWeaponPose();
     TWeakObjectPtr<USceneComponent> CarriedWeapon;

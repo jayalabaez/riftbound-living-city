@@ -70,7 +70,7 @@ void AVoyagerController::CloseCityPhone()
 
 void AVoyagerController::CityPhonePreviousPage(){if(bNavigationOpen)MapYaw=FMath::Fmod(MapYaw-10.f,360.f);else if(bCityPhoneVisible&&!bBackpackVisible)CityPhonePage=(CityPhonePage+5)%6;}
 void AVoyagerController::CityPhoneNextPage(){if(bNavigationOpen)MapYaw=FMath::Fmod(MapYaw+10.f,360.f);else if(bCityPhoneVisible&&!bBackpackVisible)CityPhonePage=(CityPhonePage+1)%6;}
-void AVoyagerController::CityPhoneFour(){if(bCityPhoneVisible)CityPhoneAction(4);else SelectQuickSlot(3);}
+void AVoyagerController::CityPhoneFour(){if(bCityPhoneVisible)CityPhoneAction(4);else if(ConversationTime>0)BeginQuestion();else SelectQuickSlot(3);}
 void AVoyagerController::CityPhoneFive(){if(bCityPhoneVisible)CityPhoneAction(5);else SelectQuickSlot(4);}
 void AVoyagerController::CityPhoneSix(){if(bCityPhoneVisible)CityPhoneAction(6);else SelectQuickSlot(5);}
 void AVoyagerController::CityPhoneSeven(){if(bCityPhoneVisible)CityPhoneAction(7);else SelectQuickSlot(6);}

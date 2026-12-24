@@ -1,4 +1,6 @@
 #include "VoyagerCitizen.h"
+#include "VoyagerQuestions.h"
+#include "VoyagerDestruction.h"
 #include "VoyagerVolley.h"
 #include "VoyagerBleed.h"
 #include "VoyagerCityPlan.h"
@@ -64,7 +66,7 @@ namespace
         int32 Highest=INDEX_NONE;
         for(int32 I=0;I<FMath::Min(Needs.Num(),9);++I)if(Highest==INDEX_NONE||Needs[I]>Needs[Highest])Highest=I;
         if(Highest==INDEX_NONE)return TEXT("I'm taking things as they come.");
-        if(Needs[Highest]<250)return TEXT("My needs are in good shape.");
+        if(Needs[Highest]<250)return TEXT("I'm doing all right today.");
         return Concerns[Highest];
     }
 }
@@ -478,7 +480,7 @@ FString AVoyagerCitizen::TalkTo(APawn* Player,int32 Topic)
     const auto State=GetWorld()->GetGameState<AVoyagerState>();
     if(!State||State->SystemSeed!=Identity.System||State->bTransitioning)return FString();
     const float Time=float(SynchronizedTime());
-    if(Topic<0||Topic>2||Time-LastTalkTime<.55f||FVector::DistSquared(Player->GetActorLocation(),GetActorLocation())>FMath::Square(400.f))return FString();
+    if(Topic<0||Topic>=VoyagerQuestions::Count||Time-LastTalkTime<.55f||FVector::DistSquared(Player->GetActorLocation(),GetActorLocation())>FMath::Square(400.f))return FString();
     const FVector Up=Voyager::SurfaceNormal(Identity.System,Identity.Planet,GetActorLocation());
     FCollisionQueryParams Query(SCENE_QUERY_STAT(CitizenConversation),false,Player);Query.AddIgnoredActor(this);
     FHitResult Hit;
@@ -486,32 +488,89 @@ FString AVoyagerCitizen::TalkTo(APawn* Player,int32 Topic)
     LastTalkTime=Time;ConversationPartner=Player;ConversationUntil=Time+20.f;Pose.Activity=Talk;Pose.Velocity=FVector::ZeroVector;ForceNetUpdate();
     if(Pose.bAlarmed)
         return Identity.Role==4?TEXT("I heard a disturbance. Keep your weapon lowered while I check the street. Everyone else should move inside."):TEXT("That noise put everyone on edge. I'm heading indoors until the street is quiet. Please keep your weapon lowered.");
+    namespace Ask = VoyagerQuestions;
+    if(Topic==Ask::Market||Topic==Ask::Law||Topic==Ask::Medicine)
+    {
+        // Use the same door addresses as the citizen's street graph. Only a
+        // direct question pays this cost. Collapsed businesses cannot help.
+        const int32 ServiceRole=Topic==Ask::Market?2:Topic==Ask::Law?5:1;
+        const auto* Damage=AVoyagerDestruction::Find(GetWorld());
+        double Nearest=DBL_MAX;
+        FString Place;
+        for(int32 I=0;I<AVoyagerSettlement::BuildingCount();++I)
+        {
+            const int32 Node=BuildingNode(I,Approach);
+            if(!Navigation.IsValidIndex(Node)||Navigation[Node].Links.IsEmpty())continue;
+            const double Dist=FVector::DistSquared(Player->GetActorLocation(),Navigation[Node].Position);
+            if(Dist>=Nearest)continue;
+            FVoyagerBuildingInfo Info;
+            if(!AVoyagerSettlement::GetBuildingInfo(Identity.System,Identity.Planet,Identity.Site,I,Info)||Info.Role!=ServiceRole)continue;
+            if(Damage&&!AVoyagerDestruction::SurvivingFloors(
+                Damage->FindDamage(Identity.System,Identity.Planet,Identity.Site,I),Info.FloorCount))continue;
+            Place=Info.Name;
+            Nearest=Dist;
+        }
+        const FString Tip=Ask::Advice(Topic,Identity.Role,Identity.Seed);
+        if(Place.IsEmpty())return Tip;
+        return FString::Printf(TEXT("%s is about %.0f meters from here. %s"),*Place,FMath::Sqrt(Nearest)*.01,*Tip);
+    }
+    if(Topic>=Ask::Market)return Ask::Advice(Topic,Identity.Role,Identity.Seed);
+    if(Topic==Ask::Identity)
+    {
+        const FString JobTitle=RoleName().ToLower();
+        return FString::Printf(TEXT("I'm %s. I'm %s %s here."),*DisplayName(),JobTitle==TEXT("engineer")?TEXT("an"):TEXT("a"),*JobTitle);
+    }
     FVoyagerCitizenLifeView Life;
     if(bCityLifeBound&&CityLife.IsValid()&&CityLife->GetCitizen(Identity.System,Identity.Planet,Identity.Site,Identity.Ordinal,Life)&&Life.bReady)
     {
-        FVoyagerBuildingInfo Home,Workplace;
-        const bool HasHome=AVoyagerSettlement::GetBuildingInfo(Identity.System,Identity.Planet,Identity.Site,Life.Home,Home);
-        const bool HasWork=AVoyagerSettlement::GetBuildingInfo(Identity.System,Identity.Planet,Identity.Site,Life.Workplace,Workplace);
-        if(HasHome&&Voyager::IsCityPlanet(Identity.System,Identity.Planet))Home.Name+=TEXT(" / apartment ")+VoyagerResidential::Address(Life.HomeSlot);
-        if(Topic==0)
-            return FString::Printf(TEXT("Hello, I'm %s. My home is %s. I have %s in my account. %s"),*DisplayName(),HasHome?*Home.Name:TEXT("awaiting an address"),*CreditsText(Life.MoneyMinor),*NeedSummary(Life.Needs));
-        if(Topic==1)
+        if(Topic==Ask::Greeting)
         {
-            const FString Employment=HasWork
-                ?FString::Printf(TEXT("I work at %s, from %02d:00 to %02d:00. Pay is earned while I am actually there."),*Workplace.Name,Life.ShiftStart,Life.ShiftEnd)
-                :TEXT("I'm currently unemployed and looking for a workplace.");
-            const FString Legal=Life.FineMinor>0?FString::Printf(TEXT(" I owe %s in court fines."),*CreditsText(Life.FineMinor)):TEXT("");
-            return FString::Printf(TEXT("%s I live at %s. My current balance is %s.%s"),*Employment,HasHome?*Home.Name:TEXT("an unassigned address"),*CreditsText(Life.MoneyMinor),*Legal);
+            static const TCHAR* Greetings[]={
+                TEXT("Hi, I'm "),TEXT("Good to meet you. I'm "),
+                TEXT("Oh, hey. I'm "),TEXT("We've got a minute. I'm ")
+            };
+            return FString(Greetings[uint32(Identity.Seed)%4])+DisplayName()+TEXT(". ")+NeedSummary(Life.Needs);
         }
+        if(Topic==Ask::Needs)return NeedSummary(Life.Needs);
+        if(Topic==Ask::Finance)
+        {
+            const FString Fine=Life.FineMinor>0?FString::Printf(TEXT(" I still owe %s in fines."),*CreditsText(Life.FineMinor)):TEXT("");
+            return FString::Printf(TEXT("I've got %s in the bank.%s"),*CreditsText(Life.MoneyMinor),*Fine);
+        }
+        if(Topic==Ask::Life||Topic==Ask::Work||Topic==Ask::Home)
+        {
+            FVoyagerBuildingInfo Home,Workplace;
+            const bool HasHome=AVoyagerSettlement::GetBuildingInfo(Identity.System,Identity.Planet,Identity.Site,Life.Home,Home);
+            const bool HasWork=AVoyagerSettlement::GetBuildingInfo(Identity.System,Identity.Planet,Identity.Site,Life.Workplace,Workplace);
+            if(HasHome&&Voyager::IsCityPlanet(Identity.System,Identity.Planet))Home.Name+=TEXT(" / apartment ")+VoyagerResidential::Address(Life.HomeSlot);
+            const FString Housing=HasHome?FString::Printf(TEXT("I live at %s."),*Home.Name):TEXT("I don't have a place of my own yet.");
+            if(Topic==Ask::Home)return Housing;
+            const FString Employment=HasWork
+                ?FString::Printf(TEXT("I work at %s. My shift runs from %02d:00 to %02d:00."),*Workplace.Name,Life.ShiftStart,Life.ShiftEnd)
+                :TEXT("I'm between jobs right now.");
+            if(Topic==Ask::Work)return Employment;
+            return Employment+TEXT(" ")+Housing;
+        }
+        if(Topic==Ask::Destination&&Life.GoalBuilding<0)
+            return FString::Printf(TEXT("I'm in no rush. %s"),*NeedSummary(Life.Needs));
         FVoyagerBuildingInfo Destination;
         const int32 Building=Life.GoalBuilding>=0?Life.GoalBuilding:Life.Home;
         if(AVoyagerSettlement::GetBuildingInfo(Identity.System,Identity.Planet,Identity.Site,Building,Destination))
         {
             const double Distance=FVector::Dist(Player->GetActorLocation(),Destination.DoorOutside)/100.0;
-            return FString::Printf(TEXT("My next stop is %s, about %.0f meters away. Follow the street and enter through the open door. The stairs reach all %d floors and the roof. %s"),*Destination.Name,Distance,Destination.FloorCount,*NeedSummary(Life.Needs));
+            return FString::Printf(TEXT("My next stop is %s. The entrance is about %.0f meters from here. %s"),*Destination.Name,Distance,*NeedSummary(Life.Needs));
         }
         return FString::Printf(TEXT("I'm taking a break near the square. %s"),*NeedSummary(Life.Needs));
     }
+    if(Topic==Ask::Work||Topic==Ask::Home)
+    {
+        FVoyagerBuildingInfo Place;
+        if(AVoyagerSettlement::GetBuildingInfo(Identity.System,Identity.Planet,Identity.Site,Topic==Ask::Home?Identity.Home:Identity.Workplace,Place))
+            return (Topic==Ask::Home?FString(TEXT("I live at ")):FString(TEXT("My usual stop is ")))+Place.Name+TEXT(".");
+        return TEXT("I'm still finding my feet around here.");
+    }
+    if(Topic==Ask::Finance||Topic==Ask::Needs||Topic==Ask::Destination)
+        return TEXT("I'd rather keep that to myself. Are you looking for directions?");
     if(Topic==0)
     {
         static const TCHAR* Greetings[]={TEXT("Welcome. I live here, just off the square. The cafes and market are open; walk through any marked entrance."),TEXT("Hello, traveler. I keep this district's equipment running. I'm between the workshop and my next maintenance stop."),TEXT("A new face! I work at the market. Come inside and have a look around; the street doors are open."),TEXT("Good to see you on your feet. I'm one of the medics here. The clinic is open if you need a quiet place to rest."),TEXT("Welcome to the district. You're free to explore the buildings. Please keep mining tools and ship fire away from the streets."),TEXT("Hello! I'm making deliveries around the district. These ramps lead straight into the buildings. Mind the people at the doors.")};

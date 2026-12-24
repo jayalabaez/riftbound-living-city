@@ -1,4 +1,5 @@
 #include "VoyagerCharacter.h"
+#include "VoyagerHumanMesh.h"
 #include "VoyagerVolley.h"
 #include "VoyagerBodyTrace.h"
 #include "VoyagerArsenal.h"
@@ -32,6 +33,7 @@
 #include "VoyagerWildlife.h"
 #include "VoyagerCitizen.h"
 #include "VoyagerLocalAI.h"
+#include "VoyagerQuestions.h"
 #include "VoyagerData.h"
 #include "VoyagerItemVisuals.h"
 #include "VoyagerRush.h"
@@ -84,12 +86,17 @@ public:
 };
 
 AVoyagerCharacter::AVoyagerCharacter(const FObjectInitializer& ObjectInitializer)
-    :Super(ObjectInitializer.SetDefaultSubobjectClass<UVoyagerMovementComponent>(ACharacter::CharacterMovementComponentName))
+    :Super(ObjectInitializer.SetDefaultSubobjectClass<UVoyagerMovementComponent>(ACharacter::CharacterMovementComponentName)
+        .SetDefaultSubobjectClass<UVoyagerHumanMesh>(ACharacter::MeshComponentName))
 {
     PrimaryActorTick.bCanEverTick=true;bReplicates=true;SetNetUpdateFrequency(40);
     GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Visibility,ECR_Block);
     CreateDefaultSubobject<UVoyagerSuitImpact>(TEXT("SuitImpact"));
     GetCapsuleComponent()->InitCapsuleSize(34,88);GetCharacterMovement()->MaxWalkSpeed=620;GetCharacterMovement()->JumpZVelocity=570;GetCharacterMovement()->AirControl=.4f;
+    GetMesh()->SetRelativeLocationAndRotation(FVector(0,0,-88),FRotator(0,-90,0));
+    GetMesh()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    GetMesh()->SetGenerateOverlapEvents(false);
+    GetMesh()->SetCanEverAffectNavigation(false);
     Camera=CreateDefaultSubobject<UCameraComponent>(TEXT("ExplorerCamera"));Camera->SetupAttachment(GetRootComponent());Camera->SetRelativeLocation(FVector(0,0,64));Camera->bUsePawnControlRotation=true;Camera->FieldOfView=90;
     Tool=CreateDefaultSubobject<USceneComponent>(TEXT("MultiTool"));Tool->SetupAttachment(Camera);Tool->SetRelativeLocation(FVector(42,20,-18));Tool->SetRelativeScale3D(FVector(.55f));
 }
@@ -103,6 +110,9 @@ void AVoyagerCharacter::BeginPlay()
         GetCharacterMovement()->SetGravityDirection(-Up);
         SetActorRotation(Voyager::TangentRotation(Up,GetActorForwardVector()));
     }
+    GetMesh()->SetVisibility(false);
+    GetMesh()->SetComponentTickEnabled(false);
+    if(GetNetMode()==NM_DedicatedServer)return;
     const FLinearColor Ivory(.58f,.67f,.64f),Ink(.025f,.055f,.08f),Mint(.15f,1,.69f);
     auto Piece=[&](FName N,const TCHAR* Shape,FVector L,FVector S,FLinearColor C,bool Glow=false){auto M=RiftVisual::Mesh(this,Tool,N,Shape,L,S,C,Glow);M->SetOnlyOwnerSee(true);M->SetCastShadow(false);};
     Piece(TEXT("ToolBody"),TEXT("Cube"),FVector::ZeroVector,FVector(.57f,.17f,.2f),Ivory);
@@ -111,22 +121,12 @@ void AVoyagerCharacter::BeginPlay()
     Piece(TEXT("ToolMuzzle"),TEXT("Sphere"),FVector(42,0,0),FVector(.13f),Mint,true);
     Piece(TEXT("ToolGrip"),TEXT("Cube"),FVector(-12,0,-16),FVector(.16f,.13f,.29f),Ink);
     Piece(TEXT("ToolDisplay"),TEXT("Cube"),FVector(0,-9,2),FVector(.25f,.008f,.10f),Mint,true);
-    auto Body=RiftVisual::Mesh(this,GetRootComponent(),TEXT("ExplorerSuit"),TEXT("Cylinder"),FVector(0,0,-20),FVector(.55f,.55f,.95f),Ivory);Body->SetOwnerNoSee(true);
-    auto Helmet=RiftVisual::Mesh(this,GetRootComponent(),TEXT("ExplorerHelmet"),TEXT("Sphere"),FVector(0,0,48),FVector(.45f),Ink);Helmet->SetOwnerNoSee(true);
-    auto Visor=RiftVisual::Mesh(this,GetRootComponent(),TEXT("ExplorerVisor"),TEXT("Sphere"),FVector(14,0,50),FVector(.2f,.36f,.22f),Mint,true);Visor->SetOwnerNoSee(true);
-    for(int I=-1;I<=1;I+=2){auto Leg=RiftVisual::Mesh(this,GetRootComponent(),FName(*FString::Printf(TEXT("Boot%d"),I)),TEXT("Cube"),FVector(0,I*15,-66),FVector(.2f,.21f,.44f),Ink);Leg->SetOwnerNoSee(true);Suit.Add(Leg);}
-    // A twin-nozzle jetpack on the suit's back; its exhaust shows while it thrusts.
-    auto Pack=RiftVisual::Mesh(this,GetRootComponent(),TEXT("JetpackBody"),TEXT("Cube"),FVector(-30,0,8),FVector(.16f,.42f,.5f),Ink);Pack->SetOwnerNoSee(true);
-    Suit.Append({Body,Helmet,Visor,Pack});
-    for(int I=-1;I<=1;I+=2)
-    {
-        auto Flame=RiftVisual::Mesh(this,GetRootComponent(),FName(*FString::Printf(TEXT("JetpackFlame%d"),I)),TEXT("Cone"),FVector(-32,I*13,-48),FVector(.12f,.12f,.45f),FLinearColor(1.f,.45f,.08f),true);
-        Flame->SetRelativeRotation(FRotator(180,0,0));Flame->SetOwnerNoSee(true);Flame->SetVisibility(false);JetFlames.Add(Flame);
-    }
+    Tool->SetVisibility(false,true);
+    ExplorerView.Build(this);
 }
 UVoyagerMovementComponent* AVoyagerCharacter::GetVoyagerMovement() const{return Cast<UVoyagerMovementComponent>(GetCharacterMovement());}
 void AVoyagerCharacter::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const{Super::GetLifetimeReplicatedProps(OutLifetimeProps);    DOREPLIFETIME_CONDITION(AVoyagerCharacter,DigProgressPermille,COND_OwnerOnly);
-DOREPLIFETIME(AVoyagerCharacter,HomeMotion);DOREPLIFETIME(AVoyagerCharacter,Health);DOREPLIFETIME(AVoyagerCharacter,bWeaponMode);DOREPLIFETIME(AVoyagerCharacter,Loadout);DOREPLIFETIME(AVoyagerCharacter,HeldSupply);DOREPLIFETIME_CONDITION(AVoyagerCharacter,bJetpackFlame,COND_SkipOwner);}
+DOREPLIFETIME(AVoyagerCharacter,HomeMotion);DOREPLIFETIME(AVoyagerCharacter,Health);DOREPLIFETIME(AVoyagerCharacter,bWeaponMode);DOREPLIFETIME(AVoyagerCharacter,Loadout);DOREPLIFETIME(AVoyagerCharacter,ReloadEndTime);DOREPLIFETIME(AVoyagerCharacter,HeldSupply);DOREPLIFETIME_CONDITION(AVoyagerCharacter,bJetpackFlame,COND_SkipOwner);}
 bool AVoyagerCharacter::CanAct() const
 {
     if(Health<=0||InHomeAction())return false;
@@ -149,7 +149,32 @@ void AVoyagerCharacter::SetupPlayerInputComponent(UInputComponent* I)
     I->BindKey(EKeys::Z,IE_Pressed,this,&AVoyagerCharacter::PreviousSiegeWeapon);
     I->BindKey(EKeys::Q,IE_Pressed,this,&AVoyagerCharacter::CycleSupply);
     I->BindKey(EKeys::C,IE_Pressed,this,&AVoyagerCharacter::ToggleBodycam);
+    I->BindKey(EKeys::F6,IE_Pressed,this,&AVoyagerCharacter::ToggleThirdPerson);
 }
+void AVoyagerCharacter::ToggleThirdPerson()
+{
+    if(!IsLocallyControlled()||!CanAct()||!GetMesh()->GetSkeletalMeshAsset())return;
+    bThirdPerson=!bThirdPerson;
+}
+
+float AVoyagerCharacter::WeaponReloadProgress() const
+{
+    const auto* State=GetWorld()->GetGameState<AVoyagerState>();
+    if(!State||!bWeaponMode||InHomeAction()||ReloadEndTime<=0.f)return -1.f;
+    const float Left=ReloadEndTime-float(State->GetServerWorldTimeSeconds());
+    return Left>0.f?FMath::Clamp(1.f-Left/1.4f,0.f,1.f):-1.f;
+}
+
+void AVoyagerCharacter::BeginWeaponReload(float Duration)
+{
+    if(!HasAuthority())return;
+    if(auto* State=GetWorld()->GetGameState<AVoyagerState>())
+    {
+        ReloadEndTime=float(State->GetServerWorldTimeSeconds())+Duration;
+        ForceNetUpdate();
+    }
+}
+
 void AVoyagerCharacter::ToggleBodycam()
 {
     bBodycam=!bBodycam;
@@ -327,7 +352,6 @@ void AVoyagerCharacter::Tick(float D)
         const FVector Up=(VoyagerHollow::Near(PlanetState->SystemSeed,GetActorLocation())?FVector::UpVector:Voyager::SurfaceNormal(PlanetState->SystemSeed,Planet,GetActorLocation()));
         GetCharacterMovement()->SetGravityDirection(-Up);
         if(IsLocallyControlled()||HasAuthority())SetActorRotation(Voyager::TangentRotation(Up,GetActorForwardVector()));
-        if(IsLocallyControlled())Tool->SetVisibility(HeldSupply<0&&(!bWeaponMode||AVoyagerCityfall::Find(GetWorld()))&&(bMining||MiningFeedback>.05f),true);
     }
     if(HasAuthority()&&PlanetState&&VoyagerHollow::Near(PlanetState->SystemSeed,GetActorLocation())&&
         GetActorLocation().Z<VoyagerHollow::Origin.Z-2500.)
@@ -336,15 +360,15 @@ void AVoyagerCharacter::Tick(float D)
         GetCharacterMovement()->StopMovementImmediately();
         SetActorLocation(VoyagerHollow::Origin+FVector(-15700,0,200));
     }
-    if(HomeMotion.Active()||HomeVisual.LastKind)UpdateHomeAction();
     Super::Tick(D);ScanPulse=FMath::Max(0.f,ScanPulse-D*.42f);MiningFeedback=FMath::Max(0.f,MiningFeedback-D);
+    if(HomeMotion.Active()||HomeVisual.LastKind)UpdateHomeAction();
+    bool bThrust=false;
     if(auto* Movement=GetVoyagerMovement())
     {
         if(IsLocallyControlled()&&!CanAct())Movement->SetJetpackInput(false);
         if(HasAuthority()&&bJetpackFlame!=Movement->IsJetpackThrusting())bJetpackFlame=Movement->IsJetpackThrusting();
         // Machines that simulate this pawn's movement know; everyone else reads the flag.
-        const bool bFlame=IsLocallyControlled()||HasAuthority()?Movement->IsJetpackThrusting():bJetpackFlame;
-        for(UStaticMeshComponent* Flame:JetFlames)if(Flame&&Flame->GetVisibleFlag()!=bFlame)Flame->SetVisibility(bFlame);
+        bThrust=IsLocallyControlled()||HasAuthority()?Movement->IsJetpackThrusting():bJetpackFlame;
     }
     if(IsLocallyControlled())
     {
@@ -358,8 +382,6 @@ void AVoyagerCharacter::Tick(float D)
         const float Bob=FMath::Sin(GetWorld()->TimeSeconds*10)*FMath::Min(GetVelocity().Size2D()/620.f,1.f);
         FireKick=FMath::Max(0.f,FireKick-D);
         const float Kick=FMath::Sin(UE_PI*FMath::Sqrt(FireKick/.14f));
-        Tool->SetRelativeLocation(FVector(42-5*Kick,20+Bob*.6f,-18+Bob*.8f+Kick*2));
-        Tool->SetRelativeRotation(FRotator(Kick*8.,0.,-Kick*2.));
         // A local camera treatment only: authoritative movement and aiming stay intact.
         // Distance-driven gait stops immediately when standing still, including on
         // remote spherical worlds where world-XY velocity is not the walking plane.
@@ -372,19 +394,71 @@ void AVoyagerCharacter::Tick(float D)
             !Pilot->bBackpackVisible&&!Pilot->bNavigationOpen&&!InHomeAction();
         const bool Focus=Armed&&Pilot->ReloadRemaining<=0&&(Pilot->IsInputKeyDown(EKeys::LeftAlt)||
             Pilot->IsInputKeyDown(EKeys::MiddleMouseButton)||(Gun&&Pilot->IsInputKeyDown(EKeys::RightMouseButton)));
+        // Keep authoritative rays at eye level. The shoulder camera looks
+        // back onto that same ray and retracts against solid scenery.
+        const bool External=bThirdPerson&&!Focus&&!InHomeAction()&&GetNetMode()!=NM_DedicatedServer&&
+            (!PlanetState||!PlanetState->bTransitioning)&&GetMesh()->GetSkeletalMeshAsset();
+        if(!External)ExplorerView.Retract();
+        bExternalView=External&&ExplorerView.PlaceCamera(this,D,ExternalEye,ExternalFacing);
+        if(!bExternalView)
+        {
+            if(Tool->GetAttachParent()!=Camera)
+            {
+                Tool->AttachToComponent(Camera,FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+                Tool->SetRelativeScale3D(FVector(.55f));
+                for(USceneComponent* Part:Tool->GetAttachChildren())if(auto* Piece=Cast<UPrimitiveComponent>(Part))Piece->SetOnlyOwnerSee(true);
+            }
+            Tool->SetRelativeLocationAndRotation(FVector(42-5*Kick,20+Bob*.6f,-18+Bob*.8f+Kick*2),FRotator(Kick*8.,0.,-Kick*2.));
+            const bool DrawTool=!InHomeAction()&&HeldSupply<0&&(!bWeaponMode||Siege)&&(bMining||MiningFeedback>.05f);
+            if(Tool->GetVisibleFlag()!=DrawTool)Tool->SetVisibility(DrawTool,true);
+        }
         const float Wide=bBodycam?100.f:90.f;
         const float Narrow=Gun?FMath::Min(Wide-1.f,float(Gun->zoom_deg)):50.f;
         Camera->SetFieldOfView(FMath::FInterpTo(Camera->FieldOfView,Focus?Narrow:Wide,D,15.f));
         const float Aim=Armed?FMath::Clamp((Wide-Camera->FieldOfView)/(Wide-Narrow),0.f,1.f):0.f;
         const float Reload=Armed&&Pilot->ReloadRemaining>0?1.f-Pilot->ReloadRemaining/1.4f:0.f;
-        VoyagerSidearmView::Update(this,Camera,Aim,Kick,Reload,Pilot?Pilot->Magazine:0,Armed,EquippedWeapon());
-        if(bBodycam&&CanAct()&&!Armed)
+        VoyagerSidearmView::Update(this,Camera,Aim,Kick,Reload,Pilot?Pilot->Magazine:0,Armed&&!bExternalView,EquippedWeapon());
+        if(bBodycam&&CanAct()&&!Armed&&!bExternalView)
             Camera->AddAdditiveOffset(FTransform(FRotator(0,0,FMath::Sin(CameraStride*.5f)*.38f*Gait),
                 FVector(0,FMath::Sin(CameraStride*.5f)*.65f*Gait,FMath::Sin(CameraStride)*1.05f*Gait)),0.f);
         auto& Lens=Camera->PostProcessSettings;
         Lens.bOverride_VignetteIntensity=true;Lens.VignetteIntensity=EquippedWeapon()==EVoyagerItem::Sniper?FMath::Lerp(.13f,.8f,Aim):bBodycam?.25f:.12f;
         Lens.bOverride_SceneFringeIntensity=true;Lens.SceneFringeIntensity=bBodycam?.12f:0.f;
         Lens.bOverride_FilmGrainIntensity=true;Lens.FilmGrainIntensity=bBodycam&&!Armed?.035f:0.f;
+    }
+    if(GetNetMode()!=NM_DedicatedServer)
+    {
+        const bool External=!IsLocallyControlled()||bExternalView;
+        ExplorerView.Present(this,D,External,InHomeAction(),bThrust);
+        if(External)
+        {
+            if(Tool->GetAttachParent()!=GetMesh())
+            {
+                Tool->AttachToComponent(GetMesh(),FAttachmentTransformRules::SnapToTargetNotIncludingScale,TEXT("wrist_R"));
+                Tool->SetRelativeLocationAndRotation(FVector(-4,12,4),FRotator(0,110,0));
+                Tool->SetRelativeScale3D(FVector(.4f));
+                for(USceneComponent* Part:Tool->GetAttachChildren())if(auto* Piece=Cast<UPrimitiveComponent>(Part))Piece->SetOnlyOwnerSee(false);
+            }
+            const bool DrawTool=!InHomeAction()&&HeldSupply<0&&!bWeaponMode&&(bMining||MiningFeedback>.05f);
+            if(Tool->GetVisibleFlag()!=DrawTool)Tool->SetVisibility(DrawTool,true);
+        }
+        if(SupplyVisual)
+        {
+            // Reuse the actual held item for both perspectives.
+            if(External&&SupplyVisual->GetAttachParent()!=GetMesh())
+            {
+                SupplyVisual->AttachToComponent(GetMesh(),FAttachmentTransformRules::SnapToTargetNotIncludingScale,TEXT("wrist_R"));
+                SupplyVisual->SetRelativeLocation(FVector(0,6,-1));
+                SupplyVisual->SetOnlyOwnerSee(false);
+            }
+            else if(!External&&SupplyVisual->GetAttachParent()!=Camera)
+            {
+                SupplyVisual->AttachToComponent(Camera,FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+                SupplyVisual->SetRelativeLocationAndRotation(FVector(60,18,-20),FRotator(0,-20,-8));
+                SupplyVisual->SetOnlyOwnerSee(true);
+            }
+            if(SupplyVisual->GetVisibleFlag()==InHomeAction())SupplyVisual->SetVisibility(!InHomeAction());
+        }
     }
     if(HasAuthority())
     {
@@ -475,6 +549,12 @@ void AVoyagerCharacter::FaceRotation(FRotator NewControlRotation,float DeltaTime
     const int32 Planet=Voyager::NearestPlanet(State->SystemSeed,GetActorLocation());
     SetActorRotation(Voyager::TangentRotation((VoyagerHollow::Near(State->SystemSeed,GetActorLocation())?FVector::UpVector:Voyager::SurfaceNormal(State->SystemSeed,Planet,GetActorLocation())),NewControlRotation.Vector()));
 }
+FRotator AVoyagerCharacter::GetBaseAimRotation() const
+{
+    // APawn defaults to GetPlayerViewPoint. A shoulder view has a
+    // convergence angle which must never be applied twice to an eye ray.
+    return bThirdPerson&&IsLocallyControlled()?GetViewRotation():Super::GetBaseAimRotation();
+}
 FVector AVoyagerCharacter::GetPawnViewLocation() const
 {return GetActorLocation()+GetActorUpVector()*64;}
 AVoyagerAnimal* AVoyagerCharacter::FocusedAnimal() const
@@ -543,46 +623,39 @@ void AVoyagerCharacter::UpdateHomeAction()
     auto* Body=GetMesh();
     if(!Body)return;
     const bool Playing=HomeMotion.Active()&&Now<HomeMotion.End;
-    if(Playing && !Body->GetSkeletalMeshAsset())
-    {
-        auto* Asset=LoadObject<USkeletalMesh>(nullptr,TEXT("/Game/Characters/Import/Male/CitizenMale/SkeletalMeshes/CitizenMale.CitizenMale"));
-        if(!Asset)return;
-        Body->SetSkeletalMeshAsset(Asset);
-        Body->SetAnimationMode(EAnimationMode::AnimationSingleNode);
-        Body->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-        Body->SetGenerateOverlapEvents(false);
-        Body->SetCanEverAffectNavigation(false);
-        Body->SetAbsolute(true,true,true);
-        Body->SetCastShadow(true);
-        Body->SetVisibility(false);
-    }
-    if(Playing)
+    if(Playing&&Body->GetSkeletalMeshAsset())
     {
         if(!HomeVisual.LastKind)
         {
+            Body->SetAbsolute(true,true,true);
             Body->SetVisibility(true);
             Body->SetComponentTickEnabled(true);
-            for(UStaticMeshComponent* Part:Suit)Part->SetVisibility(false);
-            if(SupplyVisual)SupplyVisual->SetVisibility(false);
         }
         Body->SetWorldLocationAndRotation(HomeMotion.Anchor,
             HomeMotion.Facing.Quaternion()*FQuat(FVector::UpVector,-UE_PI*.5));
-        HomeVisual.Apply(Body,TEXT("Male"),HomeMotion,Now);
+        HomeVisual.Apply(Body,TEXT("Guard"),HomeMotion,Now);
     }
     else if(HomeVisual.LastKind)
     {
         HomeVisual.Clear();
-        Body->SetVisibility(false);
-        Body->SetComponentTickEnabled(false);
-        for(UStaticMeshComponent* Part:Suit)Part->SetVisibility(true);
-        if(SupplyVisual)SupplyVisual->SetVisibility(true);
+        Body->SetAbsolute(false,false,false);
+        Body->SetRelativeLocationAndRotation(FVector(0,0,-GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight()),FRotator(0,-90,0));
     }
 }
 
 void AVoyagerCharacter::CalcCamera(float DeltaTime,FMinimalViewInfo& OutResult)
 {
     Super::CalcCamera(DeltaTime,OutResult);
-    if(VoyagerCosmos::CrewView(GetWorld(),OutResult)||!HomeMotion.Active())return;
+    if(VoyagerCosmos::CrewView(GetWorld(),OutResult))return;
+    if(!HomeMotion.Active())
+    {
+        if(bExternalView&&IsLocallyControlled())
+        {
+            OutResult.Location=ExternalEye;
+            OutResult.Rotation=ExternalFacing;
+        }
+        return;
+    }
     const auto* State=GetWorld()->GetGameState<AVoyagerState>();
     if(!State)return;
     const auto View=HomeMotion.View(float(State->GetServerWorldTimeSeconds()));
@@ -713,13 +786,13 @@ void AVoyagerCharacter::ServerInteract_Implementation()
 }
 void AVoyagerCharacter::ServerTalk_Implementation(int32 Topic)
 {
-    if(!CanAct()||Topic<0||Topic>2||GetWorld()->GetTimeSeconds()-LastTalk<.35f)return;
+    if(!CanAct()||Topic<0||Topic>=VoyagerQuestions::Count||GetWorld()->GetTimeSeconds()-LastTalk<.35f)return;
     auto* Citizen=TalkPartner.Get();auto* PC=Cast<AVoyagerController>(Controller);
     if(!Citizen||!Citizen->IsAlive()||!PC)return;
     if(FVector::DistSquared(GetActorLocation(),Citizen->GetActorLocation())>400.0*400.0){TalkPartner.Reset();return;}
     LastTalk=GetWorld()->GetTimeSeconds();
     const FString Reply=Citizen->TalkTo(this,Topic);
-    if(!Reply.IsEmpty())PC->ShowConversation(Citizen,Reply);
+    if(!Reply.IsEmpty())PC->ShowConversation(Citizen,Reply,Topic==VoyagerQuestions::Greeting&&!Citizen->IsAlarmed());
 }
 void AVoyagerCharacter::ServerEndTalk_Implementation()
 {
@@ -892,7 +965,11 @@ void AVoyagerCharacter::MiningBeam_Implementation(FVector End,bool Success,uint8
 {
     if(GetNetMode()==NM_DedicatedServer)return;
     FVector Start=GetPawnViewLocation();
-    if(IsLocallyControlled())Start=bWeaponMode?VoyagerSidearmView::Muzzle(this,Camera):Tool->GetComponentLocation()+Camera->GetForwardVector()*30;
+    if(IsLocallyControlled()&&!bExternalView)
+        Start=bWeaponMode?VoyagerSidearmView::Muzzle(this,Camera):Tool->GetComponentLocation()+Camera->GetForwardVector()*30;
+    else if(bWeaponMode)Start=ExplorerView.Muzzle(Start);
+    else if(Tool&&Tool->GetAttachParent()==GetMesh())Start=Tool->GetComponentLocation();
+    else if(Tool->GetAttachParent()==GetMesh())Start=Tool->GetComponentTransform().TransformPosition({42.,0.,0.});
     ImpactMark=Mark;
     const bool Gun=bWeaponMode;
     if(Gun)FireKick=.14f;
@@ -923,6 +1000,7 @@ void AVoyagerController::ReloadOrRace()
 
 void AVoyagerController::BeginPlay(){Super::BeginPlay();GetWorld()->GetWorldSettings()->bEnableWorldBoundsChecks=false;if(IsLocalController()){
     SetInputMode(FInputModeGameOnly());bShowMouseCursor=false;
+    VoyagerQuestions::Prepare();
     GConfig->GetInt(TEXT("Voyager.Graphics"),TEXT("Quality"),GraphicsLevel,GGameUserSettingsIni);
     FParse::Value(FCommandLine::Get(),TEXT("VoyagerQuality="),GraphicsLevel);
     ApplyGraphics(GraphicsLevel,false);
@@ -972,7 +1050,7 @@ void AVoyagerController::UpdateRotation(float D)
     Forward=FQuat(Right,-FMath::DegreesToRadians(PitchDelta)).RotateVector(Forward);
     const FRotator View=FRotationMatrix::MakeFromXZ(Forward,Up).Rotator();SetControlRotation(View);Explorer->FaceRotation(View,D);
 }
-void AVoyagerController::EndPlay(const EEndPlayReason::Type R){UVoyagerLocalAI::CancelConversation(this);CloseNavigation();CloseCityPhone();HideMenu();Super::EndPlay(R);}
+void AVoyagerController::EndPlay(const EEndPlayReason::Type R){EndQuestion();UVoyagerLocalAI::CancelConversation(this);CloseNavigation();CloseCityPhone();HideMenu();Super::EndPlay(R);}
 void AVoyagerController::SetupInputComponent()
 {
     Super::SetupInputComponent();InputComponent->BindAction("Menu",IE_Pressed,this,&AVoyagerController::ToggleMenu);InputComponent->BindAction("Save",IE_Pressed,this,&AVoyagerController::SaveInput);InputComponent->BindAction("Upgrade",IE_Pressed,this,&AVoyagerController::UpgradeInput);
@@ -1022,10 +1100,15 @@ void AVoyagerController::ServerReload_Implementation()
     if(!Explorer||Explorer->Health<=0||!Explorer->bWeaponMode||!PS||Magazine>=24||ReloadRemaining>0)return;
     if(auto Law=AVoyagerLaw::Find(GetWorld());Law&&Law->IsJailed(this))return;
     if(PS->ItemCount(EVoyagerItem::EnergyCell)<=0){Notify(TEXT("No energy cells. Craft ammunition in I / backpack."));return;}
-    ReloadRemaining=1.4f;ForceNetUpdate();
+    ReloadRemaining=1.4f;Explorer->BeginWeaponReload(ReloadRemaining);ForceNetUpdate();
 }
-void AVoyagerController::ShowConversation_Implementation(AVoyagerCitizen* Citizen,const FString& Speech)
-{ConversationTarget=Citizen;ConversationSpeech=Speech;ConversationTime=20.f;UVoyagerLocalAI::EnrichConversation(this,Citizen,Speech);}
+void AVoyagerController::ShowConversation_Implementation(AVoyagerCitizen* Citizen,const FString& Speech,bool bAllowRewrite)
+{
+    if(ConversationTarget.Get()!=Citizen)EndQuestion();
+    UVoyagerLocalAI::CancelConversation(this);
+    ConversationTarget=Citizen;ConversationSpeech=Speech;ConversationTime=20.f;
+    if(bAllowRewrite)UVoyagerLocalAI::EnrichConversation(this,Citizen,Speech);
+}
 void AVoyagerController::SelectShotgun(){SelectQuickSlot(VoyagerHotbar::WeaponSlot(EVoyagerItem::Shotgun));}
 void AVoyagerController::SelectPistol(){if(bNavigationOpen)MapZoomIn();else SelectQuickSlot(VoyagerHotbar::WeaponSlot(EVoyagerItem::Pistol));}
 void AVoyagerController::SelectSniper(){if(bNavigationOpen)MapZoomOut();else SelectQuickSlot(VoyagerHotbar::WeaponSlot(EVoyagerItem::Sniper));}
@@ -1036,6 +1119,7 @@ void AVoyagerController::TalkDirections(){if(!bCityPhoneVisible&&ConversationTim
 void AVoyagerController::CloseConversation()
 {
     if(bCityPhoneVisible){CloseCityPhone();return;}
+    EndQuestion();
     UVoyagerLocalAI::CancelConversation(this);
     if(ConversationTarget.IsValid())if(auto* Explorer=Cast<AVoyagerCharacter>(GetPawn()))Explorer->ServerEndTalk();
     ConversationTime=0;ConversationTarget.Reset();ConversationSpeech.Empty();
@@ -1044,7 +1128,7 @@ void AVoyagerController::SaveInput(){ServerSave();}
 void AVoyagerController::UpgradeInput(){if(!bCityPhoneVisible)ServerUpgrade();}
 void AVoyagerController::ServerSave_Implementation(){if(auto GM=GetWorld()->GetAuthGameMode<AVoyagerGameMode>())Notify(GM->SaveExpedition(true)?TEXT("Expedition saved. Continue from this planet next time."):TEXT("The expedition could not be saved. Please try again."));}
 void AVoyagerController::ServerUpgrade_Implementation(){if(auto GM=GetWorld()->GetAuthGameMode<AVoyagerGameMode>())GM->UpgradeShip(this);}
-void AVoyagerController::ToggleMenu(){if(bNavigationOpen){CloseNavigation();return;}if(bCityPhoneVisible){CloseCityPhone();return;}if(bMenuVisible)HideMenu();else ShowMenu();}
+void AVoyagerController::ToggleMenu(){if(IsAskingQuestion()){EndQuestion();return;}if(bNavigationOpen){CloseNavigation();return;}if(bCityPhoneVisible){CloseCityPhone();return;}if(bMenuVisible)HideMenu();else ShowMenu();}
 void AVoyagerController::HideMenu()
 {
     if(MenuWidget.IsValid()&&GEngine&&GEngine->GameViewport)GEngine->GameViewport->RemoveViewportWidgetContent(MenuWidget.ToSharedRef());
@@ -1085,7 +1169,7 @@ void AVoyagerController::ShowMenu()
       +SVerticalBox::Slot().AutoHeight().Padding(0,14,0,4)[Label(TEXT("Join a host IP  /  shared star system  /  up to 4 players"),11)]
       +SVerticalBox::Slot().AutoHeight().Padding(0,4)[SAssignNew(AddressBox,SEditableTextBox).Text(FText::FromString(TEXT("127.0.0.1"))).Font(FCoreStyle::GetDefaultFontStyle("Regular",16))]
       +SVerticalBox::Slot().AutoHeight().Padding(0,4)[SNew(SButton).ContentPadding(12).OnClicked_Lambda([this](){FString Address=AddressBox->GetText().ToString().TrimStartAndEnd();bool Valid=!Address.IsEmpty();for(TCHAR C:Address)if(!FChar::IsAlnum(C)&&C!=TEXT('.')&&C!=TEXT(':')&&C!=TEXT('-'))Valid=false;if(Valid){HideMenu();ClientTravel(Address,TRAVEL_Absolute);}return FReply::Handled();})[Label(TEXT("CONNECT TO EXPEDITION"),14)]]
-      +SVerticalBox::Slot().AutoHeight().Padding(0,18,0,6)[Label(TEXT("ON FOOT  WASD move / F scan / LMB mine / V sidearm / E interact\nSURVIVAL  I backpack / 1-8 craft, cook or eat / R reload\nLAW  Escape pursuit / watch for armed security drones\nCITY  P phone / arrows pages / 1-8 actions / P or Esc close\nWalk through signed doors / 1-3 dialogue / Backspace end\nFLIGHT  WASD thrust / mouse steer / Space rise / Ctrl descend\nShift boost / LMB lasers / E land below 10 m or exit\nSPACE above 60 km / Tab target / J cruise / B outbound / Y return / H next star\nPEREGRINE   Z / X roll / C loop / aim to lock / Q missile\nHANGAR   O roof / hold Space to launch / G cabin / E pilot"),11)]
+      +SVerticalBox::Slot().AutoHeight().Padding(0,18,0,6)[Label(TEXT("ON FOOT  WASD move / F scan / LMB mine / V sidearm / E interact\nSURVIVAL  I backpack / 1-8 craft, cook or eat / R reload\nLAW  Escape pursuit / watch for armed security drones\nCITY  P phone / arrows pages / 1-8 actions / P or Esc close\nF6 shoulder view / 1-3 dialogue / 4 ask / Backspace end\nFLIGHT  WASD thrust / mouse steer / Space rise / Ctrl descend\nShift boost / LMB lasers / E land below 10 m or exit\nSPACE above 60 km / Tab target / J cruise / B outbound / Y return / H next star\nPEREGRINE   Z / X roll / C loop / aim to lock / Q missile\nHANGAR   O roof / hold Space to launch / G cabin / E pilot"),11)]
       +SVerticalBox::Slot().AutoHeight().Padding(0,4)[SNew(SButton).ContentPadding(10).OnClicked_Lambda([this](){ServerSave();ConsoleCommand(TEXT("quit"));return FReply::Handled();})[Label(TEXT("SAVE AND QUIT"),13)]]
     ]];
     MenuWidget=SNew(SVoyagerMenu).OnClose_Lambda([this](){HideMenu();})[Content];GEngine->GameViewport->AddViewportWidgetContent(MenuWidget.ToSharedRef(),100);
@@ -1099,7 +1183,9 @@ void AVoyagerController::Tick(float D)
     {ReloadRemaining=FMath::Max(0.f,ReloadRemaining-D);if(ReloadRemaining==0)if(auto PS=GetPlayerState<AVoyagerPlayerState>())Magazine=FMath::Min(24,PS->ItemCount(EVoyagerItem::EnergyCell));}
     if(bCityPhoneVisible&&(GetPawn()!=CityPhonePawn.Get()||!GetPawn()))CloseCityPhone();
     if(bNavigationOpen&&(GetPawn()!=NavigationPawn.Get()||!GetPawn()))CloseNavigation();
+    const bool HadConversation=ConversationTime>0.f;
     ConversationTime=FMath::Max(0.f,ConversationTime-D);
+    if(HadConversation&&ConversationTime<=0.f)CloseConversation();
     if(ConversationTime>0&&(!ConversationTarget.IsValid()||!ConversationTarget->IsAlive()||!Cast<AVoyagerCharacter>(GetPawn())||
         FVector::DistSquared(GetPawn()->GetActorLocation(),ConversationTarget->GetActorLocation())>500.0*500.0))CloseConversation();
     if(FParse::Param(FCommandLine::Get(),TEXT("VoyagerProbe")))RunProbe(D);

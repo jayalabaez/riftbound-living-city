@@ -64,7 +64,7 @@ function Get-NetworkChecks([string]$HostText, [string]$ClientText) {
     foreach ($marker in @('TWO_PLANET_FIXTURE', 'AUTHORITATIVE_POPULATIONS', 'AUTHORITATIVE_MOTION', 'DIALOGUE_FIXTURE', 'CLIENT_ALARM_AUTHORITY')) {
         $result["host_$($marker.ToLowerInvariant())"] = $HostText -match ("VOYAGER CITY NETWORK AUDIT PASS $marker net=2\b")
     }
-    foreach ($marker in @('REMOTE_IDENTITIES_AND_POSES', 'REPLICATED_POPULATIONS', 'REPLICATED_MOTION', 'INTERACT_RPC_DIALOGUE', 'TOPIC_RPC_DIALOGUE', 'END_CONVERSATION_RPC', 'REPLICATED_ALARM')) {
+    foreach ($marker in @('REMOTE_IDENTITIES_AND_POSES', 'REPLICATED_POPULATIONS', 'REPLICATED_MOTION', 'INTERACT_RPC_DIALOGUE', 'TOPIC_RPC_DIALOGUE', 'ACE_QUESTION_RPC', 'END_CONVERSATION_RPC', 'REPLICATED_ALARM')) {
         $result["client_$($marker.ToLowerInvariant())"] = $ClientText -match ("VOYAGER CITY NETWORK AUDIT PASS $marker net=3\b")
     }
     $result['host_complete'] = $HostText -match 'VOYAGER CITY NETWORK AUDIT COMPLETE PASS net=2\b'

@@ -1,5 +1,6 @@
 #include "VoyagerCharacter.h"
 #include "VoyagerCitizen.h"
+#include "VoyagerQuestions.h"
 #include "VoyagerSettlement.h"
 #include "VoyagerGameMode.h"
 #include "VoyagerData.h"
@@ -195,13 +196,24 @@ void AVoyagerController::RunCityNetworkAudit(float DeltaSeconds)
     {
         if(ConversationTime>0.f&&!ConversationSpeech.IsEmpty()&&ConversationSpeech!=Audit.Greeting)
         {
+            if(Elapsed<1.f)return;
             UE_LOG(LogTemp,Display,TEXT("VOYAGER CITY NETWORK AUDIT PASS TOPIC_RPC_DIALOGUE net=%d chars=%d"),Net,ConversationSpeech.Len());
-            Audit.ResumePosition=Audit.Subject.IsValid()?Audit.Subject->GetActorLocation():FVector::ZeroVector;
-            CloseConversation();Advance();return;
+            Explorer->ServerTalk(VoyagerQuestions::Resolve(TEXT("Where is my ship?")));
+            Advance();return;
         }
         if(Elapsed>8.f)Fail(TEXT("TOPIC_CLIENT_RPC"));return;
     }
-    if(TestStage==5&&Elapsed>5.f)
+    if(TestStage==5)
+    {
+        if(ConversationTime>0.f&&ConversationTarget==Audit.Subject&&ConversationSpeech.Contains(TEXT("[L]")))
+        {
+            UE_LOG(LogTemp,Display,TEXT("VOYAGER CITY NETWORK AUDIT PASS ACE_QUESTION_RPC net=%d chars=%d"),Net,ConversationSpeech.Len());
+            Audit.ResumePosition=Audit.Subject.IsValid()?Audit.Subject->GetActorLocation():FVector::ZeroVector;
+            CloseConversation();Advance();return;
+        }
+        if(Elapsed>8.f)Fail(TEXT("ACE_QUESTION_RPC"));return;
+    }
+    if(TestStage==6&&Elapsed>5.f)
     {
         auto* Subject=Audit.Subject.Get();
         if(!Subject||Subject->ActivityName()==TEXT("Speaking with you")||FVector::Dist(Subject->GetActorLocation(),Audit.ResumePosition)<25.f)
@@ -209,7 +221,7 @@ void AVoyagerController::RunCityNetworkAudit(float DeltaSeconds)
         UE_LOG(LogTemp,Display,TEXT("VOYAGER CITY NETWORK AUDIT PASS END_CONVERSATION_RPC net=%d moved_cm=%.1f"),Net,FVector::Dist(Subject->GetActorLocation(),Audit.ResumePosition));
         Explorer->ServerMine(Explorer->GetActorForwardVector());Advance();return;
     }
-    if(TestStage==6&&Elapsed>2.f)
+    if(TestStage==7&&Elapsed>2.f)
     {
         int32 Alarmed=0;
         for(TActorIterator<AVoyagerCitizen> It(GetWorld());It;++It)if(It->PlanetIndex()==RemotePlanet&&It->SiteIndex()==RemoteSite&&It->IsAlarmed())++Alarmed;

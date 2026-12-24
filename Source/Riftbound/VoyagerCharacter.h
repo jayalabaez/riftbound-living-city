@@ -5,6 +5,7 @@
 #include "VoyagerCityLife.h"
 #include "VoyagerHomeMotion.h"
 #include "VoyagerItems.h"
+#include "VoyagerExplorerView.h"
 #include "VoyagerCharacter.generated.h"
 class UCameraComponent;
 class UAudioComponent;
@@ -23,6 +24,7 @@ public:
     virtual void Tick(float DeltaSeconds) override;
     virtual void FaceRotation(FRotator NewControlRotation,float DeltaTime=0.f) override;
     virtual FVector GetPawnViewLocation() const override;
+    virtual FRotator GetBaseAimRotation() const override;
     virtual void SetupPlayerInputComponent(UInputComponent* Input) override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
     virtual float TakeDamage(float Damage,const FDamageEvent& Event,AController* DamageInstigator,AActor* Causer) override;
@@ -66,6 +68,11 @@ public:
     uint8 ImpactMark=0;
     bool IsBodycamEnabled() const { return bBodycam; }
     void ToggleBodycam();
+    void ToggleThirdPerson();
+    bool ThirdPersonEnabled() const {return bThirdPerson;}
+    bool ExternalViewActive() const {return bExternalView;}
+    float WeaponReloadProgress() const;
+    void BeginWeaponReload(float Duration);
     UFUNCTION(Server,Reliable) void ServerEnterDeck();
     UFUNCTION(Server,Reliable) void ServerInteract();
     UFUNCTION(Server,Reliable) void ServerTalk(int32 Topic);
@@ -96,12 +103,16 @@ private:
     UPROPERTY(Replicated) EVoyagerItem Loadout=EVoyagerItem::Count;
     UPROPERTY(Replicated) FVoyagerHomeMotion HomeMotion;
     UPROPERTY() FVoyagerHomeVisual HomeVisual;
-    UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> Suit;
+    UPROPERTY() FVoyagerExplorerView ExplorerView;
+    UPROPERTY(Replicated) float ReloadEndTime=0.f;
+    bool bThirdPerson=false;
+    bool bExternalView=false;
+    FVector ExternalEye=FVector::ZeroVector;
+    FRotator ExternalFacing=FRotator::ZeroRotator;
     FVector HomeOrigin=FVector::ZeroVector;
     void UpdateHomeAction();
     UPROPERTY() TObjectPtr<USceneComponent> Tool;
     UPROPERTY() TObjectPtr<UProceduralMeshComponent> SupplyVisual;
-    UPROPERTY() TArray<TObjectPtr<UStaticMeshComponent>> JetFlames;
     float NextBlast=0,LastServerBlast=-10;
     void JumpPressed();
     void JumpReleased();
@@ -190,10 +201,13 @@ public:
     FString Notice;
     float NoticeTime=0;
     UFUNCTION(Client,Reliable) void Notify(const FString& Message);
-    UFUNCTION(Client,Reliable) void ShowConversation(AVoyagerCitizen* Citizen,const FString& Speech);
+    UFUNCTION(Client,Reliable) void ShowConversation(AVoyagerCitizen* Citizen,const FString& Speech,bool bAllowRewrite);
     TWeakObjectPtr<AVoyagerCitizen> ConversationTarget;
     FString ConversationSpeech;
     float ConversationTime=0;
+    void BeginQuestion();
+    void SubmitQuestion(const FString& Question);
+    bool IsAskingQuestion() const { return QuestionOverlay.IsValid(); }
     UFUNCTION(Server,Reliable) void ServerSave();
     UFUNCTION(Server,Reliable) void ServerUpgrade();
 private:
@@ -203,6 +217,8 @@ private:
     void HideMenu();
     void SaveInput();
     void UpgradeInput();
+    TSharedPtr<class SWidget> QuestionOverlay;
+    void EndQuestion();
     void TalkGreeting();
     void TalkLife();
     void TalkDirections();
