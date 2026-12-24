@@ -1,6 +1,7 @@
 #include "VoyagerCitizen.h"
 #include "VoyagerHumanMesh.h"
 #include "VoyagerCharacter.h"
+#include "VoyagerVoice.h"
 #include "Animation/AnimSingleNodeInstance.h"
 #include "Animation/AnimationAsset.h"
 #include "Components/CapsuleComponent.h"
@@ -151,6 +152,7 @@ void AVoyagerCitizen::Animate(float D)
             const APawn* Partner=Talking?ConversationPartner.Get():nullptr;
             float Remaining=0.f;
             int32 Characters=0;
+            float SpeechOpening=-1.f;
             // Only the actual interlocutor receives the dialogue RPC. Other
             // observers use the replicated facing, never their own camera.
             if(Talking)
@@ -161,10 +163,11 @@ void AVoyagerCitizen::Animate(float D)
                     Partner=PC->GetPawn();
                     Remaining=PC->ConversationTime;
                     Characters=PC->ConversationSpeech.Len();
+                    if(PC->DialogueVoice)SpeechOpening=PC->DialogueVoice->Opening();
                 }
             }
             Human->PresentAttention(D,Time,uint32(Identity.Seed),Talking,Clip==VoyagerCitizenVisual::Walk,
-                                    Partner,Remaining,Characters);
+                                    Partner,Remaining,Characters,SpeechOpening);
         }
     }
     if(!CharacterAnimations.IsValidIndex(Clip)||!CharacterAnimations[Clip])return;

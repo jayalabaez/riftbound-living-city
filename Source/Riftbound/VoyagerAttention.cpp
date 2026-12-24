@@ -41,7 +41,7 @@ void FVoyagerAttention::Reset()
 }
 
 void FVoyagerAttention::Sample(float Delta,double Time,uint32 Seed,bool Talking,bool Walking,
-                              const FVector& PartnerInMesh,float ReplyRemaining,int32 ReplyCharacters)
+                              const FVector& PartnerInMesh,float ReplyRemaining,int32 ReplyCharacters,float SpeechOpening)
 {
     using VoyagerFace::Pulse;
     const double Dt=FMath::Clamp(double(Delta),0.,.15);
@@ -86,6 +86,9 @@ void FVoyagerAttention::Sample(float Delta,double Time,uint32 Seed,bool Talking,
             Opening=Voice*Accent*(2.5+1.35*FMath::Sin(25.*Beat+.7*FMath::Sin(9.*Beat))+.55*FMath::Sin(13.*Beat));
             Nod+=Voice*.95*FMath::Sin(7.5*Beat);
         }
+        // A nonnegative value belongs to the local audio renderer. Zero
+        // includes silence, thinking, and the time between utterances.
+        if(SpeechOpening>=0.f)Opening=7.5*FMath::Clamp(double(SpeechOpening),0.,1.);
         // Break eye contact briefly between phrases and again while listening.
         const double Away=Pulse(Beat,.93,1.12,1.47)+Pulse(FMath::Fmod(FMath::Max(Listen,0.)*Pace,4.6),1.8,2.14,2.52);
         Yaw+=Hand*8.*Away;

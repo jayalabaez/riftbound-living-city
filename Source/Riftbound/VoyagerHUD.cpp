@@ -14,6 +14,7 @@
 #include "GameFramework/PlayerState.h"
 #include "VoyagerLaw.h"
 #include "VoyagerCharacter.h"
+#include "VoyagerVoice.h"
 #include "VoyagerGameMode.h"
 #include "VoyagerShip.h"
 #include "VoyagerMissileRack.h"
@@ -154,6 +155,31 @@ void AVoyagerHUD::DrawHUD()
         float NameWidth=0,NameHeight=0;
         GetTextSize(Speaker->DisplayName(),NameWidth,NameHeight,GEngine->GetMediumFont(),.78f*S*1.8f);
         Text(Speaker->RoleName().ToUpper(),Left+46+NameWidth/S,Top+21,.52f,Mint);
+        const auto& Voice=PC->DialogueVoice;
+        if(Voice&&!Asking)
+        {
+            const bool Playing=Voice->HasAudio();
+            const FString Badge=Playing?FString(TEXT("SPEAKING")):Voice->Status();
+            if(!Badge.IsEmpty())
+            {
+                float BW=0,BH=0;
+                GetTextSize(Badge,BW,BH,GEngine->GetMediumFont(),.48f*S*1.8f);
+                const float Room=BoxWidth-NameWidth/S-242;
+                if(Room>0)
+                {
+                    const float Scale=FMath::Min(1.f,Room*S/FMath::Max(BW,1.f));
+                    Text(Badge,Left+BoxWidth-26-BW*Scale/S,Top+21,.48f*Scale,Playing?Mint:Amber);
+                }
+            }
+            if(!Voice->Transcript().IsEmpty())
+            {
+                Panel(Left,Top-41,BoxWidth,36);
+                const FString Input=TEXT("YOU    ")+Voice->Transcript();
+                float TW=0,TH=0;
+                GetTextSize(Input,TW,TH,GEngine->GetMediumFont(),.55f*S*1.8f);
+                Text(Input,Left+26,Top-32,.55f*FMath::Min(1.f,(BoxWidth-52)*S/FMath::Max(TW,1.f)),Mint);
+            }
+        }
         TArray<FString> Words;
         PC->ConversationSpeech.ParseIntoArrayWS(Words);
         FString CurrentLine;
@@ -177,7 +203,7 @@ void AVoyagerHUD::DrawHUD()
         }
         else
         {
-            Text(TEXT("1  GREET       2  DAILY LIFE       3  LOCAL ADVICE       4  ASK A QUESTION"),Left+26,Top+171,.57f,Mint);
+            Text(TEXT("1  GREET     2  LIFE     3  ADVICE     4  TYPE     HOLD T  TALK     F7  VOICE"),Left+26,Top+171,.53f,Mint);
             Text(TEXT("BACKSPACE  END"),Left+BoxWidth-152,Top+172,.49f,Muted);
         }
         if(Explorer->Health<100.f||(Expedition&&Expedition->WantedStars))

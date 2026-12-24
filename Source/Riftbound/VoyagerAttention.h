@@ -10,7 +10,7 @@ struct FVoyagerAttention
 {
     void Reset();
     void Sample(float Delta,double Time,uint32 Seed,bool Talking,bool Walking,
-                const FVector& PartnerInMesh,float ReplyRemaining,int32 ReplyCharacters);
+                const FVector& PartnerInMesh,float ReplyRemaining,int32 ReplyCharacters,float SpeechOpening);
     void Apply(const USkeletalMesh& Asset,TArray<FTransform>& Pose) const;
     bool Active=false,Attending=false;
     float JawDegrees=0.f;

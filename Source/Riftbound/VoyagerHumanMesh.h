@@ -16,7 +16,7 @@ public:
     void PresentWeapon();
     void ClearAttention() { Attention.Reset(); }
     void PresentAttention(float Delta,double Time,uint32 Seed,bool Talking,bool Walking,
-                          const APawn* Partner,float ReplyRemaining,int32 ReplyCharacters);
+                          const APawn* Partner,float ReplyRemaining,int32 ReplyCharacters,float SpeechOpening);
     bool IsAttending() const { return Attention.Attending; }
     float JawOpeningDegrees() const { return Attention.JawDegrees; }
 private:

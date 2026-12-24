@@ -485,7 +485,7 @@ FString AVoyagerCitizen::TalkTo(APawn* Player,int32 Topic)
     FCollisionQueryParams Query(SCENE_QUERY_STAT(CitizenConversation),false,Player);Query.AddIgnoredActor(this);
     FHitResult Hit;
     if(GetWorld()->LineTraceSingleByChannel(Hit,Player->GetPawnViewLocation(),GetActorLocation()+Up*155.f,ECC_Visibility,Query))return FString();
-    LastTalkTime=Time;ConversationPartner=Player;ConversationUntil=Time+20.f;Pose.Activity=Talk;Pose.Velocity=FVector::ZeroVector;ForceNetUpdate();
+    LastTalkTime=Time;ConversationPartner=Player;ConversationUntil=Time+VoyagerQuestions::ConversationSeconds;Pose.Activity=Talk;Pose.Velocity=FVector::ZeroVector;ForceNetUpdate();
     if(Pose.bAlarmed)
         return Identity.Role==4?TEXT("I heard a disturbance. Keep your weapon lowered while I check the street. Everyone else should move inside."):TEXT("That noise put everyone on edge. I'm heading indoors until the street is quiet. Please keep your weapon lowered.");
     namespace Ask = VoyagerQuestions;

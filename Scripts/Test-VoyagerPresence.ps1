@@ -3,7 +3,9 @@
 [CmdletBinding()]
 param(
     [switch]$Editor,
-    [switch]$NoCaptures
+    [switch]$NoCaptures,
+    [switch]$Voice,
+    [switch]$WithOllama
 )
 $Seed=700001
 $ErrorActionPreference='Stop'
@@ -18,6 +20,19 @@ $arguments=@('/Game/Maps/Forest?game=/Script/Riftbound.VoyagerGameMode','-game',
     '-nosound','-NoVoyagerLocalAI','-windowed','-ForceRes','-ResX=1600','-ResY=900','-VoyagerQuality=2',
     '-ExecCmds="t.MaxFPS 60"','-VoyagerPresenceAudit','-VoyagerHomeBase',"-VoyagerAuditSeed=$Seed",
     ('-PresenceOutput="'+$folder+'"'),('-abslog="'+$log+'"'),('-UserDir="'+$user+'"'))
+if($WithOllama -and !$Voice){throw 'Use -WithOllama with -Voice'}
+if($Voice){
+    $fixture=[IO.File]::ReadAllBytes((Join-Path $root 'Art/Voice/RecallQuestion.wav'))
+    if($fixture.Length -ne 128044 -or [BitConverter]::ToInt32($fixture,24) -ne 16000){throw 'Missing voice fixture. Check Git LFS.'}
+    [IO.File]::WriteAllBytes((Join-Path $folder 'Question.pcm'),$fixture[44..128043])
+    $arguments=@($arguments | Where-Object {$_ -ne '-nosound' -and (!$WithOllama -or $_ -ne '-NoVoyagerLocalAI')})
+    if($WithOllama){
+        $social=[IO.File]::ReadAllBytes((Join-Path $root 'Art/Voice/SmallTalk.wav'))
+        if($social.Length -ne 128044 -or [BitConverter]::ToInt32($social,24) -ne 16000){throw 'Missing social fixture. Check Git LFS.'}
+        [IO.File]::WriteAllBytes((Join-Path $folder 'SmallTalk.pcm'),$social[44..128043])
+    }
+    $arguments+='-VoyagerVoiceAudit'
+}
 if($NoCaptures){$arguments+='-PresenceNoCaptures'}
 $arguments+=@(& (Join-Path $PSScriptRoot 'Get-VoyagerGraphicsArgs.ps1'))
 if($Editor){
@@ -46,15 +61,22 @@ if($body -match 'VOYAGER PRESENCE AUDIT FAIL|GPU timeout|DXGI_ERROR_DEVICE|Fatal
     $body -notmatch 'VOYAGER PRESENCE AUDIT COMPLETE third=1 armed=1 fallback=1 first=1 conversation=1 question=1 save=1'){
     throw "Presence checks failed. Inspect $log"
 }
+if($Voice){
+    [regex]::Matches($body,'VOYAGER VOICE [^\r\n]+') | ForEach-Object {Write-Host $_.Value}
+    if($body -notmatch 'VOYAGER VOICE PASS recognition=1 answer=1 playback=1 jaw=1 mute=1 cancel=1'){throw "Voice checks failed. Inspect $log"}
+}
 if($NoCaptures){
     if($body -notmatch 'TIMING frames=[1-9]'){throw "Missing frame sample. Inspect $log"}
 }else{
-    $photos=foreach($scene in 'Market','Shoulder','Armed','FirstPerson','Resident','ShipRecall'){
+    $scenes=@('Market','Shoulder','Armed','FirstPerson','Resident','ShipRecall')
+    if($Voice){$scenes+='Spoken'}
+    if($WithOllama){$scenes+='SmallTalk'}
+    $photos=foreach($scene in $scenes){
         $path=Join-Path $folder "$scene.png"
         if((Get-Item -LiteralPath $path).Length -lt 30000){throw "Invalid image $path"}
         (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
     }
-    if(@($photos|Sort-Object -Unique).Count -ne 6){throw "Duplicate screenshots. Inspect $folder"}
+    if(@($photos|Sort-Object -Unique).Count -ne $scenes.Count){throw "Duplicate screenshots. Inspect $folder"}
 }
 [regex]::Matches($body,'VOYAGER PRESENCE AUDIT [^\r\n]+') | ForEach-Object { Write-Host $_.Value }
 Write-Host "Presence checks passed. $folder"

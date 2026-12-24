@@ -88,6 +88,7 @@ public:
     int32 PlanetIndex() const { return Identity.Planet; }
     int32 SiteIndex() const { return Identity.Site; }
     int32 SystemIndex() const { return Identity.System; }
+    uint32 VoiceSeed() const { return uint32(Identity.Seed); }
     int32 OrdinalIndex() const { return Identity.Ordinal; }
     int32 HomeBuildingIndex() const { return Identity.Home; }
     int32 WorkplaceBuildingIndex() const { return Identity.Workplace; }

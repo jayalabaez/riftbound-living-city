@@ -1,6 +1,8 @@
 // Standalone Asterion regression. Only the explorer is repositioned for
 // introductions. No animation, AI target or conversation state is injected.
 #include "VoyagerCharacter.h"
+#include "VoyagerVoice.h"
+#include "Misc/FileHelper.h"
 #include "VoyagerQuestions.h"
 #include "VoyagerCitizen.h"
 #include "VoyagerData.h"
@@ -21,7 +23,7 @@
 
 namespace VoyagerPresenceAudit
 {
-    enum class EStep : uint8 { Street, Shoulder, Armed, Blocked, Recovered, First, Meet, Talk, Reply, Typing, Answer, Done };
+    enum class EStep : uint8 { Street, Shoulder, Armed, Blocked, Recovered, First, Meet, Talk, Reply, Typing, Answer, Spoken, Quiet, Done };
 
     bool CheckTopics()
     {
@@ -39,6 +41,8 @@ namespace VoyagerPresenceAudit
             {TEXT("Where do I find ore?"),Mining},{TEXT("Where is the map?"),Navigation},
             {TEXT("How do I get ammo?"),Ammunition},{TEXT("Where can I explore?"),Discovery},
             {TEXT("Any tips?"),LocalTip},{TEXT("Where do I pay my bills?"),Household},
+            {TEXT("How do I call my ship?"),Recall},{TEXT("What do you do for fun?"),Leisure},
+            {TEXT("Thanks!"),Thanks},{TEXT("Your favorite thing?"),Favorite},
             {TEXT("Do you like ice cream?"),Unknown},{TEXT(""),Unknown}
         };
         const double StartTime=FPlatformTime::Seconds();
@@ -70,6 +74,10 @@ namespace VoyagerPresenceAudit
         FVector Start=FVector::ZeroVector,Aim=FVector::ZeroVector,OriginalFacing=FVector::ZeroVector;
         FQuat InitialJaw=FQuat::Identity,InitialEye=FQuat::Identity;
         bool Timed=false,Captured=false,Sampled=false;
+        const bool VoiceTest=FParse::Param(FCommandLine::Get(),TEXT("VoyagerVoiceAudit"));
+        bool ChatTurn=false;
+        int32 Loud=0,Quiet=0,SpeakingFrames=0;
+        double PeakEnvelope=0.,PeakMotion=0.;
 
         void Fail(const TCHAR* Reason)
         {
@@ -263,7 +271,7 @@ namespace VoyagerPresenceAudit
                 }
             }
             const double Age=Now-Since;
-            if(Age>12.)return Fail(TEXT("TIMEOUT"));
+            if(Age>(Stage==EStep::Spoken?33.:12.))return Fail(TEXT("TIMEOUT"));
             if(!Walker.IsValid()||PC->GetPawn()!=Walker.Get()||Walker->RescueCount()!=Rescues||
                Walker->Health!=Health||Health<=0.f||PS->WantedStars||PC->Magazine!=Magazine||PS->Items!=Items||
                PS->Minerals!=Minerals||!Voyager::IsCityPlanet(State->SystemSeed,State->PlanetIndex))return Fail(TEXT("STATE"));
@@ -359,6 +367,88 @@ namespace VoyagerPresenceAudit
             if(Stage==EStep::Answer)
             {
                 if(Age<1.15||!Capture(TEXT("ShipRecall")))return;
+                if(VoiceTest)
+                {
+                    // PCM is a synthetic question supplied by the test runner.
+                    // Never fall through to an actual input device.
+                    TArray<uint8> Bytes;
+                    if(!PC->DialogueVoice||!PC->DialogueVoice->CanSpeak()||
+                       !FFileHelper::LoadFileToArray(Bytes,*(Folder/TEXT("Question.pcm")))||
+                       Bytes.Num()!=128000)return Fail(TEXT("VOICE_SETUP"));
+                    TArray<int16> Samples;
+                    Samples.SetNumUninitialized(Bytes.Num()/2);
+                    FMemory::Memcpy(Samples.GetData(),Bytes.GetData(),Bytes.Num());
+                    PC->DialogueVoice->Push(MoveTemp(Samples));
+                    Advance(EStep::Spoken,Now);
+                    return;
+                }
+                Walker->ServerEndTalk();
+                Finish(GM);
+                return;
+            }
+            if(Stage==EStep::Spoken)
+            {
+                auto& Audio=*PC->DialogueVoice;
+                if(!Audio.HasAudio())
+                {
+                    if(Audio.IsBusy())return;
+                    if(!SpeakingFrames)
+                    {
+                        UE_LOG(LogTemp,Display,TEXT("VOYAGER VOICE no playback status=%s"),*Audio.Status());
+                        return Fail(TEXT("VOICE_PLAYBACK"));
+                    }
+                    Advance(EStep::Quiet,Now);
+                    return;
+                }
+                const auto* Face=Resident->FindComponentByClass<UVoyagerHumanMesh>();
+                if(!Face||!Face->IsAttending())return;
+                ++SpeakingFrames;
+                PeakEnvelope=FMath::Max(PeakEnvelope,double(Audio.Opening()));
+                PeakMotion=FMath::Max(PeakMotion,double(Face->JawOpeningDegrees()));
+                if(Audio.Opening()>.35f&&Face->JawOpeningDegrees()>1.2f)++Loud;
+                if(Audio.Opening()<.05f&&Face->JawOpeningDegrees()<1.f)++Quiet;
+                if(Loud>=6&&!Captured)Capture(ChatTurn?TEXT("SmallTalk"):TEXT("Spoken"));
+                return;
+            }
+            if(Stage==EStep::Quiet)
+            {
+                if(Age<.4)return;
+                const auto& Audio=*PC->DialogueVoice;
+                const auto* Face=Resident->FindComponentByClass<UVoyagerHumanMesh>();
+                UE_LOG(LogTemp,Display,TEXT("VOYAGER VOICE SYNC frames=%d voiced=%d quiet=%d peak=%.3f jaw=%.2f rest=%.2f"),
+                    SpeakingFrames,Loud,Quiet,PeakEnvelope,PeakMotion,Face?Face->JawOpeningDegrees():-1.f);
+                if(!Face||Loud<12||Quiet<3||Face->JawOpeningDegrees()>.12f||PeakMotion>7.51||
+                   Audio.UsedOllama()==FParse::Param(FCommandLine::Get(),TEXT("NoVoyagerLocalAI")))
+                    return Fail(TEXT("VOICE_SYNC_OR_MODEL"));
+                if(!ChatTurn)
+                {
+                    if(!Audio.Transcript().Contains(TEXT("ship"))||Audio.Topic()!=VoyagerQuestions::Recall||
+                       !PC->ConversationSpeech.Contains(TEXT("[L]")))return Fail(TEXT("VOICE_ANSWER"));
+                    if(Audio.UsedOllama())
+                    {
+                        TArray<uint8> Bytes;
+                        if(!FFileHelper::LoadFileToArray(Bytes,*(Folder/TEXT("SmallTalk.pcm")))||
+                           Bytes.Num()!=128000)return Fail(TEXT("CHAT_FIXTURE"));
+                        TArray<int16> Samples;
+                        Samples.SetNumUninitialized(Bytes.Num()/2);
+                        FMemory::Memcpy(Samples.GetData(),Bytes.GetData(),Bytes.Num());
+                        ChatTurn=true;
+                        Loud=Quiet=SpeakingFrames=0;
+                        PeakEnvelope=PeakMotion=0.;
+                        PC->DialogueVoice->Push(MoveTemp(Samples));
+                        Advance(EStep::Spoken,Now);
+                        return;
+                    }
+                }
+                else if(!Audio.Transcript().Contains(TEXT("music"))||Audio.Topic()!=VoyagerQuestions::Unknown||
+                        PC->ConversationSpeech==VoyagerQuestions::Advice(VoyagerQuestions::Unknown,0,0))
+                    return Fail(TEXT("CHAT_ANSWER"));
+                PC->ToggleVoices();
+                if(Audio.CanSpeak()||Audio.HasAudio())return Fail(TEXT("VOICE_MUTE"));
+                PC->ToggleVoices();
+                PC->BeginQuestion();
+                if(Audio.IsBusy()||Audio.HasAudio()||!PC->IsAskingQuestion())return Fail(TEXT("VOICE_CANCEL"));
+                UE_LOG(LogTemp,Display,TEXT("VOYAGER VOICE PASS recognition=1 answer=1 playback=1 jaw=1 mute=1 cancel=1"));
                 Walker->ServerEndTalk();
                 Finish(GM);
                 return;
@@ -367,7 +457,14 @@ namespace VoyagerPresenceAudit
             if(Stage==EStep::Done)return;
             if(Stage==EStep::Talk)
             {
-                if(Age<1.2||!Capture(TEXT("Resident"))||Age<2.7)return;
+                if(VoiceTest&&PC->DialogueVoice->IsBusy())return;
+                if(VoiceTest&&Age>10.&&MaxJaw<2.)
+                {
+                    UE_LOG(LogTemp,Display,TEXT("VOYAGER VOICE greeting frames=%d jaw=%.3f playing=%d status=%s"),
+                        AttentiveFrames,MaxJaw,int32(PC->DialogueVoice->HasAudio()),*PC->DialogueVoice->Status());
+                    return Fail(TEXT("GREETING_AUDIO"));
+                }
+                if(Age<1.2||!Capture(TEXT("Resident"))||Age<2.7||(VoiceTest&&MaxJaw<2.))return;
                 Walker->ServerTalk(1);
                 Advance(EStep::Reply,Now);
                 return;

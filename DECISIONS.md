@@ -3357,3 +3357,74 @@ co-op run verified an answer to the guest's question and a return to street
 activity. The 24-check rendered home audit and 15-check headless realism
 audit passed, including the optional Ollama response (9.44 s), cache replay
 and disabled fallback. The primary expedition save hash did not change.
+
+## D-105 - Local spoken conversations on Win64 (2026-12-24)
+
+**Problem.** The planet dialogue system could answer typed questions, but
+residents moved their mouths to a timer and players had to stop and type.
+The reference PC uses a Radeon GPU. An online speech API would send player
+audio off the machine. A renderer-specific dependency would restrict hardware
+and compete with the city for graphics resources.
+
+**Choice.** Give the local controller one optional speech channel. Hold T
+during an E conversation to capture at most eight seconds of mono PCM from
+the default Windows input. Capture runs off the game thread. Release sends
+samples to the per-user Python worker through anonymous pipes. A generation
+number rejects obsolete callbacks, including interrupted turns. Closing the
+conversation, changing speakers or losing focus during recording discards
+input. The server checks the topic number, speaker and player range as before.
+It never receives a transcript, a waveform or an instruction from the model.
+The conversation timeout is 40 seconds from each accepted turn. This changes
+the dialogue RPC, so hosts and clients should update together. Save data is
+unchanged.
+
+Parakeet transcribes locally. When enabled, a loopback-only Ollama request
+can choose an allowed topic or suggest a short personal opinion. A schema,
+a second local validator and a server-acknowledged neutral answer gate that
+one line of local small talk. The server still supplies game facts. The
+model cannot touch simulation records. Only explicit references can reuse
+the last topic. Invalid, late or disabled model replies fall back to the
+local ACE topic index. Typed questions remain available without either model.
+
+KittenTTS uses eight synthetic speakers with stable selection and rate by
+identity. The worker runs below normal priority, requests two CPU threads,
+reuses both models and retains up to eight generated lines. It processes
+one job with only the latest pending request. Ollama also requests two
+threads and zero GPU layers. The first exchange pays model startup. Weight
+files are installed separately and stay out of the repository. See
+[voice provenance](Art/Voice/PROVENANCE.md) and [controls](VOYAGER.md).
+
+A single procedural audio source plays the answer. The close speaking rig
+drives its weighted lower lip and jaw from 20 ms PCM energy windows, bounded
+by the samples consumed by the mixer. This avoids a silent face when device
+gain suppresses the post-mix envelope in a background window. The curve uses
+at most 950 floats. The current rig has no phoneme-specific mouth shapes.
+Other observers retain the existing inexpensive attention animation.
+
+**Verification.** Run `py -3.12 Scripts/test_voyager_voice.py` after setup.
+It sends the same sentence to all eight speakers, transcribes each result
+and checks cache replay, silence and malformed input. The installed pack
+passed. The editor's Voyager.LocalAI tests passed. Win64 Development built
+and cooked with UE 5.8.2. The packaged host and one headless guest passed
+Scripts/Test-VoyagerCityNetwork.ps1 -Packaged, including guest dialogue.
+
+For the rendered test, run `Scripts/Test-VoyagerPresence.ps1 -Voice -WithOllama`.
+Two synthetic fixtures exercise recognition, the ship recall answer and an
+unrelated follow-up about music. The test checks playback, jaw motion,
+silence, return to rest, mute, interruption and save readback. It never
+opens a live microphone. Remove -WithOllama to test the offline answer.
+Repeat with -NoCaptures for timing. On a 7800X3D and RX 7900 XT, D3D12,
+High, 1600 x 900, capped at 60 FPS, the Asterion seed 700001 run measured
+
+| Conversation path | Frames | FPS | p95 ms | Max ms |
+|---|---:|---:|---:|---:|
+| Text only, audio off | 833 | 58.84 | 18.18 | 26.37 |
+| Voice with ACE, Ollama disabled | 1480 | 58.78 | 18.11 | 25.89 |
+| Voice with Ollama | 2049 | 58.76 | 18.07 | 25.60 |
+
+Voice adds time spent in dialogue, so these short samples cover different
+durations. The last run took 3.44 seconds to prepare the first greeting,
+2.92 seconds from submitting audio to the ship reply being ready, and
+3.50 seconds for the social reply. Long or failed synthesis can leave
+only subtitles. Live microphone acoustics, four-player voice use and
+other hardware were not covered. The player's expedition hash was unchanged.

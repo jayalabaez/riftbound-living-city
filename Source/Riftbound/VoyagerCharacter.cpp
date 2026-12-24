@@ -34,6 +34,7 @@
 #include "VoyagerCitizen.h"
 #include "VoyagerLocalAI.h"
 #include "VoyagerQuestions.h"
+#include "VoyagerVoice.h"
 #include "VoyagerData.h"
 #include "VoyagerItemVisuals.h"
 #include "VoyagerRush.h"
@@ -792,7 +793,7 @@ void AVoyagerCharacter::ServerTalk_Implementation(int32 Topic)
     if(FVector::DistSquared(GetActorLocation(),Citizen->GetActorLocation())>400.0*400.0){TalkPartner.Reset();return;}
     LastTalk=GetWorld()->GetTimeSeconds();
     const FString Reply=Citizen->TalkTo(this,Topic);
-    if(!Reply.IsEmpty())PC->ShowConversation(Citizen,Reply,Topic==VoyagerQuestions::Greeting&&!Citizen->IsAlarmed());
+    if(!Reply.IsEmpty())PC->ShowConversation(Citizen,Reply,Topic);
 }
 void AVoyagerCharacter::ServerEndTalk_Implementation()
 {
@@ -1050,7 +1051,7 @@ void AVoyagerController::UpdateRotation(float D)
     Forward=FQuat(Right,-FMath::DegreesToRadians(PitchDelta)).RotateVector(Forward);
     const FRotator View=FRotationMatrix::MakeFromXZ(Forward,Up).Rotator();SetControlRotation(View);Explorer->FaceRotation(View,D);
 }
-void AVoyagerController::EndPlay(const EEndPlayReason::Type R){EndQuestion();UVoyagerLocalAI::CancelConversation(this);CloseNavigation();CloseCityPhone();HideMenu();Super::EndPlay(R);}
+void AVoyagerController::EndPlay(const EEndPlayReason::Type R){if(DialogueVoice)DialogueVoice->Close();DialogueVoice.Reset();EndQuestion();UVoyagerLocalAI::CancelConversation(this);CloseNavigation();CloseCityPhone();HideMenu();Super::EndPlay(R);}
 void AVoyagerController::SetupInputComponent()
 {
     Super::SetupInputComponent();InputComponent->BindAction("Menu",IE_Pressed,this,&AVoyagerController::ToggleMenu);InputComponent->BindAction("Save",IE_Pressed,this,&AVoyagerController::SaveInput);InputComponent->BindAction("Upgrade",IE_Pressed,this,&AVoyagerController::UpgradeInput);
@@ -1086,6 +1087,10 @@ void AVoyagerController::SetupInputComponent()
     InputComponent->BindKey(EKeys::Eight,IE_Pressed,this,&AVoyagerController::CityPhoneEight);
     InputComponent->BindKey(EKeys::Zero,IE_Pressed,this,&AVoyagerController::SelectShotgun);
     InputComponent->BindKey(EKeys::Nine,IE_Pressed,this,&AVoyagerController::SelectCarbine);
+    // T remains the ship's plotting control in flight.
+    InputComponent->BindKey(EKeys::T,IE_Pressed,this,&AVoyagerController::BeginSpeech).bConsumeInput=false;
+    InputComponent->BindKey(EKeys::T,IE_Released,this,&AVoyagerController::EndSpeech).bConsumeInput=false;
+    InputComponent->BindKey(EKeys::F7,IE_Pressed,this,&AVoyagerController::ToggleVoices);
     InputComponent->BindKey(EKeys::BackSpace,IE_Pressed,this,&AVoyagerController::CloseConversation);
 }
 void AVoyagerController::Notify_Implementation(const FString& Message){Notice=Message;NoticeTime=8.f;}
@@ -1102,12 +1107,16 @@ void AVoyagerController::ServerReload_Implementation()
     if(PS->ItemCount(EVoyagerItem::EnergyCell)<=0){Notify(TEXT("No energy cells. Craft ammunition in I / backpack."));return;}
     ReloadRemaining=1.4f;Explorer->BeginWeaponReload(ReloadRemaining);ForceNetUpdate();
 }
-void AVoyagerController::ShowConversation_Implementation(AVoyagerCitizen* Citizen,const FString& Speech,bool bAllowRewrite)
+void AVoyagerController::ShowConversation_Implementation(AVoyagerCitizen* Citizen,const FString& Speech,int32 Topic)
 {
     if(ConversationTarget.Get()!=Citizen)EndQuestion();
     UVoyagerLocalAI::CancelConversation(this);
-    ConversationTarget=Citizen;ConversationSpeech=Speech;ConversationTime=20.f;
-    if(bAllowRewrite)UVoyagerLocalAI::EnrichConversation(this,Citizen,Speech);
+    ConversationTarget=Citizen;ConversationSpeech=Speech;ConversationTime=VoyagerQuestions::ConversationSeconds;
+    if(!IsValid(Citizen)||!IsLocalController())return;
+    if(!DialogueVoice)DialogueVoice=MakeShared<FVoyagerVoice>(this);
+    if(Topic==VoyagerQuestions::Greeting&&!Citizen->IsAlarmed()&&!DialogueVoice->CanSpeak())
+        UVoyagerLocalAI::EnrichConversation(this,Citizen,Speech);
+    DialogueVoice->Reply(Topic);
 }
 void AVoyagerController::SelectShotgun(){SelectQuickSlot(VoyagerHotbar::WeaponSlot(EVoyagerItem::Shotgun));}
 void AVoyagerController::SelectPistol(){if(bNavigationOpen)MapZoomIn();else SelectQuickSlot(VoyagerHotbar::WeaponSlot(EVoyagerItem::Pistol));}
@@ -1119,6 +1128,7 @@ void AVoyagerController::TalkDirections(){if(!bCityPhoneVisible&&ConversationTim
 void AVoyagerController::CloseConversation()
 {
     if(bCityPhoneVisible){CloseCityPhone();return;}
+    if(DialogueVoice)DialogueVoice->Close();
     EndQuestion();
     UVoyagerLocalAI::CancelConversation(this);
     if(ConversationTarget.IsValid())if(auto* Explorer=Cast<AVoyagerCharacter>(GetPawn()))Explorer->ServerEndTalk();
@@ -1169,7 +1179,7 @@ void AVoyagerController::ShowMenu()
       +SVerticalBox::Slot().AutoHeight().Padding(0,14,0,4)[Label(TEXT("Join a host IP  /  shared star system  /  up to 4 players"),11)]
       +SVerticalBox::Slot().AutoHeight().Padding(0,4)[SAssignNew(AddressBox,SEditableTextBox).Text(FText::FromString(TEXT("127.0.0.1"))).Font(FCoreStyle::GetDefaultFontStyle("Regular",16))]
       +SVerticalBox::Slot().AutoHeight().Padding(0,4)[SNew(SButton).ContentPadding(12).OnClicked_Lambda([this](){FString Address=AddressBox->GetText().ToString().TrimStartAndEnd();bool Valid=!Address.IsEmpty();for(TCHAR C:Address)if(!FChar::IsAlnum(C)&&C!=TEXT('.')&&C!=TEXT(':')&&C!=TEXT('-'))Valid=false;if(Valid){HideMenu();ClientTravel(Address,TRAVEL_Absolute);}return FReply::Handled();})[Label(TEXT("CONNECT TO EXPEDITION"),14)]]
-      +SVerticalBox::Slot().AutoHeight().Padding(0,18,0,6)[Label(TEXT("ON FOOT  WASD move / F scan / LMB mine / V sidearm / E interact\nSURVIVAL  I backpack / 1-8 craft, cook or eat / R reload\nLAW  Escape pursuit / watch for armed security drones\nCITY  P phone / arrows pages / 1-8 actions / P or Esc close\nF6 shoulder view / 1-3 dialogue / 4 ask / Backspace end\nFLIGHT  WASD thrust / mouse steer / Space rise / Ctrl descend\nShift boost / LMB lasers / E land below 10 m or exit\nSPACE above 60 km / Tab target / J cruise / B outbound / Y return / H next star\nPEREGRINE   Z / X roll / C loop / aim to lock / Q missile\nHANGAR   O roof / hold Space to launch / G cabin / E pilot"),11)]
+      +SVerticalBox::Slot().AutoHeight().Padding(0,18,0,6)[Label(TEXT("ON FOOT  WASD move / F scan / LMB mine / V sidearm / E interact\nSURVIVAL  I backpack / 1-8 craft, cook or eat / R reload\nLAW  Escape pursuit / watch for armed security drones\nCITY  P phone / arrows pages / 1-8 actions / P or Esc close\nF6 shoulder view / 1-3 dialogue / 4 type / hold T talk / F7 voices / Backspace end\nFLIGHT  WASD thrust / mouse steer / Space rise / Ctrl descend\nShift boost / LMB lasers / E land below 10 m or exit\nSPACE above 60 km / Tab target / J cruise / B outbound / Y return / H next star\nPEREGRINE   Z / X roll / C loop / aim to lock / Q missile\nHANGAR   O roof / hold Space to launch / G cabin / E pilot"),11)]
       +SVerticalBox::Slot().AutoHeight().Padding(0,4)[SNew(SButton).ContentPadding(10).OnClicked_Lambda([this](){ServerSave();ConsoleCommand(TEXT("quit"));return FReply::Handled();})[Label(TEXT("SAVE AND QUIT"),13)]]
     ]];
     MenuWidget=SNew(SVoyagerMenu).OnClose_Lambda([this](){HideMenu();})[Content];GEngine->GameViewport->AddViewportWidgetContent(MenuWidget.ToSharedRef(),100);
@@ -1183,6 +1193,7 @@ void AVoyagerController::Tick(float D)
     {ReloadRemaining=FMath::Max(0.f,ReloadRemaining-D);if(ReloadRemaining==0)if(auto PS=GetPlayerState<AVoyagerPlayerState>())Magazine=FMath::Min(24,PS->ItemCount(EVoyagerItem::EnergyCell));}
     if(bCityPhoneVisible&&(GetPawn()!=CityPhonePawn.Get()||!GetPawn()))CloseCityPhone();
     if(bNavigationOpen&&(GetPawn()!=NavigationPawn.Get()||!GetPawn()))CloseNavigation();
+    if(ConversationTime>0.f&&DialogueVoice)DialogueVoice->Update();
     const bool HadConversation=ConversationTime>0.f;
     ConversationTime=FMath::Max(0.f,ConversationTime-D);
     if(HadConversation&&ConversationTime<=0.f)CloseConversation();

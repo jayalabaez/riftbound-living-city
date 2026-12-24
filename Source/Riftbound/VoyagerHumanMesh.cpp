@@ -135,12 +135,12 @@ void UVoyagerHumanMesh::FinalizeBoneTransform()
 }
 
 void UVoyagerHumanMesh::PresentAttention(float Delta,double Time,uint32 Seed,bool Talking,bool Walking,
-                                        const APawn* Partner,float ReplyRemaining,int32 ReplyCharacters)
+                                        const APawn* Partner,float ReplyRemaining,int32 ReplyCharacters,float SpeechOpening)
 {
     // Keep all directions in the mesh's radial frame. An observer without
     // a local conversation partner follows the replicated body heading.
     const FVector Target=Partner?GetComponentTransform().InverseTransformPosition(Partner->GetPawnViewLocation()):FVector::ZeroVector;
-    Attention.Sample(Delta,Time,Seed,Talking,Walking,Target,ReplyRemaining,ReplyCharacters);
+    Attention.Sample(Delta,Time,Seed,Talking,Walking,Target,ReplyRemaining,ReplyCharacters,SpeechOpening);
 }
 
 void UVoyagerHumanMesh::BindWeapon(USceneComponent* Gun,const FTransform& ChestSpace,uint8 Kind)

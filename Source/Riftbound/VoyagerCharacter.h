@@ -201,10 +201,14 @@ public:
     FString Notice;
     float NoticeTime=0;
     UFUNCTION(Client,Reliable) void Notify(const FString& Message);
-    UFUNCTION(Client,Reliable) void ShowConversation(AVoyagerCitizen* Citizen,const FString& Speech,bool bAllowRewrite);
+    UFUNCTION(Client,Reliable) void ShowConversation(AVoyagerCitizen* Citizen,const FString& Speech,int32 Topic);
     TWeakObjectPtr<AVoyagerCitizen> ConversationTarget;
     FString ConversationSpeech;
     float ConversationTime=0;
+    TSharedPtr<class FVoyagerVoice> DialogueVoice;
+    void BeginSpeech();
+    void EndSpeech();
+    void ToggleVoices();
     void BeginQuestion();
     void SubmitQuestion(const FString& Question);
     bool IsAskingQuestion() const { return QuestionOverlay.IsValid(); }

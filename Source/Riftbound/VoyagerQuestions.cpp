@@ -1,4 +1,5 @@
 #include "VoyagerQuestions.h"
+#include "VoyagerVoice.h"
 #include "VoyagerCharacter.h"
 #include "VoyagerCitizen.h"
 #include "VoyagerLocalAI.h"
@@ -41,7 +42,7 @@ namespace VoyagerQuestions
             {Law, TEXT("law police patrol crime justice wanted arrest fine ticket citation pay security guard"),
                 TEXT("Check Justice on your phone [P]. If there's a fine, pay it inside Civic Security. Losing a patrol won't clear the bill.")},
             {Recall, TEXT("lost missing ship call recall summon spaceship starship parked retrieve stranded"),
-                TEXT("Lost your ship? Step out somewhere clear and press [L] on foot. Give it room to land. You'll get the same ship back, damage and all.")},
+                TEXT("Stand somewhere clear and press [L] on foot. Give your ship room to land.")},
             {Hangar, TEXT("hangar fleet change swap fly fighter peregrine underground base asterion"),
                 TEXT("On Asterion Prime, [K] takes you to the underground hangar with your ship. That's where you can change ships.")},
             {Medicine, TEXT("medicine medkit healing heal hurt injury treatment clinic health aid wounded"),
@@ -87,7 +88,7 @@ namespace VoyagerQuestions
         }
         Phrase += TEXT(" ");
         if (Phrase.Contains(TEXT(" who are you ")) || Phrase.Contains(TEXT(" are you a ")) || Phrase.Contains(TEXT(" are you an "))) return Identity;
-        if (Phrase.Contains(TEXT(" what do you do "))) return Work;
+        if (Phrase.Contains(TEXT(" what do you do ")) && !Phrase.Contains(TEXT(" for fun "))) return Work;
         if (Phrase.TrimStartAndEnd() == TEXT("how are you")) return Needs;
         if (Phrase.Contains(TEXT(" i ")) || Phrase.Contains(TEXT(" my ")))
         {
@@ -95,12 +96,43 @@ namespace VoyagerQuestions
             if (Phrase.Contains(TEXT(" house ")) || Phrase.Contains(TEXT(" apartment ")) || Phrase.Contains(TEXT(" place to live "))) return Apartment;
             if (Phrase.Contains(TEXT(" job ")) || Phrase.Contains(TEXT(" earn "))) return Hiring;
         }
+        if (Phrase.Contains(TEXT(" thanks ")) || Phrase.Contains(TEXT(" thank you "))) return Thanks;
+        if (Phrase.Contains(TEXT(" hobby ")) || Phrase.Contains(TEXT(" hobbies ")) || Phrase.Contains(TEXT(" for fun ")) ||
+            Phrase.Contains(TEXT(" free time ")) || Phrase.Contains(TEXT(" day off "))) return Leisure;
+        if (Phrase.Contains(TEXT(" favorite ")) || Phrase.Contains(TEXT(" favourite "))) return Favorite;
         const int32 Match = Topics().FindTopic(Question);
         return Match == INDEX_NONE ? Unknown : Match;
     }
 
     FString Advice(int32 Topic, int32 Role, int32 Seed)
     {
+        // Personal tastes remain stable for the same resident on every visit.
+        const uint32 Choice = (uint32(Seed) >> 7) % 4;
+        if (Topic == Thanks)
+        {
+            static constexpr const TCHAR* Lines[] = {
+                TEXT("Any time. Safe flight!"), TEXT("Sure thing. Take care of yourself out there."),
+                TEXT("Glad I could help."), TEXT("You're welcome. See you around.")};
+            return Lines[Choice];
+        }
+        if (Topic == Leisure)
+        {
+            static constexpr const TCHAR* Lines[] = {
+                TEXT("I sketch the ships coming in. I can never quite get the wings right."),
+                TEXT("I like cooking for friends. It's my excuse to make too much food."),
+                TEXT("I take the long way home and watch the city lights come on."),
+                TEXT("I fix old radios. Sometimes I just like the sound of the static.")};
+            return Lines[Choice];
+        }
+        if (Topic == Favorite)
+        {
+            static constexpr const TCHAR* Lines[] = {
+                TEXT("I love the moment a ship lifts off. That little pause before the engines catch."),
+                TEXT("A warm meal with friends. Hard to beat that after a long day."),
+                TEXT("Dusk. I love seeing the lights come on, one window at a time."),
+                TEXT("A clear night and a quiet place to sit. That's about perfect for me.")};
+            return Lines[Choice];
+        }
         if (Topic == LocalTip)
         {
             static constexpr ETopic Specialties[][2] = {
@@ -122,6 +154,7 @@ void AVoyagerController::BeginQuestion()
     if (!Viewport || !IsLocalController() || bMenuVisible || bNavigationOpen || IsAskingQuestion() ||
         !Cast<AVoyagerCharacter>(GetPawn()) || !ConversationTarget.IsValid() || ConversationTime <= 0.f) return;
 
+    if(DialogueVoice)DialogueVoice->Interrupt();
     UVoyagerLocalAI::CancelConversation(this);
     FlushPressedKeys();
     bMenuVisible = true;
