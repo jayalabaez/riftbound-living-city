@@ -98,4 +98,33 @@ constexpr Hit hit(State& s, const Rules& r, i32 damage) {
     return {applied, r.reward, true};
 }
 
+// The same address identifies the standing pilot and its seat. The ground
+// actor disappears only after a live pilot completes an uninterrupted climb.
+enum class Dispatch : u8 { waiting, running, boarding, flying, grounded };
+struct Crew {
+    Dispatch phase = Dispatch::waiting;
+    i32 memory = 0, climb = 0;
+};
+constexpr Dispatch dispatch(Crew& c, bool craft, bool pilot, bool mobile,
+                            bool sees_enemy, bool at_ladder, i32 memory, i32 climb) {
+    if (!craft || c.phase == Dispatch::grounded) return c.phase = Dispatch::grounded;
+    if (c.phase == Dispatch::flying) return c.phase;
+    if (!pilot) return c.phase = Dispatch::grounded;
+    if (sees_enemy) c.memory = memory;
+    else if (c.memory > 0) --c.memory;
+    if (!mobile || c.memory <= 0 || !at_ladder) {
+        c.climb = 0;
+        return c.phase = mobile && c.memory > 0 ? Dispatch::running : Dispatch::waiting;
+    }
+    if (++c.climb >= climb) return c.phase = Dispatch::flying;
+    return c.phase = Dispatch::boarding;
+}
+
+// Per-post save delta. The original nine polar defenders retain their own
+// save field. A lost airborne craft consumes its pilot in the same event.
+enum Loss : u8 { battery = 1, pilot = 2, fighter = 4, hunter = 8, bunk_a = 16, bunk_b = 32 };
+constexpr u8 loss(u8 previous, u8 unit, bool airborne) {
+    return static_cast<u8>(previous | unit | (unit == fighter && airborne ? pilot : 0));
+}
+
 } // namespace lc::bastion

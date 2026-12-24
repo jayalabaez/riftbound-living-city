@@ -1,6 +1,7 @@
 #include "VoyagerMissileRack.h"
 #include "VoyagerShip.h"
 #include "VoyagerBastion.h"
+#include "VoyagerGarrison.h"
 #include "VoyagerAerobatics.h"
 #include "VoyagerCharacter.h"
 #include "VoyagerData.h"
@@ -28,6 +29,7 @@ namespace
     {
         if(!IsValid(Contact)||!Pilot)return false;
         if(const auto* Unit=Cast<AVoyagerBastion>(Contact))return Unit->IsTower()&&Unit->Health>0;
+        if(const auto* Vehicle=Cast<AVoyagerGarrison>(Contact))return Vehicle->Health>0;
         if(const auto* Raider=Cast<AVoyagerPirate>(Contact))return Raider->Hull>0;
         if(const auto* Patrol=Cast<AVoyagerPatrolShip>(Contact))
             return Patrol->Hull>0&&!Patrol->bSearching&&Patrol->TargetController()==Pilot;
@@ -131,6 +133,7 @@ void UVoyagerMissileRack::Update(AVoyagerShip& Ship,float Delta)
             Track.bCloseCombat=Close&&Ship.SurfaceAltitude()>=Voyager::AtmosphereHeight;
             if(Acquire)for(TActorIterator<AVoyagerPatrolShip> It(GetWorld());It;++It)Consider(*It);
             if(Acquire)for(TActorIterator<AVoyagerBastion> It(GetWorld());It;++It)Consider(*It);
+            if(Acquire)for(TActorIterator<AVoyagerGarrison> It(GetWorld());It;++It)Consider(*It);
             if(!Best||Best!=Track.Contact)
             {
                 ClearTrack();

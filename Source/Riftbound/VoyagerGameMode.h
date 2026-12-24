@@ -16,6 +16,16 @@ class AVoyagerShip;
 class AVoyagerWorld;
 class AVoyagerHangar;
 class AVoyagerBastion;
+class AVoyagerGarrison;
+class AVoyagerRedoubt;
+
+struct FVoyagerPost
+{
+    TWeakObjectPtr<AVoyagerBastion> Battery, Pilot, Bunks[2];
+    TWeakObjectPtr<AVoyagerGarrison> Fighter, Hunter;
+    TWeakObjectPtr<AVoyagerRedoubt> Vault;
+    double LastActive=0.;
+};
 
 UCLASS()
 class RIFTBOUND_API AVoyagerState : public AGameStateBase
@@ -88,6 +98,7 @@ public:
     // An explicit player reset increments this; ordinary launches never wipe a world.
     UPROPERTY() int32 AsterionResetSerial=0;
     UPROPERTY() int32 BastionMask=0;
+    UPROPERTY() TMap<int32,uint8> EosLosses;
     UPROPERTY() uint8 ActiveShipModel=0;
     void ResetAsterion();
     UPROPERTY() TArray<int32> Items=VoyagerItems::StartingInventory();
@@ -122,6 +133,7 @@ class RIFTBOUND_API AVoyagerGameMode : public AGameModeBase
     GENERATED_BODY()
 public:
     AVoyagerGameMode();
+    void EosLost(int32 Site,uint8 Unit,bool Airborne=false);
     virtual void InitGame(const FString& MapName,const FString& Options,FString& ErrorMessage) override;
     virtual void BeginPlay() override;
     virtual void EndPlay(const EEndPlayReason::Type Reason) override;
@@ -160,6 +172,9 @@ private:
     float PirateTimer=2.f;
     void StreamBastion(float D);
     float BastionCheck=0;
+    void StreamPosts();
+    TMap<int32,FVoyagerPost> Posts;
+    TMap<int32,uint8> EosLosses;
     TWeakObjectPtr<AVoyagerBastion> Defenders[9];
     TFuture<FVoyagerEncodedSave> SaveEncoding;
     TFuture<bool> SaveWriting;

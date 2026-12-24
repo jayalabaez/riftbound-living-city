@@ -1,5 +1,7 @@
 #include "VoyagerExcavation.h"
 #include "VoyagerMetroLayout.h"
+#include "VoyagerRedoubt.h"
+#include "VoyagerEosSites.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "VoyagerData.h"
 #include "VoyagerGameMode.h"
@@ -262,6 +264,12 @@ double UVoyagerExcavationSubsystem::ProtectionDistanceCm(int32 System,int32 Plan
     const double Lateral=FMath::Max(0.0,(Arc-S.ProtectedPoleRadiusCm)*FMath::Min(1.0,Len/R)-1.0);
     const double Radial=FMath::Max(0.0,(R-S.ProtectedPoleDepthCm)-Len);
     double Best=FMath::Max(Lateral,Radial);
+    if(Voyager::IsHostilePlanet(System,Planet))
+    {
+        const FVector WorldPoint=Voyager::PlanetCenter(System,Planet)+P;
+        Best=FMath::Min(Best,AVoyagerRedoubt::ProtectionDistance(WorldPoint));
+        Best=FMath::Min(Best,VoyagerEosSites::FoundationDistance(WorldPoint));
+    }
     Best=FMath::Min(Best,AVoyagerSettlement::SiteProtectionDistanceCm(System,Planet,P,S.ProtectedSitePaddingCm,S.ProtectedSlabDepthCm));
     return FMath::Max(0.0,Best);
 }

@@ -3428,3 +3428,60 @@ durations. The last run took 3.44 seconds to prepare the first greeting,
 3.50 seconds for the social reply. Long or failed synthesis can leave
 only subtitles. Live microphone acoustics, four-player voice use and
 other hardware were not covered. The player's expedition hash was unchanged.
+
+## D-106 - Local occupation on a spherical Eos (2026-12-24)
+
+The original nine-bit fort save cannot describe separate battles around a
+1,282 km world. A global actor list would also make the host pay for bases
+that no player can see. We kept the polar fort and its bit assignments.
+Each wilderness post has a stable latitude ring and longitude index.
+Terrain sampling chooses the best local foundation from up to 13 candidates.
+A small thread-local cache only stores survey results. Flight, excavation
+clearance and prop placement use the same coordinates.
+
+The host merges player requests every quarter second, admits nearby towers
+and staffs the nearest flight line per player plus the north fort. It creates
+at most five new post actors per poll, with four seconds of overlap when
+changing crews. This bounds work at the cost of distant posts becoming
+visible on approach. Live crew can recover after unloading. An optional
+EosLosses map records only destroyed units. Old saves begin with this map
+empty. A destroyed parked fighter leaves its pilot alive. A fighter lost in
+flight also records the pilot, with a single payout.
+
+LivingCitySim owns the dispatch, fire and loss rules. Existing Voyager host
+actors sample visibility, move the pilot to the ladder, perform the seat
+handoff and resolve damage. A disabled pilot cannot launch. A parked craft
+checks sight at 5 Hz. Flight uses the existing 20 Hz combat step. Client
+interpolation, canopy, landing gear, hit flashes and jets do not decide hits.
+Tuning lives in Content/CityData/ember_bastion.json. Invalid data disables
+the encounter with an error in the log.
+
+Cinder Vault is one furnished floor at the north fort. A checked lift
+interaction transfers the player to an unoccupied landing in the same world.
+The lift does not animate a ride. Two residents patrol the bunks and armory
+with staggered pauses and fight intruders. They use combat routines without
+civilian household budgets or a full sleep schedule. The lift cannot transfer
+a player into a blocked landing. Excavation and blast checks protect the
+boundary between the roof, deck and surrounding terrain.
+
+### Reproduction
+
+* Run the editor automation test Voyager.Bastion.EosSites for 50 sample
+  positions including both poles and the longitude seam.
+* Run Scripts/Test-VoyagerBastion.ps1 -Occupation for the full raid, sidearm
+  hits and ammo, lift round trip, cabin protection, remote ship intercept,
+  payout and reload. Use -NoCaptures for frame times or -Headless for NullRHI.
+  The fixture places the player at known poses and applies scripted finishers.
+  Default and -Sortie retain the original fort and missile scenarios.
+* Scripts/Test-VoyagerBastionNetwork.ps1 compares five replicated crew and
+  vehicle positions on two local processes, then tests guest shield damage,
+  tower destruction and payout. It does not test a four-player raid.
+* Scripts/Test-VoyagerFirefight.ps1 -EosRaid checks the solo practice start.
+
+Win64 Development, RX 7900 XT, 1600 x 900 High, 60 FPS cap, no screenshots.
+Across 1,436 frames the raid averaged 58.82 FPS with 18.34 ms p95 and
+26.53 ms maximum. The test moves the ship directly between opposite poles.
+That separate relocation window peaked at 152.78 ms. With four screenshots
+enabled, the run averaged 57.60 FPS and the maximum outside the relocation
+window was 165.71 ms. These short scripted samples do not characterize
+continuous high-speed travel or multiplayer frame rates.

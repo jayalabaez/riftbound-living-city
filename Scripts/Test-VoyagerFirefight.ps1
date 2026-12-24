@@ -1,6 +1,6 @@
 # Exercise the ordinary solo game mode and Firefight save isolation without an audit pawn.
 [CmdletBinding()]
-param()
+param([switch]$EosRaid)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $bin=Join-Path $root 'Packaged\Riftbound\Windows\Riftbound\Binaries\Win64\Riftbound.exe'
@@ -11,6 +11,7 @@ $log=Join-Path $folder 'Game.log'
 $flags=@('/Game/Maps/Forest?game=/Script/Riftbound.VoyagerGameMode','-game','-VoyagerFirefight',
     '-NoSplash','-unattended','-nosound','-NoVoyagerLocalAI','-NoScreenMessages','-windowed','-ForceRes','-ResX=1600','-ResY=900',
     '-seconds=10','-ExecCmds="t.MaxFPS 60"','-VoyagerQuality=2',('-UserDir="'+$profile+'"'),('-abslog="'+$log+'"'))
+if($EosRaid){$flags+='-VoyagerEosRaid'}
 $flags+=@(& (Join-Path $PSScriptRoot 'Get-VoyagerGraphicsArgs.ps1'))
 $game=Start-Process -FilePath $bin -WorkingDirectory $root -WindowStyle Hidden -ArgumentList $flags -PassThru
 try {

@@ -44,7 +44,12 @@ public:
     UPROPERTY(Replicated) uint8 Slot=0;
     UPROPERTY(ReplicatedUsing=OnRep_Health) int32 Health=0;
     UPROPERTY(Replicated) int32 MaxHealth=0;
-    bool IsTower()const{return Slot<3;}
+    UPROPERTY(Replicated) int32 Post=0;
+    bool IsTower()const{return Slot<3||Slot==12;}
+    bool InVault()const{return Slot==9||Slot==10;}
+    bool FitToFly() const;
+    void ToCockpit(FVector Feet,FVector Forward,bool Moving);
+    void LeaveStandby();
     bool IsCharging()const{return Health>0&&Locked!=nullptr;}
     bool Targeting(const APawn* Pawn)const{return IsCharging()&&Locked.Get()==Pawn;}
     int32 TacticalMoves() const { return Tactics.Moves; }
@@ -66,7 +71,8 @@ private:
     FVoyagerBastionVisuals Visuals;
     lc::bastion::State Combat;
     FVector LastSeen=FVector::ZeroVector;
-    int32 Waypoint=0;
+    int32 Waypoint=0,RestTicks=0;
+    bool bOnDuty=false;
     float Debt=0.f,FlashLeft=0.f;
     void Step();
     void Walk(lc::bastion::Move Move,APawn* Target);

@@ -3,6 +3,7 @@
 #include "VoyagerDroppedWeapon.h"
 #include "VoyagerRush.h"
 #include "VoyagerBastion.h"
+#include "VoyagerRedoubt.h"
 #include "VoyagerHollowLayout.h"
 #include "VoyagerHollowRooms.h"
 #include "VoyagerHollow.h"
@@ -130,6 +131,8 @@ void AVoyagerHUD::DrawHUD()
     const int32 System=State->SystemSeed;
     const bool Bastion=Pawn&&Voyager::IsHostilePlanet(System,NearestPlanet);
     const bool Contested=(State->BastionMask&AVoyagerBastion::All)!=AVoyagerBastion::All;
+    const bool InVault=Bastion&&Explorer&&AVoyagerRedoubt::Inside(Position);
+    const auto VaultPrompt=[&](){return Bastion&&Explorer?AVoyagerRedoubt::Prompt(Explorer):FString();};
     const auto ShowBastion=[&](float Top,bool WarningsOnly=false)
     {
         if(Bastion&&!State->bTransitioning&&!PC->bMenuVisible&&!PC->bCityPhoneVisible&&!PC->bBackpackVisible)
@@ -317,7 +320,10 @@ void AVoyagerHUD::DrawHUD()
                 }
             }
             if(!Explorer->InHomeAction())
+            {
                 if(const FString Drop=VoyagerDroppedWeapon::Prompt(Explorer);!Drop.IsEmpty())Hint=Drop;
+                else if(const FString Vault=VaultPrompt();!Vault.IsEmpty())Hint=Vault;
+            }
             DrawQuickSlots();
         }
         const float Y=VH-(Explorer?161:68);
@@ -395,7 +401,7 @@ void AVoyagerHUD::DrawHUD()
         const bool Walk=Ship->WalkingDeck();
         const float Mid=VW*.5f;
         const FString Nav=Voyager::PlanetName(State->SystemSeed,Ship->TargetPlanet).ToUpper()+
-            (Voyager::IsHostilePlanet(System,Ship->TargetPlanet)?(Contested?TEXT(" / HOSTILE"):TEXT(" / SECURED")):TEXT(""));
+            (Voyager::IsHostilePlanet(System,Ship->TargetPlanet)?TEXT(" / HOSTILE"):TEXT(""));
         const FString Location=Ship->bCruising?TEXT("AUTO  /  ")+Nav:Voyager::PlanetName(State->SystemSeed,NearestPlanet).ToUpper();
         const FString Integrity=FString::Printf(TEXT("HULL %.0f   /   SHIELD %.0f"),Ship->Hull,Ship->Shield);
         const FString Telemetry=FString::Printf(TEXT("%.2f KM   /   %.0f M/S"),AltitudeKm,DisplayedSpeedCm*.01);
@@ -569,6 +575,8 @@ void AVoyagerHUD::DrawHUD()
         Text(FString::Printf(TEXT("SUIT  %03d     /     %02d   CELLS"),FMath::CeilToInt(Explorer->Health),PC->Magazine),46,VH-68,.62f,White);
         if(const FString Drop=VoyagerDroppedWeapon::Prompt(Explorer);!Drop.IsEmpty())
             Center(Drop,X,VH-68,.66f,Mint,580);
+        else if(const FString Vault=VaultPrompt();!Vault.IsEmpty())
+            Center(Vault,X,VH-68,.66f,Mint,580);
         ShowBastion(23.f,true);
         return;
     }
@@ -580,7 +588,7 @@ void AVoyagerHUD::DrawHUD()
     Text(TEXT("V O Y A G E R"), 47, 51, 1.28f, White);
     Text(Voyager::SystemName(State->SystemSeed) + TEXT("  /  PROCEDURAL FRONTIER"), 33, 108, .62f, Muted);
     Text(Voyager::PlanetName(State->SystemSeed, NearestPlanet).ToUpper(), 32, 139, 1.22f, White);
-    Text(FString::Printf(TEXT("%s  /  %s"), Zone, Voyager::IsCityPlanet(State->SystemSeed,NearestPlanet)?TEXT("FROZEN FRONTIER / HOME"):Voyager::BiomeName(Voyager::Biome(State->SystemSeed, NearestPlanet))), 34, 177, .60f, Mint);
+    Text(FString::Printf(TEXT("%s  /  %s"), InVault?TEXT("UNDERGROUND"):Zone, Voyager::IsCityPlanet(State->SystemSeed,NearestPlanet)?TEXT("FROZEN FRONTIER / HOME"):Voyager::BiomeName(Voyager::Biome(State->SystemSeed, NearestPlanet))), 34, 177, .60f, Mint);
     Text(FString::Printf(TEXT("NEAREST WORLD  /  DIAMETER %.0f km"), Voyager::PlanetRadius(State->SystemSeed, NearestPlanet) * 2.0 / 100000.0), 34, 201, .49f, Muted);
     bool bDepthLine = false;
     if (Explorer)
@@ -590,7 +598,12 @@ void AVoyagerHUD::DrawHUD()
         // or fauna line would use (S8: the two overlapped in the rendered captures).
         const double Signed = Voyager::SurfaceAltitude(State->SystemSeed, NearestPlanet, Position);
         const auto* Store = UVoyagerExcavationSubsystem::Find(GetWorld());
-        if (Signed < -200.0 && Store && Store->IsCarvedAuthoritative(State->SystemSeed, NearestPlanet, Position - Voyager::PlanetCenter(State->SystemSeed, NearestPlanet)))
+        if(InVault)
+        {
+            Text(FString::Printf(TEXT("SURFACE LIFT    /    %.0f m"),FVector::Dist(Position,AVoyagerRedoubt::InsideDoor())*.01),34,253,.49f,Mint);
+            bDepthLine=true;
+        }
+        else if (Signed < -200.0 && Store && Store->IsCarvedAuthoritative(State->SystemSeed, NearestPlanet, Position - Voyager::PlanetCenter(State->SystemSeed, NearestPlanet)))
         { Text(DepthReadout(Signed), 34, 253, .60f, Amber); bDepthLine = true; }
         else if (Voyager::IsCityPlanet(State->SystemSeed, NearestPlanet))
         {
@@ -610,7 +623,9 @@ void AVoyagerHUD::DrawHUD()
         const FVector SiteUp=Bastion?FVector::UpVector:AVoyagerSettlement::SiteDirection(State->SystemSeed,NearestPlanet,NearbySite);
         const FVector Site=Voyager::SurfacePoint(State->SystemSeed,NearestPlanet,SiteUp,4500.0);
         const double Distance=FVector::Dist(Position,Site)/100.0;
-        if(Bastion)Text(FString::Printf(TEXT("EMBER BASTION    /    %s    /    %.1f km"),Contested?TEXT("HOSTILE"):TEXT("SECURED"),Distance/1000.),34,228,.49f,Contested?Red:Mint);
+        if(InVault)Text(TEXT("CINDER VAULT    /    UNDERGROUND QUARTERS"),34,228,.49f,Amber);
+        else if(Bastion&&Distance<900.)Text(FString::Printf(TEXT("CINDER VAULT    /    %.0f m    /    M   MAP"),FVector::Dist(Position,AVoyagerRedoubt::SurfaceDoor())*.01),34,228,.49f,Amber);
+        else if(Bastion)Text(FString::Printf(TEXT("HOSTILE    /    EMBER BASTION    /    %.1f km"),Distance/1000.),34,228,.49f,Red);
         else Text(FString::Printf(TEXT("%s  /  %.1f km"),*AVoyagerSettlement::SiteName(State->SystemSeed,NearestPlanet,NearbySite),Distance/1000.0),34,228,.49f,Amber);
         FVector2D Projected;
         if(!Bastion&&Distance<20000.0&&PC->ProjectWorldLocationToScreen(Site,Projected,true))
@@ -831,7 +846,12 @@ void AVoyagerHUD::DrawHUD()
                 ParkedShip = *It;
             }
         }
-        if (ParkedShip && ParkedShip->BoardingDistance(Position)<ParkedShip->Reach())
+        if(InVault)
+        {
+            Action=Explorer->bWeaponMode?TEXT("LMB   FIRE     /     ALT   AIM     /     R   RELOAD"):TEXT("V   DRAW SIDEARM");
+            SubAction=TEXT("Return to the lift marked SURFACE to leave the quarters.");
+        }
+        else if (ParkedShip && ParkedShip->BoardingDistance(Position)<ParkedShip->Reach())
         {
             Action = TEXT("E  PILOT SHIP     /     G  ENTER CABIN");
             SubAction = ParkedShip->ShipName();
@@ -946,7 +966,7 @@ void AVoyagerHUD::DrawHUD()
             if (I == Target) { Rect(42, Y - 3, 317, 28, FLinearColor(.06f, .25f, .23f, .8f)); Rect(42, Y - 3, 2, 28, Mint); }
             Text(FString::Printf(TEXT("%02d"), I + 1), 52, Y, .57f, I == Target ? Mint : Muted);
             Text(Voyager::PlanetName(State->SystemSeed, I), 88, Y, .64f, I == Target ? White : Muted);
-            if(Voyager::IsHostilePlanet(System,I))Text(Contested?TEXT("HOSTILE"):TEXT("SECURED"),211,Y+2,.43f,Contested?Red:Mint);
+            if(Voyager::IsHostilePlanet(System,I))Text(TEXT("HOSTILE"),211,Y+2,.43f,Red);
             if (I == NearestPlanet) Text(TEXT("LOCAL"), 290, Y + 2, .43f, Mint);
         }
 
@@ -1016,7 +1036,7 @@ void AVoyagerHUD::DrawHUD()
                 PX = (XMin + XMax) * .5f + DX * Factor;
                 PY = (YMin + YMax) * .5f + DY * Factor;
             }
-            const bool HostileTarget=Voyager::IsHostilePlanet(System,Target)&&Contested;
+            const bool HostileTarget=Voyager::IsHostilePlanet(System,Target);
             const FLinearColor Marker = HostileTarget?Red:Ship->bCruising ? Mint : White;
             Stroke(PX, PY - 12, PX + 12, PY, Marker, 1.5f);
             Stroke(PX + 12, PY, PX, PY + 12, Marker, 1.5f);
@@ -1072,6 +1092,11 @@ void AVoyagerHUD::DrawHUD()
         {
             Action=Drop;
             SubAction=TEXT("WHEEL  CHANGE GEAR     /     2  SIDEARM     /     R  RELOAD");
+        }
+        else if(const FString Vault=VaultPrompt();!Vault.IsEmpty())
+        {
+            Action=Vault;
+            SubAction=InVault?TEXT("EMBER BASTION    /    SURFACE ACCESS"):TEXT("MILITARY QUARTERS    /    UNDERGROUND ACCESS");
         }
     }
     const bool AtHome=Voyager::IsCityPlanet(State->SystemSeed,NearestPlanet);

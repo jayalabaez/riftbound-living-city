@@ -1,6 +1,8 @@
 #include "VoyagerDestruction.h"
 #include "VoyagerRagdoll.h"
 #include "VoyagerBastion.h"
+#include "VoyagerGarrison.h"
+#include "VoyagerRedoubt.h"
 #include "VoyagerLifts.h"
 #include "livingcity/world/LiftTransit.h"
 #include "VoyagerExcavationField.h"
@@ -1189,6 +1191,11 @@ void AVoyagerDestruction::Explode(FVector Center,AController* DamageInstigator,c
     if(!HasAuthority()||Center.ContainsNaN()||!FMath::IsFinite(Profile.Radius)||Profile.Radius<1)return;
     auto State=GetWorld()->GetGameState<AVoyagerState>();if(!State)return;
     const int32 P=Voyager::NearestPlanet(State->SystemSeed,Center);const float Radius=FMath::Min(Profile.Radius,20000.f);
+    // The lift joins two separate enclosed spaces. A detonation in the
+    // barracks cannot affect targets or scenery above the rock ceiling.
+    const bool NearVault=Voyager::IsHostilePlanet(State->SystemSeed,P)&&
+        FVector::DistSquared(Center,AVoyagerRedoubt::InsideDoor())<FMath::Square(double(Radius)+3500.);
+    const bool Below=NearVault&&AVoyagerRedoubt::Inside(Center);
     for(int32 Site=0;Site<Voyager::CitySiteCount(State->SystemSeed,P);++Site)for(int32 Building=0;Building<AVoyagerSettlement::BuildingCount();++Building)
     {
         FVoyagerBuildingInfo Info;if(!AVoyagerSettlement::GetBuildingInfo(State->SystemSeed,P,Site,Building,Info))continue;
@@ -1200,7 +1207,7 @@ void AVoyagerDestruction::Explode(FVector Center,AController* DamageInstigator,c
     }
     // D-048 A1 S7: the crater. Its centre sinks into the surface along the impact normal, so a
     // blast on the ground bites; a burst of charges queues and drains at eight cuts a frame.
-    if(Profile.CraterRadius>0)if(auto* Excavation=UVoyagerExcavationSubsystem::Find(GetWorld()))
+    if(!Below&&Profile.CraterRadius>0)if(auto* Excavation=UVoyagerExcavationSubsystem::Find(GetWorld()))
     {
         const FVector N=ImpactNormal.IsNearlyZero()?Voyager::SurfaceNormal(State->SystemSeed,P,Center):ImpactNormal.GetSafeNormal();
         FVoyagerExcavationCutRequest Cut;Cut.WorldCentre=Center-N*(.35*Profile.CraterRadius+10.0);Cut.RadiusCm=Profile.CraterRadius;Cut.Kind=0;
@@ -1208,6 +1215,7 @@ void AVoyagerDestruction::Explode(FVector Center,AController* DamageInstigator,c
     }
     for(TActorIterator<AActor> It(GetWorld());It;++It)
     {
+        if(NearVault&&Below!=AVoyagerRedoubt::Inside(It->GetActorLocation()))continue;
         if(VoyagerTrauma::Find(*It))
         {
             VoyagerTrauma::Blast(*It,Center,Radius,Profile.PawnDamage,DamageInstigator,this);
@@ -1219,17 +1227,36 @@ void AVoyagerDestruction::Explode(FVector Center,AController* DamageInstigator,c
             if(Distance<Radius)UGameplayStatics::ApplyDamage(Defender,float(Profile.PawnDamage*(1.-Distance/Radius)),DamageInstigator,this,nullptr);
             continue;
         }
+        if(auto* Vehicle=Cast<AVoyagerGarrison>(*It))
+        {
+            if(Vehicle->Health<=0)continue;
+            double Distance=FVector::Dist(Center,Vehicle->GetActorLocation());
+            if(Distance>Radius+800.)continue;
+            // A charge touching a wing can be several metres from the pilot.
+            // Measure damage from live hull colliders, ignoring visual meshes.
+            TInlineComponentArray<UPrimitiveComponent*> Hull(*It);
+            for(const auto* Part:Hull)
+            {
+                if(!Part->IsQueryCollisionEnabled()||Part->GetCollisionResponseToChannel(ECC_Visibility)!=ECR_Block)continue;
+                FVector Closest;
+                const double Clearance=Part->GetClosestPointOnCollision(Center,Closest);
+                if(Clearance>=0.)Distance=FMath::Min(Distance,Clearance);
+            }
+            if(Distance<Radius)UGameplayStatics::ApplyDamage(Vehicle,float(Profile.PawnDamage*(1.-Distance/Radius)),DamageInstigator,this,nullptr);
+            continue;
+        }
         if(!(Cast<AVoyagerCharacter>(*It)||Cast<AVoyagerCitizen>(*It)||Cast<AVoyagerAnimal>(*It)||Cast<AVoyagerPatrolShip>(*It)||Cast<AVoyagerShip>(*It)||Cast<AVoyagerPoliceUnit>(*It)))continue;
         const double Distance=FVector::Dist(Center,It->GetActorLocation());if(Distance<Radius)
             UGameplayStatics::ApplyDamage(*It,float(Profile.PawnDamage*(1-Distance/Radius)),DamageInstigator,this,nullptr);
     }
     // Trees, boulders, shrubs, street fixtures and landmarks in reach break; ground cover burns.
-    if(auto* Breakage=AVoyagerBreakage::Find(GetWorld()))Breakage->ApplyBlast(Center,Radius,Profile.StructureDamage,DamageInstigator);
+    if(!Below)if(auto* Breakage=AVoyagerBreakage::Find(GetWorld()))Breakage->ApplyBlast(Center,Radius,Profile.StructureDamage,DamageInstigator);
     // Rubble already lying or falling nearby is thrown by the blast, waking resting bodies.
     const float Shove=FMath::Clamp(Profile.StructureDamage*2.f,300.f,2400.f);
     for(AVoyagerDebris* Piece:Debris)
     {
         if(!IsValid(Piece)||!Piece->Body||FVector::DistSquared(Piece->GetActorLocation(),Center)>=FMath::Square(Radius))continue;
+        if(NearVault&&Below!=AVoyagerRedoubt::Inside(Piece->GetActorLocation()))continue;
         Piece->Wake();
         Piece->Body->AddRadialImpulse(Center,Radius,Shove,ERadialImpulseFalloff::RIF_Linear,true);
     }

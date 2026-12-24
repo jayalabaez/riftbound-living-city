@@ -4,19 +4,111 @@
 #include "VoyagerCharacter.h"
 #include "VoyagerData.h"
 #include "VoyagerGameMode.h"
+#include "VoyagerGarrison.h"
+#include "VoyagerRedoubt.h"
 #include "VoyagerShip.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Misc/CommandLine.h"
+#include "ProceduralMeshComponent.h"
 
 namespace VoyagerBastionNetAudit
 {
+    // The starting craft is outside the fort's sensor radius. Validate the
+    // registered presentation meshes before sending the guest into combat.
+    // NullRHI cannot tell us which pixels would pass depth or distance culling.
+    bool BodyReady(const AActor* Unit,bool Human)
+    {
+        if(!Unit->HasActorBegunPlay()||Unit->IsHidden()||!Unit->GetIsReplicated()||
+            Unit->HasAuthority()!=(Unit->GetNetMode()==NM_ListenServer))return false;
+        if(Human)
+        {
+            const auto* Body=Unit->FindComponentByClass<USkeletalMeshComponent>();
+            return Body&&Body->IsRegistered()&&Body->IsVisible()&&Body->GetSkeletalMeshAsset()&&
+                Body->GetComponentLocation().Equals(Unit->GetActorLocation(),1.);
+        }
+        TInlineComponentArray<UProceduralMeshComponent*> Parts(Unit);
+        for(auto* Part:Parts)
+        {
+            if(!Part->IsVisible()||!Part->IsRegistered()||
+                !Part->GetComponentLocation().Equals(Unit->GetActorLocation(),1.))continue;
+            for(int32 I=0;I<Part->GetNumSections();++I)
+                if(auto* Section=Part->GetProcMeshSection(I);Section&&Section->bSectionVisible&&Section->ProcIndexBuffer.Num()>24)
+                    return true;
+        }
+        return false;
+    }
+
     struct FRun
     {
         enum class EStage : uint8 { Wait, Approach, Lock, Damage, Destroy, Confirm, Done };
         EStage Stage=EStage::Wait;
         double Since=0., NextShot=0.;
         int32 Shots=0;
+        int32 Samples=0;
+        double NextSample=0.;
+        FVector FirstHunter=FVector::ZeroVector;
+        bool Moved=false;
+
+        bool TeamReady(UWorld* World,double Now)
+        {
+            if(Now<NextSample)return false;
+            NextSample=Now+.05;
+            const FVector Pole=AVoyagerBastion::Center();
+            // Pilot, parked craft, hunter and both barracks lanes. The stream
+            // budget can split the initial squad across multiple polls.
+            const AActor* Units[5]{};
+            for(TActorIterator<AVoyagerBastion> It(World);It;++It)
+            {
+                if(It->Post!=0||It->Health<=0||It->Slot<9||It->Slot>11)continue;
+                const int32 Index=It->Slot==11?0:It->Slot-6;
+                if(Units[Index]){Fail(TEXT("DUPLICATE_CREW"));return false;}
+                Units[Index]=*It;
+            }
+            for(TActorIterator<AVoyagerGarrison> It(World);It;++It)
+            {
+                if(It->Post!=0||It->Health<=0)continue;
+                const int32 Index=It->bShip?1:2;
+                if(Units[Index]){Fail(TEXT("DUPLICATE_CRAFT"));return false;}
+                if(It->bShip&&(It->Flying()||It->Boarding()))return false;
+                Units[Index]=*It;
+            }
+            bool HasVault=false;
+            for(TActorIterator<AVoyagerRedoubt> It(World);It;++It)
+                if(BodyReady(*It,false)&&It->GetActorLocation().Equals(AVoyagerRedoubt::SurfaceDoor(),10.))HasVault=true;
+            if(!HasVault)return false;
+            FString Positions;
+            for(int32 I=0;I<5;++I)
+            {
+                if(!Units[I]||!BodyReady(Units[I],I==0||I>=3))return false;
+                const FVector At=Units[I]->GetActorLocation();
+                if(At.ContainsNaN())return false;
+                if(I>=3)
+                {
+                    if(!AVoyagerRedoubt::Inside(At)||FMath::PointDistToSegment(At,
+                        AVoyagerRedoubt::Station(I-3,0),AVoyagerRedoubt::Station(I-3,1))>12.)return false;
+                }
+                else
+                {
+                    const double Altitude=Voyager::SurfaceAltitude(Voyager::HomeSystem,Voyager::BastionPlanet,At);
+                    if((I==0&&FMath::Abs(Altitude-2.)>15.)||(I==1&&FMath::Abs(Altitude-180.)>15.)||
+                       (I==2&&(Altitude<300.||Altitude>2500.))||FVector::DistSquared(At,Pole)>FMath::Square(25000.))return false;
+                }
+                const FVector Local=At-Pole;
+                Positions+=FString::Printf(TEXT("%s%d,%d,%d"),I?TEXT(","):TEXT(""),FMath::RoundToInt32(Local.X),
+                    FMath::RoundToInt32(Local.Y),FMath::RoundToInt32(Local.Z));
+            }
+            const double Separation=FVector::Distance(Units[0]->GetActorLocation(),Units[1]->GetActorLocation());
+            if(Separation<600.||Separation>1800.)return false;
+            const FVector Hunter=Units[2]->GetActorLocation();
+            if(!Samples)FirstHunter=Hunter;
+            Moved|=FVector::DistSquared(Hunter,FirstHunter)>FMath::Square(100.);
+            ++Samples;
+            UE_LOG(LogTemp,Display,TEXT("VOYAGER BASTION NET TEAM ms=%lld cm=%s"),
+                static_cast<long long>(FDateTime::UtcNow().GetTicks()/10000),*Positions);
+            return Samples>=8&&Moved;
+        }
 
         void Advance(EStage S,double Now){Stage=S;Since=Now;}
         void Fail(const TCHAR* Why)
@@ -38,6 +130,8 @@ namespace VoyagerBastionNetAudit
             if(!HostPS||!HostShip)return;
             if(HostPS->Minerals||HostPS->WantedStars||HostShip->Shield<100.f||HostShip->Hull<100.f)
                 return Fail(TEXT("HOST_AFFECTED"));
+            if(Stage==EStage::Wait||Stage==EStage::Approach)TeamReady(PC->GetWorld(),Now);
+            if(Stage==EStage::Done)return;
             if(Stage==EStage::Confirm)
             {
                 if(State->BastionMask!=1||Tower->Health!=0)return Fail(TEXT("HOST_RESET"));
@@ -59,8 +153,9 @@ namespace VoyagerBastionNetAudit
                         return Fail(TEXT("INITIAL_STATE"));
                     Advance(EStage::Approach,Now);
                 }
-                else if(Stage==EStage::Approach&&Now-Since>2.5)
+                else if(Stage==EStage::Approach&&Now-Since>4.)
                 {
+                    if(Samples<8||!Moved)return Fail(TEXT("HOST_TEAM"));
                     const FVector At=AVoyagerBastion::Center()+FVector(-41000,0,10000);
                     const FVector Aim=Tower->GetActorLocation()+Tower->GetActorUpVector()*1800.;
                     Craft->ResetFlight(At,(Aim-At).Rotation(),false);
@@ -92,6 +187,7 @@ namespace VoyagerBastionNetAudit
                 if(Craft->bLanded||Tower->Health<=0||Craft->SurfaceAltitude()<90000.)return;
                 Craft->DisableInput(PC);
                 Craft->SetFlightTestInput(0,0,false);
+                if(!TeamReady(PC->GetWorld(),Now))return;
                 Advance(EStage::Lock,Now);
             }
             if(Stage==EStage::Lock&&Tower->Targeting(Craft))

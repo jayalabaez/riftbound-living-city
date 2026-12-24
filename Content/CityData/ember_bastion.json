@@ -7,6 +7,16 @@
     "hp": 125, "damage": 9, "range_cm": 8000, "charge_ticks": 13, "cooldown_ticks": 29,
     "reward": 12, "patrol_cm_s": 210, "memory_ticks": 80
   },
+  "fighter": {
+    "hp": 135, "damage": 13, "range_cm": 42000, "charge_ticks": 17, "cooldown_ticks": 47,
+    "reward": 32, "patrol_cm_s": 260, "memory_ticks": 170
+  },
+  "hunter": {
+    "hp": 70, "damage": 6, "range_cm": 9500, "charge_ticks": 15, "cooldown_ticks": 35,
+    "reward": 9, "patrol_cm_s": 1450, "memory_ticks": 130
+  },
+  "flight_cm_s": 15600, "boarding_ticks": 26,
+  "radar_cm": 124000, "fort_radar_cm": 70000, "ground_radar_cm": 33000,
   "guard_sight_cm": 14000,
   "intercept_floor_cm": 15000,
   "intercept_ceiling_cm": 360000,

@@ -1,4 +1,7 @@
 #include "VoyagerBastion.h"
+#include "VoyagerGarrison.h"
+#include "VoyagerRedoubt.h"
+#include "VoyagerEosSites.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "VoyagerBleed.h"
 #include "VoyagerGameMode.h"
@@ -24,6 +27,7 @@ namespace
     struct FDefense
     {
         Bastion::Rules Tower,Guard;
+        EosDefense::FSpec Wing;
         int32 InterceptMin=0,InterceptMax=0,Perimeter=0;
         int32 Sight=0,Approach=0,Boost=0,Descent=0,Strafe=0;
         FVector Pads[3]{};
@@ -44,6 +48,12 @@ namespace
                     (*Row)->TryGetNumberField(TEXT("memory_ticks"),R.memory_ticks)&&Bastion::valid(R);
             };
             const TArray<TSharedPtr<FJsonValue>>* Rows=nullptr;
+            if(!ReadClass(TEXT("fighter"),Wing.Fighter)||!ReadClass(TEXT("hunter"),Wing.Hunter)||
+                !Json->TryGetNumberField(TEXT("boarding_ticks"),Wing.Climb)||Wing.Climb<5||Wing.Climb>100||
+                !Json->TryGetNumberField(TEXT("flight_cm_s"),Wing.Flight)||Wing.Flight<2000||Wing.Flight>40000||
+                !Json->TryGetNumberField(TEXT("radar_cm"),Wing.Radar)||Wing.Radar<50000||Wing.Radar>165000||
+                !Json->TryGetNumberField(TEXT("fort_radar_cm"),Wing.Polar)||Wing.Polar<25000||Wing.Polar>85000||
+                !Json->TryGetNumberField(TEXT("ground_radar_cm"),Wing.Ground)||Wing.Ground<14000||Wing.Ground>90000)return false;
             if(!ReadClass(TEXT("tower"),Tower)||!ReadClass(TEXT("guard"),Guard)||
                 !Json->TryGetNumberField(TEXT("guard_sight_cm"),Sight)||Sight<Guard.range_cm||Sight>16000||
                 !Json->TryGetNumberField(TEXT("intercept_floor_cm"),InterceptMin)||InterceptMin<6000||InterceptMin>100000||
@@ -101,6 +111,9 @@ namespace
     }
 }
 
+const EosDefense::FSpec& EosDefense::Spec(){return Defense().Wing;}
+bool EosDefense::Valid(){return Defense().Ready;}
+
 FVector AVoyagerBastion::Center()
 {
     return Voyager::SurfacePoint(Voyager::HomeSystem,Voyager::BastionPlanet,FVector::UpVector);
@@ -138,7 +151,7 @@ bool AVoyagerBastion::InPatrolZone(const AVoyagerShip* Ship)
 {
     if(!Ship||!Ship->GetController()||Ship->bLanded||Ship->bCruising||Ship->Hull<=0)return false;
     const auto* State=Ship->GetWorld()->GetGameState<AVoyagerState>();
-    if(!State||State->bTransitioning||State->BastionMask==All||
+    if(!State||State->bTransitioning||
        !Voyager::IsHostilePlanet(State->SystemSeed,Ship->NearestPlanetIndex()))return false;
     const auto& T=Defense();
     const double Alt=Ship->SurfaceAltitude();
@@ -150,13 +163,15 @@ bool AVoyagerBastion::InPatrolZone(const AVoyagerShip* Ship)
 bool AVoyagerBastion::Reserved(FVector Direction,double Padding)
 {
     const FVector Local=(Direction-FVector::UpVector)*Voyager::PlanetRadius(Voyager::HomeSystem,Voyager::BastionPlanet);
+    if((Local-FVector(15400,0,0)).SizeSquared()<FMath::Square(1900.+Padding)||
+       (Local-FVector(17400,-8100,0)).SizeSquared()<FMath::Square(2100.+Padding))return true;
+    if(Local.SizeSquared()>FMath::Square(FMath::Max(0.,119000.-Padding))&&VoyagerEosSites::Reserved(Direction,Padding))return true;
     for(const FVector& Offset:Defense().Pads)
         if((Local-Offset).SizeSquared()<FMath::Square(4900.+Padding))return true;
     return false;
 }
 
-// Each occupied site has three structural actors. Sweep just their shapes,
-// so a terrain hit cannot hide a direct collision with the gun column.
+// Sweep only nearby defenses so a terrain hit cannot mask an impact.
 FVector AVoyagerBastion::StopAtTower(const AVoyagerShip* Ship,const FVector& Start,const FVector& End,bool& Contact,FVector& Normal,bool Roll)
 {
     const FVector Delta=End-Start;
@@ -164,10 +179,11 @@ FVector AVoyagerBastion::StopAtTower(const AVoyagerShip* Ship,const FVector& Sta
     const FVector Offset=Roll?FVector::ZeroVector:Ship->GetActorUpVector()*49.+Ship->GetActorForwardVector()*Ship->HullShift();
     const auto Hull=Roll?FCollisionShape::MakeSphere(1100.f):FCollisionShape::MakeBox(FVector(790.-Ship->HullShift(),470,155));
     float First=1.f;
-    for(TActorIterator<AVoyagerBastion> It(Ship->GetWorld());It;++It)
+    const double Limit=FMath::Square(6000.+Delta.Size());
+    auto Sweep=[&](AActor* Object)
     {
-        if(!It->IsTower()||FVector::DistSquared(Start,It->GetActorLocation())>FMath::Square(6000.+Delta.Size()))continue;
-        TInlineComponentArray<UPrimitiveComponent*> Shapes(*It);
+        if(FVector::DistSquared(Start,Object->GetActorLocation())>Limit)return;
+        TInlineComponentArray<UPrimitiveComponent*> Shapes(Object);
         for(auto* Part:Shapes)
         {
             if(!Part->IsQueryCollisionEnabled())continue;
@@ -178,7 +194,11 @@ FVector AVoyagerBastion::StopAtTower(const AVoyagerShip* Ship,const FVector& Sta
             Normal=Hit.Normal;
             Contact=true;
         }
-    }
+    };
+    for(TActorIterator<AVoyagerBastion> It(Ship->GetWorld());It;++It)if(It->IsTower())Sweep(*It);
+    for(TActorIterator<AVoyagerRedoubt> It(Ship->GetWorld());It;++It)Sweep(*It);
+    for(TActorIterator<AVoyagerGarrison> It(Ship->GetWorld());It;++It)
+        if(It->bShip&&It->Health>0&&!It->Flying())Sweep(*It);
     return First<1.f?Start+Delta*FMath::Max(0.,double(First)-2./Delta.Size()):End;
 }
 
@@ -187,6 +207,7 @@ void AVoyagerGameMode::StreamBastion(float D)
     BastionCheck-=D;
     if(BastionCheck>0.f)return;
     BastionCheck=.25f;
+    StreamPosts();
     const auto* State=GetGameState<AVoyagerState>();
     bool Nearby=false;
     if(State&&State->SystemSeed==Voyager::HomeSystem)
@@ -244,6 +265,7 @@ void AVoyagerBastion::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutL
 {
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME(AVoyagerBastion,Slot);
+    DOREPLIFETIME(AVoyagerBastion,Post);
     DOREPLIFETIME(AVoyagerBastion,Health);DOREPLIFETIME(AVoyagerBastion,Trauma);DOREPLIFETIME(AVoyagerBastion,Tactics);
     DOREPLIFETIME(AVoyagerBastion,MaxHealth);
     DOREPLIFETIME(AVoyagerBastion,Locked);
@@ -257,14 +279,19 @@ void AVoyagerBastion::BeginPlay()
 {
     Super::BeginPlay();
     // Large world origins exceed ordinary network spawn compression.
-    if(!HasAuthority())SetActorLocation(IsTower()?Site(Slot):Ground);
+    if(!HasAuthority())
+    {
+        const FVector At=Slot<3?Site(Slot):Ground;
+        SetActorLocationAndRotation(At,Voyager::TangentRotation(Voyager::SurfaceNormal(Voyager::HomeSystem,
+            Voyager::BastionPlanet,At),FRotator(0,Heading,0).Vector()));
+    }
     if(HasAuthority())
     {
         const auto* State=GetWorld()->GetGameState<AVoyagerState>();
         Combat=Bastion::spawn(IsTower()?Defense().Tower:Defense().Guard);
         MaxHealth=Combat.hp;
-        if(State&&(State->BastionMask&(1<<Slot)))Combat={};
-        Combat.cooldown_left=Slot*9;
+        if(Slot<9&&State&&(State->BastionMask&(1<<Slot)))Combat={};
+        Combat.cooldown_left=Slot<9?Slot*9:Slot==12?Post%10:12;
         Health=Combat.hp;
         Ground=GetActorLocation();
         Heading=GetActorRotation().Yaw;
@@ -327,6 +354,7 @@ void AVoyagerBastion::Cover()
         AddInstanceComponent(Box);
     };
     Block(FVector(0,0,180),FVector(438,438,180),FRotator::ZeroRotator);
+    if(Slot==12)return;
     for(int32 I=0;I<BarrierCount;++I)
     {
         const FRotator R=BarrierFacing(I);
@@ -336,9 +364,76 @@ void AVoyagerBastion::Cover()
     }
 }
 
+bool AVoyagerBastion::FitToFly()const
+{
+    return Slot==11&&Health>0&&!Trauma.Responding()&&!Trauma.Suppressed(this)&&!FindComponentByClass<UVoyagerBleed>();
+}
+
+void AVoyagerBastion::LeaveStandby()
+{
+    if(!bOnDuty)return;
+    bOnDuty=false;
+    bMoving=false;
+    if(Health<=0)return;
+    const FVector Up=Voyager::SurfaceNormal(Voyager::HomeSystem,Voyager::BastionPlanet,Ground);
+    Ground=Voyager::SurfacePoint(Voyager::HomeSystem,Voyager::BastionPlanet,Up,2.);
+    SetActorLocation(Ground);
+    ForceNetUpdate();
+}
+
+void AVoyagerBastion::ToCockpit(FVector Feet,FVector Forward,bool Moving)
+{
+    if(!HasAuthority()||!FitToFly())return;
+    bOnDuty=true;
+    bMoving=Moving;
+    Ground=Feet;
+    const FVector Up=Voyager::SurfaceNormal(Voyager::HomeSystem,Voyager::BastionPlanet,Ground);
+    const FRotator R=Voyager::TangentRotation(Up,Forward);
+    Heading=R.Yaw;
+    Tactics.Stop();
+    Combat.charge_left=0;
+    Locked=nullptr;
+    SetActorLocationAndRotation(Ground,R);
+}
+
 void AVoyagerBastion::Walk(Bastion::Move Move,APawn* Target)
 {
     const FVector Up=GetActorUpVector();
+    // Pilot stays close to the parked craft. The two vault lanes connect
+    // the sleeping berths with the armory without crossing solid furniture.
+    if(Slot>=9)
+    {
+        bMoving=false;
+        if(Target)RestTicks=0;
+        else if(InVault()&&Move==Bastion::Move::patrol)
+        {
+            if(RestTicks>0){--RestTicks;return;}
+            const FVector Next=AVoyagerRedoubt::Station(Slot-9,Waypoint%2);
+            const FVector To=Next-Ground;
+            if(To.SizeSquared()<FMath::Square(14.))
+            {
+                RestTicks=Slot==9?88:132;
+                ++Waypoint;
+                Heading=Slot==9?-90.f:90.f;
+                SetActorRotation(FRotator(0,Heading,0));
+                return;
+            }
+            const FVector Try=Ground+To.GetClampedToMaxSize(Defense().Guard.patrol_cm_s*.032);
+            const FVector Offset(0,0,92);
+            FCollisionQueryParams Check(SCENE_QUERY_STAT(VaultWalk),false,this);
+            if(GetWorld()->SweepTestByChannel(Ground+Offset,Try+Offset,FQuat::Identity,ECC_Visibility,FCollisionShape::MakeCapsule(35,80),Check))return;
+            Ground=Try;
+            bMoving=true;
+        }
+        if(Target||bMoving)
+        {
+            const FVector To=(Target?LastSeen:AVoyagerRedoubt::Station(Slot-9,Waypoint%2))-Ground;
+            const FRotator R=Voyager::TangentRotation(Up,To);
+            Heading=R.Yaw;
+            SetActorLocationAndRotation(Ground,R);
+        }
+        return;
+    }
     const FVector Goal=Move==Bastion::Move::patrol?Patrol(Slot,Waypoint):LastSeen;
     const FVector Dir=FVector::VectorPlaneProject(Goal-Ground,Up);
     const bool PatrolRoute=Move==Bastion::Move::patrol;
@@ -348,12 +443,12 @@ void AVoyagerBastion::Walk(Bastion::Move Move,APawn* Target)
     {
         const auto& Rules=Defense().Guard;
         const double StepSize=Rules.patrol_cm_s*.05*(PatrolRoute?1.:2.)*Trauma.GaitScale(this);
-        const FVector Post=Site((Slot-3)/2);
+        const FVector Anchor=Site((Slot-3)/2);
         FCollisionQueryParams Q(SCENE_QUERY_STAT(BastionWalk),false,this);
         for(double Offset:{0.,60.,-60.,100.,-100.})
         {
             const FVector Try=Surface(Ground+Dir.GetSafeNormal().RotateAngleAxis(Offset,Up)*StepSize);
-            if(FVector::DistSquared(Try,Post)>FMath::Square(15500.)||
+            if(FVector::DistSquared(Try,Anchor)>FMath::Square(15500.)||
                 FVector::DistSquared(Try,Center())<FMath::Square(9000.))continue;
             FHitResult Hit;
             if(GetWorld()->SweepSingleByChannel(Hit,Ground+Up*81.,Try+Up*81.,FQuat::Identity,ECC_Visibility,FCollisionShape::MakeSphere(40),Q))continue;
@@ -372,6 +467,7 @@ void AVoyagerBastion::Step()
     auto R=IsTower()?Defense().Tower:Defense().Guard;
     const auto* State=GetWorld()->GetGameState<AVoyagerState>();
     if(!State||State->bTransitioning||State->SystemSeed!=Voyager::HomeSystem)return;
+    if(Slot==11&&bOnDuty&&FitToFly())return;
     if(!IsTower()&&Trauma.Suppressed(this))Tactics.Stop();
     if(!IsTower()&&Trauma.Responding())
     {
@@ -420,6 +516,7 @@ void AVoyagerBastion::Step()
             const auto* Walker=Cast<AVoyagerCharacter>(Pawn);
             if(!Walker||Walker->Health<=0||FVector::DistSquared(Pawn->GetActorLocation(),Center())<FMath::Square(9000.))continue;
         }
+        if(InVault()!=AVoyagerRedoubt::Inside(Pawn->GetActorLocation()))continue;
         const int32 Id=PC->PlayerState->GetPlayerId();
         const FVector Point=Pawn->GetActorLocation();
         const double Dist2=FVector::DistSquared(Point,Start);
@@ -518,7 +615,7 @@ float AVoyagerBastion::TakeDamage(float Damage,const FDamageEvent& Event,AContro
     auto* State=GetWorld()->GetGameState<AVoyagerState>();
     if(!State||State->bTransitioning||State->SystemSeed!=Voyager::HomeSystem)return 0;
     if(!IsTower())Damage=Trauma.Resolve(this,Damage,Health,Event);
-    if(Health<=0||(State->BastionMask&(1<<Slot)))return 0;
+    if(Health<=0||(Slot<9&&(State->BastionMask&(1<<Slot))))return 0;
     const auto Result=Bastion::hit(Combat,IsTower()?Defense().Tower:Defense().Guard,FMath::RoundToInt(FMath::Min(100000.f,Damage)));
     Health=Combat.hp;
     if(!IsTower())UVoyagerBleed::Record(this,Event,InstigatorController,float(Result.applied),float(Health),Trauma.Part);
@@ -533,7 +630,9 @@ float AVoyagerBastion::TakeDamage(float Damage,const FDamageEvent& Event,AContro
     {
         Locked=nullptr;
         bMoving=false;
-        State->BastionMask|=1<<Slot;
+        if(Slot<9)State->BastionMask|=1<<Slot;
+        else if(auto* GM=GetWorld()->GetAuthGameMode<AVoyagerGameMode>())
+            GM->EosLost(Post,IsTower()?Bastion::battery:Slot==9?Bastion::bunk_a:Slot==10?Bastion::bunk_b:Bastion::pilot);
         State->ForceNetUpdate();
         if(!VoyagerBleed::IsPulse(Event))Flash(AimPoint(),true);
         OnRep_Health();

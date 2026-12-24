@@ -10,6 +10,7 @@
 #include "VoyagerCharacter.h"
 #include "VoyagerRush.h"
 #include "VoyagerBastion.h"
+#include "VoyagerGarrison.h"
 #include "VoyagerBodyTrace.h"
 #include "VoyagerGameMode.h"
 #include "VoyagerWorld.h"
@@ -626,7 +627,7 @@ void AVoyagerShip::SimulateMove(const FVoyagerFlightMove& Move,bool bPermitTrave
         Position=ConstrainHollow(this,Start,Position,bCityContact,CityNormal,bAerobatic);
     else if(Altitude<60000.0||Voyager::FlightAltitude(State->SystemSeed,Planet,Position)<60000.0)
         Position=ConstrainSettlementSegment(GetWorld(),this,Start,Position,bCityContact,CityNormal,bAerobatic);
-    if(Voyager::IsHostilePlanet(State->SystemSeed,Planet)&&Altitude<6000.&&FVector::DistSquared(Start,AVoyagerBastion::Center())<FMath::Square(58000.))
+    if(Voyager::IsHostilePlanet(State->SystemSeed,Planet)&&Altitude<6000.+FVector::Distance(Start,Position))
         Position=AVoyagerBastion::StopAtTower(this,Start,Position,bCityContact,CityNormal,bAerobatic);
     if(bAerobatic&&(bCityContact||bContact))
     {
@@ -1136,7 +1137,8 @@ void AVoyagerShip::ServerShoot_Implementation()
     if(VoyagerBodyTrace::Trace(GetWorld(),SightHit,Sight,End,Query,false))End=SightHit.ImpactPoint;
     const bool AimedAtPerson=VoyagerTrauma::Find(SightHit.GetActor())!=nullptr;
     // A modest targeting cone keeps fast-moving fighters hittable with mouse flight.
-    AVoyagerPirate* Assisted=nullptr;float BestAlignment=AimedAtPerson?2.f:.9982f;
+    const bool Direct=AimedAtPerson||Cast<AVoyagerGarrison>(SightHit.GetActor())||Cast<AVoyagerBastion>(SightHit.GetActor());
+    AVoyagerPirate* Assisted=nullptr;float BestAlignment=Direct?2.f:.9982f;
     for(TActorIterator<AVoyagerPirate> It(GetWorld());It;++It)
     {
         const FVector To=It->GetActorLocation()-Sight;const float Distance=To.Size();if(Distance>100000.f||Distance<400.f||It->Hull<=0)continue;
@@ -1153,7 +1155,24 @@ void AVoyagerShip::ServerShoot_Implementation()
     }
     // Give gun heads the same narrow aim assist as ships. A final muzzle
     // trace below still respects cover, the column and intervening targets.
-    if(!Cast<AVoyagerBastion>(SightHit.GetActor()))
+    if(!Direct)
+    {
+        for(TActorIterator<AVoyagerGarrison> It(GetWorld());It;++It)
+        {
+            if(It->Health<=0)continue;
+            const FVector To=It->GetActorLocation()-Sight;
+            const double Distance=To.Size();
+            if(Distance>100000.||Distance<400.)continue;
+            const float Alignment=float(To.Dot(Direction)/Distance);
+            if(Alignment<=BestAlignment)continue;
+            FHitResult Contact;
+            if(GetWorld()->LineTraceSingleByChannel(Contact,Sight,It->GetActorLocation(),ECC_Visibility,Query)
+                &&Contact.GetActor()==*It)
+            {
+                BestAlignment=Alignment;
+                End=It->GetActorLocation();
+            }
+        }
         for(TActorIterator<AVoyagerBastion> It(GetWorld());It;++It)
         {
             if(!It->IsTower()||It->Health<=0)continue;
@@ -1163,6 +1182,7 @@ void AVoyagerShip::ServerShoot_Implementation()
             const float Alignment=float(To.Dot(Direction)/Distance);
             if(Alignment>BestAlignment){BestAlignment=Alignment;End=It->AimPoint();}
         }
+    }
     FHitResult Hit;bool bHit=VoyagerBodyTrace::Trace(GetWorld(),Hit,Start,End+(End-Start).GetSafeNormal()*40.f,Query,false);
     if(bHit)
     {
@@ -1273,7 +1293,16 @@ AVoyagerShip* AVoyagerPirate::FindTarget() const
         if(Intercept ? !AVoyagerBastion::InPatrolZone(*It) : It->SurfaceAltitude()<Voyager::AtmosphereHeight)continue;
         if(const auto* State=GetWorld()->GetGameState<AVoyagerState>();State&&VoyagerHollow::Near(State->SystemSeed,It->GetActorLocation()))continue;
         const double Candidate=FVector::DistSquared(It->GetActorLocation(),GetActorLocation());
-        if(Candidate<Distance){Distance=Candidate;Best=*It;}
+        if(Candidate>=Distance)continue;
+        if(Intercept)
+        {
+            FHitResult Sight;
+            const FCollisionQueryParams Query(SCENE_QUERY_STAT(BastionWingSight),false,this);
+            if(!GetWorld()->LineTraceSingleByChannel(Sight,GetActorLocation(),It->GetActorLocation(),ECC_Visibility,Query)||
+               Sight.GetActor()!=*It)continue;
+        }
+        Distance=Candidate;
+        Best=*It;
     }
     return Best;
 }
@@ -1288,6 +1317,7 @@ void AVoyagerPirate::Tick(float DeltaSeconds)
     AVoyagerShip* Target=FindTarget();
     if(!Target)
     {
+        if(AttackTarget)ForceNetUpdate();
         AttackTarget=nullptr;
         PursuitVelocity=FVector::ZeroVector;
         LostTime+=DeltaSeconds;
@@ -1300,6 +1330,13 @@ void AVoyagerPirate::Tick(float DeltaSeconds)
     const FCollisionQueryParams Query(SCENE_QUERY_STAT(CorsairLaser),false,this);
     MissileTime-=DeltaSeconds;
     const bool Intercept=ActorHasTag(TEXT("BastionWing"));
+    // Do not finish a warning against a pilot who broke contact while a
+    // different ship remained in sight. Each attack needs its own lock.
+    if(Intercept&&AttackTarget&&AttackTarget.Get()!=Target)
+    {
+        AttackTarget=nullptr;
+        ForceNetUpdate();
+    }
     if(!Intercept&&MissileTime<=0&&Target->Missiles->TrackCorsair(*this,*Target,DeltaSeconds))
         MissileTime=VoyagerGear::Settings().Corsair.Reload;
     FireTime-=DeltaSeconds;

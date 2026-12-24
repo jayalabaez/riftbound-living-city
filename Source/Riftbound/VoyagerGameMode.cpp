@@ -192,6 +192,7 @@ void AVoyagerGameMode::BeginPlay()
     }
     if(LoadedSave&&State){State->SystemSeed=FMath::Max(1,LoadedSave->SystemSeed);State->PlanetIndex=FMath::Clamp(LoadedSave->PlanetIndex,0,4);CapturedBuildingDamage=LoadedSave->BuildingDamage;CapturedBroken=LoadedSave->Broken;}
     if(State&&((!LoadedSave&&!IsVoyagerTest())||FParse::Param(FCommandLine::Get(),TEXT("VoyagerHomeBase")))){State->SystemSeed=Voyager::HomeSystem;State->PlanetIndex=Voyager::HomePlanet;State->Mode=0;}
+    if(LoadedSave)EosLosses=LoadedSave->EosLosses;
     if(State&&LoadedSave)State->BastionMask=LoadedSave->BastionMask&AVoyagerBastion::All;
     if(State&&FParse::Param(FCommandLine::Get(),TEXT("VoyagerBastionVisit")))
     {State->SystemSeed=Voyager::HomeSystem;State->PlanetIndex=Voyager::BastionPlanet;State->Mode=0;}
@@ -266,15 +267,18 @@ void AVoyagerGameMode::PostLogin(APlayerController* NewPlayer)
         {
             if(auto* Walker=Cast<AVoyagerCharacter>(PC->GetPawn()))
             {
-                // Start just inside the safe perimeter facing the first emplacement.
-                const FVector Forward=(AVoyagerBastion::Site(0)-AVoyagerBastion::Center()).GetSafeNormal2D();
+                // Both practice starts use the same protected landing area.
+                const bool Raid=FParse::Param(FCommandLine::Get(),TEXT("VoyagerEosRaid"));
+                const FVector Forward=Raid?FVector(17400,-8100,0).GetSafeNormal2D():
+                    (AVoyagerBastion::Site(0)-AVoyagerBastion::Center()).GetSafeNormal2D();
                 const FVector Up=Voyager::SurfaceNormal(State->SystemSeed,State->PlanetIndex,AVoyagerBastion::Center()+Forward*8000.);
                 const FRotator Facing=Voyager::TangentRotation(Up,Forward);
                 Walker->SetActorLocationAndRotation(Voyager::SurfacePoint(State->SystemSeed,State->PlanetIndex,Up,102.),Facing,false,nullptr,ETeleportType::TeleportPhysics);
                 PC->SetControlRotation(Facing);
                 PC->ClientSetRotation(Facing,true);
                 if(!Walker->bWeaponMode)Walker->ToggleWeapon();
-                Tell(PC,TEXT("FIREFIGHT  /  Advance toward the tower. Hold Alt to aim. LMB fire, RMB blast, R reload."));
+                Tell(PC,Raid?TEXT("EOS RAID  /  Advance to the fighter. Stop the pilot or dodge his attack. Find the Cinder Vault lift."):
+                    TEXT("FIREFIGHT  /  Advance toward the tower. Hold Alt to aim. LMB fire, RMB blast, R reload."));
                 UE_LOG(LogTemp,Display,TEXT("VOYAGER FIREFIGHT READY armed=%d mask=%d slot=%s"),int32(Walker->bWeaponMode),int32(State->BastionMask),*SaveSlot());
                 return;
             }
@@ -288,7 +292,7 @@ void AVoyagerGameMode::PostLogin(APlayerController* NewPlayer)
             const FVector Aim=AVoyagerBastion::Site(Target)+FVector(0,0,2700);
             Ship->ResetFlight(Start,FRotationMatrix::MakeFromXZ(Aim-Start,FVector::UpVector).Rotator(),false);
             PC->Possess(Ship);
-            Tell(PC,State->BastionMask==AVoyagerBastion::All?TEXT("Ember Bastion secured."):
+            Tell(PC,State->BastionMask==AVoyagerBastion::All?TEXT("North batteries down. Eos remains hostile. Check the map for Cinder Vault."):
                 TEXT("EMBER BASTION  /  W to approach. Strafe when the towers lock. LMB lasers, RMB blaster."));
             return;
         }
@@ -673,6 +677,7 @@ bool AVoyagerGameMode::StartSave(bool bWaitForCommands,AVoyagerCityLife* SaveSou
     Save->WrittenSchema=UVoyagerSave::CurrentSchema;
     Save->ActiveShipModel=HostModel;
     Save->BastionMask=State->BastionMask;
+    Save->EosLosses=EosLosses;
     Save->AsterionResetSerial=LoadedSave?LoadedSave->AsterionResetSerial:0;
     TUniqueFunction<TArray<FVoyagerCityArchive>()> Encode;
     if(auto CityLife=SaveSource?SaveSource:AVoyagerCityLife::Find(GetWorld()))

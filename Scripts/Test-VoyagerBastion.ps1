@@ -5,6 +5,7 @@ param(
     [switch]$Editor,
     [switch]$Headless,
     [switch]$Sortie,
+    [switch]$Occupation,
     [switch]$NoCaptures
 )
 $Seed=700001
@@ -20,6 +21,8 @@ $arguments=@('/Game/Maps/Forest?game=/Script/Riftbound.VoyagerGameMode','-game',
     '-nosound','-NoVoyagerLocalAI','-windowed','-ForceRes','-ResX=1600','-ResY=900','-VoyagerQuality=2',
     '-ExecCmds="t.MaxFPS 60"','-VoyagerBastionAudit','-VoyagerBastionVisit',"-VoyagerAuditSeed=$Seed",
     ('-BastionOutput="'+$folder+'"'),('-abslog="'+$log+'"'),('-UserDir="'+$user+'"'))
+if($Occupation -and $Sortie){throw 'Run the two scenarios separately.'}
+if($Occupation){$arguments+='-EosOccupation'}
 if($Sortie){$arguments+='-BastionSortie'}
 if($NoCaptures){$arguments+='-BastionNoCaptures'}
 if($Headless){$arguments+='-NullRHI'}
@@ -53,6 +56,24 @@ if($Sortie){
     Write-Host "Bastion missile and patrol sortie passed. $folder"
     return
 }
+if($Occupation){
+    if($body -match 'GPU timeout|DXGI_ERROR_DEVICE|Fatal error|Ensure condition failed|: Error:|LogMaterial: Warning:' -or
+       $body -notmatch 'VOYAGER EOS PASS sidearm=2 cells=2' -or
+       $body -notmatch 'VOYAGER EOS PASS board=1 seat=1' -or
+       $body -notmatch 'VOYAGER EOS PASS airborne=1 hunter=1' -or
+       $body -notmatch 'VOYAGER EOS PASS barracks=1 floor=1 guards=2 return=1' -or
+       $body -notmatch 'VOYAGER EOS PASS remote_fighter=1' -or
+       $body -notmatch 'VOYAGER EOS PASS south=1' -or $body -notmatch 'VOYAGER EOS COMPLETE frames='){
+        throw "Occupation failed. Inspect $log"
+    }
+    if(!$Headless -and !$NoCaptures){
+        foreach($name in 'Boarding','Airstrike','Hatch','Barracks'){
+            $path=Join-Path $folder "$name.png"
+            if((Get-Item -LiteralPath $path).Length -lt 30000){throw "Invalid image $path"}
+        }
+    }
+    [regex]::Matches($body,'VOYAGER EOS [^\r\n]+') | ForEach-Object { Write-Host $_.Value }
+}else{
 if($body -match 'VOYAGER BASTION AUDIT FAIL|GPU timeout|DXGI_ERROR_DEVICE|Fatal error|Ensure condition failed|Failed to compile Material|: Error:|LogMaterial: Warning:' -or
     $body -notmatch 'VOYAGER BASTION AUDIT PASS roster towers=3 guards=6' -or
     $body -notmatch 'VOYAGER BASTION AUDIT PASS break_lock' -or
@@ -74,6 +95,7 @@ if(!$Headless -and !$NoCaptures){
 }
 [regex]::Matches($body,'VOYAGER BASTION AUDIT [^\r\n]+') | ForEach-Object { Write-Host $_.Value }
 Write-Host "Bastion passed. $folder"
+}
 
 # Reopen this exact disposable profile in a fresh game process.
 $reloadLog=Join-Path $folder 'Reload.log'
@@ -85,10 +107,12 @@ try{
     if(!$again.WaitForExit(120000)){throw "Bastion reload timed out. Inspect $reloadLog"}
     $report=Get-Content -Raw -LiteralPath $reloadLog
     if($again.ExitCode -ne 0 -or $report -match 'AUDIT FAIL|Fatal error|Ensure condition failed|: Error:' -or
-        $report -notmatch 'VOYAGER BASTION RELOAD PASS wrecks=3 guards=0 minerals=207'){
+        ($Occupation -and $report -notmatch 'VOYAGER EOS RELOAD PASS bunk=1 no_respawn=1') -or
+        (!$Occupation -and $report -notmatch 'VOYAGER BASTION RELOAD PASS wrecks=3 guards=0 minerals=207')){
         throw "Bastion reload failed. Inspect $reloadLog"
     }
-    Write-Host "Reload passed. Three wrecks, no guards and 207 minerals."
+    if($Occupation){Write-Host "Reload passed. Vault and flight losses preserved."}
+    else{Write-Host "Reload passed. Three wrecks, no guards and 207 minerals."}
 }finally{
     if(!$again.HasExited){Stop-Process -InputObject $again -Force; $again.WaitForExit(10000)|Out-Null}
     if($before -ne ((Get-BastionSaveFingerprint) -join ',')){throw 'Expedition save changed during reload'}

@@ -1,5 +1,6 @@
 #include "VoyagerArsenal.h"
 #include "VoyagerBastion.h"
+#include "VoyagerRedoubt.h"
 #include "VoyagerCitizen.h"
 #include "VoyagerCharacter.h"
 #include "VoyagerPolice.h"
@@ -86,6 +87,9 @@ namespace VoyagerArsenal
         if(const auto* B=Cast<AVoyagerBastion>(Owner))
         {
             constexpr E Loadout[]={E::Carbine,E::Shotgun,E::Carbine,E::Sniper,E::Pistol,E::Shotgun};
+            if(B->Slot==9)return E::Carbine;
+            if(B->Slot==10)return E::Shotgun;
+            if(B->Slot==11)return E::Pistol;
             return B->Slot>=3&&B->Slot<9?Loadout[B->Slot-3]:E::Count;
         }
         if(const auto* C=Cast<AVoyagerCitizen>(Owner);C&&C->IsSecurityGuard())
@@ -208,8 +212,15 @@ void FVoyagerTactics::Reposition(AActor* Owner,APawn* Target,int32 Slot,int32 Ti
     {
         const double Length=Reloading?P.flank_cm*(FMath::Abs(Sweep)==Angle?1.:1.55):Reach;
         FVector At=Origin+Forward.RotateAngleAxis(Hand*Sweep,Lane.Up)*Length;
-        if(B&&(FVector::DistSquared(At,B->Site((B->Slot-3)/2))>FMath::Square(15500.)||
-            FVector::DistSquared(At,B->Center())<FMath::Square(9000.)))continue;
+        if(B&&B->InVault())
+        {
+            if(!AVoyagerRedoubt::Inside(At))continue;
+        }
+        else if(B)
+        {
+            if(B->Slot<9&&FVector::DistSquared(At,B->Site((B->Slot-3)/2))>FMath::Square(15500.))continue;
+            if(FVector::DistSquared(At,B->Center())<FMath::Square(9000.))continue;
+        }
         if(!Lane.Clear(Origin,At))continue;
         const bool Hidden=Lane.World->LineTraceTestByObjectType(Threat,At+Lane.Up*146.,Lane.Walls,Lane.Q);
         if(Hidden&&Reloading)

@@ -1,6 +1,7 @@
 #include "VoyagerWorld.h"
 #include "VoyagerHollow.h"
 #include "VoyagerHollowSite.h"
+#include "VoyagerRedoubt.h"
 #include "VoyagerData.h"
 #include "VoyagerGameMode.h"
 #include "VoyagerSettlement.h"
@@ -1173,8 +1174,9 @@ void AVoyagerWorld::UpdateAtmosphere(bool bArrival)
         const FVector Centre = Voyager::PlanetCenter(BuiltSystem, Nearest);
         const FVector Relative = Eye - Centre;
         const double Length = Relative.Size();
-        double Target = 0;
-        if (Presenter && Altitude < 0 && Length > 1.0)
+        const bool InBarracks=Voyager::IsHostilePlanet(BuiltSystem,Nearest)&&AVoyagerRedoubt::Inside(Eye);
+        double Target = InBarracks ? 1. : 0.;
+        if (!InBarracks && Presenter && Altitude < 0 && Length > 1.0)
         {
             const FVector Dir = Relative / Length;
             const double Hs = Voyager::PlanetRadius(BuiltSystem, Nearest) + Voyager::TerrainHeight(BuiltSystem, Nearest, Dir);
@@ -1195,7 +1197,8 @@ void AVoyagerWorld::UpdateAtmosphere(bool bArrival)
         // through thin roofs at planetary coordinates. Like the local skylight
         // fallback above, this affects presentation only and never simulation.
         // Probe only underground, at 10 Hz, and preserve sunlight through openings.
-        if (Enclosure < .05) bUndergroundSunBlocked = false;
+        if (InBarracks) bUndergroundSunBlocked = true;
+        else if (Enclosure < .05) bUndergroundSunBlocked = false;
         else if (GetWorld()->TimeSeconds >= NextUndergroundSunProbe)
         {
             NextUndergroundSunProbe = GetWorld()->TimeSeconds + .1;

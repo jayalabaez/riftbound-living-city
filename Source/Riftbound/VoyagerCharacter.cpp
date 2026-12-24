@@ -9,6 +9,8 @@
 #include "VoyagerHollowLayout.h"
 #include "VoyagerHollowRooms.h"
 #include "VoyagerHollow.h"
+#include "VoyagerRedoubt.h"
+#include "VoyagerGarrison.h"
 #include "VoyagerCosmos.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
@@ -473,7 +475,11 @@ void AVoyagerCharacter::Tick(float D)
             AVoyagerWorld* Terrain=AVoyagerWorld::Find(GetWorld());
             const bool bPresented=Terrain&&Terrain->IsColumnPresented(VoyagerExcavation::ColumnOf(Planet,Up));
             bool bRescue=(L-Centre).Size()<Voyager::PlanetRadius(State->SystemSeed,Planet)-297000.0;
-            if(!bRescue&&bPresented)
+            // The sealed barracks has its own collision beneath the analytic
+            // sphere. Retain the normal rescue immediately beyond its walls.
+            if(Voyager::IsHostilePlanet(State->SystemSeed,Planet)&&AVoyagerRedoubt::Inside(L))
+                EmbeddedSince=-1.f;
+            else if(!bRescue&&bPresented)
             {
                 const bool bEmbedded=Terrain->ExcavationSolidDepth(Planet,L-Up*54)>=30&&Terrain->ExcavationSolidDepth(Planet,L)>=30&&Terrain->ExcavationSolidDepth(Planet,L+Up*54)>=30;
                 if(!bEmbedded)EmbeddedSince=-1.f;
@@ -529,6 +535,7 @@ bool AVoyagerCharacter::FindDigFace(const FVector& Direction,double ReachCm,FVec
     auto State=GetWorld()->GetGameState<AVoyagerState>();auto* Store=UVoyagerExcavationSubsystem::Find(GetWorld());if(!State||!Store)return false;
     const FVector Eye=GetActorLocation()+GetActorUpVector()*64;const FVector Dir=FVector(Direction).GetSafeNormal();
     const int32 Planet=Voyager::NearestPlanet(State->SystemSeed,Eye);const FVector Centre=Voyager::PlanetCenter(State->SystemSeed,Planet);
+    if(Voyager::IsHostilePlanet(State->SystemSeed,Planet)&&AVoyagerRedoubt::Inside(Eye))return false;
     for(double D=10.0;D<=ReachCm;D+=10.0)
     {
         const FVector P=Eye+Dir*D;const FVector Rel=P-Centre;
@@ -738,6 +745,7 @@ void AVoyagerCharacter::ServerInteract_Implementation()
         if(Siege->TryRevive(this)||Siege->TryLoot(this))return;
     }
     else if(VoyagerDroppedWeapon::TryPickup(this))return;
+    if(AVoyagerRedoubt::TryInteract(this))return;
     if(auto* Lift=AVoyagerLifts::ForPawn(this);Lift&&Lift->TryInteract(this))return;
     const auto* StationState=GetWorld()->GetGameState<AVoyagerState>();
     if(StationState&&VoyagerHollow::Near(StationState->SystemSeed,GetActorLocation()))
@@ -891,7 +899,7 @@ void AVoyagerCharacter::ServerMine_Implementation(FVector_NetQuantizeNormal Dire
         if(!IsValid(Target))continue;
         bool Applied=false;
         const float Amount=PointDamage*Impact.Hits;
-        if(Cast<AVoyagerResource>(Target)||Cast<AVoyagerCitizen>(Target)||(bWeaponMode&&(Cast<AVoyagerBastion>(Target)||
+        if(Cast<AVoyagerResource>(Target)||Cast<AVoyagerCitizen>(Target)||(bWeaponMode&&(Cast<AVoyagerBastion>(Target)||Cast<AVoyagerGarrison>(Target)||
            Cast<AVoyagerAnimal>(Target)||Cast<AVoyagerPoliceUnit>(Target)||Cast<AVoyagerPatrolShip>(Target)||Cast<AVoyagerPirate>(Target))))
         {
             bool More=false;
@@ -1605,9 +1613,8 @@ void AVoyagerCharacter::ServerToggleWeapon_Implementation()
     if(auto PC=Cast<AVoyagerController>(Controller))
     {
         const auto* State=GetWorld()->GetGameState<AVoyagerState>();
-        if(bWeaponMode&&State&&State->SystemSeed==Voyager::HomeSystem&&State->BastionMask!=AVoyagerBastion::All&&
-            FVector::DistSquared(GetActorLocation(),AVoyagerBastion::Center())<FMath::Square(300000.))
-            PC->Notify(TEXT("PULSE SIDEARM / LMB fire, R reload. No bounty for engaging the bastion guards."));
+        if(bWeaponMode&&State&&Voyager::IsHostilePlanet(State->SystemSeed,Voyager::NearestPlanet(State->SystemSeed,GetActorLocation())))
+            PC->Notify(TEXT("PULSE SIDEARM / LMB fire, R reload. No bounty for fighting Eos defenders."));
         else PC->Notify(bWeaponMode?TEXT("PULSE SIDEARM / LMB fire. Attacking residents or patrols raises your wanted level. V returns to extraction."):TEXT("EXTRACTION TOOL / LMB mine. V equips pulse sidearm."));
     }
 }

@@ -8,6 +8,7 @@ param(
     [switch]$RushVisit,
     [switch]$BastionVisit,
     [switch]$Firefight,
+    [switch]$EosRaid,
     [switch]$HomeBase,
     [switch]$HollowVisit,
     [switch]$ResetAsterion,
@@ -60,9 +61,13 @@ if ($useStandalone) {
     $gameExe = $editor
     $working = $projectRoot
 }
-if ($Firefight) {
+if ($Firefight -or $EosRaid) {
     if ($Game -ne 'Voyager' -or $Mode -ne 'Solo') { throw 'Firefight is a solo Voyager start.' }
     $profile = Join-Path $projectRoot 'Saved\Firefight'
+    if ($EosRaid) {
+        $profile = Join-Path $projectRoot 'Saved\EosRaid'
+        $launchArgs += '-VoyagerEosRaid'
+    }
     [IO.Directory]::CreateDirectory($profile) | Out-Null
     $launchArgs += @('-VoyagerFirefight', ('-UserDir="'+$profile+'"'))
 }

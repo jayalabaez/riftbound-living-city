@@ -1,5 +1,6 @@
 #include "VoyagerHUD.h"
 #include "VoyagerBastion.h"
+#include "VoyagerRedoubt.h"
 #include "VoyagerHollowSite.h"
 #include "VoyagerCharacter.h"
 #include "VoyagerShip.h"
@@ -79,7 +80,7 @@ void AVoyagerHUD::DrawNavigation(AVoyagerController* PC)
     const FVector2D C(X+W*.5f,Y+H*.5f+8*Scale);
     const FLinearColor Ink(.014f,.022f,.036f,Full?1.f:.97f),Muted(.44f,.59f,.64f),White(.90f,.94f,.94f),Cyan(.3f,.86f,1),Gold(1,.72f,.32f);
     const bool Cleared=(State->BastionMask&AVoyagerBastion::All)==AVoyagerBastion::All;
-    const FLinearColor Threat=Cleared?FLinearColor(.37f,1.f,.79f):FLinearColor(1.f,.32f,.13f);
+    const FLinearColor Threat(1.f,.32f,.13f);
     DrawRect(Ink,X,Y,W,H);
     auto Label=[&](FString T,float A,float B,float Size,FLinearColor Color){DrawText(T,Color,A,B,GEngine->GetSmallFont(),Size*Scale);};
     auto Inside=[&](FVector2D P){return P.X>X+10*Scale&&P.X<X+W-10*Scale&&P.Y>Y+34*Scale&&P.Y<Y+H-30*Scale;};
@@ -179,7 +180,35 @@ void AVoyagerHUD::DrawNavigation(AVoyagerController* PC)
                 if(Full&&P.X<X+W-98*Scale&&Range<210000.)
                     Label(FString::Printf(TEXT("%s  %02d"),Armed?TEXT("AA"):TEXT("PATROL"),Tower+1),P.X+10*Scale,P.Y-8*Scale,1.14f,Tint);
             }
-            if(Full)Label(Cleared?TEXT("EMBER BASTION   /   SECURED"):TEXT("EMBER BASTION   /   HOSTILE"),X+280*Scale,Y+13*Scale,1.1f,Threat);
+            // Only map the permanent AA sites currently streamed around
+            // this player. Mobile hunters, crew and launchers stay hidden.
+            for(TActorIterator<AVoyagerBastion> It(GetWorld());It;++It)
+            {
+                if(!It->IsTower()||It->Post<=0||It->Health<=0)continue;
+                const FVector2D P=Point(It->GetActorLocation());
+                if(!Inside(P))continue;
+                Disc(P,5*Scale,Threat);
+                Disc(P,2*Scale,Ink);
+                if(Full&&P.X<X+W-60*Scale&&Range<210000.)Label(TEXT("AA"),P.X+9*Scale,P.Y-8*Scale,1.f,Threat);
+            }
+            const bool Underground=AVoyagerRedoubt::Inside(Position);
+            const FVector Access=Underground?AVoyagerRedoubt::InsideDoor():AVoyagerRedoubt::SurfaceDoor();
+            const auto Hatch=Point(Access);
+            if(Up.Z>.99&&Inside(Hatch))
+            {
+                const double R=(Full?8.:5.)*Scale;
+                const FVector2D U(0.,R),V(R,0.);
+                Line(Hatch+U,Hatch+V,Cyan,2);Line(Hatch+V,Hatch-U,Cyan,2);
+                Line(Hatch-U,Hatch-V,Cyan,2);Line(Hatch-V,Hatch+U,Cyan,2);
+                if(Full)
+                {
+                    const double Left=Hatch.X+(Hatch.X>X+W-192*Scale?-179.:12.)*Scale;
+                    const double Row=Hatch.Y+(Hatch.Y<Y+84*Scale?16.:-23.)*Scale;
+                    Label(FString::Printf(TEXT("%s  /  %.0f m"),Underground?TEXT("SURFACE LIFT"):TEXT("CINDER VAULT"),
+                          FVector::Dist(Access,Position)*.01),Left,Row,1.1f,Cyan);
+                }
+            }
+            if(Full)Label(Underground?TEXT("CINDER VAULT   /   QUARTERS"):TEXT("EOS   /   HOSTILE TERRITORY"),X+280*Scale,Y+13*Scale,1.1f,Threat);
         }
         if(Full)
         {
@@ -232,7 +261,7 @@ void AVoyagerHUD::DrawNavigation(AVoyagerController* PC)
             if(Full&&Inside(P))
             {
                 Label(FString::Printf(TEXT("[%d] %s"),I+1,*Voyager::PlanetName(State->SystemSeed,I)),P.X+R+6*Scale,P.Y,1.2f,Fort?Threat:I==PC->MapTarget?Cyan:White);
-                if(Fort)Label(Cleared?TEXT("SECURED"):TEXT("HOSTILE"),P.X+R+6*Scale,P.Y+22*Scale,1.f,Threat);
+                if(Fort)Label(TEXT("HOSTILE"),P.X+R+6*Scale,P.Y+22*Scale,1.f,Threat);
             }
         }
         const FVector2D Player=Project(Position);
@@ -281,7 +310,7 @@ void AVoyagerHUD::DrawNavigation(AVoyagerController* PC)
             const int32 Target=PC->MapTarget;
             const double Km=FMath::Max(0.,Voyager::SurfaceAltitude(State->SystemSeed,Target,Position))*.00001;
             const bool Fort=Voyager::IsHostilePlanet(State->SystemSeed,Target);
-            const TCHAR* Note=!Fort?TEXT(""):Cleared?TEXT("    /    EMBER BASTION SECURED"):TEXT("    /    HOSTILE    /    EMBER BASTION");
+            const TCHAR* Note=Fort?TEXT("    /    HOSTILE    /    EMBER BASTION"):TEXT("");
             Label(FString::Printf(TEXT("[%d] %s    /    %.0f km%s"),Target+1,*Voyager::PlanetName(State->SystemSeed,Target),Km,Note),X+14*Scale,Y+H-52*Scale,1.35f,Fort?Threat:Gold);
         }
         Label(Full?TEXT("ARROWS rotate   +/- zoom   1-5 or [ ] select   ENTER cruise   B outbound   Y return   HOME Asterion"):TEXT("M EXPAND / HOME RETURN"),X+14*Scale,Y+H-24*Scale,1.f,Muted);

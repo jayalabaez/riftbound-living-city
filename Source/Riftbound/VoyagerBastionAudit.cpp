@@ -1,6 +1,10 @@
 // Scripted encounters on a disposable standalone expedition. Initial poses
 // are fixed. All attacks, lock timers, disembarking and rewards use gameplay.
 #include "VoyagerBastion.h"
+#include "VoyagerGarrison.h"
+#include "VoyagerRedoubt.h"
+#include "VoyagerEosSites.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "VoyagerSuitImpact.h"
 #include "VoyagerCharacter.h"
 #include "VoyagerData.h"
@@ -98,6 +102,227 @@ namespace VoyagerBastionAudit
             }
         }
 
+        void Occupation(AVoyagerController* PC,AVoyagerGameMode* GM,AVoyagerPlayerState* PS)
+        {
+            static int32 Phase=0;
+            static bool Moved=false,Climbed=false,RobotLock=false,FighterLock=false;
+            static FVector PilotStart,Home,GuardStart;
+            static int32 Remote=0;
+            static double WarpMax=0.;
+            auto* World=PC->GetWorld();
+            const double Now=World->GetTimeSeconds(),Age=Now-Since;
+            auto Next=[&](){
+                UE_LOG(LogTemp,Display,TEXT("VOYAGER EOS stage=%d seconds=%.2f"),Phase,Age);
+                Since=Now;++Phase;
+            };
+            AVoyagerGarrison* Fighter=nullptr;
+            AVoyagerGarrison* Hunter=nullptr;
+            AVoyagerBastion* Pilot=nullptr;
+            AVoyagerBastion* A=nullptr;
+            AVoyagerBastion* B=nullptr;
+            AVoyagerBastion* RemoteGun=nullptr;
+            int32 Guns=0;
+            for(TActorIterator<AVoyagerGarrison> It(World);It;++It)
+            {
+                if(It->Post!=Remote)continue;
+                if(It->bShip)Fighter=*It;
+                else Hunter=*It;
+            }
+            for(TActorIterator<AVoyagerBastion> It(World);It;++It)
+            {
+                if(It->Post==Remote&&It->Slot==11)Pilot=*It;
+                if(It->Slot==9)A=*It;
+                if(It->Slot==10)B=*It;
+                if(It->Slot==12){++Guns;if(It->Post==Remote)RemoteGun=*It;}
+            }
+            if(Phase==8&&Fighter&&Ship.IsValid()&&Now>NextShot)
+            {
+                NextShot=Now+2.;
+                const FVector At=Fighter->GetActorLocation();
+                const FVector To=Ship->GetActorLocation()-At;
+                const auto Up=Voyager::SurfaceNormal(Voyager::HomeSystem,Voyager::BastionPlanet,At);
+                FHitResult Sight;
+                World->LineTraceSingleByChannel(Sight,At,Ship->GetActorLocation(),ECC_Visibility,
+                    FCollisionQueryParams(SCENE_QUERY_STAT(SouthWingAudit),false,Fighter));
+                UE_LOG(LogTemp,Display,TEXT("VOYAGER EOS remote flying=%d altitude=%.1f range=%.1f lateral=%.1f alignment=%.2f trace=%s"),
+                    int32(Fighter->Flying()),Voyager::SurfaceAltitude(Voyager::HomeSystem,Voyager::BastionPlanet,At)*.01,
+                    To.Size()*.01,FVector::VectorPlaneProject(To,Up).Size()*.01,
+                    To.GetSafeNormal().Dot(Fighter->GetActorForwardVector()),*GetNameSafe(Sight.GetActor()));
+            }
+            if(Age>19.||PS->WantedStars||!Ship.IsValid()||Ship->Hull<=0)
+            {
+                UE_LOG(LogTemp,Error,TEXT("VOYAGER EOS stalled phase=%d pilot=%d boarding=%d flew=%d range=%.0f shots=%d bot=%d shield=%.0f"),
+                    Phase,int32(!!Pilot),int32(Fighter&&Fighter->Boarding()),int32(Fighter&&Fighter->Flying()),
+                    Fighter?FVector::Distance(Fighter->GetActorLocation(),Home):0.,Fighter?Fighter->Salvos():0,Hunter?Hunter->Salvos():0,Ship.IsValid()?Ship->Shield:0.f);
+                return Fail(TEXT("OCCUPATION_TIMEOUT"));
+            }
+            if(LastFrame)
+            {
+                const double Ms=(FPlatformTime::Seconds()-LastFrame)*1000.;
+                // The test instantly crosses the planet. Report the relocation
+                // separately from normal play on both sides.
+                if(Phase==7||(Phase==8&&Age<.75))WarpMax=FMath::Max(WarpMax,Ms);
+                else Frames.Add(float(Ms));
+            }
+            LastFrame=FPlatformTime::Seconds();
+            const auto Place=[&](FVector P,FVector Aim)
+            {
+                Walker->GetCharacterMovement()->StopMovementImmediately();
+                Walker->SetActorLocationAndRotation(P,FRotator::ZeroRotator,false,nullptr,ETeleportType::TeleportPhysics);
+                PC->SetControlRotation((Aim-Walker->GetPawnViewLocation()).Rotation());
+            };
+            if(Phase==0)
+            {
+                if(Age<3.||!A||!B||!Pilot||!Hunter||!Fighter)return;
+                if(Fighter->Flying()||Fighter->Boarding()||Hunter->Salvos())return Fail(TEXT("OUT_OF_RANGE"));
+                PilotStart=Pilot->GetActorLocation();
+                Home=Fighter->GetActorLocation();
+                GuardStart=A->GetActorLocation();
+                Ship->ResetFlight(AVoyagerBastion::Center()+FVector(0,0,160),FRotator::ZeroRotator,true);
+                Next();
+                return;
+            }
+            if(Phase==1)
+            {
+                if(Age<1.||Now<NextShot)return;
+                NextShot=Now+.5;
+                GM->LeaveShip(Ship.Get());
+                Walker=Cast<AVoyagerCharacter>(PC->GetPawn());
+                if(!Walker.IsValid())return;
+                Walker->DisableInput(PC);
+                if(!Walker->bWeaponMode)Walker->ToggleWeapon();
+                Ammo=PC->Magazine;
+                Cells=PS->ItemCount(EVoyagerItem::EnergyCell);
+                Place(Home+FVector(-1130,-1700,-82),Home);
+                InitialHealth=Walker->Health;
+                Next();return;
+            }
+            if(Phase<7&&(!Walker.IsValid()||!A||!B||!Hunter||!Fighter||Walker->Health<=0))return Fail(TEXT("OCCUPANTS"));
+            const auto ShootUnit=[&](AVoyagerGarrison* Unit)
+            {
+                const FVector Eye=Walker->GetActorLocation()+Walker->GetActorUpVector()*64.;
+                const FVector Dir=(Unit->GetActorLocation()-Eye).GetSafeNormal();
+                PC->SetControlRotation(Dir.Rotation());
+                const int32 Before=Unit->Health;
+                Walker->ServerMine(FVector_NetQuantizeNormal(Dir));
+                ++Shots;
+                return Unit->Health<Before&&PC->Magazine==Ammo-Shots&&PS->ItemCount(EVoyagerItem::EnergyCell)==Cells-Shots;
+            };
+            if(Phase==2)
+            {
+                if(!Shots&&Age>.77&&!ShootUnit(Fighter))return Fail(TEXT("SIDEARM_FIGHTER"));
+                if(Pilot&&FVector::Distance(PilotStart,Pilot->GetActorLocation())>510.)Moved=true;
+                if(!Climbed&&Fighter->Boarding()&&Age>3.85)
+                {
+                    if(!Pilot||!Moved)return Fail(TEXT("BOARDING_WITHOUT_PILOT"));
+                    Climbed=true;
+                    Capture(TEXT("Boarding"));
+                }
+                if(!Fighter->Flying())return;
+                if(!Climbed||Pilot)return Fail(TEXT("DUPLICATE_PILOT"));
+                UE_LOG(LogTemp,Display,TEXT("VOYAGER EOS PASS board=1 seat=1"));
+                Next();return;
+            }
+            if(Phase==3)
+            {
+                if(!FighterLock&&Fighter->Targeting(Walker.Get()))
+                {
+                    PC->SetControlRotation((Fighter->GetActorLocation()-Walker->GetPawnViewLocation()).Rotation());
+                    FighterLock=true;
+                    LockAt=Now;
+                }
+                if(FighterLock&&LockAt>0.&&Now-LockAt>.25)
+                {
+                    Capture(TEXT("Airstrike"));
+                    LockAt=0.;
+                }
+                RobotLock|=Hunter->Targeting(Walker.Get());
+                if(!FighterLock||!Fighter->ConfirmedHits()||!RobotLock||!Hunter->ConfirmedHits()||FScreenshotRequest::IsScreenshotRequested())return;
+                if(Walker->Health>=InitialHealth||FVector::Distance(Home,Fighter->GetActorLocation())<3500.)return Fail(TEXT("NO_DAMAGE"));
+                UE_LOG(LogTemp,Display,TEXT("VOYAGER EOS PASS airborne=1 hunter=1 health=%.1f"),Walker->Health);
+                if(!ShootUnit(Hunter)||Shots!=2)return Fail(TEXT("SIDEARM_HUNTER"));
+                UE_LOG(LogTemp,Display,TEXT("VOYAGER EOS PASS sidearm=2 cells=2"));
+                const FVector Door=AVoyagerRedoubt::SurfaceDoor();
+                Place(Door+FVector(-990,0,94),Door+FVector(0,0,152));
+                Next();return;
+            }
+            if(Phase==4)
+            {
+                if(Age<.55)return;
+                if(!Lock){Capture(TEXT("Hatch"));Lock=true;return;}
+                if(Age<1.1||FScreenshotRequest::IsScreenshotRequested())return;
+                const FVector Door=AVoyagerRedoubt::SurfaceDoor();
+                Place(Door+FVector(-60,0,100),Door+FVector(100,0,150));
+                if(AVoyagerRedoubt::Prompt(Walker.Get()).IsEmpty())return Fail(TEXT("HATCH_PROMPT"));
+                Walker->ServerInteract();
+                if(!AVoyagerRedoubt::Inside(Walker->GetActorLocation()))return Fail(TEXT("ENTRY"));
+                Next();return;
+            }
+            if(Phase==5)
+            {
+                if(Age<.8)return;
+                if(!AVoyagerRedoubt::Inside(Walker->GetActorLocation())||!Walker->GetCharacterMovement()->IsMovingOnGround()||
+                   Hunter->Targeting(Walker.Get())||Fighter->Targeting(Walker.Get()))return Fail(TEXT("VAULT_OCCLUSION"));
+                if(GuardStart.Equals(A->GetActorLocation(),50.))return Fail(TEXT("NO_SCHEDULE"));
+                const FVector Entry=AVoyagerRedoubt::InsideDoor();
+                Place(Entry+FVector(435,0,95),Entry+FVector(1500,0,119));
+                Next();return;
+            }
+            if(Phase==6)
+            {
+                if(!AVoyagerRedoubt::Inside(Walker->GetActorLocation()))return Fail(TEXT("EJECTED"));
+                if(Age<.47)return;
+                if(!Alert){Capture(TEXT("Barracks"));Alert=true;return;}
+                if(Age<1.1||FScreenshotRequest::IsScreenshotRequested()||A->ShotsFired()+B->ShotsFired()==0)return;
+                if(Hunter->Targeting(Walker.Get())||Fighter->Targeting(Walker.Get()))return Fail(TEXT("THROUGH_FLOOR"));
+                A->TakeDamage(1000.f,FDamageEvent(),PC,Walker.Get());
+                if(A->Health>0)return Fail(TEXT("VAULT_GUARD"));
+                const FVector Entry=AVoyagerRedoubt::InsideDoor();
+                Place(Entry+FVector(0,0,98),Entry-FVector(140,0,0));
+                Walker->ServerInteract();
+                if(AVoyagerRedoubt::Inside(Walker->GetActorLocation()))return Fail(TEXT("EXIT"));
+                UE_LOG(LogTemp,Display,TEXT("VOYAGER EOS PASS barracks=1 floor=1 guards=2 return=1"));
+                Fighter->TakeDamage(1000.f,FDamageEvent(),PC,Walker.Get());
+                Hunter->TakeDamage(1000.f,FDamageEvent(),PC,Walker.Get());
+                if(Fighter->Health||Hunter->Health||Fighter->TakeDamage(1000.f,FDamageEvent(),PC,Walker.Get())>0)return Fail(TEXT("WRECK"));
+                PC->Possess(Ship.Get());
+                Walker->Destroy();
+                TArray<VoyagerEosSites::FSite> Sites;
+                VoyagerEosSites::Nearby(Voyager::PlanetCenter(700001,1)-FVector::UpVector*Voyager::PlanetRadius(700001,1),155000.,Sites);
+                if(Sites.IsEmpty())return Fail(TEXT("SOUTH_POST"));
+                Remote=Sites[0].Id;
+                const FVector Ref=Sites[0].Point;
+                const FVector Up=Voyager::SurfaceNormal(700001,1,Ref);
+                const FVector Where=Ref+Up*32000.+FVector(7000,0,0);
+                Ship->ResetFlight(Where,FRotationMatrix::MakeFromXZ(Ref-Where,Up).Rotator(),false);
+                Next();return;
+            }
+            if(Phase==7)
+            {
+                if(!RemoteGun||!RemoteGun->Targeting(Ship.Get()))return;
+                if(Guns>16||RemoteGun->GetActorUpVector().Z>-.98)return Fail(TEXT("SOUTH_DENSITY_OR_UP"));
+                RemoteGun->TakeDamage(1000.f,FDamageEvent(),PC,Ship.Get());
+                if(RemoteGun->Health||!GM->SaveExpedition(true))return Fail(TEXT("REMOTE_KILL"));
+                Next();return;
+            }
+            if(Phase==8)
+            {
+                if(!Fighter||!Fighter->Flying()||!Fighter->ConfirmedHits())return;
+                if(Pilot||Ship->Shield>=100.f)return Fail(TEXT("INTERCEPT_HIT"));
+                UE_LOG(LogTemp,Display,TEXT("VOYAGER EOS PASS remote_fighter=1 shield=%.0f"),Ship->Shield);
+                const auto* Save=Cast<UVoyagerSave>(UGameplayStatics::LoadGameFromSlot(TEXT("Voyager-Automation-Bastion"),0));
+                if(!Save||Save->BastionMask||Save->EosLosses.FindRef(0)!=30||Save->EosLosses.FindRef(Remote)!=1||
+                    PS->Minerals!=Balance+98)return Fail(TEXT("LOSSES"));
+                UE_LOG(LogTemp,Display,TEXT("VOYAGER EOS PASS south=1 id=%d guns=%d delta=1"),Remote,Guns);
+                Frames.Sort();
+                double Total=0.;
+                for(float F:Frames)Total+=F;
+                UE_LOG(LogTemp,Display,TEXT("VOYAGER EOS COMPLETE frames=%d fps=%.2f p95=%.2f max=%.2f pole_warp_max=%.2f"),
+                    Frames.Num(),Frames.Num()*1000./Total,Frames[Frames.Num()*95/100],Frames.Last(),WarpMax);
+                Step=EStep::Done;FPlatformMisc::RequestExit(false);
+            }
+        }
+
         void Update(AVoyagerController* PC,AVoyagerGameMode* GM,AVoyagerState* State,AVoyagerPlayerState* PS)
         {
             UWorld* World=PC->GetWorld();
@@ -105,12 +330,28 @@ namespace VoyagerBastionAudit
             if(FParse::Param(FCommandLine::Get(),TEXT("BastionReload")))
             {
                 auto* Craft=Cast<AVoyagerShip>(PC->GetPawn());
+                if(FParse::Param(FCommandLine::Get(),TEXT("EosOccupation")))
+                {
+                    int32 Bunks=0;
+                    for(TActorIterator<AVoyagerBastion> It(World);It;++It)if(!It->Post&&It->Slot>=9)
+                    {
+                        if(It->Slot!=10||It->Health<=0)return Fail(TEXT("RELOAD_CREW"));
+                        ++Bunks;
+                    }
+                    for(TActorIterator<AVoyagerGarrison> It(World);It;++It)
+                        if(!It->Post)return Fail(TEXT("RELOAD_CRAFT"));
+                    if(Bunks!=1||PS->Minerals!=98||State->BastionMask)return Fail(TEXT("RELOAD_LOSSES"));
+                    UE_LOG(LogTemp,Display,TEXT("VOYAGER EOS RELOAD PASS bunk=1 no_respawn=1"));
+                    Step=EStep::Done;FPlatformMisc::RequestExit(false);
+                    return;
+                }
                 if(!Craft||!Voyager::IsHostilePlanet(State->SystemSeed,Craft->NearestPlanetIndex())||
                    State->BastionMask!=AVoyagerBastion::All||PS->Minerals!=207||PS->WantedStars)
                     return Fail(TEXT("RELOAD_STATE"));
                 int32 Wrecks=0;
                 for(TActorIterator<AVoyagerBastion> It(World);It;++It)
                 {
+                    if(It->Slot>=9)continue;
                     if(!It->IsTower()||It->Health||It->IsCharging()||It->IsActorTickEnabled())return Fail(TEXT("RELOAD_DEFENDER"));
                     Wrecks|=1<<It->Slot;
                 }
@@ -138,6 +379,7 @@ namespace VoyagerBastionAudit
                 Balance=PS->Minerals;
                 return;
             }
+            if(FParse::Param(FCommandLine::Get(),TEXT("EosOccupation")))return Occupation(PC,GM,PS);
             if(FParse::Param(FCommandLine::Get(),TEXT("BastionSortie")))return Sortie(World,State,PS);
             const double Elapsed=Now-Since;
             if(Elapsed>16.)return Fail(TEXT("TIMEOUT"));
@@ -160,6 +402,7 @@ namespace VoyagerBastionAudit
                     int32 Slots=0;
                     for(TActorIterator<AVoyagerBastion> It(World);It;++It)
                     {
+                        if(It->Slot>=9)continue;
                         const int32 Id=It->Slot;
                         if(Id<0||Id>=9||(Slots&(1<<Id))||It->IsTower()!=(Id<3)||It->Health<=0||It->Health!=It->MaxHealth)
                             return Fail(TEXT("INITIAL_ROSTER"));
@@ -326,6 +569,7 @@ namespace VoyagerBastionAudit
                     // end state, and ensure every reward can be granted once.
                     for(TActorIterator<AVoyagerBastion> It(World);It;++It)
                     {
+                        if(It->Slot>=9)continue;
                         if(It->Health>0)It->TakeDamage(1000.f,FDamageEvent(),PC,Walker.Get());
                         if(It->TakeDamage(1000.f,FDamageEvent(),PC,Walker.Get())>0)return Fail(TEXT("SECOND_KILL"));
                     }

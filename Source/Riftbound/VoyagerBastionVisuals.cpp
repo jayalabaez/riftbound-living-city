@@ -88,7 +88,7 @@ namespace BastionArt
     {
         // Ground anchors, recessed ribs, warning lights and split armour.
         // Batch all barriers with the wreck that remains after a kill.
-        for(int32 I=0;I<AVoyagerBastion::BarrierCount;++I)
+        for(int32 I=0;Slot!=12&&I<AVoyagerBastion::BarrierCount;++I)
         {
             const FQuat R=AVoyagerBastion::BarrierFacing(I).Quaternion();
             const double H=AVoyagerBastion::BarrierHeight(I);
@@ -112,7 +112,8 @@ namespace BastionArt
                 Plate(Amber,Side*54.,0,H-10.,{3,92,4});
             }
         }
-        Drum(Base,Charcoal,-170,222,650,650);
+        if(Slot==12)Drum(Base,Charcoal,-650,702,705,650);
+        else Drum(Base,Charcoal,-170,222,650,650);
         Drum(Base,Alloy,52,92,650,490);
         Drum(Base,Charcoal,144,173,490,368);
         Drum(Base,Charcoal,317,8,368,0);
